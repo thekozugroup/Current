@@ -3,9 +3,11 @@
 use current_core::{Agent, PostsRequest, Results, Simulation, SimulationStatus, Theme};
 
 use super::{
-    Reply, count, fitting, more, next_page, reply,
+    Reply,
+    collected::run_again,
+    cost::cost,
+    count, fitting, more, next_page, reply,
     runs::{UNSAVED, WAIT_MORE, cost_text, is_unsaved, usage_out},
-    simulations::{cost, run_again},
 };
 use crate::{
     error::ToolError,

@@ -1,0 +1,146 @@
+//! Numbers of a result as an agent gets them: with who is behind them, whether that leaves
+//! them in doubt, and whether a change is more than noise.
+
+use current_core::{self as core, Share, words::counts};
+
+pub(crate) use core::words::percent;
+
+use crate::output;
+
+/// A mean with its sign.
+pub(super) fn signed(value: Option<f64>) -> String {
+    value.map_or_else(|| "no data".to_owned(), |value| format!("{value:+.2}"))
+}
+
+/// A difference between shares, in percentage points.
+pub(crate) fn points(delta: f64) -> String {
+    let value = (delta * 100.0).round();
+    let value = if value == 0.0 { 0.0 } else { value };
+    format!("{value:+} points")
+}
+
+/// A change since the first answers, and whether it says anything: `amount` with its sign, or
+/// words when there is none.
+pub(super) fn moved(amount: String, since: &str, beyond_noise: Option<bool>) -> String {
+    // What rounds to nothing is shown as nothing.
+    if !amount.contains(|c: char| ('1'..='9').contains(&c)) {
+        return format!("no change{since}");
+    }
+    let noise = match beyond_noise {
+        Some(true) => "beyond noise",
+        Some(false) => "may be noise",
+        None => "noise not measured",
+    };
+    format!("{amount}{since} ({noise})")
+}
+
+pub(super) const SINCE: &str = " from before discussion";
+
+/// Said after a number that people without a clear answer could change.
+pub(super) fn doubt(in_doubt: bool) -> &'static str {
+    if in_doubt { " (in doubt)" } else { "" }
+}
+
+/// A share, whose number is null when there is no one it could be a share of.
+pub(crate) fn share(share: &Share) -> output::Share {
+    output::Share {
+        count: share.count,
+        total: share.total,
+        share: share.known(),
+        low: share.known().map(|_| share.low),
+        high: share.known().map(|_| share.high),
+    }
+}
+
+/// How many people were asked for something, and how many gave a clear answer.
+pub(crate) fn responses(responses: &core::Responses) -> output::Responses {
+    output::Responses {
+        asked: responses.asked,
+        clear: responses.clear,
+        unclear: responses.unclear,
+        no_reply: responses.no_reply,
+        not_reached: responses.not_reached,
+        in_doubt: responses.in_doubt,
+    }
+}
+
+/// Who is behind a result, in words.
+pub(super) fn people(responses: &output::Responses) -> String {
+    counts(&core::Responses {
+        asked: responses.asked,
+        clear: responses.clear,
+        unclear: responses.unclear,
+        no_reply: responses.no_reply,
+        not_reached: responses.not_reached,
+        in_doubt: responses.in_doubt,
+    })
+}
+
+/// Who is behind a result, only when that is not everyone.
+pub(super) fn missing(responses: &output::Responses) -> String {
+    if responses.clear == responses.asked + responses.not_reached {
+        return String::new();
+    }
+    format!(" People: {}.", people(responses))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_answers_are_said_and_not_shown_as_a_share() {
+        let none = Share::default();
+        assert_eq!(core::words::share(&none), "no answers");
+        assert_eq!(share(&none).share, None);
+        let people = core::Responses {
+            asked: 24,
+            clear: 13,
+            unclear: 9,
+            no_reply: 2,
+            not_reached: 0,
+            in_doubt: true,
+        };
+        assert_eq!(
+            super::people(&responses(&people)),
+            "24 asked, 13 clear, 9 unclear, 2 without a reply, so the result is in doubt"
+        );
+        let stopped = core::Responses {
+            clear: 5,
+            unclear: 0,
+            no_reply: 0,
+            asked: 5,
+            not_reached: 3,
+            in_doubt: true,
+        };
+        let behind = " People: 5 asked, 5 clear, 0 unclear, 0 without a reply, 3 not asked before the run ended, so the result is in doubt.";
+        assert_eq!(missing(&responses(&stopped)), behind);
+        let all = core::Responses {
+            not_reached: 0,
+            in_doubt: false,
+            ..stopped
+        };
+        assert_eq!(missing(&responses(&all)), "");
+    }
+
+    /// A change is called no more than it is.
+    #[test]
+    fn a_change_says_whether_it_is_more_than_noise() {
+        let change = |delta, beyond| moved(points(delta), SINCE, beyond);
+        let since = "+14 points from before discussion";
+        assert_eq!(change(0.14, Some(true)), format!("{since} (beyond noise)"));
+        assert_eq!(change(0.14, Some(false)), format!("{since} (may be noise)"));
+        assert_eq!(change(0.14, None), format!("{since} (noise not measured)"));
+        for nothing in [0.0, 0.004, -0.004] {
+            assert_eq!(
+                change(nothing, Some(false)),
+                "no change from before discussion"
+            );
+        }
+        assert_eq!(moved("-0.0".to_owned(), "", Some(false)), "no change");
+        assert_eq!(
+            moved("-0.05".to_owned(), "", None),
+            "-0.05 (noise not measured)"
+        );
+    }
+}

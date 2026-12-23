@@ -1,11 +1,20 @@
 //! The tools: their definitions and what each one does.
 
+mod collected;
+mod cost;
+mod create;
+mod draft;
+mod duplicate;
+mod estimate;
+mod list;
+mod once;
+mod problems;
 mod providers;
 mod results;
 mod runs;
 mod setup;
-mod simulations;
 mod spaces;
+mod update;
 
 pub(crate) use providers::{Miss, pick, provider_out, without_model};
 
@@ -365,26 +374,26 @@ pub(crate) async fn call(
         "test_provider" => providers::test_provider(server, args.read()?, context).await,
         "list_simulations" => {
             let args = args.read()?;
-            blocking(server, |server| simulations::list_simulations(server, args)).await
+            blocking(server, |server| list::list_simulations(server, args)).await
         }
         "create_simulation" => {
             let (place, setup) = (args.read()?, args.read()?);
-            blocking(server, |server| simulations::create(server, place, setup)).await
+            blocking(server, |server| create::create(server, place, setup)).await
         }
         "update_simulation" => {
             let (target, changes) = (args.read()?, args.read()?);
             blocking(server, move |server| {
-                simulations::update(server, &target, &changes)
+                update::update(server, &target, &changes)
             })
             .await
         }
         "duplicate_simulation" => {
             let args = args.read()?;
-            blocking(server, |server| simulations::duplicate(server, args)).await
+            blocking(server, |server| duplicate::duplicate(server, args)).await
         }
         "estimate_simulation" => {
             let args = args.read()?;
-            blocking(server, |server| simulations::estimate(server, args)).await
+            blocking(server, |server| estimate::estimate(server, args)).await
         }
         "run_simulation" => runs::run(server, args.read()?, args.read()?, context).await,
         "simulate" => {

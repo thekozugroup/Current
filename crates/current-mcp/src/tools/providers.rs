@@ -3,7 +3,9 @@
 
 use std::sync::Arc;
 
-use current_core::{KeySource, ProviderProbe, ProviderStep, ProviderTestResult, providers::Gate};
+use current_core::{
+    KeySource, ProviderProbe, ProviderStep, ProviderTestResult, SimulationConfig, providers::Gate,
+};
 
 use super::{Context, Reply, blocking, reply};
 use crate::{
@@ -43,6 +45,17 @@ pub(super) fn untested(provider: &current_core::Provider) -> Option<String> {
             }
         )
     })
+}
+
+/// The endpoint a saved setup names, when it still exists.
+pub(super) fn provider_of(
+    server: &Server,
+    config: &SimulationConfig,
+) -> Result<Option<current_core::Provider>, ToolError> {
+    let Some(id) = &config.provider_id else {
+        return Ok(None);
+    };
+    Ok(server.core.providers()?.into_iter().find(|p| &p.id == id))
 }
 
 /// How the user adds an endpoint. The agent passes this on.

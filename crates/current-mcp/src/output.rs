@@ -26,6 +26,16 @@ pub(crate) struct Ref {
     pub name: String,
 }
 
+/// The simulation that a copy was made from.
+impl From<core::CopiedFrom> for Ref {
+    fn from(original: core::CopiedFrom) -> Self {
+        Self {
+            id: original.id,
+            name: original.name,
+        }
+    }
+}
+
 #[derive(Debug, Serialize, JsonSchema)]
 pub(crate) struct Space {
     pub id: String,

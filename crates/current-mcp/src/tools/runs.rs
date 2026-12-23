@@ -7,13 +7,13 @@ use rmcp::model::ProgressNotificationParam;
 
 use super::{
     Context, Reply, blocking,
-    providers::find_provider,
+    collected::{KEEP, run_again, run_data},
+    cost::cost,
+    once::{earlier, make, undo},
+    problems::{problem_lines, problems, warning_lines},
+    providers::{find_provider, provider_of},
     reply,
-    setup::{SHORT, config_from, config_out, problems},
-    simulations::{
-        KEEP, cost, earlier, make, original, problem_lines, provider_of, run_again, run_data, undo,
-        warning_lines,
-    },
+    setup::{SHORT, config_from, config_out},
     spaces::space_names,
 };
 use crate::{
@@ -559,7 +559,7 @@ fn detail(server: &Server, state: &RunState, with_setup: bool) -> Result<Reply, 
         (!model.is_empty()).then_some(model)
     });
     let result = output::SimulationDetail {
-        copied_from: simulation.copied_from.clone().map(original),
+        copied_from: simulation.copied_from.clone().map(output::Ref::from),
         space: space_of(server, &simulation)?,
         status: status.into(),
         finished: !matches!(
