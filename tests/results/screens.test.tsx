@@ -1,0 +1,182 @@
+/** The pages of a simulation in each of their states, with a picture of each: `nsh test --target linux`. */
+import { test, type App } from "nsh/test";
+import { shoot } from "../shoot";
+import type { FakeRun } from "./fake-results";
+import { atPoint, openResults, openRun } from "./open-results";
+
+const schemes = ["light", "dark"] as const;
+const full: FakeRun = { name: "Close the street all week" };
+/** Pictures of the whole Overview, a window's height at a time. */
+async function shootOverview(app: App, name: string, screens: number, step: number): Promise<void> {
+  await shoot(app, `results-${name}-1`);
+  for (let screen = 2; screen <= screens; screen++) {
+    await app.scroll("id:overview", step);
+    await app.wait(300);
+    await shoot(app, `results-${name}-${screen}`);
+  }
+}
+
+for (const colorScheme of schemes) {
+  test(`Overview of a finished run, ${colorScheme}`, async () => {
+    const app = await openResults({ runs: [full] }, { colorScheme });
+    await openRun(app, full.name);
+    await app.waitFor("id:widget-grid");
+    await app.wait(300);
+    await shootOverview(app, `dash-${colorScheme}`, 2, 620);
+  }, 120_000);
+
+  test(`Overview of runs that are not complete, ${colorScheme}`, async () => {
+    const runs: FakeRun[] = [
+      { name: "Early", status: "running", reached: -1, phase: "baseline" },
+      { name: "Halfway", status: "running", reached: 3 },
+      { name: "Broken off", status: "failed", reached: 2 },
+      { name: "Never answered", status: "failed", reached: -1, phase: "preparing" },
+      { name: "Stopped", status: "cancelled", reached: 4 },
+    ];
+    const texts: Record<string, string> = {
+      Early: "The first numbers appear when everyone has given a first answer.",
+      Halfway: "The numbers below are partial. They change until the run finishes.",
+      "Broken off": "This run failed",
+      "Never answered": "This run failed",
+      Stopped: "It was stopped after round 4 of 6. What it collected is below.",
+    };
+    const app = await openResults({ runs }, { colorScheme });
+    for (const { name } of runs) {
+      await openRun(app, name);
+      await app.waitFor(`text:${texts[name]}`);
+      const shot = `dash-${name.toLowerCase().replaceAll(" ", "-")}-${colorScheme}`;
+      if (name !== "Never answered") await shootOverview(app, shot, 2, 620);
+      else await shoot(app, `results-${shot}`);
+      await app.press("role:treeitem[Harbour district]");
+    }
+  }, 120_000);
+
+  test(`Overview with nothing to discuss, no outcomes, and as much as there can be, ${colorScheme}`, async () => {
+    const runs: FakeRun[] = [
+      { name: "Survey", rounds: 0 },
+      { name: "Statement only", outcomes: 0, segments: 0 },
+      { name: "Everything at once", outcomes: 8, segments: 12, people: 120, rounds: 10 },
+      { name: "Without analysis", analysis: false },
+      { name: "Nobody answered", silent: true },
+    ];
+    const app = await openResults({ runs }, { colorScheme });
+    await openRun(app, "Survey");
+    await app.waitFor("id:open-opinion >> text:/^There was no discussion/");
+    await shootOverview(app, `dash-no-rounds-${colorScheme}`, 2, 620);
+    await app.press("role:treeitem[Harbour district]");
+    await openRun(app, "Statement only");
+    await app.waitFor("text:/^No outcomes were defined/");
+    await app.waitFor("text:This population is not divided into segments");
+    await shootOverview(app, `dash-no-outcomes-${colorScheme}`, 2, 620);
+    await app.press("role:treeitem[Harbour district]");
+    await openRun(app, "Without analysis");
+    await app.waitFor("id:open-themes >> text:/did not return usable themes/");
+    await shootOverview(app, `dash-no-analysis-${colorScheme}`, 2, 620);
+    await app.press("role:treeitem[Harbour district]");
+    await openRun(app, "Nobody answered");
+    for (const widget of ["support", "agreement", "changed", "opinion", "segments"]) {
+      await app.waitFor(`id:open-${widget} >> text:Nobody gave a usable answer`);
+    }
+    for (const widget of ["sentiment", "tone"]) await app.waitFor(`id:open-${widget} >> text:Nobody said how they feel`);
+    await shootOverview(app, `dash-nobody-answered-${colorScheme}`, 2, 620);
+    await app.press("role:treeitem[Harbour district]");
+    await openRun(app, "Everything at once");
+    await app.waitFor("id:open-segments");
+    await shootOverview(app, `dash-everything-${colorScheme}`, 2, 640);
+    await app.press("role:tab[Simulation]");
+    await app.waitFor("id:scrubber");
+    await shoot(app, `results-graph-everything-${colorScheme}`);
+  }, 120_000);
+
+  test(`Simulation tab through a run, ${colorScheme}`, async () => {
+    const app = await openResults({ runs: [full] }, { colorScheme });
+    await openRun(app, full.name, "Simulation");
+    await app.waitFor("id:scrubber");
+    await shoot(app, `results-graph-final-${colorScheme}`);
+    await app.press("id:frame-0");
+    await atPoint(app, "First answers");
+    await shoot(app, `results-graph-first-answers-${colorScheme}`);
+    await app.press("id:frame-3");
+    await atPoint(app, "Round 3");
+    await shoot(app, `results-graph-round-3-${colorScheme}`);
+    await app.press("id:toggle-inputs");
+    await app.wait(300);
+    await shoot(app, `results-graph-collapsed-${colorScheme}`);
+    await app.press("text:People");
+    await app.wait(300);
+    await shoot(app, `results-graph-people-${colorScheme}`);
+    await app.press("role:button[/^Bram Berg, /]");
+    await app.waitFor("id:person-details >> role:header[Bram Berg]");
+    await shoot(app, `results-graph-person-${colorScheme}`);
+    await app.press("role:button[Close]");
+    await app.press("role:tab[Overview]");
+    await app.press("id:open-themes");
+    await app.press("role:button[/^Show \\d+ posts$/] >> nth=0");
+    await app.waitFor("id:posts-caption");
+    await app.wait(300);
+    await shoot(app, `results-graph-theme-${colorScheme}`);
+    await app.press("id:export-menu");
+    await app.waitFor("role:menuitem[Report as Markdown…]");
+    await shoot(app, `results-export-menu-${colorScheme}`);
+  }, 120_000);
+
+  test(`Simulation tab before there is anything, during a run, and with many people, ${colorScheme}`, async () => {
+    const runs: FakeRun[] = [
+      { name: "Starting", status: "running", reached: -1, phase: "preparing" },
+      { name: "Asking", status: "running", reached: -1, phase: "baseline" },
+      { name: "Halfway", status: "running", reached: 3 },
+      { name: "Crowd", people: 200, segments: 5 },
+    ];
+    const app = await openResults({ runs }, { colorScheme });
+    await openRun(app, "Starting", "Simulation");
+    await app.waitFor("text:The graph appears when the population is built.");
+    await shoot(app, `results-graph-empty-${colorScheme}`);
+    for (const name of ["Asking", "Halfway", "Crowd"]) {
+      await app.press("role:treeitem[Harbour district]");
+      await openRun(app, name, "Simulation");
+      await app.waitFor("id:agent-graph");
+      await app.wait(300);
+      await shoot(app, `results-graph-${name.toLowerCase()}-${colorScheme}`);
+    }
+  }, 120_000);
+
+  test(`Space page and comparison, ${colorScheme}`, async () => {
+    const runs: FakeRun[] = [
+      { name: "Close the street all week", people: 100, drift: -0.5 },
+      { name: "Close the street at weekends", people: 100, drift: 0.8 },
+      { name: "Close it with loading bays", status: "running", reached: 3 },
+      { name: "Close it at night", status: "failed", reached: 2 },
+      { name: "Close it for one summer", status: "cancelled", reached: 4 },
+      { name: "Close it with paid parking", status: "draft" },
+      { name: "Two free buses", people: 24, drift: 0.7 },
+    ];
+    const app = await openResults({ runs }, { colorScheme });
+    await app.waitFor("text:Too small to tell apart at this sample size");
+    await shoot(app, `results-space-unclear-${colorScheme}`);
+    await app.press("id:compare-a");
+    await app.press("role:option[Close the street all week]");
+    await app.press("id:compare-b");
+    await app.press("role:option[Close the street at weekends]");
+    await app.waitFor("text:Larger than its interval");
+    await app.wait(300);
+    await shoot(app, `results-space-clear-${colorScheme}`);
+    await app.scroll("id:space-page", 600);
+    await app.wait(300);
+    await shoot(app, `results-space-clear-${colorScheme}-2`);
+  }, 120_000);
+
+  for (const size of [{ width: 880, height: 560 }, { width: 1600, height: 1000 }]) {
+    test(`A window of ${size.width} by ${size.height}, ${colorScheme}`, async () => {
+      const app = await openResults({ runs: [full, { name: "At weekends" }], size }, { colorScheme });
+      const shot = `${size.width}-${colorScheme}`;
+      await shoot(app, `results-space-${shot}`);
+      await openRun(app, full.name);
+      await app.waitFor("id:widget-grid");
+      await app.wait(300);
+      await shootOverview(app, `dash-${shot}`, size.width < 1000 ? 3 : 2, size.height - 140);
+      await app.press("role:tab[Simulation]");
+      await app.waitFor("id:scrubber");
+      await shoot(app, `results-graph-${shot}`);
+    }, 120_000);
+  }
+}

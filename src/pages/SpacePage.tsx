@@ -1,42 +1,37 @@
-import { Scroll, Text, View } from "nsh";
-import { Button as BaseButton } from "nsh/base";
+import { Text, View } from "nsh";
 import { simulationsIn } from "../state/library";
-import { openNewSimulation, openSimulation, selectedSpace } from "../state/router";
-import { Button, EmptyState, RoundTicks, rowSurface, StatusDot, statusNames } from "../ui";
+import { openNewSimulation, selectedSpace } from "../state/router";
+import { Button, EmptyState, PageScroll } from "../ui";
+import { Compare } from "./space/Compare";
+import { SimulationTable } from "./space/SimulationTable";
 
-/** A space: its simulations, each with where its run stands. */
+/** A space: its simulations with their results, and any two of them compared. */
 export function SpacePage() {
-  const rows = () => simulationsIn(selectedSpace()?.id ?? "");
+  const space = () => selectedSpace();
+  const simulations = () => simulationsIn(space()?.id ?? "");
+  const completed = () => simulations().filter((simulation) => simulation.status === "completed");
   return (
     <If
-      when={rows().length > 0}
+      when={simulations().length > 0}
       else={
         <EmptyState title="No simulations in this space" message="Set one up and its results are kept here.">
           <Button label="New simulation" look="primary" onPress={() => openNewSimulation()} />
         </EmptyState>
       }
     >
-      <Scroll class="flex-1">
-        <View class="max-w-[1040px] gap-0.5 px-4 py-2">
-          <Each of={rows()} key={(simulation) => simulation.id}>
-            {(simulation) => (
-              <BaseButton
-                onPress={() => openSimulation(simulation().id)}
-                class={`h-9 flex-row items-center gap-2.5 px-2 ${rowSurface}`}
-              >
-                <StatusDot status={simulation().status} />
-                <Text class="min-w-0 flex-1 text-sm text-foreground" style={{ numberOfLines: 1 }}>
-                  {simulation().name}
-                </Text>
-                <If when={simulation().status === "running"}>
-                  <RoundTicks progress={simulation().progress} />
-                </If>
-                <Text class="w-20 text-right text-sm text-muted-foreground">{statusNames[simulation().status]}</Text>
-              </BaseButton>
-            )}
-          </Each>
+      <PageScroll testID="space-page">
+        <View class="@container w-full max-w-[1040px] gap-8 px-6 pb-12 pt-5">
+          <If when={!!space()?.description}>
+            <Text class="max-w-[640px] select-text text-sm leading-5 text-muted-foreground">
+              {space()!.description}
+            </Text>
+          </If>
+          <SimulationTable simulations={simulations()} />
+          <If when={completed().length > 1}>
+            <Compare completed={completed()} />
+          </If>
         </View>
-      </Scroll>
+      </PageScroll>
     </If>
   );
 }

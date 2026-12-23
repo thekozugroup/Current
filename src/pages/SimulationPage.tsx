@@ -1,33 +1,62 @@
 import { View } from "nsh";
 import type { SimulationSummary } from "../api/types";
+import { libraryState } from "../state/library";
 import { route, selectedSimulation } from "../state/router";
-import { EmptyState, RoundTicks, statusNames } from "../ui";
+import { Button, EmptyState } from "../ui";
+import { SetupForm } from "./setup/SetupForm";
+import { GraphTab } from "./simulation/graph/GraphTab";
+import { Overview } from "./simulation/overview/Overview";
+import { createRunStore } from "./simulation/run-store";
 
-function runState({ status, progress }: SimulationSummary): string {
-  if (status === "draft") return "This simulation has not been run yet.";
-  return `${statusNames[status]}, round ${progress.round} of ${progress.totalRounds}.`;
-}
+const tab = () => {
+  const now = route();
+  return now.page === "simulation" ? now.tab : "overview";
+};
 
-/** Where a simulation's run stands, on both tabs. The results and the graph take this page's place. */
-export function SimulationPage() {
-  const tab = () => {
-    const now = route();
-    return now.page === "simulation" ? now.tab : "overview";
-  };
+/** One simulation on two tabs, which share what is selected. A draft's Overview is its setup. */
+function OpenSimulation(props: { simulation: SimulationSummary }) {
+  const run = createRunStore(props.simulation.id);
+  const draft = () => props.simulation.status === "draft";
+  const unreadable = () => run.simulation() === null && run.error() !== null;
   return (
     <View role="tabpanel" class="flex-1">
+      <View role="header" accessibilityLabel={tab() === "overview" ? "Overview" : "Simulation"} class="h-px" />
       <If
-        when={selectedSimulation() !== null}
-        else={<EmptyState title="This simulation no longer exists" message="Pick another one in the sidebar." />}
-      >
-        <EmptyState
-          title={tab() === "overview" ? "Overview" : "Simulation"}
-          message={selectedSimulation() ? runState(selectedSimulation()!) : ""}
-        >
-          <If when={selectedSimulation() !== null && selectedSimulation()!.status !== "draft"}>
-            <RoundTicks size="page" progress={selectedSimulation()!.progress} />
+        when={tab() === "overview" && draft()}
+        else={
+          <If
+            when={unreadable()}
+            else={
+              <If when={tab() === "overview"} else={<GraphTab run={run} />}>
+                <Overview run={run} />
+              </If>
+            }
+          >
+            <EmptyState title="This simulation could not be read" message={run.error()?.message ?? ""}>
+              <Button label="Read it again" onPress={run.reload} />
+            </EmptyState>
           </If>
-        </EmptyState>
+        }
+      >
+        <SetupForm simulationId={props.simulation.id} spaceId={props.simulation.spaceId} />
+      </If>
+    </View>
+  );
+}
+
+/** The simulation the sidebar's selection names. */
+export function SimulationPage() {
+  const shown = () => {
+    const simulation = selectedSimulation();
+    return simulation ? [simulation] : [];
+  };
+  return (
+    <View class="flex-1">
+      <Each of={shown()} key={(simulation) => simulation.id}>
+        {(simulation) => <OpenSimulation simulation={simulation()} />}
+      </Each>
+      <If when={shown().length === 0 && libraryState() === "ready"}>
+        <EmptyState title="This simulation no longer exists" message="Pick another one in the sidebar." />
       </If>
     </View>
   );

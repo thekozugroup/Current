@@ -1,0 +1,141 @@
+/**
+ * The results on the real core and its bundled sample, and the keyboard, which only a real platform moves
+ * between views. See `core.test.tsx` for how to run it: with `--target`, in a data folder of its own.
+ */
+import { expect, open, test, type App } from "nsh/test";
+import { shoot } from "../shoot";
+
+async function openSample(colorScheme: "light" | "dark"): Promise<App> {
+  const app = await open("../../App.tsx", { platform: "linux", width: 1180, height: 780, colorScheme });
+  const button = "role:button[Load sample space]";
+  const row = "role:treeitem[Sample space]";
+  await app.waitUntil(() => app.shows(button) || app.shows(row));
+  if (app.shows(button)) await app.press(button);
+  await app.waitFor(row);
+  await app.press(row);
+  await app.press("role:button[/^Open /] >> nth=0");
+  await app.waitFor("id:opinion-chart");
+  return app;
+}
+const pointOf = (app: App) => app.accessibility("id:frame-name")?.name;
+
+for (const colorScheme of ["light", "dark"] as const) {
+  for (const size of [{ width: 880, height: 1660 }, { width: 1600, height: 1100 }]) {
+    test(`the sample at ${size.width}, ${colorScheme}`, async () => {
+      const app = await openSample(colorScheme);
+      await app.setViewport(size.width, size.height);
+      await app.waitFor("id:open-posts >> text:/repl(y|ies), \\d+ reactions?$/");
+      await app.wait(300);
+      await shoot(app, `results-dash-sample-${size.width}-${colorScheme}`);
+    }, 60_000);
+  }
+
+  test(`every widget of the sample, ${colorScheme}`, async () => {
+    const app = await openSample(colorScheme);
+    await shoot(app, `results-dash-sample-${colorScheme}-1`);
+    const widgets = [
+      "support", "sentiment", "agreement", "changed", "opinion", "decisions-all", "themes", "tone",
+      "trust", "segments", "voices", "report", "posts", "activity", "run",
+    ];
+    for (const widget of widgets) expect(app.count(`id:widget-${widget}`)).toBe(1);
+    await app.waitFor("id:open-support >> text:14 of 28");
+    await app.waitFor("id:open-posts >> text:/repl(y|ies), \\d+ reactions?$/");
+    await app.scroll("id:overview", 1200);
+    await app.wait(300);
+    await shoot(app, `results-dash-sample-${colorScheme}-2`);
+    await app.scroll("id:overview", -4000);
+    for (const widget of widgets) {
+      await app.press(`id:open-${widget}`);
+      await app.waitFor("id:widget-detail >> text:How this is measured");
+      await app.wait(250);
+      await shoot(app, `results-dash-detail-${widget}-${colorScheme}`);
+      await app.press("role:button[Done]");
+      await app.waitFor("id:widget-detail", { state: "gone" });
+    }
+    await app.press("role:tab[Simulation]");
+    await app.waitFor("id:scrubber");
+    await app.waitFor("text:/^28 people · /");
+    await app.wait(400);
+    await shoot(app, `results-sample-${colorScheme}-graph`);
+    // The first answers, six rounds and the final poll.
+    expect(app.count("id:frame-7")).toBe(1);
+    expect(app.count("id:frame-8")).toBe(0);
+    await app.press("id:frame-0");
+    await app.waitFor("text:28 posts, first answers");
+    await app.press("text:People");
+    await app.press("role:button[/, support$/] >> nth=0");
+    await app.waitFor("id:person-details >> text:View over time");
+    await shoot(app, `results-sample-${colorScheme}-person`);
+  }, 120_000);
+}
+
+test("the arrow keys choose people in the graph and move through the run", async () => {
+  const app = await openSample("light");
+  await app.press("role:tab[Simulation]");
+  await app.waitFor("id:scrubber");
+  await app.press("id:frame-3");
+  await app.waitUntil(() => pointOf(app) === "Round 3");
+  // The graph comes before the list, and the scrubber is last. A wash of arrow keys on the way harms nothing.
+  const tabUntil = async (reached: () => boolean) => {
+    for (let step = 0; step < 60 && !reached(); step++) {
+      await app.keyboard.press("tab");
+      if (step < 9) continue;
+      await app.keyboard.press("right");
+      await app.wait(60);
+    }
+    expect(reached()).toBe(true);
+  };
+  await tabUntil(() => app.shows("id:person-details"));
+  await app.keyboard.press("escape");
+  await app.waitFor("id:person-details", { state: "gone" });
+  await tabUntil(() => pointOf(app) === "Round 4");
+  await app.keyboard.press("home");
+  await app.waitUntil(() => pointOf(app) === "First answers");
+}, 120_000);
+
+test("the widgets are arranged with the keyboard alone", async () => {
+  const app = await openSample("light");
+  const press = async (key: string, times = 1) => {
+    for (let time = 0; time < times; time++) {
+      await app.keyboard.press(key);
+      await app.wait(80);
+    }
+  };
+  const kept = () => app.storage()["dashboard.layout"] ?? "";
+
+  // GTK goes from the toolbar to the first widget's menu and then to the widget.
+  await press("tab", 9);
+  await shoot(app, "results-dash-focus");
+  await press("enter");
+  await app.waitFor("id:widget-detail");
+  await app.wait(300);
+  await press("enter");
+  await app.waitFor("id:widget-detail", { state: "gone" });
+  await press("enter");
+  await app.waitFor("id:widget-detail");
+  await press("escape");
+  await app.waitFor("id:widget-detail", { state: "gone" });
+  await app.wait(300);
+
+  await press("shift+tab");
+  await press("enter");
+  await app.waitFor("text:Move Later");
+  await press("down", 2);
+  await press("enter");
+  await app.waitUntil(() => /"sentiment".*"support"/.test(kept()));
+
+  await press("enter");
+  await app.waitFor("text:Edit Widgets");
+  await press("down", 5);
+  await press("enter");
+  await app.waitFor("id:widget-gallery");
+  await press("shift+tab");
+  await press("enter");
+  await app.waitFor("id:widget-support", { state: "gone" });
+  await press("mod+z");
+  await app.waitFor("id:widget-support");
+  await press("shift+mod+z");
+  await app.waitFor("id:widget-support", { state: "gone" });
+  await press("escape");
+  await app.waitFor("id:widget-gallery", { state: "gone" });
+}, 120_000);

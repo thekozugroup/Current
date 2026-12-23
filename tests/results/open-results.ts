@@ -1,0 +1,33 @@
+import { open, type App, type OpenOptions } from "nsh/test";
+import type { RouteName } from "../../src/api/types";
+import { SPACE } from "./fake-results";
+import type { ResultsSetting } from "./FakeResultsApp";
+
+/** Opens the app on simulations with results, on the page of their space. */
+export async function openResults(setting: ResultsSetting = {}, options: OpenOptions = {}): Promise<App> {
+  const size = setting.size ?? { width: 1180, height: 780 };
+  const app = await open("./FakeResultsApp.tsx", {
+    platform: "linux",
+    ...size,
+    ...options,
+    storage: { "test.setting": JSON.stringify({ size, ...setting }), ...options.storage },
+  });
+  await app.press(`role:treeitem[${SPACE}]`);
+  await app.waitFor(`role:header[${SPACE}]`);
+  return app;
+}
+
+/** Opens a simulation from the table of its space, on one of its views. */
+export async function openRun(app: App, name: string, tab: "Overview" | "Simulation" = "Overview"): Promise<void> {
+  await app.press(`role:button[Open ${name}]`);
+  await app.waitFor("role:tabpanel");
+  if (tab === "Simulation") await app.press("role:tab[Simulation]");
+}
+
+/** How often each route was asked for since the app opened. */
+export const requestsOf = (app: App): Partial<Record<RouteName, number>> =>
+  JSON.parse(app.storage()["test.requests"] ?? "{}") as Partial<Record<RouteName, number>>;
+
+/** Waits until the graph shows a point of the run, by its name: "First answers", "Round 3", "Final poll". */
+export const atPoint = (app: App, name: string): Promise<void> =>
+  app.waitUntil(() => app.accessibility("id:frame-name")?.name === name);
