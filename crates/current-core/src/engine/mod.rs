@@ -31,15 +31,10 @@ use std::{
 use tokio::task::{JoinError, JoinSet};
 use tokio_util::sync::CancellationToken;
 
-use self::{
-    gate::{TRIES, is_busy},
-    progress::elapsed_ms,
-    prompts::Scene,
-    society::Society,
-};
+use self::{gate::Turns, progress::elapsed_ms, prompts::Scene, society::Society};
 use crate::{
     error::{ApiError, ErrorCode, Failure},
-    metrics,
+    metrics::{self, Headline},
     model::{
         Agent, Issue, Phase, Progress, Segment, SimulationConfig, SimulationStatus, Stage, Usage,
     },
@@ -66,6 +61,8 @@ const HEARTBEAT: Duration = Duration::from_secs(2);
 /// short: a program that is about to quit waits only a few seconds.
 const END_AGAIN: Duration = Duration::from_millis(200);
 const END_LONGEST: Duration = HEARTBEAT;
+/// How long a busy database is no news about the end of a run.
+const END_SOON: Duration = Duration::from_millis(500);
 
 /// Everything a run needs. Lives until the run ends.
 pub(crate) struct Run {
@@ -91,6 +88,8 @@ pub(crate) struct Live {
     usage: Usage,
     progress: Progress,
     written: Option<Instant>,
+    /// The database was busy when the progress was last saved.
+    held_up: bool,
     /// Calls finished, for the overall fraction.
     done: u32,
     expected: u32,
@@ -114,6 +113,7 @@ impl Live {
                 ..Progress::default()
             },
             written: None,
+            held_up: false,
             done: 0,
             expected: estimate(config, Vec::new()).calls,
             failures_in_a_row: 0,
@@ -194,10 +194,6 @@ impl Run {
             (Err(Stop::Cancelled), None) => (SimulationStatus::Cancelled, None),
             (Err(Stop::Failed(failure)), None) => (SimulationStatus::Failed, Some(failure)),
         };
-        // The list can do without it, and the results are computed anew.
-        if let Err(error) = self.store_headline(status).await {
-            self.dropped("keeping the key numbers of a run", &error);
-        }
         self.store_end(status, error.as_ref()).await;
     }
 
@@ -214,11 +210,19 @@ impl Run {
             }
             (live.progress.clone(), live.usage.clone())
         };
+        let mut headline = self.headline(status).unwrap_or_else(|error| {
+            self.no_headline(&error);
+            None
+        });
+        let begun = Instant::now();
         let mut pause = END_AGAIN;
         loop {
-            match self.writer().finish(status, error, &progress, &usage) {
+            let stored = self.try_headline(&mut headline);
+            match stored.and_then(|()| self.writer().finish(status, error, &progress, &usage)) {
                 // Deleted or ended by another process, so there is no end left to store.
                 Err(error) if error.code == ErrorCode::Conflict => break,
+                // Somebody else is writing, which takes a moment as a rule.
+                Err(error) if error.code == ErrorCode::Busy && begun.elapsed() < END_SOON => {}
                 Err(error) => self.store.end_missing(&self.id, Some(&error)),
                 Ok(()) => break,
             }
@@ -228,21 +232,43 @@ impl Run {
         self.store.end_missing(&self.id, None);
     }
 
+    /// Stores the key numbers, once. Only a busy database is an error: the list can do without
+    /// them, and the results are computed anew.
+    fn try_headline(&self, headline: &mut Option<Headline>) -> Result<(), ApiError> {
+        if let Some(numbers) = headline {
+            match self.writer().headline(numbers) {
+                Err(error) if error.code == ErrorCode::Busy => return Err(error),
+                Err(error) => self.no_headline(&error),
+                Ok(()) => {}
+            }
+        }
+        *headline = None;
+        Ok(())
+    }
+
+    fn no_headline(&self, error: &ApiError) {
+        self.dropped("keeping the key numbers of a run", error);
+    }
+
     /// Stores something of the run. Waits while another program keeps the database busy.
     pub(crate) async fn save(
         &self,
         write: impl Fn(Writer<'_>) -> Result<(), ApiError>,
     ) -> Result<(), ApiError> {
-        let mut tries = 1;
+        let begun = Instant::now();
+        let mut turns = Turns::new();
         loop {
-            match write(self.writer()) {
-                Err(error) if is_busy(&error) && tries < TRIES => {
-                    self.dropped("storing a step of a run", &error);
-                    tries += 1;
-                }
-                done => return done,
+            let Err(error) = write(self.writer()) else {
+                return Ok(());
+            };
+            let Some(pause) = turns.next(&error) else {
+                return Err(error);
+            };
+            // Nothing but this keeps the run from ending.
+            if self.stop.is_cancelled() && begun.elapsed() >= END_SOON {
+                self.store.end_missing(&self.id, Some(&error));
             }
-            tokio::task::yield_now().await;
+            tokio::time::sleep(pause).await;
         }
     }
 
@@ -271,7 +297,16 @@ impl Run {
     /// Shows that the run is alive, and notices a cancel request from another process.
     async fn beat(self: Arc<Self>) {
         loop {
-            match self.writer().heartbeat() {
+            self.retry_progress();
+            let mut pulse = self.writer().heartbeat();
+            let mut turns = Turns::new();
+            while let Err(error) = &pulse
+                && let Some(pause) = turns.next(error)
+            {
+                tokio::time::sleep(pause).await;
+                pulse = self.writer().heartbeat();
+            }
+            match pulse {
                 Ok(Pulse::Continue) => {}
                 Ok(Pulse::CancelRequested) => self.stop.cancel(),
                 Ok(Pulse::Lost) => {
@@ -288,15 +323,11 @@ impl Run {
 
     /// Computes the key numbers for the list of simulations. Loads the whole run, so this is
     /// done once, when the run is over.
-    async fn store_headline(&self, status: SimulationStatus) -> Result<(), ApiError> {
+    fn headline(&self, status: SimulationStatus) -> Result<Option<Headline>, ApiError> {
         let data = self.store.run_data(&self.id)?;
-        let headline = off_worker(|| {
+        Ok(off_worker(|| {
             metrics::compute(&self.id, status, &data).map(|results| metrics::headline(&results))
-        });
-        let Some(headline) = headline else {
-            return Ok(());
-        };
-        self.save(|writer| writer.headline(&headline)).await
+        }))
     }
 
     /// Ends the step when the run is stopping. Called after its output is stored.

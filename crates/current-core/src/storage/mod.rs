@@ -218,7 +218,7 @@ impl Store {
         &self,
         work: impl FnOnce(&Transaction<'_>) -> Result<T, ApiError>,
     ) -> Result<Option<T>, ApiError> {
-        off_worker(|| {
+        let done = off_worker(|| {
             let mut writer = match self.writer.try_lock() {
                 Ok(writer) => writer,
                 Err(TryLockError::Poisoned(writer)) => writer.into_inner(),
@@ -232,7 +232,20 @@ impl Store {
                 Err(error) if error.code == ErrorCode::Busy => Ok(None),
                 Err(error) => Err(error),
             }
-        })
+        });
+        self.trace.noted("writing to the database", done)
+    }
+
+    /// Like [`Store::write`], or like [`Store::write_if_free`] when it may not wait.
+    fn write_waiting<T>(
+        &self,
+        wait: Wait,
+        work: impl FnOnce(&Transaction<'_>) -> Result<T, ApiError>,
+    ) -> Result<Option<T>, ApiError> {
+        match wait {
+            Wait::Never => self.write_if_free(work),
+            Wait::ForTurn => self.write(work).map(Some),
+        }
     }
 
     // Spaces
@@ -374,25 +387,20 @@ impl Store {
     }
 
     /// Keeps when a provider was tested, unless somebody changed it since it was read. Says
-    /// whether it could: without `wait`, not while somebody else is writing.
+    /// whether it could: with [`Wait::Never`], not while somebody else is writing.
     pub(crate) fn set_tested(
         &self,
         provider: &ProviderRow,
         at: Option<&str>,
-        wait: bool,
+        wait: Wait,
     ) -> Result<bool, ApiError> {
-        let work = |t: &Transaction<'_>| {
-            t.execute(
+        let kept = self.write_waiting(wait, |t| {
+            Ok(t.execute(
                 "UPDATE providers SET tested_at = ?3 WHERE id = ?1 AND updated_at = ?2",
                 params![provider.id, provider.updated_at, at],
-            )?;
-            Ok(())
-        };
-        if wait {
-            self.write(work).map(|()| true)
-        } else {
-            Ok(self.write_if_free(work)?.is_some())
-        }
+            )?)
+        })?;
+        Ok(kept.is_some())
     }
 
     pub(crate) fn delete_provider(&self, id: &str) -> Result<(), ApiError> {
@@ -1622,7 +1630,7 @@ mod tests {
             Admission::AtLimit(3)
         );
         assert_eq!(calls(), 3);
-        store.request_cancel("a").unwrap();
+        store.request_cancel("a", Wait::ForTurn).unwrap();
         assert_eq!(writer.count_request(None).unwrap(), Admission::Stopped);
         let tokens = Usage {
             prompt_tokens: 9,

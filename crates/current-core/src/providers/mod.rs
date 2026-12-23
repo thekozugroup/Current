@@ -218,7 +218,8 @@ pub(crate) struct Endpoint {
 /// Counts requests at the moment they are sent, and can hold them back.
 pub trait Gate: Send + Sync + std::fmt::Debug {
     /// Called once for each HTTP request, right before it is sent. An error holds it back:
-    /// nothing is sent, nothing is tried again, and the text says why.
+    /// nothing is sent, nothing is tried again, and the text says why. It may block: it runs
+    /// on a thread for that. When the call is dropped meanwhile, it still runs to its end.
     fn admit(&self) -> Result<(), String>;
 
     /// The pace that all requests through this gate share, so that one refusal for the rate

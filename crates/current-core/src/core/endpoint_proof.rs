@@ -14,6 +14,7 @@ use crate::{
     model::Provider,
     providers::{KeyCheck, ProviderError},
     secrets::ProviderSecrets,
+    storage::Wait,
     util::now,
 };
 
@@ -104,14 +105,14 @@ impl Core {
         let kept = (|| {
             let saved = self.store.provider(id)?;
             if self.proven.mark(&saved, &self.secrets.get(id)?) != mark
-                || self.store.set_tested(&saved, at.as_deref(), false)?
+                || self.store.set_tested(&saved, at.as_deref(), Wait::Never)?
             {
                 return Ok(());
             }
             // Somebody else is writing. The answer of the test does not wait for that.
             let store = Arc::clone(&self.store);
             runtime()?.spawn_blocking(move || {
-                if let Err(error) = store.set_tested(&saved, at.as_deref(), true) {
+                if let Err(error) = store.set_tested(&saved, at.as_deref(), Wait::ForTurn) {
                     store.trace.dropped(KEEPING, &error);
                 }
             });

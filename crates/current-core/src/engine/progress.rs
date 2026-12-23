@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use super::{Run, Step, Stop};
-use crate::model::Phase;
+use crate::{error::ErrorCode, model::Phase};
 
 /// Least time between two progress writes.
 const PROGRESS_EVERY: Duration = Duration::from_millis(250);
@@ -47,8 +47,22 @@ impl Run {
             (live.progress.clone(), live.usage.clone())
         };
         // Progress is a courtesy. Losing one update must not end a run.
-        if let Err(error) = self.writer().progress(&progress, &usage) {
-            self.dropped("saving the progress of a run", &error);
+        match self.writer().progress(&progress, &usage) {
+            Ok(()) => {}
+            Err(error) if error.code == ErrorCode::Busy => {
+                let mut live = self.live();
+                live.written = None;
+                live.held_up = true;
+            }
+            Err(error) => self.dropped("saving the progress of a run", &error),
+        }
+    }
+
+    /// Saves the progress when the database was busy the last time.
+    pub(super) fn retry_progress(&self) {
+        let held_up = std::mem::take(&mut self.live().held_up);
+        if held_up {
+            self.save_progress();
         }
     }
 }

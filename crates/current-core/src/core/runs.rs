@@ -118,9 +118,14 @@ impl Core {
     /// Asks a run to stop, in this process or another.
     pub fn cancel_simulation(&self, id: &str) -> Result<RunState, ApiError> {
         self.sweep(Wait::ForTurn)?;
-        self.store.simulation(id)?;
-        self.store.request_cancel(id)?;
-        self.stop_runs(id);
+        let status = self.store.simulation(id)?.status;
+        // A run of our own hears it at once, however long the database is busy.
+        let own = status == SimulationStatus::Running && self.stop_runs(id);
+        let wait = if own { Wait::Never } else { Wait::ForTurn };
+        let asked = self.store.request_cancel(id, wait)?;
+        if !own && asked == Some(false) {
+            return Err(ApiError::conflict("This simulation is not running."));
+        }
         self.run_state(id)
     }
 
@@ -192,14 +197,16 @@ impl Core {
         }
     }
 
-    /// Stops the runs of a simulation that this process has going.
-    pub(super) fn stop_runs(&self, simulation_id: &str) {
-        let runs = locked(&self.runs);
-        for run in runs.values() {
+    /// Stops the runs of a simulation that this process has going. Says whether it has any.
+    pub(super) fn stop_runs(&self, simulation_id: &str) -> bool {
+        let mut any = false;
+        for run in locked(&self.runs).values() {
             if run.simulation_id == simulation_id {
                 run.stop.cancel();
+                any = true;
             }
         }
+        any
     }
 
     /// Marks runs that lost their process, so no list shows them as running forever.

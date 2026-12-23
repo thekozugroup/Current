@@ -75,7 +75,8 @@ pub(crate) struct RunStart<'a> {
 }
 
 /// Write access for one run. Every write fails once the simulation was deleted or
-/// taken over, which is how a run finds out that it should stop.
+/// taken over, which is how a run finds out that it should stop. None waits for somebody
+/// else who is writing: it fails as busy at once, and the run decides what to do meanwhile.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Writer<'a> {
     pub store: &'a Store,
@@ -207,17 +208,15 @@ impl Store {
         })
     }
 
-    /// Asks the process that owns a run to stop it.
-    pub(crate) fn request_cancel(&self, id: &str) -> Result<(), ApiError> {
-        self.write(|t| {
+    /// Asks the process that owns a run to stop it. `false` when there is no run, `None`
+    /// when `wait` kept it from asking.
+    pub(crate) fn request_cancel(&self, id: &str, wait: Wait) -> Result<Option<bool>, ApiError> {
+        self.write_waiting(wait, |t| {
             let changed = t.execute(
                 "UPDATE simulations SET cancel_requested = 1 WHERE id = ?1 AND status = 'running'",
                 [id],
             )?;
-            if changed == 0 {
-                return Err(ApiError::conflict("This simulation is not running."));
-            }
-            Ok(())
+            Ok(changed > 0)
         })
     }
 
@@ -267,10 +266,7 @@ impl Store {
             }
             Ok(())
         };
-        match wait {
-            Wait::Never => self.write_if_free(mark).map(|_| ()),
-            Wait::ForTurn => self.write(mark),
-        }
+        self.write_waiting(wait, mark).map(|_| ())
     }
 
     /// Loads everything a run stored, as one consistent snapshot.
@@ -367,7 +363,7 @@ impl Writer<'_> {
         &self,
         work: impl FnOnce(&Transaction<'_>) -> Result<(), ApiError>,
     ) -> Result<(), ApiError> {
-        self.store.write(|t| {
+        self.at_once(|t| {
             let owned: bool = t.query_row(
                 "SELECT EXISTS (SELECT 1 FROM simulations WHERE id = ?1 AND run_token = ?2 AND status = 'running')",
                 [self.id, self.token],
@@ -380,8 +376,15 @@ impl Writer<'_> {
         })
     }
 
+    fn at_once<T>(
+        &self,
+        work: impl FnOnce(&Transaction<'_>) -> Result<T, ApiError>,
+    ) -> Result<T, ApiError> {
+        self.store.write_if_free(work)?.ok_or_else(ApiError::busy)
+    }
+
     pub(crate) fn heartbeat(&self) -> Result<Pulse, ApiError> {
-        let cancel: Option<bool> = self.store.write(|t| {
+        let cancel: Option<bool> = self.at_once(|t| {
             Ok(t.query_row(
                 "UPDATE simulations SET heartbeat_at = ?3
                  WHERE id = ?1 AND run_token = ?2 AND status = 'running' RETURNING cancel_requested",
@@ -399,8 +402,7 @@ impl Writer<'_> {
 
     /// Counts one request that is about to be sent, unless the run may not send it.
     pub(crate) fn count_request(&self, limit: Option<u32>) -> Result<Admission, ApiError> {
-        let mut admission = Admission::Stopped;
-        self.store.write(|t| {
+        self.at_once(|t| {
             let row: Option<(u32, bool)> = t
                 .prepare_cached(
                     "SELECT json_extract(usage, '$.calls'), cancel_requested FROM simulations
@@ -408,7 +410,7 @@ impl Writer<'_> {
                 )?
                 .query_row([self.id, self.token], |row| Ok((row.get(0)?, row.get(1)?)))
                 .optional()?;
-            admission = match (row, limit) {
+            Ok(match (row, limit) {
                 (None | Some((_, true)), _) => Admission::Stopped,
                 (Some((sent, _)), Some(limit)) if sent >= limit => Admission::AtLimit(limit),
                 (Some((sent, _)), _) => {
@@ -418,10 +420,8 @@ impl Writer<'_> {
                     .execute(params![self.id, sent.saturating_add(1)])?;
                     Admission::Counted
                 }
-            };
-            Ok(())
-        })?;
-        Ok(admission)
+            })
+        })
     }
 
     pub(crate) fn brief(&self, proposition: &str, brief: &str) -> Result<(), ApiError> {

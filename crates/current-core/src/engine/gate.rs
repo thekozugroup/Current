@@ -1,6 +1,9 @@
 //! Counts a run's requests before they are sent, and stops the run at its limit.
 
-use std::sync::{Arc, OnceLock};
+use std::{
+    sync::{Arc, OnceLock},
+    time::{Duration, Instant},
+};
 
 use tokio_util::sync::CancellationToken;
 
@@ -27,13 +30,32 @@ pub(crate) struct RunGate {
     pub pace: Pace,
 }
 
-/// Times a write is tried while another program keeps the database busy. Each try waits up
-/// to 10 seconds for its turn, so a lock has to last a minute to end a run.
-pub(super) const TRIES: u32 = 6;
+/// How long a run waits for a database that somebody else keeps busy, before it ends.
+const PATIENCE: Duration = Duration::from_secs(60);
 
-/// Whether trying a write again can help.
-pub(super) fn is_busy(error: &ApiError) -> bool {
-    error.code == ErrorCode::Busy
+/// The tries of one write while the database is busy. Whoever waits does so without holding
+/// anything, so that a stop is noticed and replies are read meanwhile.
+pub(super) struct Turns {
+    started: Instant,
+    pause: Duration,
+}
+
+impl Turns {
+    pub(super) fn new() -> Self {
+        Self {
+            started: Instant::now(),
+            pause: Duration::from_millis(2),
+        }
+    }
+
+    /// How long to wait before the next try, or `None` when that cannot help.
+    pub(super) fn next(&mut self, error: &ApiError) -> Option<Duration> {
+        if error.code != ErrorCode::Busy || self.started.elapsed() >= PATIENCE {
+            return None;
+        }
+        self.pause = (self.pause * 2).min(Duration::from_millis(50));
+        Some(self.pause)
+    }
 }
 
 impl RunGate {
@@ -51,33 +73,27 @@ impl RunGate {
             id: &self.id,
             token: &self.token,
         };
-        let mut tries = 1;
-        loop {
+        let mut turns = Turns::new();
+        while !self.stop.is_cancelled() {
             match writer.count_request(self.limit) {
-                Err(error) if is_busy(&error) && tries < TRIES => {
-                    if self.stop.is_cancelled() {
-                        return Ok(Admission::Stopped);
-                    }
-                    self.store.trace.dropped("counting a request", &error);
-                    tries += 1;
-                }
+                Err(error) => match turns.next(&error) {
+                    Some(pause) => std::thread::sleep(pause),
+                    None => return Err(error),
+                },
                 done => return done,
             }
         }
+        Ok(Admission::Stopped)
     }
 }
 
 impl Gate for RunGate {
     fn admit(&self) -> Result<(), String> {
-        let stopped = || Err("The run was stopped, so no request was sent.".to_owned());
-        if self.stop.is_cancelled() {
-            return stopped();
-        }
         match self.count() {
             Ok(Admission::Counted) => Ok(()),
             Ok(Admission::Stopped) => {
                 self.stop.cancel();
-                stopped()
+                Err("The run was stopped, so no request was sent.".to_owned())
             }
             Ok(Admission::AtLimit(limit)) => Err(self.refuse(format!(
                 "The run reached its limit of {limit} requests to the endpoint. Check the endpoint, then run the simulation again."

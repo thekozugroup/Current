@@ -416,3 +416,35 @@ async fn quitting_waits_only_so_long() {
     db.execute_batch("ROLLBACK").unwrap();
     assert_eq!(lab.wait(&id).await["status"], "cancelled");
 }
+
+/// A stop works at once, also while requests wait to be counted because another program holds
+/// the database. The state says so until the end can be stored.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_does_not_wait_for_the_database() {
+    let lab = Lab::new("openai", Fault::None, 100).await;
+    let id = started(&lab).await;
+    let db = database(&lab);
+    db.execute_batch("BEGIN IMMEDIATE").unwrap();
+    // Longer than a reply takes, so that the next requests wait to be counted.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let begun = Instant::now();
+    lab.call("simulations/cancel", json!({"id": id})).await;
+    assert!(
+        begun.elapsed() < Duration::from_secs(1),
+        "the answer waited"
+    );
+    loop {
+        let state = lab.call("simulations/progress", json!({"id": id})).await;
+        let error = state["error"].as_str().unwrap_or_default();
+        if error.contains("could not be saved yet") {
+            break;
+        }
+        assert!(begun.elapsed() < Duration::from_secs(2), "{state}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    db.execute_batch("ROLLBACK").unwrap();
+    let state = lab.wait(&id).await;
+    assert_eq!(state["status"], "cancelled");
+    assert_eq!(state["error"], Value::Null);
+    assert!(begun.elapsed() < Duration::from_secs(6), "stored late");
+}

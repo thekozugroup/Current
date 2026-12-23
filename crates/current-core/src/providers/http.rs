@@ -2,7 +2,7 @@
 //! which optional parameters an endpoint does not accept.
 
 use std::{
-    sync::{Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
 
@@ -12,11 +12,11 @@ use reqwest::{
 };
 use serde_json::Value;
 
-use super::{Endpoint, KeyCheck, ProviderError, catalog, is_secret_header};
+use super::{Endpoint, Gate, KeyCheck, ProviderError, catalog, is_secret_header};
 use crate::{
     model::ProviderKind,
     secrets::Secret,
-    util::{Rng, off_worker, one_line},
+    util::{Rng, one_line},
 };
 
 /// Largest reply read, errors and model lists included. A long chat reply is well under 1 MB.
@@ -25,6 +25,20 @@ const MAX_REPLY: usize = 4 * 1024 * 1024;
 /// Shortest secret that is hidden in an answer. Servers without real keys are given words
 /// such as `ollama`, which an answer may use.
 const LEAST_IN_ANSWERS: usize = 12;
+
+/// Asks the gate on a thread of its own: it may wait for a database or a file that another
+/// program has locked, while the replies to other calls of the same task come in.
+async fn admitted(gate: &Arc<dyn Gate>) -> Result<(), ProviderError> {
+    let gate = Arc::clone(gate);
+    let asked = tokio::task::spawn_blocking(move || gate.admit()).await;
+    match asked.map_err(tokio::task::JoinError::try_into_panic) {
+        Ok(answer) => answer.map_err(ProviderError::NotSent),
+        Err(Ok(panic)) => std::panic::resume_unwind(panic),
+        Err(Err(_)) => Err(ProviderError::NotSent(
+            "Current is closing, so no request was sent.".to_owned(),
+        )),
+    }
+}
 
 /// Optional parameters found not to work. Shared by all calls of one client, so the
 /// cost of finding out is one extra request per run.
@@ -194,8 +208,7 @@ impl Http {
             request = request.json(body);
         }
         if let Some(gate) = &self.endpoint.gate {
-            // It may write to a database or a file that another program has locked.
-            off_worker(|| gate.admit()).map_err(|reason| (ProviderError::NotSent(reason), None))?;
+            admitted(gate).await.map_err(|error| (error, None))?;
         }
         let mut response = request
             .send()

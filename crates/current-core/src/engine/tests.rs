@@ -4,9 +4,15 @@ use std::sync::OnceLock;
 
 use futures_util::future::BoxFuture;
 
+use serde_json::json;
+use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
+
 use super::*;
 use crate::{
-    providers::{ChatReply, ChatRequest, KeyCheck, ProviderError},
+    model::ProviderKind,
+    providers::{
+        self, ChatReply, ChatRequest, Endpoint, Gate, KeyCheck, ProviderError, RetryPolicy,
+    },
     statement::Origin,
     storage::RunStart,
 };
@@ -28,7 +34,8 @@ impl ModelClient for Broken {
     }
 }
 
-fn run(store: &Arc<Store>, client: impl ModelClient + 'static) -> Arc<Run> {
+/// A run that has just started, with the client that `connect` makes for its gate.
+fn run(store: &Arc<Store>, connect: impl FnOnce(Arc<RunGate>) -> Arc<dyn ModelClient>) -> Arc<Run> {
     let config = SimulationConfig::default();
     store.insert_space("s", "Space", "").unwrap();
     store
@@ -48,7 +55,7 @@ fn run(store: &Arc<Store>, client: impl ModelClient + 'static) -> Arc<Run> {
         })
         .unwrap();
     let stop = CancellationToken::new();
-    let gate = RunGate {
+    let gate = Arc::new(RunGate {
         store: Arc::clone(store),
         id: "a".to_owned(),
         token: "t".to_owned(),
@@ -56,10 +63,10 @@ fn run(store: &Arc<Store>, client: impl ModelClient + 'static) -> Arc<Run> {
         stop: stop.clone(),
         failure: OnceLock::new(),
         pace: Pace::default(),
-    };
+    });
     Arc::new(Run {
         store: Arc::clone(store),
-        client: Arc::new(client),
+        client: connect(Arc::clone(&gate)),
         id: "a".to_owned(),
         token: "t".to_owned(),
         live: Mutex::new(Live::new(&config)),
@@ -67,7 +74,7 @@ fn run(store: &Arc<Store>, client: impl ModelClient + 'static) -> Arc<Run> {
         model: "m".to_owned(),
         seed: 1,
         stop,
-        gate: Arc::new(gate),
+        gate,
     })
 }
 
@@ -80,7 +87,7 @@ async fn why_a_run_broke_off_is_on_record() {
     // Built here, so that no scanner takes this file for a leak.
     let key = format!("sk-{}", "a1B2c3D4e5F6".repeat(4));
     let cause = format!("byte 1 is no boundary with {key} in `The café is too dear`");
-    run(&store, Broken(cause)).execute().await;
+    run(&store, |_| Arc::new(Broken(cause))).execute().await;
     let ended = store.simulation("a").unwrap();
     assert_eq!(ended.status, SimulationStatus::Failed);
     assert_eq!(
@@ -92,4 +99,62 @@ async fn why_a_run_broke_off_is_on_record() {
         "a run, in the phase Preparing: It broke off. (byte 1 is no boundary with [hidden] in)";
     assert!(record.contains(line), "{record}");
     assert!(!record.contains("a1B2") && !record.contains("dear"));
+}
+
+/// All calls of a run share one task. While another program holds the database, one of them
+/// waits to be counted, and the reply to another arrives.
+#[tokio::test(flavor = "multi_thread")]
+async fn replies_are_taken_while_a_request_waits_to_be_counted() {
+    let server = MockServer::start().await;
+    let reply = json!({"choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}]});
+    Mock::given(any())
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(reply)
+                .set_delay(Duration::from_millis(600)),
+        )
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(dir.path()).unwrap());
+    let run = run(&store, |gate| {
+        providers::connect(Endpoint {
+            kind: ProviderKind::Openai,
+            base_url: format!("{}/v1", server.uri()),
+            api_key: None,
+            headers: std::collections::BTreeMap::new(),
+            timeout: Duration::from_secs(20),
+            retry: RetryPolicy::default(),
+            gate: Some(gate as Arc<dyn Gate>),
+        })
+        .unwrap()
+    });
+    let calls = tokio::spawn({
+        let run = Arc::clone(&run);
+        async move {
+            run.each(vec![0, 300], |later| {
+                let run = Arc::clone(&run);
+                async move {
+                    tokio::time::sleep(Duration::from_millis(later)).await;
+                    let prompt = ("s".to_owned(), "u".to_owned());
+                    let read = |_: &serde_json::Value| Ok(());
+                    run.call(prompt, STEADY, 100, read).await.is_ok()
+                }
+            })
+            .await
+        }
+    });
+    let sent = async || server.received_requests().await.unwrap().len();
+    while sent().await == 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let other = rusqlite::Connection::open(dir.path().join("current.db")).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert_eq!(run.live().done, 1, "the reply waited for the database");
+    // What is not counted is not sent.
+    assert_eq!(sent().await, 1);
+    other.execute_batch("ROLLBACK").unwrap();
+    assert_eq!(calls.await.unwrap(), [true, true]);
+    assert_eq!(store.simulation("a").unwrap().usage.calls, 2);
 }

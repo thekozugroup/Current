@@ -213,6 +213,15 @@ impl ApiError {
         }
     }
 
+    /// The error for a database that somebody else is writing to.
+    pub(crate) fn busy() -> Self {
+        Self::new(
+            ErrorCode::Busy,
+            "Another program is using Current’s data. Try again in a moment.",
+        )
+        .because(ErrorReason::DatabaseBusy)
+    }
+
     /// Adds what the system reported.
     pub(crate) fn with_detail(mut self, detail: impl std::fmt::Display) -> Self {
         self.detail = Some(detail.to_string().into());
@@ -303,11 +312,7 @@ impl From<rusqlite::Error> for ApiError {
     fn from(error: rusqlite::Error) -> Self {
         match error.sqlite_error_code() {
             Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked) => {
-                return Self::new(
-                    ErrorCode::Busy,
-                    "Another program is using Current’s data. Try again in a moment.",
-                )
-                .because(ErrorReason::DatabaseBusy);
+                return Self::busy();
             }
             Some(rusqlite::ErrorCode::DiskFull) => return disk_full(),
             Some(rusqlite::ErrorCode::DatabaseCorrupt) => return damaged(error),
