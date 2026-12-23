@@ -92,18 +92,18 @@ For a key in the API key field, and for the value of any other header, Current g
 - no API response and no message in Current's own words contains it;
 - where an endpoint quotes it back, `[hidden]` stands in its place, also when it is written the way JSON or a URL writes it. A secret of fewer than four characters, or one the endpoint has encoded in another way, such as Base64, is not recognised there.
 
-All other fields are stored in the database and shown as they are, so Current checks them for a key that went into the wrong place. It looks for the start of a known kind of key, such as `sk-`, followed by a long mix of letters and digits, and for other long mixes that can be a key or an id. A refused text is not saved and not repeated in the message.
+All other fields are stored in the database and shown as they are, so Current checks them for a key that went into the wrong place. It knows how the keys of common services are built: how they start, which characters follow and how many, for example `hf_` and 34 letters. It also looks for other long mixes of letters and digits after such a start, and for long mixes without one, which can be a key or an id. A refused text is not saved and not repeated in the message.
 
 | Field | Known kind of key | Other long mix |
 | --- | --- | --- |
 | Name of the endpoint | Refused | Refused |
 | Name of an environment variable | Refused | Refused |
 | Name of a header | Refused | Refused |
-| Base URL | Refused, and so is anything before an `@`, after a `?` or after a `#` | Warning |
+| Base URL | Refused, and so is anything before an `@`, after a `?` or after a `#` | Warning, except in the host name |
 | Model names | Refused | Warning |
 | Value of a header that is shown | Refused | Warning, except for the ids of organizations and projects |
 
-A key that is short or built in an unusual way is not recognised in these fields. Enter keys only in the API key field or as the value of a header.
+Names made of words stay allowed, such as `HF_TOKEN` or `hf_token_for_production2024`, and so does the commit of a model after an `@`. A key that is short or built in an unusual way is not recognised in these fields. Enter keys only in the API key field or as the value of a header.
 
 Current does not follow redirects, so a key is only ever sent to the host in the base URL. If an endpoint answers with a redirect, the test shows the address it pointed to beside the error, as words of the endpoint, so you can correct the base URL. When a key would be sent over plain `http://` to a host other than your own computer, Current warns that it is sent unencrypted. `localhost`, addresses such as `127.0.0.1`, `[::1]` and `0.0.0.0` count as your own computer.
 

@@ -1168,7 +1168,10 @@ fn in_the_open(provider: &Provider) -> Option<String> {
         // Names are checked when they are entered. Earlier versions did not.
         .chain(provider.headers.keys());
     let found: Vec<&str> = [
-        ("the base URL", keys::find(&provider.base_url).is_some()),
+        (
+            "the base URL",
+            keys::find_in_url(&provider.base_url).is_some(),
+        ),
         (
             "a model name",
             models.into_iter().any(|model| keys::find(model).is_some()),
@@ -1303,7 +1306,7 @@ fn apply(
             "Leave keys and parameters out of the URL. Use the API key field or a header.",
         );
         check.require(
-            !surely(&provider.base_url),
+            keys::find_in_url(&provider.base_url) != Some(Look::Known),
             "baseUrl",
             "There is a key in this URL. Take it out and enter it in the API key field, where it is kept out of the database.",
         );

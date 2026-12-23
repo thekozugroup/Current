@@ -848,3 +848,92 @@ async fn no_quote_of_an_endpoint_shows_a_secret() {
         );
     }
 }
+
+/// Keys as services make them, irregular and new for each start, in every field.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_real_looking_key_is_refused_wherever_it_does_not_belong() {
+    let lab = Lab::new("openai", Fault::None, 0).await;
+    const LETTERS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    let all = format!("{LETTERS}0123456789");
+    let url = format!("{all}_-");
+    // A small generator with a fixed seed.
+    let mut state = 20_u64;
+    let mut random = |alphabet: &str, length: usize| -> String {
+        (0..length)
+            .map(|_| {
+                state = state
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                let at = (state >> 33) as usize % alphabet.len();
+                char::from(alphabet.as_bytes()[at])
+            })
+            .collect()
+    };
+    for (prefix, alphabet, length) in [
+        ("hf_", LETTERS, 34),
+        ("glpat-", url.as_str(), 20),
+        ("sk-", url.as_str(), 22),
+        ("fw_", all.as_str(), 22),
+        ("AIzaSy", url.as_str(), 33),
+        ("tgp_v1_", url.as_str(), 43),
+        ("nvapi-", url.as_str(), 64),
+    ] {
+        for _ in 0..5 {
+            let key = format!("{prefix}{}", random(alphabet, length));
+            for (field, value) in [
+                ("name", json!(key)),
+                ("apiKeyEnv", json!(key)),
+                ("headers", json!({key.as_str(): "x"})),
+                ("headers", json!({"X-Title": key})),
+                ("baseUrl", json!(format!("https://x.test/{key}/v1"))),
+                ("defaultModel", json!(key)),
+                ("models", json!([key])),
+            ] {
+                let mut draft =
+                    json!({"name": "P", "kind": "openai", "baseUrl": "http://localhost:1/v1"});
+                draft[field] = value;
+                let error = lab.fail("providers/create", draft).await;
+                assert!(error.fields[0].field.contains(field), "{error:?}");
+                assert!(!format!("{error:?}").contains(&key));
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_random_host_name_is_no_reason_to_warn() {
+    let lab = Lab::new("openai", Fault::None, 0).await;
+    let warning = async |url: &str| {
+        let body = json!({"name": "P", "kind": "openai", "baseUrl": url});
+        lab.call("providers/create", body).await["warning"].clone()
+    };
+    let host = "https://x7k2m9qp4rt8vw3z.us-east-1.aws.endpoints.huggingface.cloud";
+    assert_eq!(warning(&format!("{host}/v1")).await, Value::Null);
+    let id = "x7k2m9qp4rt8vw3zx7k2m9qp";
+    assert_eq!(
+        warning(&format!("https://{id}.example.test/v1")).await,
+        Value::Null
+    );
+    let text = warning(&format!("{host}/{id}/v1")).await;
+    assert!(text.as_str().unwrap().contains("the base URL"), "{text}");
+    let body = json!({"name": "P", "kind": "openai",
+        "baseUrl": format!("https://hf_{}.example.test/v1", "4fJ29dkF7jQ0x8LmP3vR6tYw")});
+    let error = lab.fail("providers/create", body).await;
+    assert_eq!(error.fields[0].field, "baseUrl");
+}
+
+/// Earlier versions took any name for a header, so an old one can be a key.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stored_header_name_that_looks_like_a_key_is_pointed_out() {
+    let lab = Lab::new("openai", Fault::None, 0).await;
+    let get = async || lab.call("providers/list", json!({})).await[0]["warning"].clone();
+    assert_eq!(get().await, Value::Null);
+    let headers = json!({"Zx81kQ02mVb7LpR4tYw9Nc3J": "[hidden]"}).to_string();
+    rusqlite::Connection::open(lab.dir.path().join("current.db"))
+        .unwrap()
+        .execute("UPDATE providers SET headers = ?1", [headers])
+        .unwrap();
+    let warning = get().await;
+    let text = warning.as_str().unwrap();
+    assert!(text.contains("a header looks like a key"), "{text}");
+}
