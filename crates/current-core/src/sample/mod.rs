@@ -15,7 +15,7 @@ use crate::{
     model::{
         Action, Agent, AgentState, Answer, Emotion, Event, Factor, OpenAnswer, Outcome,
         OutcomeKind, Population, Post, PostKind, Reaction, ReactionKind, Segment, SimulationConfig,
-        SimulationStatus, Stage, Theme, Usage,
+        SimulationStatus, Stage, Theme,
     },
     report::{Finding, Report},
     storage::{ImportMeta, NewSpace, RunData, Store},
@@ -244,91 +244,113 @@ fn unknown(key: &str) -> ApiError {
 
 /// Turns the script into the records a real run would have stored.
 fn build(script: Script) -> Result<RunData, ApiError> {
-    let config = config();
-    let themes: HashMap<String, Theme> = script
-        .themes
-        .into_iter()
-        .map(|theme| {
+    let mut builder = Builder::new(script.themes);
+    for person in &script.people {
+        builder.person(person)?;
+    }
+    for (index, turns) in script.rounds.iter().enumerate() {
+        builder.round(index as u32 + 1, turns)?;
+    }
+    builder.finish(script.report)
+}
+
+/// The records so far, and what the script calls them.
+struct Builder {
+    data: RunData,
+    /// Themes by script key.
+    themes: HashMap<String, Theme>,
+    /// Current views by script key of the person.
+    current: BTreeMap<String, AgentState>,
+    /// Places in the list of posts by script key, such as `margit0`.
+    posts: HashMap<String, usize>,
+}
+
+impl Builder {
+    fn new(themes: Vec<ScriptTheme>) -> Self {
+        let record = |theme: ScriptTheme| {
             let record = Theme {
                 id: new_id(),
                 title: theme.title,
                 summary: theme.summary,
             };
             (theme.id, record)
-        })
-        .collect();
-    let theme = |key: &str| -> Result<Option<String>, ApiError> {
-        Ok(Some(
-            themes.get(key).ok_or_else(|| unknown(key))?.id.clone(),
-        ))
-    };
-
-    let mut agents = Vec::new();
-    let mut states: Vec<AgentState> = Vec::new();
-    let mut posts: Vec<Post> = Vec::new();
-    let mut reactions = Vec::new();
-    let mut open_answers = Vec::new();
-    // Current view and post ids by script key.
-    let mut current: BTreeMap<String, AgentState> = BTreeMap::new();
-    let mut post_ids: HashMap<String, usize> = HashMap::new();
-
-    for person in &script.people {
-        let id = new_id();
-        let view = |stage, round, view: &PrivateView, reason: &str| AgentState {
-            agent_id: id.clone(),
-            stage,
-            round,
-            stance: Some(view.stance),
-            sentiment: Some(view.sentiment),
-            emotion: Some(view.emotion),
-            confidence: Some(view.confidence),
-            action: if stage == Stage::Baseline {
-                Action::Post
-            } else {
-                Action::Pass
-            },
-            answers: BTreeMap::from([
-                ("shopping".to_owned(), Answer::Choice(view.choice.clone())),
-                ("trust".to_owned(), Answer::Scale(view.trust)),
-            ]),
-            reason: reason.to_owned(),
-            kept_stance: false,
-            unclear: Vec::new(),
-            copied_example: false,
         };
-        let first = view(Stage::Baseline, 0, &person.start, &person.first.text);
-        states.push(AgentState {
+        Self {
+            data: RunData {
+                config: config(),
+                ..RunData::default()
+            },
+            themes: themes.into_iter().map(record).collect(),
+            current: BTreeMap::new(),
+            posts: HashMap::new(),
+        }
+    }
+
+    fn theme(&self, key: &str) -> Result<String, ApiError> {
+        let theme = self.themes.get(key).ok_or_else(|| unknown(key))?;
+        Ok(theme.id.clone())
+    }
+
+    fn post(&self, key: &str) -> Result<&Post, ApiError> {
+        let at = self.posts.get(key).copied();
+        at.and_then(|at| self.data.posts.get(at))
+            .ok_or_else(|| unknown(key))
+    }
+
+    /// Adds a post and returns its place in the list.
+    fn publish(
+        &mut self,
+        round: u32,
+        agent_id: String,
+        parent_id: Option<String>,
+        content: &str,
+        theme: &str,
+    ) -> Result<usize, ApiError> {
+        let theme_id = Some(self.theme(theme)?);
+        let at = self.data.posts.len();
+        self.data.posts.push(Post {
+            id: new_id(),
+            seq: at as u32 + 1,
+            round,
+            agent_id,
+            kind: if parent_id.is_some() {
+                PostKind::Reply
+            } else {
+                PostKind::Post
+            },
+            parent_id,
+            content: content.to_owned(),
+            theme_id,
+        });
+        Ok(at)
+    }
+
+    /// Adds a person with everything they said in private, and their first post.
+    fn person(&mut self, person: &Person) -> Result<(), ApiError> {
+        let id = new_id();
+        let first = AgentState {
+            action: Action::Post,
+            reason: person.first.text.clone(),
+            ..view(&id, Stage::Baseline, 0, &person.start)
+        };
+        let again = AgentState {
             stage: Stage::Stability,
             stance: Some(person.again),
             action: Action::Pass,
             ..first.clone()
-        });
-        states.push(view(
-            Stage::Final,
-            config.rounds,
-            &person.last,
-            &person.last.reason,
-        ));
-        states.push(first.clone());
-        current.insert(person.key.clone(), first);
-        post_ids.insert(format!("{}0", person.key), posts.len());
-        posts.push(Post {
-            id: new_id(),
-            seq: posts.len() as u32 + 1,
-            round: 0,
-            agent_id: id.clone(),
-            kind: PostKind::Post,
-            parent_id: None,
-            content: person.first.text.clone(),
-            theme_id: theme(&person.first.theme)?,
-        });
-        open_answers.push(OpenAnswer {
+        };
+        let last = view(&id, Stage::Final, self.data.config.rounds, &person.last);
+        self.data.states.extend([again, last, first.clone()]);
+        self.current.insert(person.key.clone(), first);
+        let post = self.publish(0, id.clone(), None, &person.first.text, &person.first.theme)?;
+        self.posts.insert(format!("{}0", person.key), post);
+        self.data.open_answers.push(OpenAnswer {
             outcome_id: "promise".to_owned(),
             agent_id: id.clone(),
             text: person.open.text.clone(),
             group: person.open.group.clone(),
         });
-        agents.push(Agent {
+        self.data.agents.push(Agent {
             id,
             name: person.name.clone(),
             age: person.age,
@@ -340,11 +362,12 @@ fn build(script: Script) -> Result<RunData, ApiError> {
             activity: person.activity,
             segment_id: Some(person.segment.clone()),
         });
+        Ok(())
     }
 
-    for (index, turns) in script.rounds.iter().enumerate() {
-        let round = index as u32 + 1;
-        for state in current.values_mut() {
+    /// Plays one round and keeps everyone's view at its end.
+    fn round(&mut self, round: u32, turns: &[Turn]) -> Result<(), ApiError> {
+        for state in self.current.values_mut() {
             state.stage = Stage::Round;
             state.round = round;
             state.action = Action::Idle;
@@ -352,120 +375,121 @@ fn build(script: Script) -> Result<RunData, ApiError> {
         }
         let mut written = Vec::new();
         for turn in turns {
-            let state = current
-                .get_mut(&turn.agent)
-                .ok_or_else(|| unknown(&turn.agent))?;
-            state.action = turn.action;
-            state.stance = turn.stance.or(state.stance);
-            state.sentiment = turn.sentiment.or(state.sentiment);
-            state.emotion = turn.emotion.or(state.emotion);
-            if let Some(reason) = &turn.reason {
-                state.reason.clone_from(reason);
-            }
-            let agent_id = state.agent_id.clone();
-            let target = match &turn.target {
-                Some(key) => Some(
-                    posts[*post_ids.get(key).ok_or_else(|| unknown(key))?]
-                        .id
-                        .clone(),
-                ),
-                None => None,
-            };
-            let reaction = match turn.action {
-                Action::Agree => Some(ReactionKind::Agree),
-                Action::Disagree => Some(ReactionKind::Disagree),
-                _ => None,
-            };
-            if let (Some(kind), Some(post_id)) = (reaction, target.clone()) {
-                reactions.push(Reaction {
-                    agent_id,
-                    post_id,
-                    round,
-                    kind,
-                });
-            } else if let Some(text) = &turn.text {
-                written.push((format!("{}{round}", turn.agent), posts.len()));
-                posts.push(Post {
-                    id: new_id(),
-                    seq: posts.len() as u32 + 1,
-                    round,
-                    agent_id,
-                    kind: if target.is_some() {
-                        PostKind::Reply
-                    } else {
-                        PostKind::Post
-                    },
-                    parent_id: target,
-                    content: text.clone(),
-                    theme_id: theme(turn.theme.as_deref().unwrap_or_default())?,
-                });
+            if let Some(post) = self.turn(round, turn)? {
+                written.push((format!("{}{round}", turn.agent), post));
             }
         }
         // Everyone acts on the same snapshot, so new posts can be answered next round.
-        post_ids.extend(written);
-        states.extend(current.values().cloned());
+        self.posts.extend(written);
+        self.data.states.extend(self.current.values().cloned());
+        Ok(())
     }
-    states.sort_by_key(|state| (state.stage, state.round));
 
-    let quote = |key: &String| -> Result<Quote, ApiError> {
-        let post = &posts[*post_ids.get(key).ok_or_else(|| unknown(key))?];
+    /// Changes one person's view and does what they do. Returns the place of a new post.
+    fn turn(&mut self, round: u32, turn: &Turn) -> Result<Option<usize>, ApiError> {
+        let state = (self.current.get_mut(&turn.agent)).ok_or_else(|| unknown(&turn.agent))?;
+        state.action = turn.action;
+        state.stance = turn.stance.or(state.stance);
+        state.sentiment = turn.sentiment.or(state.sentiment);
+        state.emotion = turn.emotion.or(state.emotion);
+        if let Some(reason) = &turn.reason {
+            state.reason.clone_from(reason);
+        }
+        let agent_id = state.agent_id.clone();
+        let target = match &turn.target {
+            Some(key) => Some(self.post(key)?.id.clone()),
+            None => None,
+        };
+        let reaction = match turn.action {
+            Action::Agree => Some(ReactionKind::Agree),
+            Action::Disagree => Some(ReactionKind::Disagree),
+            _ => None,
+        };
+        if let (Some(kind), Some(post_id)) = (reaction, &target) {
+            self.data.reactions.push(Reaction {
+                agent_id,
+                post_id: post_id.clone(),
+                round,
+                kind,
+            });
+            return Ok(None);
+        }
+        let Some(text) = &turn.text else {
+            return Ok(None);
+        };
+        let theme = turn.theme.as_deref().unwrap_or_default();
+        self.publish(round, agent_id, target, text, theme).map(Some)
+    }
+
+    fn quote(&self, key: &str) -> Result<Quote, ApiError> {
+        let post = self.post(key)?;
+        let author = (self.data.agents.iter()).find(|agent| agent.id == post.agent_id);
+        let state = self.data.states.iter().find(|state| {
+            state.agent_id == post.agent_id
+                && state.round == post.round
+                && matches!(state.stage, Stage::Baseline | Stage::Round)
+        });
         Ok(Quote {
             agent_id: post.agent_id.clone(),
-            agent_name: agents
-                .iter()
-                .find(|agent| agent.id == post.agent_id)
-                .map(|agent| agent.name.clone())
-                .unwrap_or_default(),
+            agent_name: author.map(|agent| agent.name.clone()).unwrap_or_default(),
             text: post.content.clone(),
             post_id: Some(post.id.clone()),
             round: Some(post.round),
-            stance: states
-                .iter()
-                .find(|state| {
-                    state.agent_id == post.agent_id
-                        && state.round == post.round
-                        && matches!(state.stage, Stage::Baseline | Stage::Round)
-                })
-                .and_then(|state| state.stance),
+            stance: state.and_then(|state| state.stance),
         })
-    };
-    let report = Report {
-        headline: script.report.headline,
-        summary: script.report.summary,
-        findings: script
-            .report
-            .findings
-            .into_iter()
-            .map(|finding| {
-                Ok(Finding {
-                    evidence: finding
-                        .evidence
-                        .iter()
-                        .map(quote)
-                        .collect::<Result<_, ApiError>>()?,
-                    title: finding.title,
-                    detail: finding.detail,
-                })
+    }
+
+    fn report(&self, script: ScriptReport) -> Result<Report, ApiError> {
+        let finding = |finding: ScriptFinding| -> Result<Finding, ApiError> {
+            let evidence = finding.evidence.iter().map(|key| self.quote(key));
+            Ok(Finding {
+                evidence: evidence.collect::<Result<_, _>>()?,
+                title: finding.title,
+                detail: finding.detail,
             })
-            .collect::<Result<_, ApiError>>()?,
-        risks: script.report.risks,
-        recommendations: script.report.recommendations,
-        confidence_note: script.report.confidence,
-        left_out: 0,
-    };
-    Ok(RunData {
-        follows: follow_network(&agents, u64::from(SEED)),
-        config,
-        usage: Usage::default(),
-        agents,
-        states,
-        posts,
-        reactions,
-        themes: themes.into_values().collect(),
-        open_answers,
-        report: Some(report),
-        ..RunData::default()
-    })
+        };
+        Ok(Report {
+            headline: script.headline,
+            summary: script.summary,
+            findings: (script.findings.into_iter())
+                .map(finding)
+                .collect::<Result<_, _>>()?,
+            risks: script.risks,
+            recommendations: script.recommendations,
+            confidence_note: script.confidence,
+            left_out: 0,
+        })
+    }
+
+    fn finish(mut self, report: ScriptReport) -> Result<RunData, ApiError> {
+        (self.data.states).sort_by_key(|state| (state.stage, state.round));
+        self.data.report = Some(self.report(report)?);
+        self.data.follows = follow_network(&self.data.agents, u64::from(SEED));
+        self.data.themes = self.themes.into_values().collect();
+        Ok(self.data)
+    }
+}
+
+/// What someone answers in a private poll.
+fn view(agent_id: &str, stage: Stage, round: u32, view: &PrivateView) -> AgentState {
+    AgentState {
+        agent_id: agent_id.to_owned(),
+        stage,
+        round,
+        stance: Some(view.stance),
+        sentiment: Some(view.sentiment),
+        emotion: Some(view.emotion),
+        confidence: Some(view.confidence),
+        action: Action::Pass,
+        answers: BTreeMap::from([
+            ("shopping".to_owned(), Answer::Choice(view.choice.clone())),
+            ("trust".to_owned(), Answer::Scale(view.trust)),
+        ]),
+        reason: view.reason.clone(),
+        kept_stance: false,
+        unclear: Vec::new(),
+        copied_example: false,
+    }
 }
 
 #[cfg(test)]
