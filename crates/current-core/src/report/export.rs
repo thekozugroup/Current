@@ -10,12 +10,12 @@ use crate::{
 };
 
 /// `0.417` as `42%`.
-pub(crate) fn percent(share: f64) -> String {
+pub fn percent(share: f64) -> String {
     format!("{:.0}%", share * 100.0)
 }
 
 /// A share, or words when there is no one behind it.
-pub(crate) fn share(share: &Share) -> String {
+pub fn share(share: &Share) -> String {
     share
         .known()
         .map_or_else(|| "no answers".to_owned(), percent)
@@ -56,7 +56,7 @@ fn interval(share: &Share) -> String {
 }
 
 /// Who is behind a result, in words.
-pub(crate) fn counts(responses: &Responses) -> String {
+pub fn counts(responses: &Responses) -> String {
     format!(
         "{} asked, {} clear, {} unclear, {} without a reply{}{}",
         responses.asked,

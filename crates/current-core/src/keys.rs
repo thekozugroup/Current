@@ -97,6 +97,12 @@ const PREFIXES: [&str; 20] = [
     "ya29.",
 ];
 
+/// Whether a text starts like the keys of a well-known service, whatever follows. Stricter
+/// than [`find`], for places where a key would be a mistake and a name has another form.
+pub fn starts_like_a_key(text: &str) -> bool {
+    PREFIXES.iter().any(|prefix| text.starts_with(prefix))
+}
+
 /// The surest look of any word in a text. Addresses and pairs such as `Bearer <key>` are
 /// taken apart first.
 pub(crate) fn find(text: &str) -> Option<Look> {

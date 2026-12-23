@@ -274,7 +274,6 @@ impl Store {
 
     /// Loads everything a run stored, as one consistent snapshot.
     pub(crate) fn run_data(&self, id: &str) -> Result<RunData, ApiError> {
-        #[cfg(test)]
         self.loads
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.read(|c| load(c, id))

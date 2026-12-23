@@ -37,4 +37,16 @@ pub use metrics::*;
 pub use model::*;
 pub use report::{Finding, Report};
 pub use secrets::Secret;
+
+/// Wording and rules that the MCP server shares with the engine, so that they cannot drift.
+pub mod words {
+    pub use crate::{
+        keys::starts_like_a_key,
+        report::{
+            export::{counts, percent, share},
+            left_out,
+        },
+    };
+}
+
 pub use storage::{INTERRUPTED, NEWER_DATA};

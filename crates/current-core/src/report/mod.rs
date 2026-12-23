@@ -48,13 +48,18 @@ pub struct Report {
 impl Report {
     /// Says that sentences are missing, if there are any.
     pub(crate) fn left_out_note(&self) -> Option<String> {
-        let sentences = match self.left_out {
-            0 => return None,
-            1 => "1 sentence was left out of the report".to_owned(),
-            several => format!("{several} sentences were left out of the report"),
-        };
-        Some(format!(
-            "{sentences}, because the model stated numbers that the results do not have."
-        ))
+        left_out(self.left_out)
     }
+}
+
+/// Says that so many sentences are missing from a report, if there are any.
+pub fn left_out(sentences: u32) -> Option<String> {
+    let sentences = match sentences {
+        0 => return None,
+        1 => "1 sentence was left out of the report".to_owned(),
+        several => format!("{several} sentences were left out of the report"),
+    };
+    Some(format!(
+        "{sentences}, because the model stated numbers that the results do not have."
+    ))
 }

@@ -933,6 +933,12 @@ impl Core {
         Ok(views::posts(&self.store.run_data(&request.id)?, request))
     }
 
+    /// How often a whole run was loaded, which takes longest of all. For tests.
+    #[doc(hidden)]
+    pub fn loads(&self) -> usize {
+        self.store.loads.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// Posts, filtered by what `find` makes of the people and themes of the run, for a caller
     /// who knows them by name only. Loads the run once and computes no metrics. The run is the
     /// one with `id`, whatever the request says. Returns the themes as well, to name them.

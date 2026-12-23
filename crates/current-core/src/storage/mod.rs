@@ -47,7 +47,6 @@ pub(crate) struct Store {
     /// For errors that nobody else gets to see.
     pub(crate) trace: Trace,
     /// How often a whole run was loaded, which takes longest of all.
-    #[cfg(test)]
     pub(crate) loads: std::sync::atomic::AtomicUsize,
 }
 
@@ -108,7 +107,6 @@ impl Store {
             writer: Mutex::new(connection),
             missing_ends: Mutex::default(),
             trace: Trace::new(data_dir),
-            #[cfg(test)]
             loads: std::sync::atomic::AtomicUsize::default(),
         })
     }
