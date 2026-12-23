@@ -1,0 +1,467 @@
+//! The HTTP layer under both clients: retries, timeouts, redaction and the memory of
+//! which optional parameters an endpoint does not accept.
+
+use std::{
+    sync::{Mutex, PoisonError},
+    time::Duration,
+};
+
+use reqwest::{
+    Client, Method, StatusCode,
+    header::{HeaderMap, HeaderName, HeaderValue, RETRY_AFTER},
+};
+use serde_json::Value;
+
+use super::{Endpoint, ProviderError};
+use crate::util::{Rng, clip, one_line};
+
+/// Longest piece of an endpoint's error text to pass on.
+const MAX_DETAIL: usize = 300;
+
+/// Optional parameters found not to work. Shared by all calls of one client, so the
+/// cost of finding out is one extra request per run.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Quirks {
+    pub no_json_mode: bool,
+    pub no_temperature: bool,
+    pub no_effort: bool,
+    /// Newer OpenAI models take `max_completion_tokens` instead of `max_tokens`.
+    pub completion_tokens_name: bool,
+    /// Highest `max_tokens` the endpoint's context window left room for.
+    pub token_cap: Option<u32>,
+}
+
+pub(super) struct Http {
+    client: Client,
+    endpoint: Endpoint,
+    headers: HeaderMap,
+    quirks: Mutex<Quirks>,
+}
+
+impl Http {
+    pub(super) fn new(endpoint: Endpoint, mut headers: HeaderMap) -> Result<Self, ProviderError> {
+        // Fails only when a provider is already installed, which is just as good.
+        // Ring builds everywhere without a C toolchain for assembly. It is deprecated only
+        // for its lack of post-quantum key exchange.
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+
+        let url = reqwest::Url::parse(&endpoint.base_url)
+            .ok()
+            .filter(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
+            .ok_or_else(|| {
+                ProviderError::Setup(
+                    "The base URL is not valid. It should look like https://api.example.com/v1."
+                        .to_owned(),
+                )
+            })?;
+        for (name, value) in &endpoint.headers {
+            headers.insert(header_name(name)?, secret_value(name, value.expose())?);
+        }
+        let mut builder = Client::builder()
+            .user_agent(concat!("Current/", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(Duration::from_secs(15).min(endpoint.timeout))
+            .timeout(endpoint.timeout);
+        // A system proxy cannot reach a model server on this machine.
+        if is_loopback(&url) {
+            builder = builder.no_proxy();
+        }
+        let client = builder.build().map_err(|_| {
+            ProviderError::Setup("Current could not set up a secure connection.".to_owned())
+        })?;
+        Ok(Self {
+            client,
+            endpoint,
+            headers,
+            quirks: Mutex::new(Quirks::default()),
+        })
+    }
+
+    fn quirks(&self) -> Quirks {
+        *self.quirks.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn learn(&self, new: Quirks) {
+        let mut known = self.quirks.lock().unwrap_or_else(PoisonError::into_inner);
+        *known = merge(*known, new);
+    }
+
+    /// Sends a request, retrying rate limits, server errors, timeouts and lost connections.
+    pub(super) async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<Value, ProviderError> {
+        let policy = self.endpoint.retry;
+        let mut attempt = 1;
+        loop {
+            let (error, retry_after) = match self.send_once(method.clone(), path, body).await {
+                Ok(value) => return Ok(value),
+                Err(failure) => failure,
+            };
+            let retryable = matches!(
+                error,
+                ProviderError::RateLimited { .. }
+                    | ProviderError::Server { .. }
+                    | ProviderError::Timeout { .. }
+                    | ProviderError::Unreachable { .. }
+            );
+            if !retryable || attempt >= policy.attempts {
+                return Err(error);
+            }
+            let backoff = policy.base_delay.saturating_mul(1 << (attempt - 1).min(16));
+            // Half fixed, half random, so parallel calls do not come back together.
+            let jittered = backoff.mul_f64(0.5 + Rng::from_entropy().unit() * 0.5);
+            let wait = retry_after.map_or(jittered, |asked| asked.max(jittered));
+            tokio::time::sleep(wait.min(policy.max_delay)).await;
+            attempt += 1;
+        }
+    }
+
+    async fn send_once(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<Value, (ProviderError, Option<Duration>)> {
+        let url = format!("{}{path}", self.endpoint.base_url);
+        let mut request = self
+            .client
+            .request(method, url)
+            .headers(self.headers.clone());
+        if let Some(body) = body {
+            request = request.json(body);
+        }
+        let response = request
+            .send()
+            .await
+            .map_err(|e| (self.transport(&e), None))?;
+        let status = response.status();
+        let retry_after = retry_after(response.headers());
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|e| (self.transport(&e), None))?;
+        let parsed: Option<Value> = serde_json::from_slice(&bytes).ok();
+
+        if !status.is_success() {
+            let detail = self.detail(parsed.as_ref(), &bytes);
+            return Err((status_error(status, detail), retry_after));
+        }
+        match parsed {
+            // Some gateways answer 200 with an error object inside.
+            Some(value) if value.get("error").is_some_and(|e| !e.is_null()) => {
+                let detail = self.detail(Some(&value), &bytes);
+                let code = value["error"]["code"]
+                    .as_u64()
+                    .and_then(|code| u16::try_from(code).ok())
+                    .and_then(|code| StatusCode::from_u16(code).ok())
+                    .filter(|code| code.as_u16() >= 400)
+                    .unwrap_or(StatusCode::BAD_GATEWAY);
+                Err((status_error(code, detail), retry_after))
+            }
+            Some(value) => Ok(value),
+            None => Err((
+                ProviderError::BadReply {
+                    detail: "It was not JSON. Check that the base URL points to the API."
+                        .to_owned(),
+                },
+                None,
+            )),
+        }
+    }
+
+    fn transport(&self, error: &reqwest::Error) -> ProviderError {
+        if error.is_timeout() && !error.is_connect() {
+            return ProviderError::Timeout {
+                secs: self.endpoint.timeout.as_secs(),
+            };
+        }
+        // The deepest cause is the readable one ("connection refused").
+        let mut cause: &dyn std::error::Error = error;
+        while let Some(next) = cause.source() {
+            cause = next;
+        }
+        ProviderError::Unreachable {
+            detail: self.redact(&format!("Reason: {cause}.")),
+        }
+    }
+
+    /// The endpoint's own error text, shortened and without secrets.
+    fn detail(&self, parsed: Option<&Value>, bytes: &[u8]) -> String {
+        let from_json = parsed.and_then(|value| {
+            let error = value.get("error").unwrap_or(value);
+            let error = error.get(0).unwrap_or(error);
+            let message = ["message", "detail", "msg", "error"]
+                .iter()
+                .find_map(|key| error.get(*key).and_then(Value::as_str))
+                .or_else(|| error.as_str())?;
+            // OpenRouter puts the upstream provider's message one level deeper.
+            let raw = error
+                .pointer("/metadata/raw")
+                .and_then(Value::as_str)
+                .map(|raw| format!(" {raw}"))
+                .unwrap_or_default();
+            Some(format!("{message}{raw}"))
+        });
+        let text = from_json.unwrap_or_else(|| {
+            let body = String::from_utf8_lossy(bytes);
+            // An HTML error page says nothing useful.
+            if body.trim_start().starts_with('<') {
+                String::new()
+            } else {
+                body.into_owned()
+            }
+        });
+        let text = clip(&self.redact(&one_line(&text)), MAX_DETAIL);
+        if text.is_empty() {
+            text
+        } else {
+            format!("It said: {text}")
+        }
+    }
+
+    fn redact(&self, text: &str) -> String {
+        let secrets = self
+            .endpoint
+            .api_key
+            .iter()
+            .chain(self.endpoint.headers.values())
+            // A header may hold `Bearer <key>`: hide the key on its own as well.
+            .flat_map(|secret| {
+                let whole = secret.expose().trim();
+                [whole, whole.rsplit(' ').next().unwrap_or(whole)]
+            })
+            .filter(|secret| secret.len() >= 4);
+        secrets.fold(text.to_owned(), |text, secret| {
+            text.replace(secret, "[hidden]")
+        })
+    }
+
+    /// Sends a chat body, leaving out optional parameters the endpoint turns out to reject.
+    pub(super) async fn send_adapting(
+        &self,
+        path: &str,
+        max_tokens: u32,
+        build: impl Fn(Quirks, u32) -> Value + Send + Sync,
+    ) -> Result<Value, ProviderError> {
+        let mut quirks = self.quirks();
+        // Each pass switches off at least one thing, so this ends.
+        loop {
+            let limit = quirks
+                .token_cap
+                .map_or(max_tokens, |cap| cap.min(max_tokens));
+            let body = build(quirks, limit);
+            let error = match self.send(Method::POST, path, Some(&body)).await {
+                Ok(value) => {
+                    self.learn(quirks);
+                    return Ok(value);
+                }
+                Err(error) => error,
+            };
+            let next = match &error {
+                ProviderError::Rejected {
+                    status: 400 | 413 | 422,
+                    detail,
+                } => adapt(quirks, &body, limit, detail),
+                // Some local servers answer 500 to parameters they do not know.
+                ProviderError::Server { detail, .. } if mentions_json_mode(detail) => {
+                    adapt(quirks, &body, limit, detail)
+                }
+                _ => None,
+            };
+            match next {
+                Some(next) => quirks = next,
+                None => return Err(error),
+            }
+        }
+    }
+}
+
+fn merge(a: Quirks, b: Quirks) -> Quirks {
+    Quirks {
+        no_json_mode: a.no_json_mode || b.no_json_mode,
+        no_temperature: a.no_temperature || b.no_temperature,
+        no_effort: a.no_effort || b.no_effort,
+        completion_tokens_name: a.completion_tokens_name || b.completion_tokens_name,
+        token_cap: match (a.token_cap, b.token_cap) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        },
+    }
+}
+
+fn mentions_json_mode(detail: &str) -> bool {
+    let detail = detail.to_lowercase();
+    [
+        "response_format",
+        "response format",
+        "json_object",
+        "json mode",
+        "json_schema",
+    ]
+    .iter()
+    .any(|word| detail.contains(word))
+}
+
+/// Works out what to leave out next. `None` means there is nothing left to try.
+fn adapt(quirks: Quirks, body: &Value, limit: u32, detail: &str) -> Option<Quirks> {
+    let text = detail.to_lowercase();
+    let sent = |key: &str| body.get(key).is_some();
+    let mut next = quirks;
+    if sent("max_tokens") && text.contains("max_completion_tokens") {
+        next.completion_tokens_name = true;
+    } else if sent("response_format") && mentions_json_mode(&text) {
+        next.no_json_mode = true;
+    } else if sent("temperature") && text.contains("temperature") {
+        next.no_temperature = true;
+    } else if sent("output_config") && (text.contains("output_config") || text.contains("effort")) {
+        next.no_effort = true;
+    } else if limit > 256
+        && (text.contains("context") || text.contains("max_tokens") || text.contains("too large"))
+    {
+        next.token_cap = Some((limit / 2).max(256));
+    } else if sent("response_format") {
+        // The message does not say what is wrong, so drop the least necessary first.
+        next.no_json_mode = true;
+    } else if sent("output_config") {
+        next.no_effort = true;
+    } else if sent("temperature") {
+        next.no_temperature = true;
+    } else {
+        return None;
+    }
+    Some(next)
+}
+
+fn status_error(status: StatusCode, detail: String) -> ProviderError {
+    let code = status.as_u16();
+    let lower = detail.to_lowercase();
+    let no_credit = [
+        "insufficient_quota",
+        "exceeded your current quota",
+        "credit balance",
+    ]
+    .iter()
+    .any(|text| lower.contains(text));
+    match code {
+        401 | 403 => ProviderError::Auth {
+            status: code,
+            detail,
+        },
+        402 => ProviderError::Quota { detail },
+        400 | 429 if no_credit => ProviderError::Quota { detail },
+        404 => ProviderError::NotFound { detail },
+        400 if lower.contains("model") && lower.contains("not found") => {
+            ProviderError::NotFound { detail }
+        }
+        429 => ProviderError::RateLimited { detail },
+        408 | 409 | 425 | 500.. => ProviderError::Server {
+            status: code,
+            detail,
+        },
+        _ => ProviderError::Rejected {
+            status: code,
+            detail,
+        },
+    }
+}
+
+fn retry_after(headers: &HeaderMap) -> Option<Duration> {
+    let number = |name: &str| headers.get(name)?.to_str().ok()?.trim().parse::<f64>().ok();
+    if let Some(millis) = number("retry-after-ms") {
+        return Duration::try_from_secs_f64(millis / 1000.0).ok();
+    }
+    if let Some(secs) = number(RETRY_AFTER.as_str()) {
+        return Duration::try_from_secs_f64(secs).ok();
+    }
+    let date = httpdate::parse_http_date(headers.get(RETRY_AFTER)?.to_str().ok()?).ok()?;
+    date.duration_since(std::time::SystemTime::now()).ok()
+}
+
+fn is_loopback(url: &reqwest::Url) -> bool {
+    url.host_str().is_some_and(|host| {
+        host == "localhost"
+            || host.ends_with(".localhost")
+            || host
+                .trim_matches(['[', ']'])
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback() || ip.is_unspecified())
+    })
+}
+
+pub(super) fn header_name(name: &str) -> Result<HeaderName, ProviderError> {
+    HeaderName::from_bytes(name.trim().as_bytes())
+        .map_err(|_| ProviderError::Setup(format!("\"{name}\" is not a valid header name.")))
+}
+
+/// A header value marked sensitive, so no layer logs it.
+pub(super) fn secret_value(name: &str, value: &str) -> Result<HeaderValue, ProviderError> {
+    let mut value = HeaderValue::from_str(value.trim()).map_err(|_| {
+        ProviderError::Setup(format!(
+            "The value for {name} has characters that cannot be sent. Paste it again."
+        ))
+    })?;
+    value.set_sensitive(true);
+    Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn retry_after_reads_seconds_millis_and_dates() {
+        let with = |name: &'static str, value: &str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(name, HeaderValue::from_str(value).unwrap());
+            retry_after(&headers)
+        };
+        assert_eq!(with("retry-after", "2"), Some(Duration::from_secs(2)));
+        assert_eq!(
+            with("retry-after-ms", "250"),
+            Some(Duration::from_millis(250))
+        );
+        assert_eq!(with("retry-after", "-1"), None);
+        assert_eq!(with("retry-after", "soon"), None);
+        let soon = std::time::SystemTime::now() + Duration::from_secs(30);
+        let wait = with("retry-after", &httpdate::fmt_http_date(soon)).unwrap();
+        assert!(wait.as_secs() >= 27 && wait.as_secs() <= 30);
+    }
+
+    #[test]
+    fn adapt_drops_what_the_message_names() {
+        let body = json!({"response_format": {}, "temperature": 1, "max_tokens": 2000});
+        let step = |detail: &str| adapt(Quirks::default(), &body, 2000, detail).unwrap();
+        assert!(step("'response_format.type' must be 'json_schema'").no_json_mode);
+        assert!(step("Unsupported value: 'temperature'").no_temperature);
+        assert!(step("Use 'max_completion_tokens' instead").completion_tokens_name);
+        assert_eq!(step("maximum context length is 4096").token_cap, Some(1000));
+        assert!(step("Bad request").no_json_mode);
+        assert_eq!(
+            adapt(Quirks::default(), &json!({}), 100, "Bad request"),
+            None
+        );
+    }
+
+    #[test]
+    fn statuses_map_to_useful_errors() {
+        let map = |code, detail: &str| {
+            status_error(StatusCode::from_u16(code).unwrap(), detail.to_owned())
+        };
+        assert!(map(401, "").is_fatal());
+        assert!(map(404, "").is_fatal());
+        assert!(map(429, "You exceeded your current quota").is_fatal());
+        assert!(matches!(
+            map(429, "slow down"),
+            ProviderError::RateLimited { .. }
+        ));
+        assert!(matches!(
+            map(529, "overloaded"),
+            ProviderError::Server { .. }
+        ));
+        assert!(!map(400, "bad").is_fatal());
+    }
+}

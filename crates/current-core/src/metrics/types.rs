@@ -1,0 +1,626 @@
+//! Shapes of computed results. Shares are fractions from 0 to 1.
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::{
+    model::{Band, Emotion, Issue, SimulationStatus, Stage, Usage},
+    report::Report,
+};
+
+/// A share with its count and a 95% Wilson interval. The interval reflects sample size
+/// only. It says nothing about accuracy against real people.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Share {
+    /// How many.
+    pub count: u32,
+    /// Out of how many.
+    pub total: u32,
+    /// `count / total`, or 0 when there is no one.
+    pub share: f64,
+    /// Lower end of the interval.
+    pub low: f64,
+    /// Upper end of the interval.
+    pub high: f64,
+}
+
+/// Where the final numbers come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum FinalSource {
+    /// The private poll after the last round.
+    Poll,
+    /// The last known view of each agent, because the run stopped before the poll.
+    LastRound,
+    /// The first answers, because there was no discussion.
+    Baseline,
+}
+
+/// Agents by stance band.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Bands {
+    /// Stance above +0.2.
+    pub support: Share,
+    /// Stance from -0.2 to +0.2.
+    pub neutral: Share,
+    /// Stance below -0.2.
+    pub oppose: Share,
+    /// Mean stance, -1 to 1.
+    pub mean_stance: f64,
+}
+
+/// How the population stands on the proposition.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Support {
+    /// Final view.
+    pub latest: Bands,
+    /// First view, before discussion.
+    pub baseline: Bands,
+    /// Change in the support share, for example 0.12 for 12 points more. Null without
+    /// a discussion.
+    pub change: Option<f64>,
+}
+
+/// One point of the opinion chart.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct OpinionPoint {
+    /// When. `final` is the private poll, drawn after the last round.
+    pub stage: Stage,
+    /// Round number. 0 for the baseline.
+    pub round: u32,
+    /// Label for the axis.
+    pub label: String,
+    /// Agents by band. Agents who were not active keep their last view.
+    pub bands: Bands,
+    /// Mean sentiment, -1 to 1.
+    pub mean_sentiment: f64,
+    /// News that arrived at the start of this round.
+    pub events: Vec<String>,
+}
+
+/// How one option of a `choice` did.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct OptionResult {
+    /// Option text.
+    pub option: String,
+    /// Final share.
+    pub latest: Share,
+    /// First share.
+    pub baseline: Share,
+    /// Difference. Null without a discussion.
+    pub change: Option<f64>,
+}
+
+/// How one segment answered an outcome.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SegmentAnswer {
+    /// Segment id.
+    pub segment_id: String,
+    /// Segment name.
+    pub segment_name: String,
+    /// Agents in it who answered.
+    pub total: u32,
+    /// For a `choice`: agents per option, in the order of `options`. Empty for a `scale`.
+    pub counts: Vec<u32>,
+    /// For a `scale`: mean value. Null for a `choice` or when no one answered.
+    pub mean: Option<f64>,
+}
+
+/// Column of a histogram.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Bin {
+    /// Lowest value in the column.
+    pub from: f64,
+    /// Highest value in the column.
+    pub to: f64,
+    /// Agents in it.
+    pub count: u32,
+}
+
+/// Something an agent said, with its source.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Quote {
+    /// Who said it.
+    pub agent_id: String,
+    /// Their name.
+    pub agent_name: String,
+    /// Text.
+    pub text: String,
+    /// Post it comes from. Null for private answers.
+    pub post_id: Option<String>,
+    /// Round of the post. Null for private answers.
+    pub round: Option<u32>,
+    /// The speaker's stance at the time.
+    pub stance: f64,
+}
+
+/// Similar answers to an open question.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AnswerGroup {
+    /// What they have in common.
+    pub label: String,
+    /// Share of the answers.
+    pub share: Share,
+    /// Up to three examples.
+    pub quotes: Vec<Quote>,
+}
+
+/// Result of one outcome.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Decision {
+    /// Result of a `choice`.
+    Choice {
+        /// Outcome id.
+        outcome_id: String,
+        /// The question.
+        prompt: String,
+        /// Options in the order they were defined.
+        options: Vec<OptionResult>,
+        /// Most chosen option. Null for a tie or when no one answered.
+        top: Option<String>,
+        /// By segment. Empty without segments.
+        segments: Vec<SegmentAnswer>,
+    },
+    /// Result of a `scale`.
+    Scale {
+        /// Outcome id.
+        outcome_id: String,
+        /// The question.
+        prompt: String,
+        /// Lowest possible value.
+        min: f64,
+        /// Highest possible value.
+        max: f64,
+        /// What the lowest value means.
+        min_label: Option<String>,
+        /// What the highest value means.
+        max_label: Option<String>,
+        /// Agents who answered.
+        answered: u32,
+        /// Final mean. Null when no one answered.
+        mean: Option<f64>,
+        /// Final median. Null when no one answered.
+        median: Option<f64>,
+        /// First mean. Null when no one answered.
+        baseline_mean: Option<f64>,
+        /// Difference between the means. Null without a discussion.
+        change: Option<f64>,
+        /// Final answers by value.
+        distribution: Vec<Bin>,
+        /// By segment. Empty without segments.
+        segments: Vec<SegmentAnswer>,
+    },
+    /// Result of an `open` question.
+    Open {
+        /// Outcome id.
+        outcome_id: String,
+        /// The question.
+        prompt: String,
+        /// Agents who answered.
+        answered: u32,
+        /// Similar answers together, largest first.
+        groups: Vec<AnswerGroup>,
+        /// Answers that fit no group. All of them when grouping did not run.
+        ungrouped: Vec<Quote>,
+    },
+}
+
+/// One emotion's part of the mix.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct EmotionShare {
+    /// Emotion.
+    pub emotion: Emotion,
+    /// Agents who feel it most.
+    pub share: Share,
+}
+
+/// Mood of the population.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Sentiment {
+    /// Final mean, -1 to 1.
+    pub mean: f64,
+    /// First mean.
+    pub baseline_mean: f64,
+    /// `Very negative`, `Negative`, `Mixed`, `Positive` or `Very positive`.
+    pub label: String,
+    /// All eight emotions, from most positive to most negative.
+    pub emotions: Vec<EmotionShare>,
+}
+
+/// A 0 to 1 score with words.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Score {
+    /// Value, 0 to 1.
+    pub score: f64,
+    /// Short label.
+    pub label: String,
+    /// How to read it, when it needs care.
+    pub note: Option<String>,
+}
+
+/// Agents who went from one band to another. Includes those who stayed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Flow {
+    /// Band before discussion.
+    pub from: Band,
+    /// Band at the end.
+    pub to: Band,
+    /// How many.
+    pub count: u32,
+}
+
+/// Whether discussion changed views.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct MindsChanged {
+    /// Agents whose final band differs from their first one, among those with both.
+    pub changed: Share,
+    /// Agents whose band differed when the first question was simply asked twice.
+    /// Null when the stability check was off.
+    pub noise: Option<Share>,
+    /// Whether the change is larger than the noise. Null when noise is unknown.
+    pub detectable: Option<bool>,
+    /// Movement between bands. Always nine entries.
+    pub flows: Vec<Flow>,
+    /// One sentence on how to read it.
+    pub note: String,
+}
+
+/// A topic people wrote about.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemeResult {
+    /// Theme id, usable as a filter for `simulations/posts`.
+    pub id: String,
+    /// Short title.
+    pub title: String,
+    /// One sentence on what was said.
+    pub summary: String,
+    /// People who wrote about it, among everyone who wrote. People can be in several.
+    pub authors: Share,
+    /// Number of posts.
+    pub posts: u32,
+    /// Mean stance of those authors. Shows whether it is a reason for or against.
+    pub lean: f64,
+    /// Mean sentiment of its posts, from the authors' mood when they wrote.
+    pub sentiment: f64,
+    /// Up to three posts, from different people.
+    pub quotes: Vec<Quote>,
+}
+
+/// All themes.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Themes {
+    /// Largest first.
+    pub items: Vec<ThemeResult>,
+    /// Posts that fit no theme, shown as "Other".
+    pub other_posts: u32,
+}
+
+/// A segment's most chosen option.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TopDecision {
+    /// Which outcome.
+    pub outcome_id: String,
+    /// Option text.
+    pub option: String,
+    /// Share who chose it.
+    pub share: Share,
+}
+
+/// One segment.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SegmentResult {
+    /// Segment id.
+    pub id: String,
+    /// Name.
+    pub name: String,
+    /// Agents in it.
+    pub size: u32,
+    /// Final view.
+    pub bands: Bands,
+    /// Change in support. Null without a discussion.
+    pub support_change: Option<f64>,
+    /// Final mean sentiment.
+    pub sentiment: f64,
+    /// Most chosen option of the first `choice` outcome.
+    pub top_decision: Option<TopDecision>,
+    /// Fewer than 10 people: show counts, not percentages.
+    pub counts_only: bool,
+}
+
+/// An agent others engaged with.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Voice {
+    /// Agent id.
+    pub agent_id: String,
+    /// Name.
+    pub name: String,
+    /// Occupation.
+    pub occupation: String,
+    /// Segment, if any.
+    pub segment_id: Option<String>,
+    /// `2 x replies + agrees + 0.5 x disagrees`.
+    pub score: f64,
+    /// Replies received from others.
+    pub replies: u32,
+    /// Agreements received.
+    pub agrees: u32,
+    /// Disagreements received.
+    pub disagrees: u32,
+    /// Final stance.
+    pub stance: f64,
+}
+
+/// Whether those who spoke were like everyone else.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceGap {
+    /// Support among agents who posted or replied during the rounds.
+    pub posters: Share,
+    /// Support among all agents.
+    pub everyone: Share,
+    /// Difference. Positive when the conversation sounded more supportive than people were.
+    pub gap: f64,
+}
+
+/// Most engaged voices. Measures engagement, not persuasion.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Voices {
+    /// Up to five, highest score first.
+    pub top: Vec<Voice>,
+    /// Null when no one posted during the rounds.
+    pub gap: Option<VoiceGap>,
+}
+
+/// Activity in one round.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RoundActivity {
+    /// Round number, from 1.
+    pub round: u32,
+    /// Agents who were online.
+    pub active: u32,
+    /// Online agents who posted, replied or reacted.
+    pub participants: u32,
+    /// `participants / active`.
+    pub participation: f64,
+    /// New posts.
+    pub posts: u32,
+    /// Replies.
+    pub replies: u32,
+    /// Agreements.
+    pub agrees: u32,
+    /// Disagreements.
+    pub disagrees: u32,
+}
+
+/// How much people had to say.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Engagement {
+    /// Posts, including each agent's first reaction.
+    pub posts: u32,
+    /// Replies.
+    pub replies: u32,
+    /// Agreements and disagreements.
+    pub reactions: u32,
+    /// Participants among online agents over all rounds. Null without rounds.
+    pub participation: Option<f64>,
+    /// Per round.
+    pub rounds: Vec<RoundActivity>,
+}
+
+/// What a warning is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum WarningKind {
+    /// First answers were nearly the same.
+    LowSpread,
+    /// Nearly everyone picked one option.
+    NearUnanimous,
+    /// Many posts repeat each other.
+    RepetitivePosts,
+    /// Discussion moved views no more than asking twice did.
+    WithinNoise,
+    /// Agents are missing from the results.
+    LowCoverage,
+    /// Many steps failed.
+    FailedCalls,
+    /// The run stopped early.
+    Incomplete,
+    /// A step of the write-up is missing.
+    MissingAnalysis,
+}
+
+/// A reason to be careful with the results.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Warning {
+    /// Category.
+    pub kind: WarningKind,
+    /// Sentence for a person.
+    pub message: String,
+}
+
+/// How much weight the run can bear.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Reliability {
+    /// Agents the user asked for.
+    pub planned: u32,
+    /// Agents behind the final numbers.
+    pub answered: u32,
+    /// `answered / planned`.
+    pub coverage: f64,
+    /// `failed / (replies + failed)`, counting model calls.
+    pub failed_call_rate: f64,
+    /// Mean confidence in the final answers, 0 to 1.
+    pub mean_confidence: f64,
+    /// Spread of the first answers (standard deviation of stance, 0 to 1).
+    pub baseline_spread: f64,
+    /// Share of posts that nearly repeat an earlier one.
+    pub repeated_posts: f64,
+    /// Times an agent named a new stance without a reason and kept the old one.
+    pub kept_stances: u32,
+    /// Tokens, calls and time.
+    pub usage: Usage,
+    /// Things to be careful about, most important first.
+    pub warnings: Vec<Warning>,
+    /// Steps that failed, up to 20.
+    pub issues: Vec<Issue>,
+    /// What simulated people can and cannot tell you.
+    pub caveat: String,
+}
+
+/// Every metric of a run, plus the written report.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Results {
+    /// Which simulation.
+    pub simulation_id: String,
+    /// Its status when the results were computed.
+    pub status: SimulationStatus,
+    /// Where the final numbers come from.
+    pub final_source: FinalSource,
+    /// Agents behind the final numbers.
+    pub answered: u32,
+    /// Support, neutral and oppose.
+    pub support: Support,
+    /// Opinion over the run.
+    pub opinion: Vec<OpinionPoint>,
+    /// One entry per outcome.
+    pub decisions: Vec<Decision>,
+    /// Mood.
+    pub sentiment: Sentiment,
+    /// Whether people agree with each other.
+    pub consensus: Score,
+    /// Whether there are two camps.
+    pub polarization: Score,
+    /// Whether discussion changed views. Null without a discussion.
+    pub minds_changed: Option<MindsChanged>,
+    /// What people wrote about.
+    pub themes: Themes,
+    /// By segment. Empty without segments.
+    pub segments: Vec<SegmentResult>,
+    /// Whose posts drew engagement.
+    pub voices: Voices,
+    /// Activity.
+    pub engagement: Engagement,
+    /// How much weight the run can bear.
+    pub reliability: Reliability,
+    /// Written report. Null until it is written, or when that step failed.
+    pub report: Option<Report>,
+}
+
+/// Key numbers for lists.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Headline {
+    /// Support share so far.
+    pub support: Share,
+    /// Change since the first answers. Null without a discussion.
+    pub support_change: Option<f64>,
+    /// Mean sentiment.
+    pub sentiment: f64,
+    /// Sentiment in words.
+    pub sentiment_label: String,
+    /// Most chosen option of the first `choice` outcome.
+    pub top_decision: Option<TopDecision>,
+    /// The report's headline, once written.
+    pub text: Option<String>,
+}
+
+/// A factor whose value differs between two simulations.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FactorDifference {
+    /// Factor name.
+    pub name: String,
+    /// Value in the first simulation. Null when it has no such factor.
+    pub a: Option<String>,
+    /// Value in the second simulation. Null when it has no such factor.
+    pub b: Option<String>,
+}
+
+/// Difference between two shares, second minus first, with a 95% interval.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ShareDelta {
+    /// Share in the first simulation.
+    pub a: Share,
+    /// Share in the second simulation.
+    pub b: Share,
+    /// `b - a`.
+    pub delta: f64,
+    /// Lower end of the interval.
+    pub low: f64,
+    /// Upper end of the interval.
+    pub high: f64,
+    /// Whether the interval leaves out zero.
+    pub clear: bool,
+}
+
+/// One option in both simulations.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct OptionDelta {
+    /// Option text.
+    pub option: String,
+    /// Difference.
+    pub change: ShareDelta,
+}
+
+/// A `choice` both simulations asked.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DecisionDelta {
+    /// The question.
+    pub prompt: String,
+    /// Options both have.
+    pub options: Vec<OptionDelta>,
+}
+
+/// Two simulations side by side.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Comparison {
+    /// First simulation id.
+    pub a: String,
+    /// Second simulation id.
+    pub b: String,
+    /// Factors that differ.
+    pub factors: Vec<FactorDifference>,
+    /// Other parts of the setup that differ, for example `Model`. When this is not
+    /// empty, the difference cannot be put down to the factors alone.
+    pub other_differences: Vec<String>,
+    /// Difference in support.
+    pub support: ShareDelta,
+    /// Difference in each shared `choice`.
+    pub decisions: Vec<DecisionDelta>,
+    /// One sentence on how to read it.
+    pub note: String,
+}

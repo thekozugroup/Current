@@ -1,0 +1,507 @@
+use std::collections::BTreeMap;
+
+use super::*;
+use crate::model::{
+    Event, Follow, Issue, OpenAnswer, Phase, Population, Reaction, Segment, SimulationConfig,
+    Theme, Usage,
+};
+
+const DONE: SimulationStatus = SimulationStatus::Completed;
+
+fn agent(id: usize, segment: Option<&str>) -> Agent {
+    Agent {
+        id: format!("a{id}"),
+        name: format!("Agent {id}"),
+        age: 40,
+        occupation: "Baker".into(),
+        location: "Town".into(),
+        traits: Vec::new(),
+        bio: String::new(),
+        influence: 0.5,
+        activity: 0.5,
+        segment_id: segment.map(str::to_owned),
+    }
+}
+
+fn state(id: usize, stage: Stage, round: u32, stance: f64) -> AgentState {
+    AgentState {
+        agent_id: format!("a{id}"),
+        stage,
+        round,
+        stance,
+        sentiment: stance,
+        emotion: Emotion::Neutral,
+        confidence: 0.6,
+        action: Action::Pass,
+        answers: BTreeMap::new(),
+        reason: String::new(),
+        kept_stance: false,
+    }
+}
+
+fn post(id: &str, author: usize, round: u32, parent: Option<&str>, theme: Option<&str>) -> Post {
+    Post {
+        id: id.into(),
+        seq: 1,
+        round,
+        agent_id: format!("a{author}"),
+        kind: if parent.is_some() {
+            PostKind::Reply
+        } else {
+            PostKind::Post
+        },
+        parent_id: parent.map(str::to_owned),
+        content: format!("What {id} says about it, word {id}."),
+        theme_id: theme.map(str::to_owned),
+    }
+}
+
+/// Agents with a baseline and, when given, final stances.
+fn data(baseline: &[f64], last: &[f64]) -> RunData {
+    let mut states = Vec::new();
+    for (i, stance) in baseline.iter().enumerate() {
+        states.push(state(i, Stage::Baseline, 0, *stance));
+    }
+    for (i, stance) in last.iter().enumerate() {
+        states.push(state(i, Stage::Round, 1, *stance));
+    }
+    for (i, stance) in last.iter().enumerate() {
+        states.push(state(i, Stage::Final, 1, *stance));
+    }
+    RunData {
+        config: SimulationConfig {
+            rounds: u32::from(!last.is_empty()),
+            population: Population {
+                size: baseline.len() as u32,
+                segments: Vec::new(),
+            },
+            ..SimulationConfig::default()
+        },
+        usage: Usage::default(),
+        agents: (0..baseline.len()).map(|i| agent(i, None)).collect(),
+        follows: Vec::<Follow>::new(),
+        states,
+        posts: Vec::new(),
+        reactions: Vec::new(),
+        themes: Vec::new(),
+        open_answers: Vec::new(),
+        issues: Vec::<Issue>::new(),
+        report: None,
+    }
+}
+
+fn run(data: &RunData) -> Results {
+    compute("s", DONE, data).unwrap()
+}
+
+fn kinds(results: &Results) -> Vec<WarningKind> {
+    results
+        .reliability
+        .warnings
+        .iter()
+        .map(|w| w.kind)
+        .collect()
+}
+
+#[test]
+fn nothing_before_the_first_answers() {
+    let mut empty = data(&[], &[]);
+    assert!(compute("s", SimulationStatus::Running, &empty).is_none());
+    empty.agents.push(agent(0, None));
+    assert!(compute("s", SimulationStatus::Running, &empty).is_none());
+}
+
+#[test]
+fn support_bands_and_change() {
+    // The edges of the neutral band belong to it.
+    let r = run(&data(&[0.2, -0.2, -0.67, 0.0], &[0.33, -0.2, -0.67, 1.0]));
+    let latest = r.support.latest;
+    assert_eq!(
+        (
+            latest.support.count,
+            latest.neutral.count,
+            latest.oppose.count
+        ),
+        (2, 1, 1)
+    );
+    assert_eq!(r.support.change, Some(0.5));
+    assert_eq!(latest.mean_stance, 0.115);
+    assert_eq!(r.final_source, FinalSource::Poll);
+    let labels: Vec<_> = r.opinion.iter().map(|p| p.label.as_str()).collect();
+    assert_eq!(labels, ["Start", "Round 1", "Final poll"]);
+}
+
+#[test]
+fn polarization_measures_two_camps() {
+    let score = |stances: &[f64]| run(&data(stances, stances)).polarization.score;
+    assert_eq!(score(&[1.0, 1.0, -1.0, -1.0]), 1.0);
+    assert_eq!(score(&[0.5, 0.5, -0.5, -0.5]), 0.5);
+    assert_eq!(score(&[1.0, 1.0, 1.0, 1.0]), 0.0);
+    assert_eq!(score(&[0.0; 4]), 0.0);
+    // One loud opponent among nine supporters is not two camps.
+    let mut lone = vec![1.0; 9];
+    lone.push(-1.0);
+    assert_eq!(score(&lone), 0.36);
+}
+
+#[test]
+fn consensus_is_one_minus_the_spread() {
+    let score = |stances: &[f64]| run(&data(stances, stances)).consensus.score;
+    assert_eq!(score(&[1.0, -1.0]), 0.0);
+    assert_eq!(score(&[0.3, 0.3, 0.3]), 1.0);
+    assert_eq!(score(&[0.5, -0.5]), 0.5);
+}
+
+#[test]
+fn minds_changed_is_read_against_the_noise() {
+    let mut d = data(&[1.0, 1.0, 0.0, -1.0], &[1.0, 0.0, 0.0, 1.0]);
+    let minds = run(&d).minds_changed.unwrap();
+    assert_eq!((minds.changed.count, minds.changed.total), (2, 4));
+    assert_eq!((minds.noise, minds.detectable), (None, None));
+    let moved = |from, to| {
+        let flow = minds.flows.iter().find(|f| f.from == from && f.to == to);
+        flow.unwrap().count
+    };
+    assert_eq!(minds.flows.len(), 9);
+    assert_eq!(moved(Band::Oppose, Band::Support), 1);
+    assert_eq!(moved(Band::Support, Band::Neutral), 1);
+    assert_eq!(moved(Band::Neutral, Band::Neutral), 1);
+
+    for (i, stance) in [1.0, 1.0, 0.0, 0.0].into_iter().enumerate() {
+        d.states.push(state(i, Stage::Stability, 0, stance));
+    }
+    let r = run(&d);
+    assert_eq!(r.minds_changed.as_ref().unwrap().detectable, Some(true));
+    // The stability check never counts as a view.
+    assert_eq!(r.opinion.len(), 3);
+
+    d.states.push(state(0, Stage::Stability, 0, -1.0));
+    let r = run(&d);
+    assert_eq!(r.minds_changed.as_ref().unwrap().detectable, Some(false));
+    assert!(kinds(&r).contains(&WarningKind::WithinNoise));
+}
+
+fn with_outcomes() -> RunData {
+    let mut d = data(&[0.0; 4], &[1.0, 1.0, 1.0, -1.0]);
+    d.config.outcomes = vec![
+        Outcome {
+            id: "buy".into(),
+            prompt: "Buy?".into(),
+            options: vec!["Yes".into(), "No".into()],
+            ..Outcome::default()
+        },
+        Outcome {
+            id: "trust".into(),
+            kind: OutcomeKind::Scale,
+            ..Outcome::default()
+        },
+        Outcome {
+            id: "why".into(),
+            kind: OutcomeKind::Open,
+            ..Outcome::default()
+        },
+    ];
+    d.config.population.segments = ["x", "y"]
+        .map(|id| Segment {
+            id: id.into(),
+            name: id.to_uppercase(),
+            share: 50.0,
+            ..Segment::default()
+        })
+        .to_vec();
+    for (i, agent) in d.agents.iter_mut().enumerate() {
+        agent.segment_id = Some(if i < 2 { "x" } else { "y" }.into());
+    }
+    let finals = [("Yes", 10.0), ("Yes", 7.0), ("Yes", 7.0), ("No", 0.0)];
+    for s in &mut d.states {
+        let i: usize = s.agent_id[1..].parse().unwrap();
+        let (option, value) = match s.stage {
+            Stage::Final => finals[i],
+            Stage::Baseline if i < 3 => ("No", 4.0),
+            _ => continue,
+        };
+        s.answers = BTreeMap::from([
+            ("buy".into(), Answer::Choice(option.into())),
+            ("trust".into(), Answer::Scale(value)),
+        ]);
+    }
+    let answer = |agent: usize, text: &str, group: Option<&str>| OpenAnswer {
+        outcome_id: "why".into(),
+        agent_id: format!("a{agent}"),
+        text: text.into(),
+        group: group.map(str::to_owned),
+    };
+    d.open_answers = vec![
+        answer(0, "Taste", Some("Quality")),
+        answer(1, "Price", Some("Cost")),
+        answer(2, "Too dear", Some("Cost")),
+        answer(3, "Dunno", None),
+    ];
+    d
+}
+
+#[test]
+fn decisions_count_answers_not_agents() {
+    let r = run(&with_outcomes());
+    let [
+        Decision::Choice {
+            options,
+            top,
+            segments,
+            ..
+        },
+        Decision::Scale {
+            mean,
+            median,
+            baseline_mean,
+            change,
+            distribution,
+            segments: means,
+            ..
+        },
+        Decision::Open {
+            answered,
+            groups,
+            ungrouped,
+            ..
+        },
+    ] = &r.decisions[..]
+    else {
+        panic!("{:?}", r.decisions)
+    };
+    assert_eq!(top.as_deref(), Some("Yes"));
+    assert_eq!((options[0].latest.count, options[0].latest.total), (3, 4));
+    // One agent did not answer the first time, so the first total is three.
+    assert_eq!(
+        (options[1].baseline.count, options[1].baseline.total),
+        (3, 3)
+    );
+    assert_eq!(options[0].change, Some(0.75));
+    assert_eq!(segments[1].counts, [1, 1]);
+
+    assert_eq!((*mean, *median), (Some(6.0), Some(7.0)));
+    assert_eq!((*baseline_mean, *change), (Some(4.0), Some(2.0)));
+    assert_eq!(distribution.len(), 11);
+    assert_eq!((distribution[7].count, distribution[10].count), (2, 1));
+    assert_eq!(means[0].mean, Some(8.5));
+
+    assert_eq!((*answered, ungrouped.len()), (4, 1));
+    assert_eq!(
+        (groups[0].label.as_str(), groups[0].share.count),
+        ("Cost", 2)
+    );
+
+    assert_eq!(r.segments[0].top_decision.as_ref().unwrap().share.count, 2);
+    // A tie has no winner.
+    assert_eq!(r.segments[1].top_decision, None);
+    assert!(r.segments.iter().all(|s| s.counts_only));
+    assert_eq!(headline(&r).top_decision.unwrap().option, "Yes");
+}
+
+#[test]
+fn histograms_cover_fractions_and_wide_scales() {
+    let bins = histogram(&[0.0, 0.05, 1.0], 0.0, 1.0);
+    assert_eq!((bins.len(), bins[0].count, bins[1].count), (2, 2, 1));
+    let bins = histogram(&[0.0, 55.0, 100.0], 0.0, 100.0);
+    assert_eq!(bins.len(), 10);
+    assert_eq!((bins[0].count, bins[5].count, bins[9].count), (1, 1, 1));
+}
+
+#[test]
+fn themes_count_people_not_posts() {
+    let mut d = data(&[0.0; 4], &[1.0, -1.0, 0.0, 0.0]);
+    d.themes = ["t1", "t2", "t3"]
+        .map(|id| Theme {
+            id: id.into(),
+            title: id.into(),
+            summary: String::new(),
+        })
+        .to_vec();
+    d.posts = vec![
+        post("p1", 0, 0, None, Some("t1")),
+        post("p2", 0, 1, None, Some("t1")),
+        post("p3", 0, 1, None, Some("t1")),
+        post("p4", 1, 0, None, Some("t2")),
+        post("p5", 2, 0, None, Some("t2")),
+        post("p6", 3, 0, None, None),
+    ];
+    let themes = run(&d).themes;
+    // The empty theme is left out and two people beat one person with three posts.
+    let order: Vec<_> = themes.items.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(order, ["t2", "t1"]);
+    assert_eq!(
+        (themes.items[0].authors.count, themes.items[0].authors.total),
+        (2, 4)
+    );
+    assert_eq!((themes.items[0].lean, themes.items[1].lean), (-0.5, 1.0));
+    assert_eq!(
+        (themes.items[1].posts, themes.items[1].quotes.len()),
+        (3, 1)
+    );
+    assert_eq!(themes.other_posts, 1);
+}
+
+#[test]
+fn voices_ignore_engagement_with_oneself() {
+    let mut d = data(&[1.0, -1.0, -1.0], &[1.0, -1.0, -1.0]);
+    d.posts = vec![
+        post("p1", 0, 0, None, None),
+        post("p2", 1, 1, Some("p1"), None),
+        post("p3", 0, 1, Some("p1"), None),
+        post("p4", 1, 0, None, None),
+    ];
+    let react = |agent: usize, post: &str, kind| Reaction {
+        agent_id: format!("a{agent}"),
+        post_id: post.into(),
+        round: 1,
+        kind,
+    };
+    d.reactions = vec![
+        react(2, "p1", ReactionKind::Disagree),
+        react(2, "p4", ReactionKind::Agree),
+        react(1, "p4", ReactionKind::Agree),
+    ];
+    let voices = run(&d).voices;
+    assert_eq!(voices.top.len(), 2);
+    assert_eq!(
+        (voices.top[0].agent_id.as_str(), voices.top[0].score),
+        ("a0", 2.5)
+    );
+    assert_eq!((voices.top[1].agrees, voices.top[1].score), (1, 1.0));
+    // Agents 0 and 1 wrote during the rounds; one of them supports, a third overall does.
+    let gap = voices.gap.unwrap();
+    assert_eq!((gap.posters.count, gap.posters.total), (1, 2));
+    assert_eq!(gap.gap, 0.1667);
+}
+
+#[test]
+fn participation_leaves_out_people_who_were_offline() {
+    let mut d = data(&[0.0; 4], &[0.0; 4]);
+    let actions = [Action::Post, Action::Pass, Action::Idle, Action::Failed];
+    for s in d.states.iter_mut().filter(|s| s.stage == Stage::Round) {
+        let i: usize = s.agent_id[1..].parse().unwrap();
+        s.action = actions[i];
+    }
+    let engagement = run(&d).engagement;
+    let round = &engagement.rounds[0];
+    assert_eq!((round.active, round.participants, round.posts), (3, 1, 1));
+    assert_eq!(engagement.participation, Some(0.3333));
+}
+
+#[test]
+fn one_agent() {
+    let r = run(&data(&[-1.0], &[1.0]));
+    assert_eq!(
+        (r.support.latest.support.share, r.support.change),
+        (1.0, Some(1.0))
+    );
+    assert_eq!((r.consensus.score, r.polarization.score), (1.0, 0.0));
+    assert!(r.consensus.note.is_some());
+    assert!(!kinds(&r).contains(&WarningKind::LowSpread));
+}
+
+#[test]
+fn everyone_neutral_and_silent() {
+    let r = run(&data(&[0.0; 5], &[0.0; 5]));
+    assert_eq!(r.support.latest.neutral.share, 1.0);
+    assert_eq!(
+        (r.sentiment.label.as_str(), r.support.change),
+        ("Mixed", Some(0.0))
+    );
+    assert!(r.themes.items.is_empty() && r.voices.top.is_empty() && r.voices.gap.is_none());
+    assert_eq!(
+        (r.engagement.posts, r.engagement.participation),
+        (0, Some(0.0))
+    );
+    assert_eq!(
+        kinds(&r),
+        [WarningKind::LowSpread, WarningKind::MissingAnalysis]
+    );
+}
+
+#[test]
+fn no_rounds_means_no_change_to_report() {
+    let r = run(&data(&[1.0, 0.0, -1.0], &[]));
+    assert_eq!(r.final_source, FinalSource::Baseline);
+    assert_eq!((r.support.change, r.minds_changed.as_ref()), (None, None));
+    assert_eq!((r.opinion.len(), r.engagement.rounds.len()), (1, 0));
+    assert_eq!(r.engagement.participation, None);
+    assert_eq!(headline(&r).support_change, None);
+}
+
+#[test]
+fn an_unfinished_poll_does_not_speak_for_everyone() {
+    let mut d = with_outcomes();
+    d.states
+        .retain(|s| s.stage != Stage::Final || s.agent_id == "a0");
+    let r = compute("s", SimulationStatus::Cancelled, &d).unwrap();
+    assert_eq!((r.final_source, r.answered), (FinalSource::LastRound, 4));
+    assert_eq!(kinds(&r)[0], WarningKind::Incomplete);
+    // Rounds do not ask the outcome questions, so the first answers stand.
+    let Decision::Choice { options, .. } = &r.decisions[0] else {
+        panic!()
+    };
+    assert_eq!(options[1].latest.count, 3);
+}
+
+#[test]
+fn agents_missing_from_a_round_keep_their_last_view() {
+    let mut d = data(&[1.0, -1.0], &[1.0, 1.0]);
+    d.states
+        .retain(|s| !(s.stage == Stage::Round && s.agent_id == "a1"));
+    d.config.events = vec![Event {
+        id: "e".into(),
+        round: 1,
+        content: "News".into(),
+    }];
+    let r = run(&d);
+    assert_eq!(r.opinion[1].bands.support.count, 1);
+    assert_eq!(r.opinion[1].bands.oppose.count, 1);
+    assert_eq!(r.opinion[1].events, ["News"]);
+    assert_eq!(r.opinion[2].bands.support.count, 2);
+}
+
+#[test]
+fn reliability_warns_about_weak_runs() {
+    let mut d = data(&[0.9, 0.9, 0.9], &[0.9, 0.9, 0.9]);
+    d.config.population.size = 10;
+    d.usage = Usage {
+        calls: 6,
+        failed_calls: 2,
+        ..Usage::default()
+    };
+    d.issues = vec![
+        Issue {
+            phase: Phase::Baseline,
+            round: None,
+            agent_id: None,
+            message: "x".into(),
+        };
+        30
+    ];
+    d.posts = (0..4)
+        .map(|i| Post {
+            content: "I think this is a very good idea for all of us".into(),
+            ..post(&format!("p{i}"), i % 3, 0, None, None)
+        })
+        .collect();
+    let r = run(&d);
+    assert_eq!(
+        (r.reliability.coverage, r.reliability.failed_call_rate),
+        (0.3, 0.25)
+    );
+    assert_eq!(
+        (r.reliability.repeated_posts, r.reliability.issues.len()),
+        (0.75, 20)
+    );
+    assert_eq!(
+        kinds(&r),
+        [
+            WarningKind::LowCoverage,
+            WarningKind::FailedCalls,
+            WarningKind::LowSpread,
+            WarningKind::RepetitivePosts,
+            WarningKind::MissingAnalysis,
+        ]
+    );
+}

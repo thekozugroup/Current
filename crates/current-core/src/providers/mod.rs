@@ -1,0 +1,304 @@
+//! Clients for model endpoints.
+//!
+//! [`ModelClient`] is the only thing the engine knows about. Two implementations
+//! exist: [`openai`] for every endpoint with a `/chat/completions` route, and
+//! [`anthropic`] for the Messages API. Retrying, timeouts, redaction and parameter
+//! fallback live in the shared HTTP layer so both behave the same way.
+
+pub mod anthropic;
+mod http;
+pub mod json;
+pub mod openai;
+mod presets;
+
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
+
+use futures_util::future::BoxFuture;
+
+use crate::{
+    model::{ProviderKind, Usage},
+    secrets::Secret,
+};
+
+pub use presets::{ProviderPreset, presets};
+
+/// Why a call to an endpoint failed. Messages are safe to show: secrets are removed.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum ProviderError {
+    /// 401 or 403.
+    #[error("The endpoint rejected the API key ({status}). Check the key in Settings. {detail}")]
+    Auth {
+        /// HTTP status.
+        status: u16,
+        /// The endpoint's own words.
+        detail: String,
+    },
+    /// 404: wrong URL or unknown model.
+    #[error(
+        "The endpoint did not find the URL or the model. Check the base URL and model name. {detail}"
+    )]
+    NotFound {
+        /// The endpoint's own words.
+        detail: String,
+    },
+    /// 429 after every retry.
+    #[error(
+        "The endpoint is limiting requests. Lower the concurrency or try again later. {detail}"
+    )]
+    RateLimited {
+        /// The endpoint's own words.
+        detail: String,
+    },
+    /// 402, or a 429 that waiting will not fix.
+    #[error(
+        "The account behind this endpoint has no credit left. Add credit with the provider, then run again. {detail}"
+    )]
+    Quota {
+        /// The endpoint's own words.
+        detail: String,
+    },
+    /// Any other 4xx.
+    #[error("The endpoint did not accept the request ({status}). {detail}")]
+    Rejected {
+        /// HTTP status.
+        status: u16,
+        /// The endpoint's own words.
+        detail: String,
+    },
+    /// 5xx after every retry.
+    #[error("The endpoint had a server error ({status}). Try again in a moment. {detail}")]
+    Server {
+        /// HTTP status.
+        status: u16,
+        /// The endpoint's own words.
+        detail: String,
+    },
+    /// No reply in time, after every retry.
+    #[error(
+        "The endpoint did not reply within {secs} seconds. Raise the timeout in Settings or pick a faster model."
+    )]
+    Timeout {
+        /// The limit that was hit.
+        secs: u64,
+    },
+    /// Could not connect.
+    #[error(
+        "Current could not reach the endpoint. Check that it is running and that the base URL is right. {detail}"
+    )]
+    Unreachable {
+        /// Short reason.
+        detail: String,
+    },
+    /// The model declined to answer.
+    #[error("The model declined to answer. {detail}")]
+    Refused {
+        /// Reason given, if any.
+        detail: String,
+    },
+    /// A reply that is not what the protocol promises.
+    #[error("The endpoint sent a reply Current could not read. {detail}")]
+    BadReply {
+        /// Short reason.
+        detail: String,
+    },
+    /// The provider's settings cannot make a request.
+    #[error("{0}")]
+    Setup(String),
+}
+
+impl ProviderError {
+    /// Whether every further call is bound to fail the same way.
+    pub fn is_fatal(&self) -> bool {
+        matches!(
+            self,
+            Self::Auth { .. } | Self::NotFound { .. } | Self::Quota { .. } | Self::Setup(_)
+        )
+    }
+}
+
+/// Everything needed to talk to one endpoint. `Debug` hides credentials.
+#[derive(Debug, Clone)]
+pub struct Endpoint {
+    /// Wire protocol.
+    pub kind: ProviderKind,
+    /// Base URL.
+    pub base_url: String,
+    /// API key, if any.
+    pub api_key: Option<Secret>,
+    /// Extra headers. All values are treated as secret.
+    pub headers: BTreeMap<String, Secret>,
+    /// Limit for one attempt.
+    pub timeout: Duration,
+    /// How to retry.
+    pub retry: RetryPolicy,
+}
+
+/// When and how long to wait between attempts.
+#[derive(Debug, Clone, Copy)]
+pub struct RetryPolicy {
+    /// Attempts in total, including the first.
+    pub attempts: u32,
+    /// Wait before the second attempt. Doubles each time.
+    pub base_delay: Duration,
+    /// Longest wait, also applied to `Retry-After`.
+    pub max_delay: Duration,
+}
+
+impl Default for RetryPolicy {
+    fn default() -> Self {
+        Self {
+            attempts: 4,
+            base_delay: Duration::from_millis(600),
+            max_delay: Duration::from_secs(45),
+        }
+    }
+}
+
+/// Who wrote a chat turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    /// Us.
+    User,
+    /// The model.
+    Assistant,
+}
+
+impl Role {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Assistant => "assistant",
+        }
+    }
+}
+
+/// One request to a model.
+#[derive(Debug, Clone)]
+pub struct ChatRequest {
+    /// Model id.
+    pub model: String,
+    /// System prompt.
+    pub system: String,
+    /// Conversation. Starts and ends with a user turn.
+    pub turns: Vec<(Role, String)>,
+    /// Sampling temperature. Dropped when the endpoint does not take one.
+    pub temperature: f64,
+    /// Limit on the reply, including any reasoning.
+    pub max_tokens: u32,
+    /// Whether the reply should be a JSON object.
+    pub json: bool,
+}
+
+/// A model's reply.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ChatReply {
+    /// Reply text without reasoning blocks.
+    pub text: String,
+    /// Whether the reply hit `max_tokens`.
+    pub truncated: bool,
+    /// Tokens sent.
+    pub prompt_tokens: u64,
+    /// Tokens received.
+    pub completion_tokens: u64,
+}
+
+impl ChatReply {
+    pub(crate) fn add_to(&self, usage: &mut Usage) {
+        usage.calls += 1;
+        usage.prompt_tokens += self.prompt_tokens;
+        usage.completion_tokens += self.completion_tokens;
+    }
+}
+
+/// A model endpoint.
+pub trait ModelClient: Send + Sync {
+    /// Sends one request, retrying as the policy allows.
+    fn chat<'a>(
+        &'a self,
+        request: &'a ChatRequest,
+    ) -> BoxFuture<'a, Result<ChatReply, ProviderError>>;
+
+    /// Lists model ids. Fails with `NotFound` when the endpoint has no such route.
+    fn models(&self) -> BoxFuture<'_, Result<Vec<String>, ProviderError>>;
+}
+
+/// Builds the client for an endpoint.
+pub fn connect(endpoint: Endpoint) -> Result<Arc<dyn ModelClient>, ProviderError> {
+    Ok(match endpoint.kind {
+        ProviderKind::Openai => Arc::new(openai::OpenAiClient::new(endpoint)?),
+        ProviderKind::Anthropic => Arc::new(anthropic::AnthropicClient::new(endpoint)?),
+    })
+}
+
+/// Tidies a base URL: trims it and removes a route pasted along with it.
+pub fn normalize_base_url(kind: ProviderKind, url: &str) -> String {
+    let mut url = url.trim().trim_end_matches('/');
+    let routes: &[&str] = match kind {
+        ProviderKind::Openai => &["/chat/completions", "/completions", "/models", "/responses"],
+        ProviderKind::Anthropic => &["/v1/messages", "/messages", "/v1/models", "/v1"],
+    };
+    for route in routes {
+        if let Some(rest) = url.strip_suffix(route) {
+            url = rest.trim_end_matches('/');
+            break;
+        }
+    }
+    url.to_owned()
+}
+
+/// Whether a header's value should be treated like a key.
+pub fn is_secret_header(name: &str) -> bool {
+    let name = name.to_lowercase();
+    [
+        "auth",
+        "key",
+        "token",
+        "secret",
+        "cookie",
+        "password",
+        "credential",
+    ]
+    .iter()
+    .any(|word| name.contains(word))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base_urls_lose_pasted_routes() {
+        let openai = |url| normalize_base_url(ProviderKind::Openai, url);
+        assert_eq!(
+            openai(" http://localhost:11434/v1/ "),
+            "http://localhost:11434/v1"
+        );
+        assert_eq!(
+            openai("https://openrouter.ai/api/v1/chat/completions"),
+            "https://openrouter.ai/api/v1"
+        );
+        for url in [
+            "https://api.anthropic.com/v1/messages",
+            "https://api.anthropic.com/v1",
+            "https://api.anthropic.com/",
+        ] {
+            assert_eq!(
+                normalize_base_url(ProviderKind::Anthropic, url),
+                "https://api.anthropic.com"
+            );
+        }
+    }
+
+    #[test]
+    fn endpoint_debug_hides_credentials() {
+        let endpoint = Endpoint {
+            kind: ProviderKind::Openai,
+            base_url: "http://x".into(),
+            api_key: Some(Secret::new("sk-very-secret")),
+            headers: [("X-Token".to_owned(), Secret::new("very-hidden"))].into(),
+            timeout: Duration::from_secs(1),
+            retry: RetryPolicy::default(),
+        };
+        assert!(!format!("{endpoint:?}").contains("very"));
+    }
+}

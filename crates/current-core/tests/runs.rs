@@ -1,0 +1,464 @@
+//! Whole runs through the JSON routes, against a pretend endpoint.
+#![allow(missing_docs, clippy::unwrap_used, clippy::expect_used)]
+
+mod common;
+
+use std::{collections::HashSet, time::Duration};
+
+use common::{Fault, KEY, Lab, options, send};
+use current_core::{Core, ErrorCode};
+use serde_json::{Value, json};
+
+async fn full_run(kind: &'static str) {
+    let lab = Lab::new(kind, Fault::None, 0).await;
+    let id = lab.create(lab.config()).await;
+    let state = lab.finish(&id).await;
+    assert_eq!(state["status"], "completed", "{state}");
+    assert_eq!(state["progress"]["fraction"], 1.0);
+
+    let results = lab.call("simulations/results", json!({"id": id})).await;
+    assert_eq!(results["answered"], 12);
+    assert_eq!(results["finalSource"], "poll");
+    assert_eq!(results["opinion"].as_array().unwrap().len(), 5);
+    assert_eq!(results["opinion"][2]["events"][0], "Refills become free.");
+    let kinds: Vec<&str> = results["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["choice", "scale", "open"]);
+    assert_eq!(results["decisions"][2]["groups"][0]["share"]["count"], 12);
+    assert_eq!(results["mindsChanged"]["noise"]["count"], 0);
+    assert_eq!(results["segments"].as_array().unwrap().len(), 2);
+    assert_eq!(results["themes"]["items"].as_array().unwrap().len(), 2);
+    assert_eq!(results["reliability"]["issues"], json!([]));
+    let report = &results["report"];
+    assert_eq!(report["headline"], "Most of the simulated group would stay");
+    // Made-up evidence is dropped, real evidence points at a stored post.
+    assert_eq!(
+        report["findings"][0]["evidence"].as_array().unwrap().len(),
+        1
+    );
+
+    let estimate = lab
+        .call("simulations/estimate", json!({"config": lab.config()}))
+        .await;
+    // The number of posts, and with it the calls for themes, is the only guess.
+    let spread =
+        (state["usage"]["calls"].as_i64().unwrap() - estimate["calls"].as_i64().unwrap()).abs();
+    assert!(spread <= 1, "{estimate} against {}", state["usage"]);
+
+    let graph = lab.call("simulations/graph", json!({"id": id})).await;
+    assert_eq!(graph["agents"].as_array().unwrap().len(), 12);
+    let frames = graph["frames"].as_array().unwrap();
+    assert_eq!(frames.len(), 5);
+    assert!(
+        frames
+            .iter()
+            .all(|f| f["states"].as_array().unwrap().len() == 12)
+    );
+    let ids: HashSet<&str> = graph["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["id"].as_str().unwrap())
+        .collect();
+    let links = frames
+        .iter()
+        .flat_map(|f| f["interactions"].as_array().unwrap());
+    let links: Vec<&Value> = links.chain(graph["follows"].as_array().unwrap()).collect();
+    assert!(links.len() > 40);
+    for link in links {
+        for end in ["fromId", "toId", "followerId", "followeeId"] {
+            assert!(
+                link[end].as_str().is_none_or(|id| ids.contains(id)),
+                "{link}"
+            );
+        }
+    }
+
+    let posts = lab.call("simulations/posts", json!({"id": id})).await;
+    let total = posts["total"].as_u64().unwrap();
+    assert!(total > 12);
+    let first = lab
+        .call(
+            "simulations/posts",
+            json!({"id": id, "round": 0, "limit": 5}),
+        )
+        .await;
+    assert_eq!(
+        (
+            first["total"].as_u64(),
+            first["posts"].as_array().unwrap().len()
+        ),
+        (Some(12), 5)
+    );
+    let theme = &results["themes"]["items"][0]["id"];
+    let themed = lab
+        .call("simulations/posts", json!({"id": id, "themeId": theme}))
+        .await;
+    assert_eq!(themed["total"], results["themes"]["items"][0]["posts"]);
+    let replies = lab
+        .call("simulations/posts", json!({"id": id, "kind": "reply"}))
+        .await;
+    assert!(
+        replies["posts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["parent"]["agentName"].is_string())
+    );
+
+    let agent = &graph["agents"][0]["id"];
+    let detail = lab
+        .call("simulations/agent", json!({"id": id, "agentId": agent}))
+        .await;
+    assert_eq!(detail["trajectory"].as_array().unwrap().len(), 5);
+    assert_eq!(detail["segmentName"], "Daily guests");
+    assert_eq!(detail["openAnswers"][0]["prompt"], "What would help?");
+
+    let markdown = lab
+        .call(
+            "simulations/export",
+            json!({"id": id, "format": "markdown"}),
+        )
+        .await;
+    let text = markdown["content"].as_str().unwrap();
+    assert_eq!(markdown["fileName"], "prices.md");
+    for part in [
+        "# Prices",
+        "## Results",
+        "## Themes",
+        "## Findings",
+        "Refills become free.",
+        "do not forecast",
+    ] {
+        assert!(text.contains(part), "{part} is missing from\n{text}");
+    }
+    let file = lab
+        .call("simulations/export", json!({"id": id, "format": "json"}))
+        .await;
+    let file: Value = serde_json::from_str(file["content"].as_str().unwrap()).unwrap();
+    assert_eq!(file["agents"].as_array().unwrap().len(), 12);
+    assert_eq!(file["posts"].as_array().unwrap().len() as u64, total);
+
+    // Every agent hears the news, whatever the active share is.
+    let bodies = lab.model.seen.lock().unwrap().clone();
+    let informed = bodies
+        .iter()
+        .filter(|b| b.to_string().contains("News you have just heard"))
+        .count();
+    assert_eq!(informed, 12);
+
+    // The key is in its own file and nowhere else.
+    for entry in std::fs::read_dir(lab.dir.path()).unwrap() {
+        let path = entry.unwrap().path();
+        let holds = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).contains(KEY);
+        assert_eq!(holds, path.ends_with("secrets.json"), "{}", path.display());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn full_run_openai() {
+    full_run("openai").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn full_run_anthropic() {
+    full_run("anthropic").await;
+}
+
+/// Runs with a fault that has to be absorbed without a trace.
+async fn absorbs(kind: &'static str, fault: Fault) -> Lab {
+    let lab = Lab::new(kind, fault, 0).await;
+    let id = lab.create(lab.config()).await;
+    let state = lab.finish(&id).await;
+    assert_eq!(state["status"], "completed", "{state}");
+    assert_eq!(state["usage"]["failedCalls"], 0, "{state}");
+    lab
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn malformed_json_is_read_or_repaired() {
+    absorbs("openai", Fault::Messy).await;
+    absorbs("anthropic", Fault::Messy).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn falls_back_when_json_mode_is_rejected() {
+    let lab = absorbs("openai", Fault::NoJsonMode).await;
+    let bodies = lab.model.seen.lock().unwrap();
+    let with = |on: bool| {
+        bodies
+            .iter()
+            .filter(|b| b.get("response_format").is_some() == on)
+            .count()
+    };
+    // Learned once, not once per call.
+    assert!(
+        with(true) <= 6 && with(false) > 40,
+        "{} {}",
+        with(true),
+        with(false)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn falls_back_when_sampling_settings_are_rejected() {
+    absorbs("anthropic", Fault::NoSampling).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn waits_out_rate_limits() {
+    absorbs("openai", Fault::Busy).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dead_endpoint_fails_the_run_with_a_reason() {
+    let lab = Lab::new("openai", Fault::Down, 0).await;
+    let id = lab.create(lab.config()).await;
+    let state = lab.finish(&id).await;
+    assert_eq!(state["status"], "failed");
+    let error = state["error"].as_str().unwrap();
+    assert!(
+        error.contains("server error (500)") && error.contains("The model crashed"),
+        "{error}"
+    );
+    assert_eq!(
+        lab.call("simulations/results", json!({"id": id})).await,
+        Value::Null
+    );
+    let error = lab
+        .fail(
+            "simulations/export",
+            json!({"id": id, "format": "markdown"}),
+        )
+        .await;
+    assert_eq!(error.code, ErrorCode::Conflict);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_endpoint_that_quotes_the_key_does_not_leak_it() {
+    for kind in ["openai", "anthropic"] {
+        let lab = Lab::new(kind, Fault::BadKey, 0).await;
+        let id = lab.create(lab.config()).await;
+        let state = lab.finish(&id).await;
+        assert_eq!(state["status"], "failed");
+        assert!(
+            state["error"]
+                .as_str()
+                .unwrap()
+                .contains("rejected the API key")
+        );
+        let test = lab
+            .call("providers/test", json!({"id": lab.provider}))
+            .await;
+        assert_eq!(test["ok"], false);
+        lab.fail("providers/models", json!({"id": lab.provider}))
+            .await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_odd_agent_does_not_stop_the_others() {
+    let lab = Lab::new("openai", Fault::OneOddAgent, 0).await;
+    let id = lab.create(lab.config()).await;
+    let state = lab.finish(&id).await;
+    assert_eq!(state["status"], "completed", "{state}");
+    let results = lab.call("simulations/results", json!({"id": id})).await;
+    assert_eq!(
+        (&results["answered"], &results["reliability"]["planned"]),
+        (&json!(11), &json!(12))
+    );
+    let issues = results["reliability"]["issues"].as_array().unwrap();
+    assert!(issues.iter().all(|issue| issue["agentId"].is_string()));
+    assert!(!issues.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn numbers_survive_without_themes_and_report() {
+    let lab = Lab::new("openai", Fault::NoAnalysis, 0).await;
+    let id = lab.create(lab.config()).await;
+    assert_eq!(lab.finish(&id).await["status"], "completed");
+    let results = lab.call("simulations/results", json!({"id": id})).await;
+    assert_eq!(
+        (&results["answered"], &results["report"]),
+        (&json!(12), &Value::Null)
+    );
+    let phases: Vec<&Value> = results["reliability"]["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|issue| &issue["phase"])
+        .collect();
+    assert_eq!(phases, ["themes", "report"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_keeps_what_was_collected() {
+    let lab = Lab::new("openai", Fault::None, 60).await;
+    let mut config = lab.config();
+    config["rounds"] = json!(20);
+    let id = lab.create(config).await;
+    lab.call("simulations/run", json!({"id": id})).await;
+    let busy = lab.fail("simulations/run", json!({"id": id})).await;
+    assert_eq!(busy.code, ErrorCode::Conflict);
+    let locked = lab
+        .fail(
+            "simulations/update",
+            json!({"id": id, "config": lab.config()}),
+        )
+        .await;
+    assert_eq!(locked.code, ErrorCode::Conflict);
+    loop {
+        let state = lab.call("simulations/progress", json!({"id": id})).await;
+        assert_eq!(state["status"], "running", "{state}");
+        if state["progress"]["round"].as_u64() >= Some(2) {
+            assert!(state["headline"]["support"]["total"].as_u64() == Some(12));
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    lab.call("simulations/cancel", json!({"id": id})).await;
+    let state = lab.wait(&id).await;
+    assert_eq!(state["status"], "cancelled");
+    let results = lab.call("simulations/results", json!({"id": id})).await;
+    assert_eq!(results["finalSource"], "lastRound");
+    assert_eq!(results["reliability"]["warnings"][0]["kind"], "incomplete");
+
+    // It can start over, and the old answers are gone.
+    let mut config = lab.config();
+    config["rounds"] = json!(0);
+    config["events"] = json!([]);
+    lab.call("simulations/update", json!({"id": id, "config": config}))
+        .await;
+    assert_eq!(lab.finish(&id).await["status"], "completed");
+    let results = lab.call("simulations/results", json!({"id": id})).await;
+    assert_eq!(results["finalSource"], "baseline");
+    assert_eq!(results["engagement"]["posts"], 12);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_process_can_follow_and_stop_a_run() {
+    let lab = Lab::new("openai", Fault::None, 60).await;
+    let mut config = lab.config();
+    config["rounds"] = json!(20);
+    let id = lab.create(config).await;
+    let other = Core::open(lab.dir.path(), options()).unwrap();
+    lab.call("simulations/run", json!({"id": id})).await;
+    let state = send(&other, "simulations/progress", json!({"id": id}))
+        .await
+        .unwrap();
+    assert_eq!(state["status"], "running");
+    send(&other, "simulations/cancel", json!({"id": id}))
+        .await
+        .unwrap();
+    assert_eq!(lab.wait(&id).await["status"], "cancelled");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn deleting_stops_the_run() {
+    let lab = Lab::new("openai", Fault::None, 60).await;
+    let id = lab.create(lab.config()).await;
+    lab.call("simulations/run", json!({"id": id})).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    lab.call("spaces/delete", json!({"id": lab.space})).await;
+    let gone = lab.fail("simulations/get", json!({"id": id})).await;
+    assert_eq!(gone.code, ErrorCode::NotFound);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let before = lab.model.seen.lock().unwrap().len();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(lab.model.seen.lock().unwrap().len(), before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_without_its_process_is_marked_as_failed() {
+    let lab = Lab::new("openai", Fault::None, 0).await;
+    let id = lab.create(lab.config()).await;
+    let database = std::fs::read_dir(lab.dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|e| e == "db"))
+        .unwrap();
+    rusqlite::Connection::open(database)
+        .unwrap()
+        .execute(
+            "UPDATE simulations SET status = 'running', run_token = 'gone', heartbeat_at = 1000 WHERE id = ?1",
+            [&id],
+        )
+        .unwrap();
+    let list = lab.call("simulations/list", json!({})).await;
+    assert_eq!(list[0]["status"], "failed");
+    assert!(!list[0]["error"].as_str().unwrap().is_empty());
+    assert_eq!(lab.finish(&id).await["status"], "completed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_rounds_gives_first_reactions_only() {
+    let lab = Lab::new("anthropic", Fault::None, 0).await;
+    let mut config = lab.config();
+    config["rounds"] = json!(0);
+    config["events"] = json!([]);
+    config["stabilityCheck"] = json!(false);
+    let id = lab.create(config).await;
+    assert_eq!(lab.finish(&id).await["status"], "completed");
+    let results = lab.call("simulations/results", json!({"id": id})).await;
+    assert_eq!(results["mindsChanged"], Value::Null);
+    assert_eq!(results["support"]["change"], Value::Null);
+    assert_eq!(results["decisions"][2]["answered"], 12);
+    assert!(results["report"].is_object());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_same_seed_draws_the_same_people_and_links() {
+    let lab = Lab::new("openai", Fault::None, 0).await;
+    let first = lab.create(lab.config()).await;
+    lab.finish(&first).await;
+    let copy = lab
+        .call("simulations/duplicate", json!({"id": first}))
+        .await;
+    assert_eq!(copy["name"], "Prices copy");
+    assert_eq!(
+        copy["config"]["proposition"],
+        "The cafe should raise prices."
+    );
+    let mut config = copy["config"].clone();
+    config["factors"][0]["value"] = json!("5.00");
+    let second = copy["id"].as_str().unwrap();
+    lab.call(
+        "simulations/update",
+        json!({"id": second, "config": config}),
+    )
+    .await;
+    lab.finish(second).await;
+
+    let mut shapes = Vec::new();
+    for id in [first.as_str(), second] {
+        let graph = lab.call("simulations/graph", json!({"id": id})).await;
+        let agents = graph["agents"].as_array().unwrap().clone();
+        let at = |id: &Value| agents.iter().position(|a| a["id"] == *id);
+        let links: HashSet<_> = graph["follows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| (at(&f["followerId"]), at(&f["followeeId"])))
+            .collect();
+        let people: Vec<_> = agents
+            .iter()
+            .map(|a| (a["traits"].clone(), a["influence"].clone()))
+            .collect();
+        shapes.push((people, links));
+    }
+    assert_eq!(shapes[0], shapes[1]);
+
+    let compared = lab
+        .call("simulations/compare", json!({"a": first, "b": second}))
+        .await;
+    assert_eq!(
+        compared["factors"],
+        json!([{"name": "New price", "a": "4.50", "b": "5.00"}])
+    );
+    assert_eq!(compared["otherDifferences"], json!([]));
+    assert_eq!(compared["support"]["delta"], 0.0);
+}

@@ -1,0 +1,557 @@
+//! Request and response bodies of the routes.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::{
+    metrics::{Bands, Headline},
+    model::{
+        Action, Agent, AgentState, Emotion, Follow, Post, PostKind, Progress, ProviderKind,
+        Segment, SimulationConfig, SimulationStatus, Stage, Usage,
+    },
+};
+
+/// Body of a route that takes nothing.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[ts(type = "Record<string, never>")]
+pub struct Empty {}
+
+/// A setup in a request. Fields left out take their defaults.
+#[derive(TS)]
+#[ts(type = "Partial<SimulationConfig>")]
+#[allow(dead_code)]
+struct ConfigDraft;
+
+/// Names one record.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct IdRequest {
+    /// Record id.
+    pub id: String,
+}
+
+/// Confirms a deletion.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Deleted {
+    /// Id of the deleted record.
+    pub id: String,
+}
+
+/// About this installation.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AppInfo {
+    /// Version of Current.
+    pub version: String,
+    /// Folder with the database and keys file.
+    pub data_dir: String,
+    /// Whether there is any space, provider or simulation yet.
+    pub empty: bool,
+}
+
+/// Where the sample is.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SampleLoaded {
+    /// Sample space.
+    pub space_id: String,
+    /// Sample simulation.
+    pub simulation_id: String,
+    /// False when it was there already.
+    pub created: bool,
+}
+
+/// Creates a space.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
+pub struct SpaceCreate {
+    /// Name, up to 80 characters.
+    pub name: String,
+    /// Notes.
+    pub description: Option<String>,
+}
+
+/// Changes a space. Fields left out stay as they are.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
+pub struct SpaceUpdate {
+    /// Space id.
+    pub id: String,
+    /// New name.
+    pub name: Option<String>,
+    /// New notes. An empty string clears them.
+    pub description: Option<String>,
+}
+
+/// Values for a provider. All are optional so that the same shape works for creating,
+/// changing and testing one. Creating needs `name`, `kind` and `baseUrl`.
+#[derive(Clone, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
+pub struct ProviderDraft {
+    /// Display name.
+    pub name: Option<String>,
+    /// Wire protocol.
+    pub kind: Option<ProviderKind>,
+    /// Base URL, for example `http://localhost:11434/v1`.
+    pub base_url: Option<String>,
+    /// Model used when a simulation does not name one.
+    pub default_model: Option<String>,
+    /// Models offered in pickers.
+    pub models: Option<Vec<String>>,
+    /// All extra headers. Send `[hidden]` as the value to keep a stored secret one.
+    pub headers: Option<BTreeMap<String, String>>,
+    /// API key to save. An empty string removes it. Never returned by any route.
+    pub api_key: Option<String>,
+    /// Environment variable to read the key from. An empty string clears it. A saved
+    /// key wins over it.
+    pub api_key_env: Option<String>,
+    /// Seconds to wait for one reply, 5 to 1800. Defaults to 120.
+    pub timeout_secs: Option<u32>,
+}
+
+impl std::fmt::Debug for ProviderDraft {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProviderDraft")
+            .field("name", &self.name)
+            .field("kind", &self.kind)
+            .field("base_url", &self.base_url)
+            .field("api_key", &self.api_key.as_ref().map(|_| "[hidden]"))
+            .finish_non_exhaustive()
+    }
+}
+
+/// Changes a provider. Fields left out stay as they are.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderUpdate {
+    /// Provider id.
+    pub id: String,
+    /// New values.
+    #[serde(flatten)]
+    pub changes: ProviderDraft,
+}
+
+/// Names an endpoint to talk to: a saved provider, unsaved form values, or a saved
+/// provider with unsaved changes on top.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
+pub struct ProviderProbe {
+    /// Saved provider.
+    pub id: Option<String>,
+    /// Unsaved values.
+    pub draft: Option<ProviderDraft>,
+    /// Model to test. Defaults to the provider's default, then the first one listed.
+    pub model: Option<String>,
+}
+
+/// Outcome of a connection test.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderTestResult {
+    /// Whether the model replied.
+    pub ok: bool,
+    /// Model that was asked.
+    pub model: String,
+    /// Time to the reply.
+    pub latency_ms: u32,
+    /// What went wrong. Null when it worked.
+    pub error: Option<String>,
+}
+
+/// Models an endpoint offers.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelList {
+    /// Model ids, sorted.
+    pub models: Vec<String>,
+}
+
+/// Which simulations to list.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
+pub struct SimulationListRequest {
+    /// Only this space. All spaces when left out.
+    pub space_id: Option<String>,
+}
+
+/// A simulation without its setup, for lists. Newest first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SimulationSummary {
+    /// Record id.
+    pub id: String,
+    /// Space it belongs to.
+    pub space_id: String,
+    /// Display name.
+    pub name: String,
+    /// Where it is in its life.
+    pub status: SimulationStatus,
+    /// What it asks.
+    pub question: String,
+    /// How far the run has come.
+    pub progress: Progress,
+    /// Rounds it has.
+    pub rounds: u32,
+    /// Agents it has.
+    pub population_size: u32,
+    /// Why it failed. Null otherwise.
+    pub error: Option<String>,
+    /// Key numbers so far.
+    pub headline: Option<Headline>,
+    /// Whether this is the bundled example.
+    pub sample: bool,
+    /// RFC 3339 UTC.
+    pub created_at: String,
+    /// RFC 3339 UTC.
+    pub updated_at: String,
+    /// RFC 3339 UTC.
+    pub started_at: Option<String>,
+    /// RFC 3339 UTC.
+    pub finished_at: Option<String>,
+}
+
+/// Creates a draft.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
+pub struct SimulationCreate {
+    /// Space to put it in.
+    pub space_id: String,
+    /// Name, up to 120 characters.
+    pub name: String,
+    /// Setup. Fields left out take their defaults, and missing ids are filled in.
+    #[ts(as = "Option<ConfigDraft>")]
+    pub config: Option<SimulationConfig>,
+}
+
+/// Changes a simulation. Name and space can always change. The setup can change until
+/// the simulation has run to completion.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
+pub struct SimulationUpdate {
+    /// Simulation id.
+    pub id: String,
+    /// New name.
+    pub name: Option<String>,
+    /// Space to move it to.
+    pub space_id: Option<String>,
+    /// Whole new setup. Fields left out go back to their defaults.
+    #[ts(as = "Option<ConfigDraft>")]
+    pub config: Option<SimulationConfig>,
+}
+
+/// Copies a setup into a new draft.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
+pub struct SimulationDuplicate {
+    /// Simulation to copy.
+    pub id: String,
+    /// Name of the copy. Defaults to the original's name with "copy".
+    pub name: Option<String>,
+    /// Space for the copy. Defaults to the original's.
+    pub space_id: Option<String>,
+}
+
+/// State of a run, cheap enough to poll every second.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RunState {
+    /// Simulation id.
+    pub id: String,
+    /// Where it is in its life.
+    pub status: SimulationStatus,
+    /// How far it has come.
+    pub progress: Progress,
+    /// Cost so far.
+    pub usage: Usage,
+    /// Key numbers so far.
+    pub headline: Option<Headline>,
+    /// Why it failed. Null otherwise.
+    pub error: Option<String>,
+}
+
+/// Setup to estimate.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct EstimateRequest {
+    /// Setup. It does not have to be complete.
+    #[ts(as = "ConfigDraft")]
+    pub config: SimulationConfig,
+}
+
+/// An agent's view in a graph frame.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphState {
+    /// Agent id.
+    pub agent_id: String,
+    /// Stance, -1 to 1.
+    pub stance: f64,
+    /// Sentiment, -1 to 1.
+    pub sentiment: f64,
+    /// Main emotion.
+    pub emotion: Emotion,
+    /// What they did in this frame.
+    pub action: Action,
+}
+
+/// How one agent engaged with another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[allow(missing_docs)]
+pub enum InteractionKind {
+    Reply,
+    Agree,
+    Disagree,
+}
+
+/// An edge drawn for one round.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Interaction {
+    /// Who acted.
+    pub from_id: String,
+    /// Whose post it was about.
+    pub to_id: String,
+    /// What they did.
+    pub kind: InteractionKind,
+    /// The post it was about.
+    pub post_id: String,
+}
+
+/// The population at one moment.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphFrame {
+    /// `baseline`, `round` or `final`.
+    pub stage: Stage,
+    /// Round number. 0 for the baseline.
+    pub round: u32,
+    /// Label for the scrubber.
+    pub label: String,
+    /// News that arrived in this round.
+    pub events: Vec<String>,
+    /// Agents by band.
+    pub bands: Bands,
+    /// Every agent that has a view, including those carried forward.
+    pub states: Vec<GraphState>,
+    /// Replies and reactions of this round.
+    pub interactions: Vec<Interaction>,
+}
+
+/// Agents, who follows whom, and every moment of the run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Graph {
+    /// Simulation id.
+    pub simulation_id: String,
+    /// Agents.
+    pub agents: Vec<Agent>,
+    /// Segments, for names and grouping.
+    pub segments: Vec<Segment>,
+    /// Follow links.
+    pub follows: Vec<Follow>,
+    /// Baseline, each round, then the final poll.
+    pub frames: Vec<GraphFrame>,
+}
+
+/// Which posts to return.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(optional_fields = nullable)]
+pub struct PostsRequest {
+    /// Simulation id.
+    pub id: String,
+    /// Only this round. 0 is the first reactions.
+    pub round: Option<u32>,
+    /// Only this author.
+    pub agent_id: Option<String>,
+    /// Only this theme. `other` for posts without one.
+    pub theme_id: Option<String>,
+    /// Only posts or only replies.
+    pub kind: Option<PostKind>,
+    /// Skip this many.
+    pub offset: Option<u32>,
+    /// Return at most this many, up to 1000. Defaults to 200.
+    pub limit: Option<u32>,
+}
+
+/// The post a reply answers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ParentPost {
+    /// Post id.
+    pub id: String,
+    /// Author's id.
+    pub agent_id: String,
+    /// Author's name.
+    pub agent_name: String,
+    /// Text, shortened.
+    pub excerpt: String,
+}
+
+/// A post with what is needed to show it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PostView {
+    /// The post.
+    #[serde(flatten)]
+    pub post: Post,
+    /// Author's name.
+    pub agent_name: String,
+    /// Author's occupation.
+    pub occupation: String,
+    /// Author's segment, if any.
+    pub segment_id: Option<String>,
+    /// Author's stance when they wrote it.
+    pub stance: f64,
+    /// What it answers. Null for a new post.
+    pub parent: Option<ParentPost>,
+    /// Replies from others.
+    pub replies: u32,
+    /// Agreements from others.
+    pub agrees: u32,
+    /// Disagreements from others.
+    pub disagrees: u32,
+}
+
+/// Posts in the order they were written.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PostList {
+    /// This page.
+    pub posts: Vec<PostView>,
+    /// Posts that match, over all pages.
+    pub total: u32,
+}
+
+/// Names one agent of a simulation.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentRequest {
+    /// Simulation id.
+    pub id: String,
+    /// Agent id.
+    pub agent_id: String,
+}
+
+/// A link to another agent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentRef {
+    /// Agent id.
+    pub id: String,
+    /// Name.
+    pub name: String,
+}
+
+/// An agent's answer to an open question.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentOpenAnswer {
+    /// Which outcome.
+    pub outcome_id: String,
+    /// The question.
+    pub prompt: String,
+    /// What they said.
+    pub text: String,
+}
+
+/// Everything about one agent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentDetail {
+    /// Who they are.
+    pub agent: Agent,
+    /// Name of their segment, if any.
+    pub segment_name: Option<String>,
+    /// Baseline, each round, then the final poll. Leaves out the stability check.
+    pub trajectory: Vec<AgentState>,
+    /// What they wrote.
+    pub posts: Vec<PostView>,
+    /// Answers to open questions.
+    pub open_answers: Vec<AgentOpenAnswer>,
+    /// Who they follow.
+    pub following: Vec<AgentRef>,
+    /// Who follows them.
+    pub followers: Vec<AgentRef>,
+}
+
+/// Asks the model for segments that fit a question.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(optional_fields = nullable)]
+pub struct PopulationSuggest {
+    /// What the user wants to learn.
+    pub question: String,
+    /// Background.
+    pub context: Option<String>,
+    /// Who should be asked, in the user's words.
+    pub audience: Option<String>,
+    /// Provider to ask.
+    pub provider_id: String,
+    /// Model to ask. Defaults to the provider's.
+    pub model: Option<String>,
+    /// How many segments, 2 to 8. The model picks 3 to 5 when left out.
+    pub count: Option<u32>,
+}
+
+/// Suggested segments, ready to edit. Shares add up to 100.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SuggestedPopulation {
+    /// Segments.
+    pub segments: Vec<Segment>,
+}
+
+/// Names two simulations to compare. Differences are `b - a`.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CompareRequest {
+    /// First simulation, usually the original.
+    pub a: String,
+    /// Second simulation, usually the variation.
+    pub b: String,
+}
+
+/// File type of an export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum ExportFormat {
+    /// A readable report.
+    Markdown,
+    /// Setup, results, agents, posts and answers.
+    Json,
+}
+
+/// Exports a simulation.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportRequest {
+    /// Simulation id.
+    pub id: String,
+    /// File type.
+    pub format: ExportFormat,
+}
+
+/// A file for the caller to save.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportedFile {
+    /// Suggested file name.
+    pub file_name: String,
+    /// Media type.
+    pub media_type: String,
+    /// Text of the file.
+    pub content: String,
+}

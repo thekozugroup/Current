@@ -1,0 +1,32 @@
+//! The engine behind Current: storage, model endpoints, the simulation pipeline and
+//! metrics.
+//!
+//! Two ways in:
+//!
+//! - [`dispatch`] takes a route name and a JSON body, for the desktop app.
+//! - [`Core`] has the same operations as typed methods, for the MCP server and tests.
+//!
+//! Both share one database, so a run started from either shows up in the other.
+
+mod api;
+pub mod contract;
+mod core;
+mod engine;
+mod error;
+mod metrics;
+mod model;
+pub mod providers;
+mod report;
+mod sample;
+mod secrets;
+mod storage;
+mod util;
+
+pub use api::{dispatch, types::*};
+pub use core::{Core, CoreOptions};
+pub use engine::{CallBreakdown, Estimate, SegmentSize};
+pub use error::{ApiError, ErrorCode, FieldError};
+pub use metrics::*;
+pub use model::*;
+pub use report::{Finding, Report};
+pub use secrets::Secret;

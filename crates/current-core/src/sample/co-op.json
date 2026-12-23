@@ -1,0 +1,2070 @@
+{
+ "themes": [
+  {
+   "id": "jobs",
+   "title": "What happens to the checkout staff",
+   "summary": "People worried about cashiers they know. The promise of no layoffs answered most of it, but several want it in writing."
+  },
+  {
+   "id": "queues",
+   "title": "Shorter queues and longer hours",
+   "summary": "Shift workers, parents and students want to pay quickly and shop late in the evening."
+  },
+  {
+   "id": "machines",
+   "title": "Whether the machines work for everyone",
+   "summary": "People described screens that are hard to use and asked for a helper close by and a trial in one store."
+  },
+  {
+   "id": "contact",
+   "title": "A person at the till",
+   "summary": "For some regulars the checkout is a daily conversation. An always open slow lane came up as an answer."
+  },
+  {
+   "id": "board",
+   "title": "Whether the board keeps its word",
+   "summary": "Members doubted how long the promise lasts and asked for dates, signatures and a vote."
+  },
+  {
+   "id": "savings",
+   "title": "Where the savings go",
+   "summary": "People asked for figures and wanted any savings to reach prices."
+  }
+ ],
+ "people": [
+  {
+   "key": "margit",
+   "name": "Margit Halvorsen",
+   "age": 74,
+   "occupation": "Retired postal clerk",
+   "location": "Eskerby",
+   "segment": "older",
+   "traits": [
+    "Directly affected",
+    "Prefers things as they are",
+    "Talkative",
+    "Tells small stories from daily life"
+   ],
+   "bio": "Joined the co-op the year her first child was born and still keeps the paper share certificate. Shops every morning, partly for the milk and partly for the company.",
+   "influence": 0.82,
+   "activity": 0.96,
+   "start": {
+    "stance": -1.0,
+    "sentiment": -1.0,
+    "emotion": "angry",
+    "confidence": 0.85,
+    "choice": "Switch stores",
+    "trust": 2
+   },
+   "again": -1.0,
+   "first": {
+    "text": "I have paid at Vera's lane for eleven years. She asked after my husband when he was ill. A screen will not do that, and I will not pretend it is progress.",
+    "theme": "contact"
+   },
+   "final": {
+    "stance": -0.67,
+    "sentiment": -0.5,
+    "emotion": "frustrated",
+    "confidence": 0.85,
+    "choice": "Shop there less",
+    "trust": 3,
+    "reason": "Two lanes is not the shop I joined, but at least the staff are safe."
+   },
+   "open": {
+    "group": "A staffed lane at all opening hours",
+    "text": "One lane with a person at it from opening to closing, and I mean every day."
+   }
+  },
+  {
+   "key": "arthur",
+   "name": "Arthur Penn",
+   "age": 71,
+   "occupation": "Retired bus driver",
+   "location": "Lowmoor",
+   "segment": "older",
+   "traits": [
+    "Somewhat affected",
+    "Wants proof that something works",
+    "Speaks up now and then",
+    "Writes short, blunt sentences"
+   ],
+   "bio": "Drove the number 14 for thirty years and watched ticket machines replace conductors. Reads the co-op's annual report and asks questions about it.",
+   "influence": 0.41,
+   "activity": 0.66,
+   "start": {
+    "stance": -0.67,
+    "sentiment": -0.5,
+    "emotion": "skeptical",
+    "confidence": 0.85,
+    "choice": "Shop there less",
+    "trust": 3
+   },
+   "again": -0.67,
+   "first": {
+    "text": "Same story as the buses. First they say it is about choice, then the staffed option quietly disappears.",
+    "theme": "board"
+   },
+   "final": {
+    "stance": -0.67,
+    "sentiment": -0.5,
+    "emotion": "skeptical",
+    "confidence": 0.85,
+    "choice": "Shop there less",
+    "trust": 4,
+    "reason": "I have seen promises like this run out after two years."
+   },
+   "open": {
+    "group": "The job promise in writing",
+    "text": "Put the promise in the co-op rules, where members have to vote to undo it."
+   }
+  },
+  {
+   "key": "dolores",
+   "name": "Dolores Quintana",
+   "age": 69,
+   "occupation": "Retired school cook",
+   "location": "Hallin",
+   "segment": "older",
+   "traits": [
+    "Directly affected",
+    "Slow to accept change",
+    "Speaks up now and then",
+    "Tells small stories from daily life"
+   ],
+   "bio": "Cooked for four hundred children a day and now cooks for five grandchildren. Shops on Thursdays with a long list and a trolley that pulls to the left.",
+   "influence": 0.37,
+   "activity": 0.61,
+   "start": {
+    "stance": -0.67,
+    "sentiment": -0.5,
+    "emotion": "anxious",
+    "confidence": 0.6,
+    "choice": "Shop there less",
+    "trust": 5
+   },
+   "again": -0.67,
+   "first": {
+    "text": "I tried one of those machines at the chemist and it kept telling me there was something in the bagging area. There was. My handbag.",
+    "theme": "machines"
+   },
+   "final": {
+    "stance": 0.0,
+    "sentiment": 0.0,
+    "emotion": "curious",
+    "confidence": 0.6,
+    "choice": "Keep shopping there",
+    "trust": 6,
+    "reason": "With somebody there to help I can manage a small basket, and keep the lane for the big shop."
+   },
+   "open": {
+    "group": "Someone standing by to help at the machines",
+    "text": "A real person beside the machines who does not sigh when I ask."
+   }
+  },
+  {
+   "key": "bernard",
+   "name": "Bernard Ashe",
+   "age": 78,
+   "occupation": "Retired land surveyor",
+   "location": "Wexcombe",
+   "segment": "older",
+   "traits": [
+    "Directly affected",
+    "Prefers things as they are",
+    "Quiet",
+    "Writes carefully and politely"
+   ],
+   "bio": "Has arthritis in both hands and plans his shopping around the quiet hour after lunch. Polite to a fault and hard to persuade.",
+   "influence": 0.22,
+   "activity": 0.31,
+   "start": {
+    "stance": -1.0,
+    "sentiment": -0.5,
+    "emotion": "frustrated",
+    "confidence": 0.85,
+    "choice": "Switch stores",
+    "trust": 3
+   },
+   "again": -1.0,
+   "first": {
+    "text": "My hands do not work well with touch screens. If the staffed lanes are full or closed, I would have to shop elsewhere.",
+    "theme": "machines"
+   },
+   "final": {
+    "stance": -0.67,
+    "sentiment": -0.5,
+    "emotion": "anxious",
+    "confidence": 0.85,
+    "choice": "Shop there less",
+    "trust": 4,
+    "reason": "I am glad for the staff. It does not change what my hands can do."
+   },
+   "open": {
+    "group": "A staffed lane at all opening hours",
+    "text": "A staffed lane whenever the shop is open, including the evenings."
+   }
+  },
+  {
+   "key": "ingrid",
+   "name": "Ingrid Solberg",
+   "age": 66,
+   "occupation": "Part-time bookkeeper",
+   "location": "Eskerby",
+   "segment": "older",
+   "traits": [
+    "Somewhat affected",
+    "Wants proof that something works",
+    "Speaks up now and then",
+    "Writes carefully and politely"
+   ],
+   "bio": "Keeps the books for two small firms and the village hall. Wants to see figures before she has an opinion.",
+   "influence": 0.55,
+   "activity": 0.63,
+   "start": {
+    "stance": 0.0,
+    "sentiment": 0.0,
+    "emotion": "curious",
+    "confidence": 0.6,
+    "choice": "Keep shopping there",
+    "trust": 6
+   },
+   "again": 0.33,
+   "first": {
+    "text": "I would like to see the numbers. What do the machines cost, what do they save, and where does that money go?",
+    "theme": "savings"
+   },
+   "final": {
+    "stance": 0.33,
+    "sentiment": 0.0,
+    "emotion": "curious",
+    "confidence": 0.6,
+    "choice": "Keep shopping there",
+    "trust": 7,
+    "reason": "The staff are kept and the figures are promised, so I can live with it."
+   },
+   "open": {
+    "group": "Savings that show up in prices",
+    "text": "Yearly figures that show what was saved and which prices went down."
+   }
+  },
+  {
+   "key": "walter",
+   "name": "Walter Kimura",
+   "age": 72,
+   "occupation": "Retired electrician",
+   "location": "Tarnside",
+   "segment": "older",
+   "traits": [
+    "Barely affected",
+    "Likes trying new things",
+    "Speaks up now and then",
+    "Uses dry humour"
+   ],
+   "bio": "Repairs radios for fun and was the first in his street with solar panels. Thinks people his age are underestimated.",
+   "influence": 0.33,
+   "activity": 0.62,
+   "start": {
+    "stance": 0.33,
+    "sentiment": 0.5,
+    "emotion": "hopeful",
+    "confidence": 0.6,
+    "choice": "Keep shopping there",
+    "trust": 6
+   },
+   "again": 0.33,
+   "first": {
+    "text": "I wired half the tills in this county. The machines are fine. It is the voice telling me off that needs fixing.",
+    "theme": "machines"
+   },
+   "final": {
+    "stance": 0.67,
+    "sentiment": 0.5,
+    "emotion": "hopeful",
+    "confidence": 0.85,
+    "choice": "Keep shopping there",
+    "trust": 7,
+    "reason": "It works for me, and somebody will be there for those it does not work for."
+   },
+   "open": {
+    "group": "Nothing more",
+    "text": "Nothing for me. Turn the volume down, perhaps."
+   }
+  },
+  {
+   "key": "nell",
+   "name": "Nell Fairweather",
+   "age": 81,
+   "occupation": "Retired librarian",
+   "location": "Oldford",
+   "segment": "older",
+   "traits": [
+    "Directly affected",
+    "Prefers things as they are",
+    "Speaks up now and then",
+    "Writes carefully and politely"
+   ],
+   "bio": "Lives alone since her sister moved away. Knows most of the staff in the Oldford store by name and brings them cuttings from her garden.",
+   "influence": 0.48,
+   "activity": 0.54,
+   "start": {
+    "stance": -0.67,
+    "sentiment": -0.5,
+    "emotion": "anxious",
+    "confidence": 0.85,
+    "choice": "Shop there less",
+    "trust": 5
+   },
+   "again": -0.67,
+   "first": {
+    "text": "On some days the person at the checkout is the only one I speak to. I doubt that shows up in anyone's calculation.",
+    "theme": "contact"
+   },
+   "final": {
+    "stance": -0.67,
+    "sentiment": -0.5,
+    "emotion": "anxious",
+    "confidence": 0.85,
+    "choice": "Shop there less",
+    "trust": 5,
+    "reason": "The staff will be somewhere in the shop, but that is not the same as a minute's talk at the till."
+   },
+   "open": {
+    "group": "A staffed lane at all opening hours",
+    "text": "A lane for people who are not in a hurry. Call it that, if you like."
+   }
+  },
+  {
+   "key": "tomas",
+   "name": "Tomas Reyes",
+   "age": 67,
+   "occupation": "Former machinist",
+   "location": "Lowmoor",
+   "segment": "older",
+   "traits": [
+    "Somewhat affected",
+    "Slow to accept change",
+    "Speaks up now and then",
+    "Writes short, blunt sentences"
+   ],
+   "bio": "Grows most of his own vegetables and buys the rest at the co-op out of loyalty. Lost his own job to a new machine at fifty-four.",
+   "influence": 0.29,
+   "activity": 0.62,
+   "start": {
+    "stance": -0.33,
+    "sentiment": -0.5,
+    "emotion": "skeptical",
+    "confidence": 0.6,
+    "choice": "Keep shopping there",
+    "trust": 4
+   },
+   "again": 0.0,
+   "first": {
+    "text": "I was replaced by a machine once. Nobody asked me either.",
+    "theme": "jobs"
+   },
+   "final": {
+    "stance": 0.0,
+    "sentiment": 0.0,
+    "emotion": "skeptical",
+    "confidence": 0.6,
+    "choice": "Keep shopping there",
+    "trust": 5,
+    "reason": "They kept the people. That is more than my old firm did."
+   },
+   "open": {
+    "group": "The job promise in writing",
+    "text": "The job promise on paper, signed, with no end date."
+   }
+  },
+  {
+   "key": "hannah",
+   "name": "Hannah Brooks",
+   "age": 36,
+   "occupation": "Hospital nurse",
+   "location": "Tarnside",
+   "segment": "parents",
+   "traits": [
+    "Directly affected",
+    "Likes trying new things",
+    "Talkative",
+    "Writes casually"
+   ],
+   "bio": "Works rotating shifts and has two boys under seven. Often shops at the edge of closing time with one of them asleep in the trolley.",
+   "influence": 0.63,
+   "activity": 0.94,
+   "start": {
+    "stance": 0.67,
+    "sentiment": 0.5,
+    "emotion": "enthusiastic",
+    "confidence": 0.85,
+    "choice": "Keep shopping there",
+    "trust": 6
+   },
+   "again": 0.67,
+   "first": {
+    "text": "After a late shift I have ten minutes and a sleeping child in the trolley. If I can scan six things and leave, I am all for it. The longer hours matter even more to me.",
+    "theme": "queues"
+   },
+   "final": {
+    "stance": 0.67,
+    "sentiment": 0.5,
+    "emotion": "hopeful",
+    "confidence": 0.85,
+    "choice": "Keep shopping there",
+    "trust": 7,
+    "reason": "Longer hours and no queue, and nobody loses their job for it."
+   },
+   "open": {
+    "group": "Nothing more",
+    "text": "Nothing more, as long as the longer hours really happen."
+   }
+  },
+  {
+   "key": "deepak",
+   "name": "Deepak Rao",
+   "age": 41,
+   "occupation": "Delivery route planner",
+   "location": "Lowmoor",
+   "segment": "parents",
+   "traits": [
+    "Somewhat affected",
+    "Likes trying new things",
+    "Speaks up now and then",
+    "Writes casually"
+   ],
+   "bio": "Plans routes for a parcel firm and cannot help timing queues. Does the big shop on Saturdays with his daughter.",
+   "influence": 0.44,
+   "activity": 0.67,
+   "start": {
+    "stance": 0.67,
+    "sentiment": 0.5,
+    "emotion": "hopeful",
+    "confidence": 0.85,
+    "choice": "Keep shopping there",
+    "trust": 6
+   },
+   "again": 0.67,
+   "first": {
+    "text": "Saturday at eleven the queue reaches the bread. Six lanes on the plan, three of them open. More places to pay fixes that.",
+    "theme": "queues"
+   },
+   "final": {
+    "stance": 0.67,
+    "sentiment": 0.5,
+    "emotion": "hopeful",
+    "confidence": 0.85,
+    "choice": "Keep shopping there",
+    "trust": 7,
+    "reason": "The queue is the problem and this solves it without pushing anybody out."
+   },
+   "open": {
+    "group": "Someone standing by to help at the machines",
+    "text": "Enough people on the floor at peak times that a stuck machine takes seconds, not minutes."
+   }
+  },
+  {
+   "key": "camille",
+   "name": "Camille Fournier",
+   "age": 38,
+   "occupation": "Primary school teacher",
+   "location": "Hallin",
+   "segment": "parents",
+   "traits": [
+    "Somewhat affected",
+    "Wants proof that something works",
+    "Talkative",
+    "Writes carefully and politely"
+   ],
+   "bio": "Teaches eight-year-olds and has one of her own. Tries to see both sides, sometimes for longer than her friends would like.",
+   "influence": 0.58,
+   "activity": 0.98,
+   "start": {
+    "stance": 0.0,
+    "sentiment": 0.0,
+    "emotion": "curious",
+    "confidence": 0.6,
+    "choice": "Keep shopping there",
+    "trust": 6
+   },
+   "again": 0.0,
+   "first": {
+    "text": "I would enjoy a shorter queue. I would not enjoy explaining to my class why Ellen's mother no longer works at the shop.",
+    "theme": "jobs"
+   },
+   "final": {
+    "stance": 0.33,
+    "sentiment": 0.0,
+    "emotion": "hopeful",
+    "confidence": 0.6,
+    "choice": "Keep shopping there",
+    "trust": 7,
+    "reason": "The job promise answered my main worry."
+   },
+   "open": {
+    "group": "The job promise in writing",
+    "text": "The promise to staff in writing, and a report to members after a year."
+   }
+  },
+  {
+   "key": "jonas",
+   "name": "Jonas Weber",
+   "age": 44,
+   "occupation": "Carpenter",
+   "location": "Wexcombe",
+   "segment": "parents",
+   "traits": [
+    "Somewhat affected",
+    "Wants proof that something works",
+    "Quiet",
+    "Writes short, blunt sentences"
+   ],
+   "bio": "Runs a two-person workshop and buys lunch at the co-op most days. Has three teenagers who eat everything.",
+   "influence": 0.25,
+   "activity": 0.28,
+   "start": {
+    "stance": 0.33,
+    "sentiment": 0.0,
+    "emotion": "neutral",
+    "confidence": 0.6,
+    "choice": "Keep shopping there",
+    "trust": 5
+   },
+   "again": 0.33,
+   "first": {
+    "text": "Lunch break is thirty minutes. I spend eight of them in line. Machines are fine by me.",
+    "theme": "queues"
+   },
+   "final": {
+    "stance": 0.33,
+    "sentiment": 0.5,
+    "emotion": "neutral",
+    "confidence": 0.6,
+    "choice": "Keep shopping there",
+    "trust": 6,
+    "reason": "Quicker lunch, same people. Fine."
+   },
+   "open": {
+    "group": "Nothing more",
+    "text": "Nothing. Just make them work."
+   }
+  },
+  {
+   "key": "olivia",
+   "name": "Olivia Mensah",
+   "age": 34,
+   "occupation": "Accountant",
+   "location": "Eskerby",
+   "segment": "parents",
+   "traits": [
+    "Somewhat affected",
+    "Likes trying new things",
+    "Speaks up now and then",
+    "Writes carefully and politely"
+   ],
+   "bio": "Sits on the parents' committee at the nursery and reads contracts for a living. Uses self-checkout in the city without thinking about it.",
+   "influence": 0.46,
+   "activity": 0.62,
+   "start": {
+    "stance": 0.33,
+    "sentiment": 0.5,
+    "emotion": "hopeful",
+    "confidence": 0.6,
+    "choice": "Keep shopping there",
+    "trust": 6
+   },
+   "again": 0.33,
+   "first": {
+    "text": "I use these in the city every week and they are quicker for a small basket. I only want to know that the savings go to members.",
+    "theme": "savings"
+   },
+   "final": {
+    "stance": 0.67,
+    "sentiment": 0.5,
+    "emotion": "hopeful",
+    "confidence": 0.85,
+    "choice": "Keep shopping there",
+    "trust": 7,
+    "reason": "The staff question is settled and the board says it will show the savings."
+   },
+   "open": {
+    "group": "Savings that show up in prices",
+    "text": "Show members the savings each year and put half of them into prices."
+   }
+  },
+  {
+   "key": "grace",
+   "name": "Grace Lindqvist",
+   "age": 39,
+   "occupation": "Dental assistant",
+   "location": "Oldford",
+   "segment": "parents",
+   "traits": [
+    "Somewhat affected",
+    "Slow to accept change",
+    "Speaks up now and then",
+    "Tells small stories from daily life"
+   ],
+   "bio": "Has four children and a trolley to match. Once abandoned a full shop because the card reader froze.",
+   "influence": 0.31,
+   "activity": 0.62,
+   "start": {
+    "stance": -0.33,
+    "sentiment": -0.5,
+    "emotion": "frustrated",
+    "confidence": 0.6,
+    "choice": "Shop there less",
+    "trust": 5
+   },
+   "again": -0.33,
+   "first": {
+    "text": "With four children and a full trolley a machine is no help. I end up being the cashier, the packer and the referee.",
+    "theme": "machines"
+   },
+   "final": {
+    "stance": 0.33,
+    "sentiment": 0.0,
+    "emotion": "hopeful",
+    "confidence": 0.6,
+    "choice": "Keep shopping there",
+    "trust": 6,
+    "reason": "The staffed lanes stay for the big shop and I can use a machine for bread and milk."
+   },
+   "open": {
+    "group": "A staffed lane at all opening hours",
+    "text": "Two staffed lanes that are truly open on Fridays after school."
+   }
+  },
+  {
+   "key": "rafael",
+   "name": "Rafael Costa",
+   "age": 47,
+   "occupation": "Restaurant chef",
+   "location": "Tarnside",
+   "segment": "parents",
+   "traits": [
+    "Somewhat affected",
+    "Prefers things as they are",
+    "Talkative",
+    "Writes casually"
+   ],
+   "bio": "Buys for his family the way he buys for his kitchen, by talking to the person selling. Loud, warm and stubborn.",
+   "influence": 0.52,
+   "activity": 0.98,
+   "start": {
+    "stance": -0.67,
+    "sentiment": -0.5,
+    "emotion": "frustrated",
+    "confidence": 0.85,
+    "choice": "Shop there less",
+    "trust": 4
+   },
+   "again": -0.67,
+   "first": {
+    "text": "Food is about people. I pick my fish with one person and pay another, and both of them know my kids. Why would I trade that for a beep?",
+    "theme": "contact"
+   },
+   "final": {
+    "stance": -0.33,
+    "sentiment": 0.0,
+    "emotion": "skeptical",
+    "confidence": 0.6,
+    "choice": "Shop there less",
+    "trust": 5,
+    "reason": "Better than I feared for the staff. I still think the shop loses something."
+   },
+   "open": {
+    "group": "A staffed lane at all opening hours",
+    "text": "Keep a person at the till all day, and put your best talker there."
+   }
+  },
+  {
+   "key": "erin",
+   "name": "Erin Doyle",
+   "age": 32,
+   "occupation": "Part-time cleaner",
+   "location": "Hallin",
+   "segment": "parents",
+   "traits": [
+    "Directly affected",
+    "Wants proof that something works",
+    "Quiet",
+    "Writes casually"
+   ],
+   "bio": "Has two-year-old twins and counts every coin. Compares prices with the discount store across the road.",
+   "influence": 0.17,
+   "activity": 0.28,
+   "start": {
+    "stance": 0.0,
+    "sentiment": 0.0,
+    "emotion": "anxious",
+    "confidence": 0.35,
+    "choice": "Shop there less",
+    "trust": 5
+   },
+   "again": 0.0,
+   "first": {
+    "text": "If this makes the weekly shop cheaper then good. If it only means I do the work and pay the same, then no thanks.",
+    "theme": "savings"
+   },
+   "final": {
+    "stance": 0.0,
+    "sentiment": 0.0,
+    "emotion": "curious",
+    "confidence": 0.6,
+    "choice": "Keep shopping there",
+    "trust": 5,
+    "reason": "Good for the staff, but nobody has said my shop gets cheaper."
+   },
+   "open": {
+    "group": "Savings that show up in prices",
+    "text": "Lower prices on basics. Bread, milk, nappies."
+   }
+  },
+  {
+   "key": "kofi",
+   "name": "Kofi Addo",
+   "age": 20,
+   "occupation": "Engineering student",
+   "location": "Tarnside",
+   "segment": "young",
+   "traits": [
+    "Somewhat affected",
+    "Likes trying new things",
+    "Talkative",
+    "Uses dry humour"
+   ],
+   "bio": "Lives in a shared house where nobody plans dinner before nine. Wears headphones in the shop and considers that a feature.",
+   "influence": 0.49,
+   "activity": 0.88,
+   "start": {
+    "stance": 0.67,
+    "sentiment": 0.5,
+    "emotion": "enthusiastic",
+    "confidence": 0.85,
+    "choice": "Keep shopping there",
+    "trust": 6
+   },
+   "again": 0.67,
+   "first": {
+    "text": "I buy noodles at 21:55 and I would like to do it without small talk or a queue. The later hours alone have my vote.",
+    "theme": "queues"
+   },
+   "final": {
+    "stance": 0.67,
+    "sentiment": 0.5,
+    "emotion": "enthusiastic",
+    "confidence": 0.85,
+    "choice": "Keep shopping there",
+    "trust": 7,
+    "reason": "Open late, quick to pay, and the staff stay."
+   },
+   "open": {
+    "group": "Nothing more",
+    "text": "Honestly nothing. Open at eleven at night and I am yours."
+   }
+  },
+  {
+   "key": "priya",
+   "name": "Priya Nair",
+   "age": 22,
+   "occupation": "Social work student",
+   "location": "Lowmoor",
+   "segment": "young",
+   "traits": [
+    "Somewhat affected",
+    "Wants proof that something works",
+    "Speaks up now and then",
+    "Writes carefully and politely"
+   ],
+   "bio": "Volunteers at a lunch club for older people. Notices who gets left out when things change.",
+   "influence": 0.42,
+   "activity": 0.67,
+   "start": {
+    "stance": 0.33,
+    "sentiment": 0.0,
+    "emotion": "curious",
+    "confidence": 0.35,
+    "choice": "Keep shopping there",
+    "trust": 6
+   },
+   "again": 0.0,
+   "first": {
+    "text": "It would suit me. I do think about the people at the lunch club, though, and several of them cannot read a small screen.",
+    "theme": "machines"
+   },
+   "final": {
+    "stance": 0.33,
+    "sentiment": 0.0,
+    "emotion": "hopeful",
+    "confidence": 0.6,
+    "choice": "Keep shopping there",
+    "trust": 7,
+    "reason": "With staff beside the machines, the people I worry about are not left alone with them."
+   },
+   "open": {
+    "group": "Someone standing by to help at the machines",
+    "text": "Trained people at the machines at all times, not one person watching ten screens."
+   }
+  },
+  {
+   "key": "liam",
+   "name": "Liam Carter",
+   "age": 24,
+   "occupation": "Warehouse worker",
+   "location": "Oldford",
+   "segment": "young",
+   "traits": [
+    "Somewhat affected",
+    "Wants proof that something works",
+    "Speaks up now and then",
+    "Writes short, blunt sentences"
+   ],
+   "bio": "Packs orders at night and sleeps through the morning. Two of his friends worked checkouts before they were cut elsewhere.",
+   "influence": 0.28,
+   "activity": 0.57,
+   "start": {
+    "stance": -0.33,
+    "sentiment": -0.5,
+    "emotion": "skeptical",
+    "confidence": 0.6,
+    "choice": "Keep shopping there",
+    "trust": 4
+   },
+   "again": -0.33,
+   "first": {
+    "text": "My mates lost checkout jobs at the big chain when these came in. Same pitch, same smiles.",
+    "theme": "jobs"
+   },
+   "final": {
+    "stance": 0.33,
+    "sentiment": 0.0,
+    "emotion": "hopeful",
+    "confidence": 0.6,
+    "choice": "Keep shopping there",
+    "trust": 6,
+    "reason": "Nobody gets cut, which was my whole problem with it."
+   },
+   "open": {
+    "group": "The job promise in writing",
+    "text": "The no layoffs promise in every contract."
+   }
+  },
+  {
+   "key": "sofia",
+   "name": "Sofia Marin",
+   "age": 19,
+   "occupation": "Student and barista",
+   "location": "Eskerby",
+   "segment": "young",
+   "traits": [
+    "Barely affected",
+    "Slow to accept change",
+    "Quiet",
+    "Writes casually"
+   ],
+   "bio": "Makes coffee in the mornings and studies history in the afternoons. Rarely takes sides online.",
+   "influence": 0.19,
+   "activity": 0.22,
+   "start": {
+    "stance": 0.0,
+    "sentiment": 0.0,
+    "emotion": "neutral",
+    "confidence": 0.35,
+    "choice": "Keep shopping there",
+    "trust": 5
+   },
+   "again": 0.0,
+   "first": {
+    "text": "I do not mind either way. I like the chat at the till some days, and some days I really do not.",
+    "theme": "contact"
+   },
+   "final": {
+    "stance": 0.0,
+    "sentiment": 0.0,
+    "emotion": "neutral",
+    "confidence": 0.6,
+    "choice": "Keep shopping there",
+    "trust": 5,
+    "reason": "I would use both, depending on the day."
+   },
+   "open": {
+    "group": null,
+    "text": "Not sure there is anything. Maybe ask people again after a few months."
+   }
+  },
+  {
+   "key": "jun",
+   "name": "Jun Park",
+   "age": 26,
+   "occupation": "Software tester",
+   "location": "Tarnside",
+   "segment": "young",
+   "traits": [
+    "Somewhat affected",
+    "Likes trying new things",
+    "Speaks up now and then",
+    "Uses dry humour"
+   ],
+   "bio": "Breaks software for a living and has strong opinions about buttons. Moved here for the lake.",
+   "influence": 0.38,
+   "activity": 0.57,
+   "start": {
+    "stance": 1.0,
+    "sentiment": 0.5,
+    "emotion": "enthusiastic",
+    "confidence": 0.85,
+    "choice": "Keep shopping there",
+    "trust": 7
+   },
+   "again": 1.0,
+   "first": {
+    "text": "Yes, please. But test them with real shoppers first. Most of the bad ones fail at loose vegetables.",
+    "theme": "machines"
+   },
+   "final": {
+    "stance": 0.67,
+    "sentiment": 0.5,
+    "emotion": "enthusiastic",
+    "confidence": 0.85,
+    "choice": "Keep shopping there",
+    "trust": 8,
+    "reason": "Good plan, if they try it in one store before all twelve."
+   },
+   "open": {
+    "group": "Someone standing by to help at the machines",
+    "text": "A trial in one store with somebody watching where people get stuck."
+   }
+  },
+  {
+   "key": "freya",
+   "name": "Freya Holt",
+   "age": 23,
+   "occupation": "Apprentice baker",
+   "location": "Wexcombe",
+   "segment": "young",
+   "traits": [
+    "Somewhat affected",
+    "Wants proof that something works",
+    "Speaks up now and then",
+    "Tells small stories from daily life"
+   ],
+   "bio": "Starts work at four and shops at noon, half asleep. Her aunt was a cashier for twenty years.",
+   "influence": 0.27,
+   "activity": 0.68,
+   "start": {
+    "stance": 0.33,
+    "sentiment": 0.5,
+    "emotion": "hopeful",
+    "confidence": 0.35,
+    "choice": "Keep shopping there",
+    "trust": 6
+   },
+   "again": 0.33,
+   "first": {
+    "text": "I shop at noon after a shift that starts at four. Anything that gets me home sooner sounds lovely.",
+    "theme": "queues"
+   },
+   "final": {
+    "stance": 0.0,
+    "sentiment": 0.0,
+    "emotion": "curious",
+    "confidence": 0.6,
+    "choice": "Keep shopping there",
+    "trust": 5,
+    "reason": "I like the speed, but I still think of what Ellen wrote."
+   },
+   "open": {
+    "group": "The job promise in writing",
+    "text": "The same pay for the people who move, for good and not just for a year."
+   }
+  },
+  {
+   "key": "vera",
+   "name": "Vera Kowalski",
+   "age": 52,
+   "occupation": "Checkout supervisor",
+   "location": "Eskerby",
+   "segment": "staff",
+   "traits": [
+    "Directly affected",
+    "Slow to accept change",
+    "Talkative",
+    "Writes carefully and politely"
+   ],
+   "bio": "Has run the checkouts in Eskerby for nineteen years and trained half the staff in the region. Known by name to most regulars.",
+   "influence": 0.88,
+   "activity": 0.91,
+   "start": {
+    "stance": -1.0,
+    "sentiment": -1.0,
+    "emotion": "anxious",
+    "confidence": 0.85,
+    "choice": "Shop there less",
+    "trust": 3
+   },
+   "again": -1.0,
+   "first": {
+    "text": "I supervise eleven people at the Eskerby checkouts. We heard about this the same day you did. No one has told us what happens to us.",
+    "theme": "jobs"
+   },
+   "final": {
+    "stance": -0.33,
+    "sentiment": 0.0,
+    "emotion": "skeptical",
+    "confidence": 0.6,
+    "choice": "Keep shopping there",
+    "trust": 5,
+    "reason": "My team is safe. I am still not convinced two lanes are enough."
+   },
+   "open": {
+    "group": "The job promise in writing",
+    "text": "Written terms for every person who moves, before the first lane closes."
+   }
+  },
+  {
+   "key": "martin",
+   "name": "Martin Okafor",
+   "age": 45,
+   "occupation": "Butcher counter lead",
+   "location": "Lowmoor",
+   "segment": "staff",
+   "traits": [
+    "Somewhat affected",
+    "Wants proof that something works",
+    "Speaks up now and then",
+    "Writes short, blunt sentences"
+   ],
+   "bio": "Runs the meat counter and is the staff's elected safety contact. Married to a cashier in the same store.",
+   "influence": 0.36,
+   "activity": 0.54,
+   "start": {
+    "stance": -0.67,
+    "sentiment": -0.5,
+    "emotion": "skeptical",
+    "confidence": 0.85,
+    "choice": "Keep shopping there",
+    "trust": 3
+   },
+   "again": -0.67,
+   "first": {
+    "text": "Ask the board one thing. How many jobs. If they cannot say, that is your answer.",
+    "theme": "board"
+   },
+   "final": {
+    "stance": -0.33,
+    "sentiment": 0.0,
+    "emotion": "skeptical",
+    "confidence": 0.6,
+    "choice": "Keep shopping there",
+    "trust": 5,
+    "reason": "It is a promise and I welcome it. I want to see the contracts."
+   },
+   "open": {
+    "group": "The job promise in writing",
+    "text": "New contracts on the table before anything is installed."
+   }
+  },
+  {
+   "key": "ellen",
+   "name": "Ellen Strand",
+   "age": 29,
+   "occupation": "Checkout assistant",
+   "location": "Hallin",
+   "segment": "staff",
+   "traits": [
+    "Directly affected",
+    "Wants proof that something works",
+    "Speaks up now and then",
+    "Tells small stories from daily life"
+   ],
+   "bio": "Works the early lane in Hallin and is raising a son on her own. Likes the regulars more than she lets on.",
+   "influence": 0.51,
+   "activity": 0.69,
+   "start": {
+    "stance": -1.0,
+    "sentiment": -1.0,
+    "emotion": "anxious",
+    "confidence": 0.85,
+    "choice": "Keep shopping there",
+    "trust": 2
+   },
+   "again": -1.0,
+   "first": {
+    "text": "I open the early lane in Hallin. Yesterday a customer asked me if I would still be here in spring, and I had no answer for her.",
+    "theme": "jobs"
+   },
+   "final": {
+    "stance": 0.0,
+    "sentiment": 0.0,
+    "emotion": "hopeful",
+    "confidence": 0.6,
+    "choice": "Keep shopping there",
+    "trust": 5,
+    "reason": "I keep my job and my pay. I will miss the lane."
+   },
+   "open": {
+    "group": "The job promise in writing",
+    "text": "My hours and my pay written down, and training before the change."
+   }
+  },
+  {
+   "key": "pavel",
+   "name": "Pavel Novak",
+   "age": 57,
+   "occupation": "Delivery driver for the co-op",
+   "location": "Wexcombe",
+   "segment": "staff",
+   "traits": [
+    "Directly affected",
+    "Prefers things as they are",
+    "Speaks up now and then",
+    "Writes short, blunt sentences"
+   ],
+   "bio": "Drives between all twelve stores and hears everything. His wife has worked a checkout for sixteen years.",
+   "influence": 0.34,
+   "activity": 0.52,
+   "start": {
+    "stance": -0.67,
+    "sentiment": -1.0,
+    "emotion": "angry",
+    "confidence": 0.85,
+    "choice": "Shop there less",
+    "trust": 1
+   },
+   "again": -0.67,
+   "first": {
+    "text": "My wife has sixteen years at that till. The board has not set foot in our store since the summer.",
+    "theme": "board"
+   },
+   "final": {
+    "stance": -0.67,
+    "sentiment": -0.5,
+    "emotion": "skeptical",
+    "confidence": 0.85,
+    "choice": "Shop there less",
+    "trust": 3,
+    "reason": "Words are cheap. They have not come to our store to say it."
+   },
+   "open": {
+    "group": "The job promise in writing",
+    "text": "Come to the stores, say it to our faces, then sign it."
+   }
+  },
+  {
+   "key": "amira",
+   "name": "Amira Haddad",
+   "age": 24,
+   "occupation": "Part-time cashier",
+   "location": "Oldford",
+   "segment": "staff",
+   "traits": [
+    "Directly affected",
+    "Likes trying new things",
+    "Speaks up now and then",
+    "Writes casually"
+   ],
+   "bio": "Works weekends at the Oldford checkouts to pay for a nursing degree. Has already used self-checkout from the staff side in another shop.",
+   "influence": 0.4,
+   "activity": 0.64,
+   "start": {
+    "stance": -0.33,
+    "sentiment": -0.5,
+    "emotion": "anxious",
+    "confidence": 0.6,
+    "choice": "Keep shopping there",
+    "trust": 4
+   },
+   "again": -0.33,
+   "first": {
+    "text": "I actually liked helping at the machines in my last shop. What scares me is not knowing if I have hours next month.",
+    "theme": "jobs"
+   },
+   "final": {
+    "stance": 0.33,
+    "sentiment": 0.5,
+    "emotion": "hopeful",
+    "confidence": 0.85,
+    "choice": "Keep shopping there",
+    "trust": 7,
+    "reason": "I know I have work, and floor roles suit me better than sitting at a till."
+   },
+   "open": {
+    "group": "Someone standing by to help at the machines",
+    "text": "Enough of us on the floor. One person for ten machines is misery, I have done it."
+   }
+  },
+  {
+   "key": "stefan",
+   "name": "Stefan Lund",
+   "age": 48,
+   "occupation": "Store manager",
+   "location": "Oldford",
+   "segment": "staff",
+   "traits": [
+    "Directly affected",
+    "Wants proof that something works",
+    "Speaks up now and then",
+    "Writes carefully and politely"
+   ],
+   "bio": "Manages the Oldford store and cannot fill his evening shifts. Has to explain the board to the staff and the staff to the board.",
+   "influence": 0.6,
+   "activity": 0.62,
+   "start": {
+    "stance": 0.33,
+    "sentiment": 0.0,
+    "emotion": "hopeful",
+    "confidence": 0.6,
+    "choice": "Keep shopping there",
+    "trust": 7
+   },
+   "again": 0.33,
+   "first": {
+    "text": "I cannot find people for the evening shift. Without some machines we will not be able to stay open longer. I do wish the staff had been told first.",
+    "theme": "queues"
+   },
+   "final": {
+    "stance": 0.67,
+    "sentiment": 0.5,
+    "emotion": "hopeful",
+    "confidence": 0.85,
+    "choice": "Keep shopping there",
+    "trust": 8,
+    "reason": "The staff know where they stand and I can finally open in the evenings."
+   },
+   "open": {
+    "group": "Someone standing by to help at the machines",
+    "text": "Two weeks of training for my team before the first machine arrives."
+   }
+  }
+ ],
+ "rounds": [
+  [
+   {
+    "agent": "vera",
+    "action": "reply",
+    "target": "margit0",
+    "text": "Thank you, Margit. For what it is worth, I would rather ask after your husband than watch six screens.",
+    "theme": "contact"
+   },
+   {
+    "agent": "hannah",
+    "action": "reply",
+    "target": "ellen0",
+    "text": "I had not thought about it from your side, Ellen. I want the later hours, but not at the price of your job.",
+    "theme": "jobs",
+    "sentiment": 0.0,
+    "emotion": "curious",
+    "reason": "I still want the longer hours, but the staff should not pay for them."
+   },
+   {
+    "agent": "margit",
+    "action": "post",
+    "text": "Ask yourselves who the longer hours are for. I have never once needed butter at eleven at night.",
+    "theme": "queues"
+   },
+   {
+    "agent": "kofi",
+    "action": "reply",
+    "target": "walter0",
+    "text": "Please fix the voice. I have been told to remove an item I was holding in my own hand.",
+    "theme": "machines"
+   },
+   {
+    "agent": "camille",
+    "action": "post",
+    "text": "Could someone from the board say plainly what happens to the checkout staff? Everything else depends on that for me.",
+    "theme": "jobs"
+   },
+   {
+    "agent": "arthur",
+    "action": "reply",
+    "target": "ingrid0",
+    "text": "You will not get those numbers, Ingrid. I asked at the last annual meeting about the freezers and I am still waiting.",
+    "theme": "board"
+   },
+   {
+    "agent": "rafael",
+    "action": "reply",
+    "target": "kofi0",
+    "text": "One day you will be sixty and you will want the small talk.",
+    "theme": "contact"
+   },
+   {
+    "agent": "priya",
+    "action": "post",
+    "text": "I asked at the lunch club today. Most of them were not against machines. They were afraid of being stuck with nobody to ask.",
+    "theme": "machines",
+    "stance": 0.0,
+    "sentiment": 0.0,
+    "emotion": "curious",
+    "reason": "The people at the lunch club are worried about being left alone with a machine."
+   },
+   {
+    "agent": "deepak",
+    "action": "agree",
+    "target": "hannah0"
+   },
+   {
+    "agent": "martin",
+    "action": "agree",
+    "target": "vera0"
+   },
+   {
+    "agent": "pavel",
+    "action": "agree",
+    "target": "martin0"
+   },
+   {
+    "agent": "nell",
+    "action": "agree",
+    "target": "margit0"
+   },
+   {
+    "agent": "freya",
+    "action": "agree",
+    "target": "ellen0"
+   },
+   {
+    "agent": "tomas",
+    "action": "agree",
+    "target": "liam0"
+   },
+   {
+    "agent": "olivia",
+    "action": "agree",
+    "target": "ingrid0"
+   },
+   {
+    "agent": "stefan",
+    "action": "pass"
+   },
+   {
+    "agent": "jun",
+    "action": "pass"
+   }
+  ],
+  [
+   {
+    "agent": "ellen",
+    "action": "post",
+    "text": "I did the sums last night. If my lane closes and nothing else comes, I have about two months. That is what this plan looks like from my kitchen table.",
+    "theme": "jobs"
+   },
+   {
+    "agent": "freya",
+    "action": "reply",
+    "target": "ellen0",
+    "text": "My aunt was a cashier for twenty years and nobody told her anything either. I came here for a quicker lunch and now I feel a bit ashamed.",
+    "theme": "jobs",
+    "stance": -0.33,
+    "sentiment": -0.5,
+    "emotion": "anxious",
+    "reason": "I do not want a quicker lunch if Ellen loses her job over it."
+   },
+   {
+    "agent": "jonas",
+    "action": "reply",
+    "target": "vera0",
+    "text": "Did not know they had told you nothing. That is not how you treat people.",
+    "theme": "jobs",
+    "stance": 0.0,
+    "sentiment": -0.5,
+    "emotion": "skeptical",
+    "reason": "The staff were told nothing. I am not backing it until that is sorted."
+   },
+   {
+    "agent": "camille",
+    "action": "reply",
+    "target": "arthur1",
+    "text": "That worries me more than the machines do. If they do not answer simple questions now, why would they later?",
+    "theme": "board",
+    "stance": -0.33,
+    "sentiment": -0.5,
+    "emotion": "skeptical",
+    "reason": "The board has not said what happens to the staff, and silence is an answer too."
+   },
+   {
+    "agent": "martin",
+    "action": "post",
+    "text": "Two staffed lanes means two people per shift. We have nine at Lowmoor. Do the maths.",
+    "theme": "jobs"
+   },
+   {
+    "agent": "olivia",
+    "action": "post",
+    "text": "A fair plan would name three things: what happens to the staff, what it costs, and what members get back. So far we have none of them.",
+    "theme": "savings",
+    "sentiment": 0.0,
+    "emotion": "curious",
+    "reason": "The idea is sound but the plan leaves out the important parts."
+   },
+   {
+    "agent": "margit",
+    "action": "reply",
+    "target": "kofi1",
+    "text": "You see, even the young man is being scolded by it.",
+    "theme": "machines"
+   },
+   {
+    "agent": "stefan",
+    "action": "reply",
+    "target": "camille1",
+    "text": "I am a store manager and I have asked the same question. I have been told an answer is coming. I would not wait quietly for it.",
+    "theme": "jobs"
+   },
+   {
+    "agent": "bernard",
+    "action": "post",
+    "text": "May I ask how the two staffed lanes will be shared out over the day? If they are both closed at two in the afternoon, they are of no use to me.",
+    "theme": "machines"
+   },
+   {
+    "agent": "hannah",
+    "action": "agree",
+    "target": "camille1"
+   },
+   {
+    "agent": "liam",
+    "action": "agree",
+    "target": "vera1"
+   },
+   {
+    "agent": "dolores",
+    "action": "agree",
+    "target": "priya1"
+   },
+   {
+    "agent": "pavel",
+    "action": "agree",
+    "target": "arthur1"
+   },
+   {
+    "agent": "amira",
+    "action": "agree",
+    "target": "ellen0"
+   },
+   {
+    "agent": "vera",
+    "action": "agree",
+    "target": "hannah1"
+   },
+   {
+    "agent": "walter",
+    "action": "disagree",
+    "target": "margit1"
+   },
+   {
+    "agent": "rafael",
+    "action": "pass"
+   }
+  ],
+  [
+   {
+    "agent": "ellen",
+    "action": "post",
+    "text": "I read it three times. No layoffs, same pay. I slept last night. I will miss my early lane, but I can breathe.",
+    "theme": "jobs",
+    "stance": -0.33,
+    "sentiment": 0.0,
+    "emotion": "hopeful",
+    "reason": "I keep my job and my pay, which was the thing that kept me awake."
+   },
+   {
+    "agent": "vera",
+    "action": "post",
+    "text": "This is good news and I told my team so. I also told them to wait until it is on paper. Both things are true.",
+    "theme": "jobs",
+    "stance": -0.67,
+    "sentiment": 0.0,
+    "emotion": "skeptical",
+    "reason": "The team is safe for now. I want it in writing before I relax."
+   },
+   {
+    "agent": "liam",
+    "action": "post",
+    "text": "Fair play. That is not what the big chain did. If nobody gets cut I have no problem with it.",
+    "theme": "jobs",
+    "stance": 0.33,
+    "sentiment": 0.5,
+    "emotion": "hopeful",
+    "reason": "Nobody gets cut, and that was my problem with it."
+   },
+   {
+    "agent": "camille",
+    "action": "reply",
+    "target": "stefan2",
+    "text": "This is the answer I was waiting for. I still want to know how long the promise lasts.",
+    "theme": "board",
+    "stance": 0.0,
+    "sentiment": 0.0,
+    "emotion": "curious",
+    "reason": "The staff are kept on. I want to know for how long."
+   },
+   {
+    "agent": "amira",
+    "action": "reply",
+    "target": "priya1",
+    "text": "That could be my job now, helping exactly the people you describe. I would like that more than sitting at a till.",
+    "theme": "machines",
+    "stance": 0.33,
+    "sentiment": 0.5,
+    "emotion": "hopeful",
+    "reason": "I know I have hours, and helping people at the machines is work I enjoy."
+   },
+   {
+    "agent": "pavel",
+    "action": "post",
+    "text": "No layoffs this year. And next year? It does not say. My wife noticed that before I did.",
+    "theme": "board",
+    "sentiment": -0.5,
+    "emotion": "skeptical",
+    "reason": "The promise has no date on it, and I do not trust what is left out."
+   },
+   {
+    "agent": "arthur",
+    "action": "reply",
+    "target": "martin0",
+    "text": "Well, now they have answered. I will believe it when it survives one bad year.",
+    "theme": "board"
+   },
+   {
+    "agent": "jonas",
+    "action": "post",
+    "text": "Good. Staff keep their jobs and I get my lunch break back. That will do.",
+    "theme": "jobs",
+    "stance": 0.33,
+    "sentiment": 0.5,
+    "emotion": "hopeful",
+    "reason": "The staff are looked after, so I am back to wanting a shorter queue."
+   },
+   {
+    "agent": "nell",
+    "action": "post",
+    "text": "I am so relieved for them. It still leaves me wondering who I will say good morning to.",
+    "theme": "contact",
+    "sentiment": 0.0,
+    "emotion": "anxious",
+    "reason": "I am happy for the staff, but I still lose the person at the till."
+   },
+   {
+    "agent": "grace",
+    "action": "reply",
+    "target": "bernard2",
+    "text": "Same question from a mother of four. But if the people stay, somebody can open a lane when it gets busy, so I am coming round to it.",
+    "theme": "queues",
+    "stance": 0.33,
+    "sentiment": 0.0,
+    "emotion": "hopeful",
+    "reason": "If the staff stay, there are people to open a lane for a full trolley."
+   },
+   {
+    "agent": "martin",
+    "action": "reply",
+    "target": "olivia2",
+    "text": "One of your three is answered. I want to see the other two, and the contracts.",
+    "theme": "jobs",
+    "stance": -0.33,
+    "sentiment": 0.0,
+    "emotion": "skeptical",
+    "reason": "It is a real promise. I am waiting for the contracts."
+   },
+   {
+    "agent": "priya",
+    "action": "agree",
+    "target": "amira0",
+    "stance": 0.33,
+    "sentiment": 0.5,
+    "emotion": "hopeful",
+    "reason": "There will be staff next to the machines, so nobody is left alone with them."
+   },
+   {
+    "agent": "erin",
+    "action": "agree",
+    "target": "olivia2",
+    "stance": 0.33,
+    "sentiment": 0.0,
+    "emotion": "hopeful",
+    "reason": "If they keep the staff, they may keep their word on prices too."
+   },
+   {
+    "agent": "tomas",
+    "action": "agree",
+    "target": "ellen2",
+    "stance": 0.0,
+    "sentiment": 0.0,
+    "emotion": "curious",
+    "reason": "They kept the people. My old firm did not."
+   },
+   {
+    "agent": "freya",
+    "action": "agree",
+    "target": "camille1",
+    "stance": 0.0,
+    "sentiment": 0.0,
+    "emotion": "hopeful",
+    "reason": "The staff keep their pay, so I feel better about it."
+   },
+   {
+    "agent": "dolores",
+    "action": "agree",
+    "target": "ellen2",
+    "stance": -0.33,
+    "sentiment": 0.0,
+    "emotion": "curious",
+    "reason": "Somebody will be there to help me with the machine."
+   },
+   {
+    "agent": "hannah",
+    "action": "agree",
+    "target": "stefan2",
+    "sentiment": 0.5,
+    "emotion": "hopeful",
+    "reason": "The staff are safe, so I can want the longer hours without feeling guilty."
+   },
+   {
+    "agent": "deepak",
+    "action": "agree",
+    "target": "stefan0"
+   },
+   {
+    "agent": "olivia",
+    "action": "agree",
+    "target": "stefan2",
+    "stance": 0.67,
+    "sentiment": 0.5,
+    "emotion": "hopeful",
+    "reason": "The biggest gap in the plan is closed."
+   },
+   {
+    "agent": "margit",
+    "action": "agree",
+    "target": "bernard2",
+    "stance": -0.67,
+    "sentiment": -0.5,
+    "emotion": "frustrated",
+    "reason": "Vera keeps her job, and I give them credit for that. It is still a shop full of machines."
+   },
+   {
+    "agent": "stefan",
+    "action": "agree",
+    "target": "ellen2",
+    "stance": 0.67,
+    "sentiment": 0.5,
+    "emotion": "hopeful",
+    "reason": "I can finally tell my team where they stand."
+   },
+   {
+    "agent": "bernard",
+    "action": "pass",
+    "stance": -0.67,
+    "reason": "The staff are treated decently, which I respect. The screens are still a problem for me."
+   },
+   {
+    "agent": "rafael",
+    "action": "disagree",
+    "target": "deepak0"
+   },
+   {
+    "agent": "ingrid",
+    "action": "pass"
+   },
+   {
+    "agent": "walter",
+    "action": "pass"
+   },
+   {
+    "agent": "kofi",
+    "action": "pass"
+   },
+   {
+    "agent": "sofia",
+    "action": "pass"
+   },
+   {
+    "agent": "jun",
+    "action": "pass"
+   }
+  ],
+  [
+   {
+    "agent": "hannah",
+    "action": "post",
+    "text": "So the people stay and the shop is open when I finish work. I would sign up for that today.",
+    "theme": "queues"
+   },
+   {
+    "agent": "margit",
+    "action": "reply",
+    "target": "nell3",
+    "text": "You will say it to me, Nell. Tuesdays and Fridays, by the bread. But they should keep a proper lane for the two of us as well.",
+    "theme": "contact"
+   },
+   {
+    "agent": "camille",
+    "action": "reply",
+    "target": "pavel3",
+    "text": "Your wife is right to ask. I wrote to the board this morning and asked for a date and a signature.",
+    "theme": "board",
+    "stance": 0.33,
+    "sentiment": 0.0,
+    "emotion": "hopeful",
+    "reason": "The main worry is answered and members can push for the rest."
+   },
+   {
+    "agent": "jun",
+    "action": "post",
+    "text": "Suggestion: run it in one store for two months, write down every time somebody needs help, and fix that before the other eleven.",
+    "theme": "machines",
+    "stance": 0.67,
+    "reason": "I like it, but it should be tested in one store before all twelve."
+   },
+   {
+    "agent": "amira",
+    "action": "post",
+    "text": "From someone who has done it: one helper for four machines works. One for ten does not, and then everybody blames the machine.",
+    "theme": "machines"
+   },
+   {
+    "agent": "ingrid",
+    "action": "reply",
+    "target": "olivia2",
+    "text": "I agree with your list. Wages stay the same now, so the savings are smaller than people think. I would still like to see the sum.",
+    "theme": "savings"
+   },
+   {
+    "agent": "rafael",
+    "action": "reply",
+    "target": "ellen3",
+    "text": "I am happy for you, truly. Come and work at the fish counter, you would have them all laughing.",
+    "theme": "contact",
+    "stance": -0.33,
+    "sentiment": 0.0,
+    "emotion": "hopeful",
+    "reason": "The staff are safe, so I am less angry about it."
+   },
+   {
+    "agent": "vera",
+    "action": "reply",
+    "target": "arthur3",
+    "text": "One bad year is a fair test, Arthur. I have asked for it to run for five.",
+    "theme": "board"
+   },
+   {
+    "agent": "kofi",
+    "action": "agree",
+    "target": "hannah0"
+   },
+   {
+    "agent": "deepak",
+    "action": "agree",
+    "target": "jonas3"
+   },
+   {
+    "agent": "olivia",
+    "action": "agree",
+    "target": "camille3"
+   },
+   {
+    "agent": "martin",
+    "action": "agree",
+    "target": "vera3"
+   },
+   {
+    "agent": "nell",
+    "action": "agree",
+    "target": "ellen3"
+   },
+   {
+    "agent": "grace",
+    "action": "agree",
+    "target": "dolores0"
+   },
+   {
+    "agent": "walter",
+    "action": "agree",
+    "target": "amira3"
+   },
+   {
+    "agent": "priya",
+    "action": "pass"
+   },
+   {
+    "agent": "ellen",
+    "action": "pass"
+   }
+  ],
+  [
+   {
+    "agent": "vera",
+    "action": "post",
+    "text": "The board came to Eskerby today. We get written terms before any lane closes, and two weeks of training. I asked about more than two lanes and got a maybe.",
+    "theme": "jobs",
+    "stance": -0.33,
+    "sentiment": 0.0,
+    "emotion": "skeptical",
+    "reason": "Written terms are coming for my team. Two lanes are still too few."
+   },
+   {
+    "agent": "ingrid",
+    "action": "post",
+    "text": "If the wages stay, the gain is in longer hours and shorter queues, not in cost. That is a reasonable thing to want, as long as they say so honestly.",
+    "theme": "savings",
+    "stance": 0.33,
+    "sentiment": 0.0,
+    "emotion": "hopeful",
+    "reason": "The staff stay and the reason for it makes sense now."
+   },
+   {
+    "agent": "dolores",
+    "action": "reply",
+    "target": "amira4",
+    "text": "One for four sounds right. If it is you standing there, I will even bring my handbag.",
+    "theme": "machines",
+    "stance": 0.0,
+    "sentiment": 0.5,
+    "emotion": "curious",
+    "reason": "With a helper close by I could use one for a small basket."
+   },
+   {
+    "agent": "pavel",
+    "action": "reply",
+    "target": "vera4",
+    "text": "Five years I could respect. They have not been to Wexcombe yet.",
+    "theme": "board"
+   },
+   {
+    "agent": "margit",
+    "action": "post",
+    "text": "I asked for one lane that is never closed. Not two that are sometimes open. One, always.",
+    "theme": "contact"
+   },
+   {
+    "agent": "erin",
+    "action": "post",
+    "text": "Lovely for the staff, and I mean it. Has anyone said a word about prices, though?",
+    "theme": "savings",
+    "sentiment": 0.0,
+    "emotion": "curious",
+    "reason": "The staff are fine now. I am still waiting to hear about prices."
+   },
+   {
+    "agent": "deepak",
+    "action": "reply",
+    "target": "jun4",
+    "text": "Run it on a Saturday at eleven. If it holds up then, it holds up anywhere.",
+    "theme": "queues"
+   },
+   {
+    "agent": "priya",
+    "action": "reply",
+    "target": "margit4",
+    "text": "Could the co-op make that official? A slow lane with a chair next to it. The lunch club would come every week.",
+    "theme": "contact",
+    "sentiment": 0.5,
+    "emotion": "hopeful"
+   },
+   {
+    "agent": "ellen",
+    "action": "agree",
+    "target": "rafael4",
+    "stance": 0.0,
+    "sentiment": 0.0,
+    "emotion": "hopeful",
+    "reason": "The floor role sounds like something I could enjoy."
+   },
+   {
+    "agent": "kofi",
+    "action": "agree",
+    "target": "jun4"
+   },
+   {
+    "agent": "stefan",
+    "action": "agree",
+    "target": "amira4"
+   },
+   {
+    "agent": "camille",
+    "action": "agree",
+    "target": "vera4"
+   },
+   {
+    "agent": "hannah",
+    "action": "agree",
+    "target": "camille4"
+   },
+   {
+    "agent": "arthur",
+    "action": "agree",
+    "target": "pavel3"
+   },
+   {
+    "agent": "liam",
+    "action": "agree",
+    "target": "ellen3"
+   },
+   {
+    "agent": "freya",
+    "action": "pass"
+   },
+   {
+    "agent": "rafael",
+    "action": "pass"
+   }
+  ],
+  [
+   {
+    "agent": "nell",
+    "action": "reply",
+    "target": "priya5",
+    "text": "A slow lane with a chair. That is the first idea in all of this that was made with me in mind.",
+    "theme": "contact",
+    "sentiment": 0.0,
+    "emotion": "hopeful",
+    "reason": "Someone finally thought about the people who come for company."
+   },
+   {
+    "agent": "margit",
+    "action": "reply",
+    "target": "priya5",
+    "text": "I would use it every morning, and I would complain a good deal less.",
+    "theme": "contact"
+   },
+   {
+    "agent": "stefan",
+    "action": "post",
+    "text": "I have asked if Oldford can be the first store to try it, with one helper for four machines and a slow lane next to them.",
+    "theme": "machines"
+   },
+   {
+    "agent": "martin",
+    "action": "post",
+    "text": "I will change my mind when I have read the contract, not before. But I am willing to read it.",
+    "theme": "jobs"
+   },
+   {
+    "agent": "olivia",
+    "action": "reply",
+    "target": "erin5",
+    "text": "Nobody has. I will ask for it at the annual meeting. Half of any savings into basics would be a good start.",
+    "theme": "savings"
+   },
+   {
+    "agent": "arthur",
+    "action": "reply",
+    "target": "ingrid5",
+    "text": "Then let them put it to a vote. If it is a good plan it will pass.",
+    "theme": "board"
+   },
+   {
+    "agent": "hannah",
+    "action": "post",
+    "text": "My evening looks like this: shift ends at nine, shop until half past, home. That is worth a lot to me.",
+    "theme": "queues"
+   },
+   {
+    "agent": "tomas",
+    "action": "post",
+    "text": "I still pay at the lane. But I will not stop anybody else from using the machines.",
+    "theme": "machines"
+   },
+   {
+    "agent": "vera",
+    "action": "agree",
+    "target": "priya5"
+   },
+   {
+    "agent": "camille",
+    "action": "agree",
+    "target": "ingrid5"
+   },
+   {
+    "agent": "walter",
+    "action": "agree",
+    "target": "jun4"
+   },
+   {
+    "agent": "amira",
+    "action": "agree",
+    "target": "dolores5"
+   },
+   {
+    "agent": "jun",
+    "action": "agree",
+    "target": "deepak5"
+   },
+   {
+    "agent": "ellen",
+    "action": "agree",
+    "target": "vera5"
+   },
+   {
+    "agent": "rafael",
+    "action": "agree",
+    "target": "margit5"
+   },
+   {
+    "agent": "pavel",
+    "action": "disagree",
+    "target": "hannah4"
+   },
+   {
+    "agent": "kofi",
+    "action": "pass"
+   }
+  ]
+ ],
+ "report": {
+  "headline": "Support recovered once the staff's jobs were safe",
+  "summary": "The simulated members began doubtful: 10 of 28 supported replacing most staffed checkouts. Support fell to 7 of 28 after two rounds, mostly because no one had said what would happen to the checkout staff. When the board promised no layoffs in round 3, support rose to 13 of 28 in that round and stood at 14 of 28 in the private final poll. The remaining opposition came mainly from older members who rely on a person at the till and from staff who want the promise in writing.",
+  "findings": [
+   {
+    "title": "Silence about jobs cost more support than the machines did",
+    "detail": "Before the promise, the most heated posts came from checkout staff who had not been told what would happen to them. Two early supporters, Freya and Jonas, stepped back after reading those posts.",
+    "evidence": [
+     "vera0",
+     "ellen2",
+     "jonas2"
+    ]
+   },
+   {
+    "title": "The no layoffs promise was the turning point",
+    "detail": "Support went from 7 to 13 of 28 in round 3, the largest move of the run. Liam, Amira and Grace went from opposing the plan to supporting it.",
+    "evidence": [
+     "ellen3",
+     "liam3",
+     "grace3"
+    ]
+   },
+   {
+    "title": "Parents came round, older members mostly did not",
+    "detail": "At the end 6 of 8 busy parents supported the plan, against 2 of 8 long-time older members. The parents spoke of queues and opening hours. The older members spoke of hands, screens and company.",
+    "evidence": [
+     "hannah4",
+     "bernard0",
+     "nell0"
+    ]
+   },
+   {
+    "title": "A slow lane gave opponents something to like",
+    "detail": "Margit asked for one lane that never closes. Priya, a supporter, suggested a slow lane with a chair, and Nell and Margit welcomed it although both still opposed the plan at the end.",
+    "evidence": [
+     "margit5",
+     "priya5",
+     "nell6"
+    ]
+   }
+  ],
+  "risks": [
+   "The promise names no end date, and several people noticed. Without written terms the goodwill could fade.",
+   "Two staffed lanes that close at quiet times would shut out members who cannot use a screen.",
+   "No one has said whether prices will change, and one parent on a tight budget was still asking near the end."
+  ],
+  "recommendations": [
+   "Put the staff promise in writing with a date before the first lane closes.",
+   "Keep one staffed lane open at all hours and try it as a slow lane.",
+   "Test the plan in one store with one helper for four machines, then share the results.",
+   "Ask real older members and checkout staff about these points before deciding."
+  ],
+  "confidence": "These are 28 written personas, not a survey of members. Use the arguments and the order in which they came up. Do not use the percentages as a forecast."
+ }
+}

@@ -20,6 +20,14 @@ Baseline and final are asked the same way, privately, of everyone. That is what 
 them comparable. Stance is always measured toward one sentence, the proposition, which
 Current derives from your question and shows at the top of the results.
 
+Two cases change which answers the final numbers use, and the results say which one
+applied:
+
+| Case | Final numbers come from |
+|---|---|
+| A simulation with 0 rounds | The baseline. There is no discussion and no final poll, so change from baseline and minds changed are not reported. Open outcomes are asked at the baseline |
+| A run that stopped before half the agents answered the final poll | Each agent's last known view from the discussion |
+
 Stance runs from −1 (strongly oppose) to +1 (strongly support). Agents answer with
 labels such as "slightly oppose"; Current maps the labels to numbers. Three bands are
 used throughout:
@@ -47,7 +55,7 @@ used throughout:
 | Segments | Size, support, sentiment and most chosen option for each segment. Segments under 10 agents show counts, not percentages | Who differs |
 | Most engaged voices | Agents ranked by 2 × replies received + agreements + 0.5 × disagreements | Who the conversation formed around. It measures attention, not persuasion |
 | Voice gap | Support among agents who posted during discussion minus support among all agents | Whether the loud part of the population differs from the whole |
-| Engagement | Posts, replies and reactions per round, and the share of agents who took part | How much the topic matters to this population |
+| Engagement | Posts, replies and reactions per round, and participation: agents who posted, replied or reacted, divided by the agents who were active in that round | How much the topic matters to this population |
 
 ## Intervals
 
@@ -72,13 +80,16 @@ comparison view reports the difference in support and in each shared choice opti
 
 Each result carries a reliability section:
 
-- sample size, the share of agents who answered each poll, and the share of model calls
-  that failed;
+- coverage, which is the number of agents behind the final numbers divided by the number
+  you asked for, and the share of model calls that failed;
 - mean confidence reported by agents;
 - stance changes that agents gave no reason for, which Current discards and counts;
 - variety warnings: a baseline with almost no spread in stance (standard deviation
   under 0.15), 95% or more of agents picking the same option, or more than 20% of posts
-  being near copies of earlier posts.
+  being near copies of earlier posts;
+- a warning when minds changed is no larger than answer noise, when coverage is low,
+  when many model calls failed, or when the themes or the written report could not be
+  produced.
 
 ## Limits
 

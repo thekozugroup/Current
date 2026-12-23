@@ -1,0 +1,638 @@
+//! Reading and writing what a run produces.
+
+use chrono::Utc;
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+
+use super::{STALE_AFTER_SECS, Store, found, from_json, from_word, json, word};
+use crate::{
+    error::ApiError,
+    metrics::Headline,
+    model::{
+        Action, Agent, AgentState, Emotion, Follow, Issue, OpenAnswer, Phase, Post, Progress,
+        Reaction, SimulationConfig, SimulationStatus, Stage, Theme, Usage,
+    },
+    report::Report,
+    util::now,
+};
+
+/// Everything stored about one run. Metrics are computed from this and nothing else.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct RunData {
+    pub config: SimulationConfig,
+    pub usage: Usage,
+    /// In creation order.
+    pub agents: Vec<Agent>,
+    pub follows: Vec<Follow>,
+    /// Ordered by stage, round, then agent.
+    pub states: Vec<AgentState>,
+    /// Ordered by `seq`.
+    pub posts: Vec<Post>,
+    pub reactions: Vec<Reaction>,
+    pub themes: Vec<Theme>,
+    pub open_answers: Vec<OpenAnswer>,
+    pub issues: Vec<Issue>,
+    pub report: Option<Report>,
+}
+
+/// What a step of a run adds.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct StepRecord {
+    pub agents: Vec<Agent>,
+    pub follows: Vec<Follow>,
+    pub states: Vec<AgentState>,
+    pub posts: Vec<Post>,
+    pub reactions: Vec<Reaction>,
+    pub open_answers: Vec<OpenAnswer>,
+    pub issues: Vec<Issue>,
+}
+
+/// What is known when a run starts.
+#[derive(Debug, Clone)]
+pub(crate) struct RunStart<'a> {
+    pub id: &'a str,
+    pub token: &'a str,
+    pub config: &'a SimulationConfig,
+    pub provider_name: &'a str,
+    pub model: &'a str,
+}
+
+/// Write access for one run. Every write fails once the simulation was deleted or
+/// taken over, which is how a run finds out that it should stop.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Writer<'a> {
+    pub store: &'a Store,
+    pub id: &'a str,
+    pub token: &'a str,
+}
+
+/// Answer to a heartbeat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Pulse {
+    Continue,
+    CancelRequested,
+    /// Deleted, or marked as interrupted by another process.
+    Lost,
+}
+
+impl Store {
+    /// Moves a simulation to `running` and clears whatever an earlier run left.
+    pub(crate) fn start_run(&self, start: &RunStart<'_>) -> Result<(), ApiError> {
+        self.write(|t| {
+            let status: Option<String> = t
+                .query_row(
+                    "SELECT status FROM simulations WHERE id = ?1",
+                    [start.id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            match status.as_deref() {
+                None => return Err(ApiError::not_found("simulation")),
+                Some("running") => {
+                    return Err(ApiError::conflict("This simulation is already running."));
+                }
+                Some("completed") => {
+                    return Err(ApiError::conflict(
+                        "This simulation is finished. Duplicate it to run it again.",
+                    ));
+                }
+                Some(_) => {}
+            }
+            // Follows, posts, reactions, states and answers go with the agents.
+            for table in ["agents", "themes", "issues"] {
+                t.execute(
+                    &format!("DELETE FROM {table} WHERE simulation_id = ?1"),
+                    [start.id],
+                )?;
+            }
+            let progress = Progress {
+                phase: Phase::Preparing,
+                total_rounds: start.config.rounds,
+                message: "Starting".to_owned(),
+                ..Progress::default()
+            };
+            t.execute(
+                "UPDATE simulations SET status = 'running', config = ?2, progress = ?3, usage = ?4,
+                    error = NULL, headline = NULL, report = NULL, proposition = '', brief = '',
+                    provider_name = ?5, model = ?6, run_token = ?7, heartbeat_at = ?8,
+                    cancel_requested = 0, started_at = ?9, finished_at = NULL, updated_at = ?9
+                 WHERE id = ?1",
+                params![
+                    start.id,
+                    json(start.config)?,
+                    json(&progress)?,
+                    json(&Usage::default())?,
+                    start.provider_name,
+                    start.model,
+                    start.token,
+                    Utc::now().timestamp(),
+                    now(),
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Asks the process that owns a run to stop it.
+    pub(crate) fn request_cancel(&self, id: &str) -> Result<(), ApiError> {
+        let changed = self.lock().execute(
+            "UPDATE simulations SET cancel_requested = 1 WHERE id = ?1 AND status = 'running'",
+            [id],
+        )?;
+        if changed == 0 {
+            return Err(ApiError::conflict("This simulation is not running."));
+        }
+        Ok(())
+    }
+
+    /// Marks runs whose process is gone as failed. `mine` are runs this process is
+    /// working on, which are alive even if the computer was asleep.
+    pub(crate) fn sweep_stale(&self, mine: &[String]) -> Result<(), ApiError> {
+        let limit = Utc::now().timestamp() - STALE_AFTER_SECS;
+        let connection = self.lock();
+        let stale: Vec<String> = connection
+            .prepare_cached(
+                "SELECT id FROM simulations WHERE status = 'running' AND coalesce(heartbeat_at, 0) < ?1",
+            )?
+            .query_map([limit], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        for id in stale.iter().filter(|id| !mine.contains(id)) {
+            connection.execute(
+                "UPDATE simulations SET status = 'failed', error = 'Interrupted', run_token = NULL,
+                    finished_at = ?2, updated_at = ?2
+                 WHERE id = ?1 AND status = 'running' AND coalesce(heartbeat_at, 0) < ?3",
+                params![id, now(), limit],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Loads everything a run stored, as one consistent snapshot.
+    pub(crate) fn run_data(&self, id: &str) -> Result<RunData, ApiError> {
+        let mut connection = self.lock();
+        let t = connection.transaction()?;
+        load(&t, id)
+    }
+
+    /// Stores a finished run in one go. Used for the sample.
+    pub(crate) fn import_run(
+        &self,
+        id: &str,
+        data: &RunData,
+        meta: &ImportMeta<'_>,
+    ) -> Result<(), ApiError> {
+        self.write(|t| {
+            insert_themes(t, id, &data.themes)?;
+            insert_step(
+                t,
+                id,
+                &StepRecord {
+                    agents: data.agents.clone(),
+                    follows: data.follows.clone(),
+                    states: data.states.clone(),
+                    posts: data.posts.clone(),
+                    reactions: data.reactions.clone(),
+                    open_answers: data.open_answers.clone(),
+                    issues: data.issues.clone(),
+                },
+            )?;
+            let progress = Progress {
+                phase: Phase::Done,
+                round: data.config.rounds,
+                total_rounds: data.config.rounds,
+                fraction: 1.0,
+                message: "Done".to_owned(),
+                ..Progress::default()
+            };
+            let changed = t.execute(
+                "UPDATE simulations SET status = 'completed', sample = 1, progress = ?2, usage = ?3,
+                    headline = ?4, report = ?5, proposition = ?6, brief = ?7, provider_name = ?8,
+                    model = ?9, started_at = ?10, finished_at = ?11, updated_at = ?11 WHERE id = ?1",
+                params![
+                    id,
+                    json(&progress)?,
+                    json(&data.usage)?,
+                    json(meta.headline)?,
+                    json(&data.report)?,
+                    meta.proposition,
+                    meta.brief,
+                    meta.provider_name,
+                    meta.model,
+                    meta.started_at,
+                    meta.finished_at,
+                ],
+            )?;
+            found(changed, "simulation")
+        })
+    }
+}
+
+/// Fields of an imported run that live on the simulation itself.
+#[derive(Debug, Clone)]
+pub(crate) struct ImportMeta<'a> {
+    pub headline: &'a Headline,
+    pub proposition: &'a str,
+    pub brief: &'a str,
+    pub provider_name: &'a str,
+    pub model: &'a str,
+    pub started_at: &'a str,
+    pub finished_at: &'a str,
+}
+
+impl Writer<'_> {
+    fn write(
+        &self,
+        work: impl FnOnce(&Transaction<'_>) -> Result<(), ApiError>,
+    ) -> Result<(), ApiError> {
+        self.store.write(|t| {
+            let owned: bool = t.query_row(
+                "SELECT EXISTS (SELECT 1 FROM simulations WHERE id = ?1 AND run_token = ?2 AND status = 'running')",
+                [self.id, self.token],
+                |row| row.get(0),
+            )?;
+            if !owned {
+                return Err(ApiError::conflict("This run was stopped elsewhere."));
+            }
+            work(t)
+        })
+    }
+
+    pub(crate) fn heartbeat(&self) -> Result<Pulse, ApiError> {
+        let cancel: Option<bool> = self
+            .store
+            .lock()
+            .query_row(
+                "UPDATE simulations SET heartbeat_at = ?3
+                 WHERE id = ?1 AND run_token = ?2 AND status = 'running' RETURNING cancel_requested",
+                params![self.id, self.token, Utc::now().timestamp()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(match cancel {
+            None => Pulse::Lost,
+            Some(true) => Pulse::CancelRequested,
+            Some(false) => Pulse::Continue,
+        })
+    }
+
+    pub(crate) fn brief(&self, proposition: &str, brief: &str) -> Result<(), ApiError> {
+        self.write(|t| {
+            t.execute(
+                "UPDATE simulations SET proposition = ?2, brief = ?3 WHERE id = ?1",
+                [self.id, proposition, brief],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub(crate) fn progress(&self, progress: &Progress, usage: &Usage) -> Result<(), ApiError> {
+        self.write(|t| {
+            t.execute(
+                "UPDATE simulations SET progress = ?2, usage = ?3, updated_at = ?4 WHERE id = ?1",
+                params![self.id, json(progress)?, json(usage)?, now()],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Stores the output of one step in one transaction.
+    pub(crate) fn step(&self, record: &StepRecord) -> Result<(), ApiError> {
+        self.write(|t| insert_step(t, self.id, record))
+    }
+
+    pub(crate) fn headline(&self, headline: &Headline) -> Result<(), ApiError> {
+        self.write(|t| {
+            t.execute(
+                "UPDATE simulations SET headline = ?2 WHERE id = ?1",
+                params![self.id, json(headline)?],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Stores themes with the posts sorted into them, as `(post id, theme id)`.
+    pub(crate) fn themes(
+        &self,
+        themes: &[Theme],
+        assigned: &[(String, String)],
+    ) -> Result<(), ApiError> {
+        self.write(|t| {
+            insert_themes(t, self.id, themes)?;
+            let mut statement = t.prepare_cached("UPDATE posts SET theme_id = ?2 WHERE id = ?1")?;
+            for (post, theme) in assigned {
+                statement.execute([post, theme])?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Stores which group each open answer belongs to, as `(agent id, group)`.
+    pub(crate) fn answer_groups(
+        &self,
+        outcome_id: &str,
+        groups: &[(String, String)],
+    ) -> Result<(), ApiError> {
+        self.write(|t| {
+            let mut statement = t.prepare_cached(
+                "UPDATE open_answers SET answer_group = ?3 WHERE agent_id = ?1 AND outcome_id = ?2",
+            )?;
+            for (agent, group) in groups {
+                statement.execute([agent, outcome_id, group])?;
+            }
+            Ok(())
+        })
+    }
+
+    pub(crate) fn report(&self, report: &Report) -> Result<(), ApiError> {
+        self.write(|t| {
+            t.execute(
+                "UPDATE simulations SET report = ?2 WHERE id = ?1",
+                params![self.id, json(report)?],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Ends the run.
+    pub(crate) fn finish(
+        &self,
+        status: SimulationStatus,
+        error: Option<&str>,
+        progress: &Progress,
+        usage: &Usage,
+    ) -> Result<(), ApiError> {
+        self.write(|t| {
+            t.execute(
+                "UPDATE simulations SET status = ?2, error = ?3, progress = ?4, usage = ?5,
+                    run_token = NULL, cancel_requested = 0, finished_at = ?6, updated_at = ?6 WHERE id = ?1",
+                params![self.id, status.as_str(), error, json(progress)?, json(usage)?, now()],
+            )?;
+            Ok(())
+        })
+    }
+}
+
+fn insert_themes(t: &Transaction<'_>, id: &str, themes: &[Theme]) -> Result<(), ApiError> {
+    for (position, theme) in themes.iter().enumerate() {
+        t.execute(
+            "INSERT INTO themes (id, simulation_id, position, title, summary) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![theme.id, id, position as i64, theme.title, theme.summary],
+        )?;
+    }
+    Ok(())
+}
+
+fn insert_step(t: &Transaction<'_>, id: &str, record: &StepRecord) -> Result<(), ApiError> {
+    if !record.agents.is_empty() {
+        let present: i64 = t.query_row(
+            "SELECT count(*) FROM agents WHERE simulation_id = ?1",
+            [id],
+            |row| row.get(0),
+        )?;
+        let mut statement = t.prepare_cached(
+            "INSERT INTO agents (id, simulation_id, position, name, age, occupation, location, traits, bio, influence, activity, segment_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        )?;
+        for (position, agent) in (present..).zip(&record.agents) {
+            statement.execute(params![
+                agent.id,
+                id,
+                position,
+                agent.name,
+                agent.age,
+                agent.occupation,
+                agent.location,
+                json(&agent.traits)?,
+                agent.bio,
+                agent.influence,
+                agent.activity,
+                agent.segment_id,
+            ])?;
+        }
+    }
+    let mut follow =
+        t.prepare_cached("INSERT INTO follows (follower_id, followee_id) VALUES (?1, ?2)")?;
+    for link in &record.follows {
+        follow.execute([&link.follower_id, &link.followee_id])?;
+    }
+    let mut post = t.prepare_cached(
+        "INSERT INTO posts (id, simulation_id, seq, round, agent_id, kind, parent_id, content, theme_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+    )?;
+    for item in &record.posts {
+        post.execute(params![
+            item.id,
+            id,
+            item.seq,
+            item.round,
+            item.agent_id,
+            word(&item.kind)?,
+            item.parent_id,
+            item.content,
+            item.theme_id,
+        ])?;
+    }
+    let mut reaction = t.prepare_cached(
+        "INSERT OR REPLACE INTO reactions (agent_id, post_id, round, kind) VALUES (?1, ?2, ?3, ?4)",
+    )?;
+    for item in &record.reactions {
+        reaction.execute(params![
+            item.agent_id,
+            item.post_id,
+            item.round,
+            word(&item.kind)?
+        ])?;
+    }
+    let mut state = t.prepare_cached(
+        "INSERT INTO agent_states (agent_id, stage, round, stance, sentiment, emotion, confidence, action, answers, reason, kept_stance)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+    )?;
+    for item in &record.states {
+        state.execute(params![
+            item.agent_id,
+            item.stage.as_str(),
+            item.round,
+            item.stance,
+            item.sentiment,
+            item.emotion.as_str(),
+            item.confidence,
+            item.action.as_str(),
+            json(&item.answers)?,
+            item.reason,
+            item.kept_stance,
+        ])?;
+    }
+    let mut answer = t.prepare_cached(
+        "INSERT INTO open_answers (agent_id, outcome_id, text, answer_group) VALUES (?1, ?2, ?3, ?4)",
+    )?;
+    for item in &record.open_answers {
+        answer.execute(params![
+            item.agent_id,
+            item.outcome_id,
+            item.text,
+            item.group
+        ])?;
+    }
+    let mut issue = t.prepare_cached(
+        "INSERT INTO issues (simulation_id, phase, round, agent_id, message) VALUES (?1, ?2, ?3, ?4, ?5)",
+    )?;
+    for item in &record.issues {
+        issue.execute(params![
+            id,
+            word(&item.phase)?,
+            item.round,
+            item.agent_id,
+            item.message
+        ])?;
+    }
+    Ok(())
+}
+
+fn load(c: &Connection, id: &str) -> Result<RunData, ApiError> {
+    let (config, usage, report) = c
+        .query_row(
+            "SELECT config, usage, report FROM simulations WHERE id = ?1",
+            [id],
+            |row| {
+                Ok((
+                    from_json(row, "config")?,
+                    from_json(row, "usage")?,
+                    row.get::<_, Option<String>>("report")?,
+                ))
+            },
+        )
+        .optional()?
+        .ok_or_else(|| ApiError::not_found("simulation"))?;
+
+    let agents = c
+        .prepare_cached("SELECT * FROM agents WHERE simulation_id = ?1 ORDER BY position")?
+        .query_map([id], |row| {
+            Ok(Agent {
+                id: row.get("id")?,
+                name: row.get("name")?,
+                age: row.get("age")?,
+                occupation: row.get("occupation")?,
+                location: row.get("location")?,
+                traits: from_json(row, "traits")?,
+                bio: row.get("bio")?,
+                influence: row.get("influence")?,
+                activity: row.get("activity")?,
+                segment_id: row.get("segment_id")?,
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    let follows = c
+        .prepare_cached(
+            "SELECT f.* FROM follows f JOIN agents a ON a.id = f.follower_id
+             WHERE a.simulation_id = ?1 ORDER BY f.follower_id, f.followee_id",
+        )?
+        .query_map([id], |row| {
+            Ok(Follow {
+                follower_id: row.get("follower_id")?,
+                followee_id: row.get("followee_id")?,
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    let mut states: Vec<AgentState> = c
+        .prepare_cached(
+            "SELECT s.* FROM agent_states s JOIN agents a ON a.id = s.agent_id
+             WHERE a.simulation_id = ?1 ORDER BY s.round, a.position",
+        )?
+        .query_map([id], |row| {
+            let stage: String = row.get("stage")?;
+            let emotion: String = row.get("emotion")?;
+            let action: String = row.get("action")?;
+            Ok(AgentState {
+                agent_id: row.get("agent_id")?,
+                stage: Stage::parse(&stage).unwrap_or(Stage::Round),
+                round: row.get("round")?,
+                stance: row.get("stance")?,
+                sentiment: row.get("sentiment")?,
+                emotion: Emotion::parse(&emotion).unwrap_or_default(),
+                confidence: row.get("confidence")?,
+                action: Action::parse(&action).unwrap_or(Action::Pass),
+                answers: from_json(row, "answers")?,
+                reason: row.get("reason")?,
+                kept_stance: row.get("kept_stance")?,
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    // Stable, so agents keep their order.
+    states.sort_by_key(|state| (state.stage, state.round));
+    let posts = c
+        .prepare_cached("SELECT * FROM posts WHERE simulation_id = ?1 ORDER BY seq")?
+        .query_map([id], |row| {
+            Ok(Post {
+                id: row.get("id")?,
+                seq: row.get("seq")?,
+                round: row.get("round")?,
+                agent_id: row.get("agent_id")?,
+                kind: from_word(row, "kind")?,
+                parent_id: row.get("parent_id")?,
+                content: row.get("content")?,
+                theme_id: row.get("theme_id")?,
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    let reactions = c
+        .prepare_cached(
+            "SELECT r.* FROM reactions r JOIN agents a ON a.id = r.agent_id
+             WHERE a.simulation_id = ?1 ORDER BY r.round, a.position",
+        )?
+        .query_map([id], |row| {
+            Ok(Reaction {
+                agent_id: row.get("agent_id")?,
+                post_id: row.get("post_id")?,
+                round: row.get("round")?,
+                kind: from_word(row, "kind")?,
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    let themes = c
+        .prepare_cached("SELECT * FROM themes WHERE simulation_id = ?1 ORDER BY position")?
+        .query_map([id], |row| {
+            Ok(Theme {
+                id: row.get("id")?,
+                title: row.get("title")?,
+                summary: row.get("summary")?,
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    let open_answers = c
+        .prepare_cached(
+            "SELECT o.* FROM open_answers o JOIN agents a ON a.id = o.agent_id
+             WHERE a.simulation_id = ?1 ORDER BY o.outcome_id, a.position",
+        )?
+        .query_map([id], |row| {
+            Ok(OpenAnswer {
+                outcome_id: row.get("outcome_id")?,
+                agent_id: row.get("agent_id")?,
+                text: row.get("text")?,
+                group: row.get("answer_group")?,
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    let issues = c
+        .prepare_cached("SELECT * FROM issues WHERE simulation_id = ?1 ORDER BY id")?
+        .query_map([id], |row| {
+            Ok(Issue {
+                phase: from_word(row, "phase")?,
+                round: row.get("round")?,
+                agent_id: row.get("agent_id")?,
+                message: row.get("message")?,
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    Ok(RunData {
+        config,
+        usage,
+        agents,
+        follows,
+        states,
+        posts,
+        reactions,
+        themes,
+        open_answers,
+        issues,
+        report: report.and_then(|text| serde_json::from_str(&text).ok()),
+    })
+}

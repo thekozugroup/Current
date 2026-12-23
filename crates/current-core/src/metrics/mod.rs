@@ -1,0 +1,1074 @@
+//! Every number the app shows, computed from stored answers and posts. Nothing here
+//! calls a model.
+
+mod compare;
+mod stats;
+mod types;
+
+use std::collections::{HashMap, HashSet};
+
+pub use compare::compare;
+pub use types::*;
+
+use self::stats::{mean, median, repeated_share, share, stdev};
+use crate::{
+    model::{
+        Action, Agent, AgentState, Answer, Band, Emotion, Outcome, OutcomeKind, Post, PostKind,
+        ReactionKind, SimulationStatus, Stage,
+    },
+    storage::RunData,
+    util::{clip, round_to},
+};
+
+/// Segments smaller than this show counts instead of percentages.
+const SMALL_SEGMENT: u32 = 10;
+const CAVEAT: &str = "These people are simulated. Their reactions can surface arguments and weak spots worth checking. They do not forecast what real people will do, and the intervals reflect sample size only.";
+
+/// An agent's view with its owner, at one moment.
+#[derive(Clone, Copy)]
+struct View<'a> {
+    agent: &'a Agent,
+    state: &'a AgentState,
+    /// Where `choice` and `scale` answers are. Differs from `state` when the run
+    /// stopped during the discussion, because rounds do not ask for them.
+    answers: &'a AgentState,
+}
+
+/// Lookups over a run's data.
+struct Index<'a> {
+    data: &'a RunData,
+    agents: HashMap<&'a str, &'a Agent>,
+    baseline: HashMap<&'a str, &'a AgentState>,
+    stability: HashMap<&'a str, &'a AgentState>,
+    finals: HashMap<&'a str, &'a AgentState>,
+    /// Baseline and round states per agent, oldest first.
+    history: HashMap<&'a str, Vec<&'a AgentState>>,
+    posts: HashMap<&'a str, &'a Post>,
+    last_round: u32,
+}
+
+impl<'a> Index<'a> {
+    fn new(data: &'a RunData) -> Self {
+        let mut index = Self {
+            data,
+            agents: data.agents.iter().map(|a| (a.id.as_str(), a)).collect(),
+            baseline: HashMap::new(),
+            stability: HashMap::new(),
+            finals: HashMap::new(),
+            history: HashMap::new(),
+            posts: data.posts.iter().map(|p| (p.id.as_str(), p)).collect(),
+            last_round: 0,
+        };
+        for state in &data.states {
+            let id = state.agent_id.as_str();
+            match state.stage {
+                Stage::Baseline => {
+                    index.baseline.insert(id, state);
+                    index.history.entry(id).or_default().push(state);
+                }
+                Stage::Stability => {
+                    index.stability.insert(id, state);
+                }
+                Stage::Round => {
+                    index.last_round = index.last_round.max(state.round);
+                    index.history.entry(id).or_default().push(state);
+                }
+                Stage::Final => {
+                    index.finals.insert(id, state);
+                }
+            }
+        }
+        for states in index.history.values_mut() {
+            states.sort_by_key(|state| (state.stage, state.round));
+        }
+        index
+    }
+
+    /// The agent's latest view up to and including a round, not counting the final poll.
+    fn at(&self, agent: &str, round: u32) -> Option<&'a AgentState> {
+        self.history
+            .get(agent)?
+            .iter()
+            .rev()
+            .find(|state| state.round <= round)
+            .copied()
+    }
+
+    /// Views at the end of a round, with inactive agents carried forward.
+    fn round_views(&self, round: u32) -> Vec<&'a AgentState> {
+        self.data
+            .agents
+            .iter()
+            .filter_map(|agent| self.at(&agent.id, round))
+            .collect()
+    }
+
+    fn final_views(&self) -> (FinalSource, Vec<View<'a>>) {
+        // A poll that was stopped halfway would speak for only some of the agents.
+        let polled = !self.finals.is_empty() && self.finals.len() * 2 >= self.baseline.len();
+        let source = if polled {
+            FinalSource::Poll
+        } else if self.last_round > 0 {
+            FinalSource::LastRound
+        } else {
+            FinalSource::Baseline
+        };
+        let views = self
+            .data
+            .agents
+            .iter()
+            .filter_map(|agent| {
+                let id = agent.id.as_str();
+                let state = match source {
+                    FinalSource::Poll => *self.finals.get(id)?,
+                    FinalSource::LastRound => self.at(id, u32::MAX)?,
+                    FinalSource::Baseline => *self.baseline.get(id)?,
+                };
+                let answers = match source {
+                    FinalSource::LastRound => self.baseline.get(id).copied().unwrap_or(state),
+                    _ => state,
+                };
+                Some(View {
+                    agent,
+                    state,
+                    answers,
+                })
+            })
+            .collect();
+        (source, views)
+    }
+
+    fn baseline_views(&self) -> Vec<View<'a>> {
+        self.data
+            .agents
+            .iter()
+            .filter_map(|agent| {
+                let state = *self.baseline.get(agent.id.as_str())?;
+                Some(View {
+                    agent,
+                    state,
+                    answers: state,
+                })
+            })
+            .collect()
+    }
+
+    fn name(&self, agent: &str) -> String {
+        self.agents
+            .get(agent)
+            .map_or_else(String::new, |agent| agent.name.clone())
+    }
+
+    fn quote(&self, post: &Post) -> Quote {
+        Quote {
+            agent_id: post.agent_id.clone(),
+            agent_name: self.name(&post.agent_id),
+            text: post.content.clone(),
+            post_id: Some(post.id.clone()),
+            round: Some(post.round),
+            stance: self
+                .at(&post.agent_id, post.round)
+                .map_or(0.0, |state| state.stance),
+        }
+    }
+}
+
+/// Computes every metric. `None` until the first answers are in.
+pub(crate) fn compute(
+    simulation_id: &str,
+    status: SimulationStatus,
+    data: &RunData,
+) -> Option<Results> {
+    let index = Index::new(data);
+    let (source, views) = index.final_views();
+    if views.is_empty() {
+        return None;
+    }
+    let first = index.baseline_views();
+    let discussed = source != FinalSource::Baseline;
+    let latest = bands(views.iter().map(|view| view.state));
+    let baseline = bands(first.iter().map(|view| view.state));
+    let change = |now: f64, before: f64| discussed.then(|| round_to(now - before, 4));
+
+    let segments = segments(&views, &first, data, discussed);
+    let minds_changed = discussed.then(|| minds_changed(&index, &views));
+    let consensus = consensus(&views);
+    let mut results = Results {
+        simulation_id: simulation_id.to_owned(),
+        status,
+        final_source: source,
+        answered: count(views.len()),
+        support: Support {
+            latest,
+            baseline,
+            change: change(latest.support.share, baseline.support.share),
+        },
+        opinion: opinion(&index),
+        decisions: data
+            .config
+            .outcomes
+            .iter()
+            .map(|outcome| decision(&index, outcome, &views, &first, discussed))
+            .collect(),
+        sentiment: sentiment(&views, &first),
+        consensus,
+        polarization: polarization(&latest, &views),
+        minds_changed,
+        themes: themes(&index, &views),
+        segments,
+        voices: voices(&index, &views),
+        engagement: engagement(data),
+        reliability: Reliability {
+            planned: data.config.population.size,
+            answered: count(views.len()),
+            coverage: 0.0,
+            failed_call_rate: 0.0,
+            mean_confidence: round_to(mean(views.iter().map(|v| v.state.confidence)), 4),
+            baseline_spread: round_to(stdev(first.iter().map(|v| v.state.stance)), 4),
+            repeated_posts: round_to(
+                repeated_share(data.posts.iter().map(|post| post.content.as_str())),
+                4,
+            ),
+            kept_stances: count(data.states.iter().filter(|s| s.kept_stance).count()),
+            usage: data.usage.clone(),
+            warnings: Vec::new(),
+            issues: data.issues.iter().take(20).cloned().collect(),
+            caveat: CAVEAT.to_owned(),
+        },
+        report: data.report.clone(),
+    };
+    finish_reliability(&mut results, first.len());
+    Some(results)
+}
+
+/// The short version for lists.
+pub(crate) fn headline(results: &Results) -> Headline {
+    Headline {
+        support: results.support.latest.support,
+        support_change: results.support.change,
+        sentiment: results.sentiment.mean,
+        sentiment_label: results.sentiment.label.clone(),
+        top_decision: results
+            .decisions
+            .iter()
+            .find_map(|decision| match decision {
+                Decision::Choice {
+                    outcome_id,
+                    options,
+                    top: Some(top),
+                    ..
+                } => options
+                    .iter()
+                    .find(|option| option.option == *top)
+                    .map(|option| TopDecision {
+                        outcome_id: outcome_id.clone(),
+                        option: top.clone(),
+                        share: option.latest,
+                    }),
+                _ => None,
+            }),
+        text: results.report.as_ref().map(|r| r.headline.clone()),
+    }
+}
+
+fn count(value: usize) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
+}
+
+fn bands<'a>(states: impl Iterator<Item = &'a AgentState>) -> Bands {
+    let stances: Vec<f64> = states.map(|state| state.stance).collect();
+    let of = |band| {
+        share(
+            stances.iter().filter(|s| Band::of(**s) == band).count(),
+            stances.len(),
+        )
+    };
+    Bands {
+        support: of(Band::Support),
+        neutral: of(Band::Neutral),
+        oppose: of(Band::Oppose),
+        mean_stance: round_to(mean(stances.iter().copied()), 4),
+    }
+}
+
+fn opinion(index: &Index<'_>) -> Vec<OpinionPoint> {
+    let point = |stage, round, label: String, states: &[&AgentState]| OpinionPoint {
+        stage,
+        round,
+        label,
+        bands: bands(states.iter().copied()),
+        mean_sentiment: round_to(mean(states.iter().map(|s| s.sentiment)), 4),
+        events: if stage == Stage::Round {
+            index
+                .data
+                .config
+                .events
+                .iter()
+                .filter(|event| event.round == round)
+                .map(|event| event.content.clone())
+                .collect()
+        } else {
+            Vec::new()
+        },
+    };
+    let mut points = vec![point(
+        Stage::Baseline,
+        0,
+        "Start".to_owned(),
+        &index.round_views(0),
+    )];
+    for round in 1..=index.last_round {
+        let views = index.round_views(round);
+        points.push(point(Stage::Round, round, format!("Round {round}"), &views));
+    }
+    let (source, views) = index.final_views();
+    if source == FinalSource::Poll {
+        let states: Vec<&AgentState> = views.iter().map(|view| view.state).collect();
+        points.push(point(
+            Stage::Final,
+            index.last_round,
+            "Final poll".to_owned(),
+            &states,
+        ));
+    }
+    points
+}
+
+fn chosen<'a>(state: &'a AgentState, outcome: &Outcome) -> Option<&'a str> {
+    match state.answers.get(&outcome.id)? {
+        Answer::Choice(option) => Some(option),
+        Answer::Scale(_) => None,
+    }
+}
+
+fn rated(state: &AgentState, outcome: &Outcome) -> Option<f64> {
+    match state.answers.get(&outcome.id)? {
+        Answer::Scale(value) => Some(*value),
+        Answer::Choice(_) => None,
+    }
+}
+
+/// Agents per option, in the order of the options.
+fn tally(views: &[View<'_>], outcome: &Outcome) -> Vec<usize> {
+    outcome
+        .options
+        .iter()
+        .map(|option| {
+            views
+                .iter()
+                .filter(|view| chosen(view.answers, outcome) == Some(option))
+                .count()
+        })
+        .collect()
+}
+
+/// Index of the single largest count.
+fn leader(counts: &[usize]) -> Option<usize> {
+    let most = *counts.iter().max().filter(|most| **most > 0)?;
+    let mut leaders = counts.iter().enumerate().filter(|(_, c)| **c == most);
+    match (leaders.next(), leaders.next()) {
+        (Some((index, _)), None) => Some(index),
+        _ => None,
+    }
+}
+
+fn in_segment<'a>(views: &[View<'a>], id: &str) -> Vec<View<'a>> {
+    views
+        .iter()
+        .filter(|view| view.agent.segment_id.as_deref() == Some(id))
+        .copied()
+        .collect()
+}
+
+fn decision(
+    index: &Index<'_>,
+    outcome: &Outcome,
+    views: &[View<'_>],
+    first: &[View<'_>],
+    discussed: bool,
+) -> Decision {
+    let outcome_id = outcome.id.clone();
+    let prompt = outcome.prompt.clone();
+    let config = &index.data.config;
+    match outcome.kind {
+        OutcomeKind::Choice => {
+            let (now, before) = (tally(views, outcome), tally(first, outcome));
+            let (total, first_total) = (now.iter().sum(), before.iter().sum());
+            Decision::Choice {
+                outcome_id,
+                prompt,
+                options: outcome
+                    .options
+                    .iter()
+                    .enumerate()
+                    .map(|(i, option)| {
+                        let (latest, baseline) =
+                            (share(now[i], total), share(before[i], first_total));
+                        OptionResult {
+                            option: option.clone(),
+                            latest,
+                            baseline,
+                            change: discussed.then(|| round_to(latest.share - baseline.share, 4)),
+                        }
+                    })
+                    .collect(),
+                top: leader(&now).map(|i| outcome.options[i].clone()),
+                segments: config
+                    .population
+                    .segments
+                    .iter()
+                    .map(|segment| {
+                        let counts = tally(&in_segment(views, &segment.id), outcome);
+                        SegmentAnswer {
+                            segment_id: segment.id.clone(),
+                            segment_name: segment.name.clone(),
+                            total: count(counts.iter().sum()),
+                            counts: counts.into_iter().map(count).collect(),
+                            mean: None,
+                        }
+                    })
+                    .collect(),
+            }
+        }
+        OutcomeKind::Scale => {
+            let (min, max) = outcome.range();
+            let values = |views: &[View<'_>]| -> Vec<f64> {
+                views
+                    .iter()
+                    .filter_map(|view| rated(view.answers, outcome))
+                    .collect()
+            };
+            let (now, before) = (values(views), values(first));
+            let average = |values: &[f64]| {
+                (!values.is_empty()).then(|| round_to(mean(values.iter().copied()), 2))
+            };
+            Decision::Scale {
+                outcome_id,
+                prompt,
+                min,
+                max,
+                min_label: outcome.min_label.clone(),
+                max_label: outcome.max_label.clone(),
+                answered: count(now.len()),
+                mean: average(&now),
+                median: median(&now),
+                baseline_mean: average(&before),
+                change: match (average(&now), average(&before)) {
+                    (Some(now), Some(before)) if discussed => Some(round_to(now - before, 2)),
+                    _ => None,
+                },
+                distribution: histogram(&now, min, max),
+                segments: config
+                    .population
+                    .segments
+                    .iter()
+                    .map(|segment| {
+                        let values = values(&in_segment(views, &segment.id));
+                        SegmentAnswer {
+                            segment_id: segment.id.clone(),
+                            segment_name: segment.name.clone(),
+                            total: count(values.len()),
+                            counts: Vec::new(),
+                            mean: average(&values),
+                        }
+                    })
+                    .collect(),
+            }
+        }
+        OutcomeKind::Open => {
+            let stances: HashMap<&str, f64> = views
+                .iter()
+                .map(|view| (view.agent.id.as_str(), view.state.stance))
+                .collect();
+            let mut groups: Vec<(&str, Vec<Quote>)> = Vec::new();
+            let mut ungrouped = Vec::new();
+            let mut answered = 0;
+            for answer in &index.data.open_answers {
+                if answer.outcome_id != outcome.id {
+                    continue;
+                }
+                answered += 1;
+                let quote = Quote {
+                    agent_id: answer.agent_id.clone(),
+                    agent_name: index.name(&answer.agent_id),
+                    text: answer.text.clone(),
+                    post_id: None,
+                    round: None,
+                    stance: stances
+                        .get(answer.agent_id.as_str())
+                        .copied()
+                        .unwrap_or_default(),
+                };
+                match answer.group.as_deref() {
+                    None => ungrouped.push(quote),
+                    Some(label) => match groups.iter_mut().find(|(name, _)| *name == label) {
+                        Some((_, quotes)) => quotes.push(quote),
+                        None => groups.push((label, vec![quote])),
+                    },
+                }
+            }
+            groups.sort_by_key(|(_, quotes)| std::cmp::Reverse(quotes.len()));
+            Decision::Open {
+                outcome_id,
+                prompt,
+                answered: count(answered),
+                groups: groups
+                    .into_iter()
+                    .map(|(label, mut quotes)| {
+                        let share = share(quotes.len(), answered);
+                        quotes.truncate(3);
+                        AnswerGroup {
+                            label: label.to_owned(),
+                            share,
+                            quotes,
+                        }
+                    })
+                    .collect(),
+                ungrouped,
+            }
+        }
+    }
+}
+
+/// One column per whole number for short whole-number scales, otherwise ten equal ones.
+fn histogram(values: &[f64], min: f64, max: f64) -> Vec<Bin> {
+    let whole = min.fract() == 0.0 && max.fract() == 0.0 && max - min <= 20.0;
+    let bins = if whole { (max - min) as usize + 1 } else { 10 };
+    let width = (max - min) / 10.0;
+    let mut counts = vec![0u32; bins];
+    for value in values {
+        let at = if whole {
+            (value - min).round()
+        } else {
+            ((value - min) / width).floor()
+        };
+        counts[(at.max(0.0) as usize).min(bins - 1)] += 1;
+    }
+    counts
+        .into_iter()
+        .enumerate()
+        .map(|(i, count)| {
+            let (from, to) = if whole {
+                (min + i as f64, min + i as f64)
+            } else {
+                (min + width * i as f64, min + width * (i + 1) as f64)
+            };
+            Bin {
+                from: round_to(from, 4),
+                to: round_to(to, 4),
+                count,
+            }
+        })
+        .collect()
+}
+
+/// Sentiment in words.
+pub(crate) fn sentiment_label(value: f64) -> &'static str {
+    match value {
+        v if v <= -0.6 => "Very negative",
+        v if v <= -0.2 => "Negative",
+        v if v < 0.2 => "Mixed",
+        v if v < 0.6 => "Positive",
+        _ => "Very positive",
+    }
+}
+
+fn sentiment(views: &[View<'_>], first: &[View<'_>]) -> Sentiment {
+    let average = |views: &[View<'_>]| round_to(mean(views.iter().map(|v| v.state.sentiment)), 4);
+    let now = average(views);
+    Sentiment {
+        mean: now,
+        baseline_mean: average(first),
+        label: sentiment_label(now).to_owned(),
+        emotions: Emotion::ALL
+            .into_iter()
+            .map(|emotion| EmotionShare {
+                emotion,
+                share: share(
+                    views.iter().filter(|v| v.state.emotion == emotion).count(),
+                    views.len(),
+                ),
+            })
+            .collect(),
+    }
+}
+
+fn consensus(views: &[View<'_>]) -> Score {
+    let score = (1.0 - stdev(views.iter().map(|v| v.state.stance))).clamp(0.0, 1.0);
+    let label = match score {
+        s if s >= 0.8 => "Strong agreement",
+        s if s >= 0.6 => "Broad agreement",
+        s if s >= 0.4 => "Mixed views",
+        _ => "Divided",
+    };
+    Score {
+        score: round_to(score, 4),
+        label: label.to_owned(),
+        note: if views.len() < 2 {
+            Some("One person always agrees with themselves.".to_owned())
+        } else {
+            (score >= 0.8).then(|| {
+                "Agreement this high can come from one model writing every answer.".to_owned()
+            })
+        },
+    }
+}
+
+/// `2 x supporters x opponents x distance between their mean stances`.
+fn polarization(bands: &Bands, views: &[View<'_>]) -> Score {
+    let camp = |band| {
+        mean(
+            views
+                .iter()
+                .map(|v| v.state.stance)
+                .filter(|stance| Band::of(*stance) == band),
+        )
+    };
+    let (support, oppose) = (bands.support.share, bands.oppose.share);
+    let score = if bands.support.count == 0 || bands.oppose.count == 0 {
+        0.0
+    } else {
+        (2.0 * support * oppose * (camp(Band::Support) - camp(Band::Oppose))).clamp(0.0, 1.0)
+    };
+    let label = match score {
+        s if s < 0.1 => "Low",
+        s if s < 0.3 => "Some",
+        s if s < 0.6 => "High",
+        _ => "Two camps",
+    };
+    Score {
+        score: round_to(score, 4),
+        label: label.to_owned(),
+        note: None,
+    }
+}
+
+fn minds_changed(index: &Index<'_>, views: &[View<'_>]) -> MindsChanged {
+    const BANDS: [Band; 3] = [Band::Support, Band::Neutral, Band::Oppose];
+    let pairs: Vec<(Band, Band)> = views
+        .iter()
+        .filter_map(|view| {
+            let before = index.baseline.get(view.agent.id.as_str())?;
+            Some((Band::of(before.stance), Band::of(view.state.stance)))
+        })
+        .collect();
+    let changed = share(pairs.iter().filter(|(a, b)| a != b).count(), pairs.len());
+    let retest: Vec<bool> = index
+        .stability
+        .iter()
+        .filter_map(|(agent, again)| {
+            let before = index.baseline.get(agent)?;
+            Some(Band::of(before.stance) != Band::of(again.stance))
+        })
+        .collect();
+    let noise =
+        (!retest.is_empty()).then(|| share(retest.iter().filter(|c| **c).count(), retest.len()));
+    let detectable = noise.map(|noise| changed.share > noise.share);
+    let note = match (detectable, noise) {
+        (Some(false), _) => {
+            "Discussion had no detectable effect: views changed no more than when the same question was asked twice."
+                .to_owned()
+        }
+        (Some(true), Some(noise)) => format!(
+            "Asking the same question twice changed {} of {} views, so part of this change is noise.",
+            noise.count, noise.total
+        ),
+        _ => "The stability check was off or incomplete, so some of this change may be noise.".to_owned(),
+    };
+    MindsChanged {
+        changed,
+        noise,
+        detectable,
+        flows: BANDS
+            .into_iter()
+            .flat_map(|from| BANDS.map(|to| (from, to)))
+            .map(|(from, to)| Flow {
+                from,
+                to,
+                count: count(pairs.iter().filter(|pair| **pair == (from, to)).count()),
+            })
+            .collect(),
+        note,
+    }
+}
+
+fn themes(index: &Index<'_>, views: &[View<'_>]) -> Themes {
+    let data = index.data;
+    if data.themes.is_empty() {
+        return Themes::default();
+    }
+    let writers: HashSet<&str> = data.posts.iter().map(|p| p.agent_id.as_str()).collect();
+    let engagement = received(data);
+    let stances: HashMap<&str, f64> = views
+        .iter()
+        .map(|view| (view.agent.id.as_str(), view.state.stance))
+        .collect();
+    let mut items: Vec<ThemeResult> = data
+        .themes
+        .iter()
+        .filter_map(|theme| {
+            let mut posts: Vec<&Post> = data
+                .posts
+                .iter()
+                .filter(|post| post.theme_id.as_ref() == Some(&theme.id))
+                .collect();
+            if posts.is_empty() {
+                return None;
+            }
+            let authors: HashSet<&str> = posts.iter().map(|p| p.agent_id.as_str()).collect();
+            let lean = mean(authors.iter().filter_map(|id| stances.get(id).copied()));
+            let sentiment = mean(posts.iter().filter_map(|post| {
+                index
+                    .at(&post.agent_id, post.round)
+                    .map(|state| state.sentiment)
+            }));
+            let total = posts.len();
+            // Most engaged first, then the fuller post, then the earlier one.
+            posts.sort_by(|a, b| {
+                let score = |p: &Post| engagement.get(p.id.as_str()).map_or(0.0, Received::score);
+                score(b)
+                    .total_cmp(&score(a))
+                    .then(b.content.len().min(240).cmp(&a.content.len().min(240)))
+                    .then(a.seq.cmp(&b.seq))
+            });
+            let mut quoted = HashSet::new();
+            let quotes = posts
+                .iter()
+                .filter(|post| quoted.insert(post.agent_id.as_str()))
+                .take(3)
+                .map(|post| index.quote(post))
+                .collect();
+            Some(ThemeResult {
+                id: theme.id.clone(),
+                title: theme.title.clone(),
+                summary: theme.summary.clone(),
+                authors: share(authors.len(), writers.len()),
+                posts: count(total),
+                lean: round_to(lean, 4),
+                sentiment: round_to(sentiment, 4),
+                quotes,
+            })
+        })
+        .collect();
+    items.sort_by(|a, b| {
+        (b.authors.count, b.posts)
+            .cmp(&(a.authors.count, a.posts))
+            .then_with(|| a.title.cmp(&b.title))
+    });
+    Themes {
+        items,
+        other_posts: count(data.posts.iter().filter(|p| p.theme_id.is_none()).count()),
+    }
+}
+
+fn segments(
+    views: &[View<'_>],
+    first: &[View<'_>],
+    data: &RunData,
+    discussed: bool,
+) -> Vec<SegmentResult> {
+    let choice = data
+        .config
+        .outcomes
+        .iter()
+        .find(|outcome| outcome.kind == OutcomeKind::Choice);
+    data.config
+        .population
+        .segments
+        .iter()
+        .map(|segment| {
+            let members = in_segment(views, &segment.id);
+            let now = bands(members.iter().map(|view| view.state));
+            let before = bands(in_segment(first, &segment.id).iter().map(|view| view.state));
+            SegmentResult {
+                id: segment.id.clone(),
+                name: segment.name.clone(),
+                size: count(members.len()),
+                bands: now,
+                support_change: (discussed && !members.is_empty())
+                    .then(|| round_to(now.support.share - before.support.share, 4)),
+                sentiment: round_to(mean(members.iter().map(|v| v.state.sentiment)), 4),
+                top_decision: choice.and_then(|outcome| {
+                    let counts = tally(&members, outcome);
+                    let top = leader(&counts)?;
+                    Some(TopDecision {
+                        outcome_id: outcome.id.clone(),
+                        option: outcome.options[top].clone(),
+                        share: share(counts[top], counts.iter().sum()),
+                    })
+                }),
+                counts_only: count(members.len()) < SMALL_SEGMENT,
+            }
+        })
+        .collect()
+}
+
+/// Engagement one post received from people other than its author.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct Received {
+    pub replies: u32,
+    pub agrees: u32,
+    pub disagrees: u32,
+}
+
+impl Received {
+    fn score(&self) -> f64 {
+        2.0 * f64::from(self.replies) + f64::from(self.agrees) + 0.5 * f64::from(self.disagrees)
+    }
+}
+
+pub(crate) fn received(data: &RunData) -> HashMap<&str, Received> {
+    let authors: HashMap<&str, &str> = data
+        .posts
+        .iter()
+        .map(|post| (post.id.as_str(), post.agent_id.as_str()))
+        .collect();
+    let mut totals: HashMap<&str, Received> = HashMap::new();
+    for post in &data.posts {
+        if let Some(parent) = post.parent_id.as_deref()
+            && authors
+                .get(parent)
+                .is_some_and(|author| *author != post.agent_id)
+        {
+            totals.entry(parent).or_default().replies += 1;
+        }
+    }
+    for reaction in &data.reactions {
+        if authors
+            .get(reaction.post_id.as_str())
+            .is_some_and(|author| *author != reaction.agent_id)
+        {
+            let total = totals.entry(reaction.post_id.as_str()).or_default();
+            match reaction.kind {
+                ReactionKind::Agree => total.agrees += 1,
+                ReactionKind::Disagree => total.disagrees += 1,
+            }
+        }
+    }
+    totals
+}
+
+fn voices(index: &Index<'_>, views: &[View<'_>]) -> Voices {
+    let mut per_agent: HashMap<&str, Received> = HashMap::new();
+    for (post, got) in received(index.data) {
+        if let Some(post) = index.posts.get(post) {
+            let total = per_agent.entry(post.agent_id.as_str()).or_default();
+            total.replies += got.replies;
+            total.agrees += got.agrees;
+            total.disagrees += got.disagrees;
+        }
+    }
+    let mut top: Vec<Voice> = views
+        .iter()
+        .filter_map(|view| {
+            let got = per_agent.get(view.agent.id.as_str())?;
+            Some(Voice {
+                agent_id: view.agent.id.clone(),
+                name: view.agent.name.clone(),
+                occupation: view.agent.occupation.clone(),
+                segment_id: view.agent.segment_id.clone(),
+                score: got.score(),
+                replies: got.replies,
+                agrees: got.agrees,
+                disagrees: got.disagrees,
+                stance: view.state.stance,
+            })
+        })
+        .collect();
+    top.sort_by(|a, b| {
+        b.score
+            .total_cmp(&a.score)
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    top.truncate(5);
+
+    let posters: HashSet<&str> = index
+        .data
+        .posts
+        .iter()
+        .filter(|post| post.round > 0)
+        .map(|post| post.agent_id.as_str())
+        .collect();
+    let supports = |view: &&View<'_>| Band::of(view.state.stance) == Band::Support;
+    let spoke: Vec<&View<'_>> = views
+        .iter()
+        .filter(|view| posters.contains(view.agent.id.as_str()))
+        .collect();
+    let gap = (!spoke.is_empty()).then(|| {
+        let posters = share(
+            spoke.iter().filter(|view| supports(view)).count(),
+            spoke.len(),
+        );
+        let everyone = share(views.iter().filter(|v| supports(v)).count(), views.len());
+        VoiceGap {
+            posters,
+            everyone,
+            gap: round_to(posters.share - everyone.share, 4),
+        }
+    });
+    Voices { top, gap }
+}
+
+fn engagement(data: &RunData) -> Engagement {
+    let last = data
+        .states
+        .iter()
+        .filter(|state| state.stage == Stage::Round)
+        .map(|state| state.round)
+        .max()
+        .unwrap_or(0);
+    let (mut all_active, mut all_participants) = (0, 0);
+    let rounds = (1..=last)
+        .map(|round| {
+            let mut activity = RoundActivity {
+                round,
+                active: 0,
+                participants: 0,
+                participation: 0.0,
+                posts: 0,
+                replies: 0,
+                agrees: 0,
+                disagrees: 0,
+            };
+            for state in data
+                .states
+                .iter()
+                .filter(|state| state.stage == Stage::Round && state.round == round)
+            {
+                activity.active += u32::from(state.action != Action::Idle);
+                activity.participants += u32::from(state.action.is_participation());
+                match state.action {
+                    Action::Post => activity.posts += 1,
+                    Action::Reply => activity.replies += 1,
+                    Action::Agree => activity.agrees += 1,
+                    Action::Disagree => activity.disagrees += 1,
+                    Action::Pass | Action::Idle | Action::Failed => {}
+                }
+            }
+            all_active += activity.active;
+            all_participants += activity.participants;
+            activity.participation = ratio(activity.participants, activity.active);
+            activity
+        })
+        .collect();
+    let kind = |kind| count(data.posts.iter().filter(|post| post.kind == kind).count());
+    Engagement {
+        posts: kind(PostKind::Post),
+        replies: kind(PostKind::Reply),
+        reactions: count(data.reactions.len()),
+        participation: (all_active > 0).then(|| ratio(all_participants, all_active)),
+        rounds,
+    }
+}
+
+fn ratio(part: u32, whole: u32) -> f64 {
+    if whole == 0 {
+        0.0
+    } else {
+        round_to(f64::from(part) / f64::from(whole), 4)
+    }
+}
+
+fn finish_reliability(results: &mut Results, baseline_answers: usize) {
+    let mut warnings = Vec::new();
+    let mut warn = |kind, message: String| warnings.push(Warning { kind, message });
+    let r = &mut results.reliability;
+    r.coverage = ratio(r.answered, r.planned).min(1.0);
+    r.failed_call_rate = ratio(r.usage.failed_calls, r.usage.calls + r.usage.failed_calls);
+
+    let over = matches!(
+        results.status,
+        SimulationStatus::Failed | SimulationStatus::Cancelled
+    );
+    if over && results.final_source != FinalSource::Poll {
+        warn(
+            WarningKind::Incomplete,
+            "The run stopped before the final poll, so these are the last views collected."
+                .to_owned(),
+        );
+    }
+    if results.status != SimulationStatus::Running && r.coverage < 0.8 {
+        warn(
+            WarningKind::LowCoverage,
+            format!(
+                "Only {} of {} people are behind the final numbers.",
+                r.answered, r.planned
+            ),
+        );
+    }
+    if r.failed_call_rate > 0.1 {
+        warn(
+            WarningKind::FailedCalls,
+            format!(
+                "{:.0}% of model calls failed. A larger model or lower concurrency may help.",
+                r.failed_call_rate * 100.0
+            ),
+        );
+    }
+    if baseline_answers >= 2 && r.baseline_spread < 0.15 {
+        warn(
+            WarningKind::LowSpread,
+            "First answers were nearly the same. The model may be writing one opinion for everyone."
+                .to_owned(),
+        );
+    }
+    for decision in &results.decisions {
+        if let Decision::Choice {
+            prompt, options, ..
+        } = decision
+            && let Some(top) = options
+                .iter()
+                .find(|o| o.latest.total >= 2 && o.latest.share >= 0.95)
+        {
+            warn(
+                WarningKind::NearUnanimous,
+                format!(
+                    "Nearly everyone answered \"{}\" to \"{}\". Real groups rarely agree this much.",
+                    clip(&top.option, 60),
+                    clip(prompt, 80)
+                ),
+            );
+        }
+    }
+    if r.repeated_posts > 0.2 {
+        warn(
+            WarningKind::RepetitivePosts,
+            format!(
+                "{:.0}% of posts nearly repeat an earlier one.",
+                r.repeated_posts * 100.0
+            ),
+        );
+    }
+    if results
+        .minds_changed
+        .as_ref()
+        .is_some_and(|minds| minds.detectable == Some(false))
+    {
+        warn(
+            WarningKind::WithinNoise,
+            "Discussion moved views no more than asking the same question twice did.".to_owned(),
+        );
+    }
+    if results.status == SimulationStatus::Completed {
+        let mut missing = Vec::new();
+        if results.themes.items.is_empty() {
+            missing.push("themes");
+        }
+        if results.report.is_none() {
+            missing.push("the written report");
+        }
+        if !missing.is_empty() {
+            warn(
+                WarningKind::MissingAnalysis,
+                format!(
+                    "The model could not produce {}. The numbers are not affected.",
+                    missing.join(" or ")
+                ),
+            );
+        }
+    }
+    r.warnings = warnings;
+}
+
+#[cfg(test)]
+mod tests;
