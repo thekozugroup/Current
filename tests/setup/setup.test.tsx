@@ -1,5 +1,5 @@
 import { describe, expect, test, type App } from "nsh/test";
-import { AGENT_QUESTION, CONTESTED, RACED, REMOTE, RUN_ELSEWHERE, UNPRICED, UNRUNNABLE } from "../fake-core";
+import { AGENT_QUESTION, CONTESTED, FINISHED_ELSEWHERE, RACED, REMOTE, RUN_ELSEWHERE, UNPRICED, UNRUNNABLE } from "../fake-core";
 import type { Setting } from "../FakeApp";
 import { choose, openFake } from "../open-fake";
 import { fillScenario, typeInto } from "./fill";
@@ -47,7 +47,7 @@ describe("a new simulation", () => {
     await app.press(row("Library closes on Mondays"));
     await app.waitFor("label:Value of Late opening");
     expect(app.value("label:Value of Late opening")).toBe("Thursday until 9 pm");
-    expect(app.value("label:Note on Late opening")).toBe("Asked for in last year's survey");
+    expect(app.value("label:Note on Late opening")).toBe("Asked for in last year’s survey");
     expect(app.value("label:Name of segment 2")).toBe("Retired regulars");
     expect(app.value("label:Option 3")).toBe("Stop going");
     expect(app.value("label:What happens in event 1")).toContain("visitor numbers");
@@ -390,14 +390,17 @@ describe("a change made somewhere else", () => {
   test("is saved over with Keep mine, and saving goes on from there", async () => {
     const app = await contested();
     await app.press("role:button[Save draft]");
-    await app.waitFor(title);
-    await app.keyboard.press("escape");
-    await app.waitFor(title, { state: "gone" });
-    expect(app.value("id:setup-question")).toBe(`${CONTESTED} fee`);
-    await app.press("role:button[Save draft]");
-    await app.waitFor(title);
-    // Return keeps mine, as the filled button says.
-    await app.keyboard.press("enter");
+    // Return and Escape save nothing and leave the form as it is.
+    for (const key of ["enter", "escape"]) {
+      await app.waitFor(title);
+      await app.waitFor("text:/Keeping yours replaces that change. Loading theirs discards what you entered here.$/");
+      await app.keyboard.press(key);
+      await app.waitFor(title, { state: "gone" });
+      expect(app.value("id:setup-question")).toBe(`${CONTESTED} fee`);
+      expect(app.shows("text:Draft saved")).toBe(false);
+      await app.press("role:button[Save draft]");
+    }
+    await app.press("role:alertdialog >> role:button[Keep mine]");
     await app.waitFor("text:Draft saved");
     await app.type("id:setup-question", " now");
     await app.press("role:button[Save draft]");
@@ -412,7 +415,7 @@ describe("a change made somewhere else", () => {
   test("takes the form's place with Load theirs, and can be edited on", async () => {
     const app = await contested();
     await app.press("role:button[Save draft]");
-    await app.press("role:dialog >> role:button[Load theirs]");
+    await app.press("role:alertdialog >> role:button[Load theirs]");
     await app.waitUntil(() => app.value("id:setup-question") === AGENT_QUESTION);
     await app.type("id:setup-question", " And you?");
     await app.press("role:button[Save draft]");
@@ -425,11 +428,11 @@ describe("a change made somewhere else", () => {
     await app.press("role:button[Settings]");
     await app.press("role:dialog >> role:button[Save draft]");
     await app.waitFor(title);
-    await app.press("role:dialog >> role:button[Cancel]");
+    await app.press("role:alertdialog >> role:button[Cancel]");
     expect(app.shows("role:header[Settings]")).toBe(false);
     await app.press("role:button[Settings]");
     await app.press("role:dialog >> role:button[Save draft]");
-    await app.press("role:dialog >> role:button[Keep mine]");
+    await app.press("role:alertdialog >> role:button[Keep mine]");
     await app.waitFor("role:header[Settings]");
   });
 
@@ -439,7 +442,7 @@ describe("a change made somewhere else", () => {
       await typeInto(app, QUESTION, RACED);
       await app.press("id:setup-run");
       await app.waitFor(title);
-      await app.press(`role:dialog >> role:button[${choice}]`);
+      await app.press(`role:alertdialog >> role:button[${choice}]`);
       if (choice === "Keep mine") {
         await app.waitFor("role:tab[Overview]");
         await app.waitFor("label:Round 0 of 6");
@@ -459,9 +462,36 @@ describe("a change made somewhere else", () => {
     await app.type("id:setup-question", " now");
     await app.press("role:button[Save draft]");
     await app.waitFor("text:/Keeping yours deletes what that run collected/");
-    await app.press("role:dialog >> role:button[Keep mine]");
+    await app.press("role:alertdialog >> role:button[Keep mine]");
     await app.waitFor("text:Draft saved");
     expect(app.count("label:Not run yet")).toBe(2);
+  });
+
+  test("goes in a copy when it was a run to the end, which fixes the setup", async () => {
+    for (const act of ["role:button[Save draft]", "id:setup-run"]) {
+      const app = await newForm();
+      await typeInto(app, QUESTION, FINISHED_ELSEWHERE);
+      await app.press("role:button[Save draft]");
+      await app.waitFor(row(FINISHED_ELSEWHERE));
+      await app.waitFor("id:setup-question");
+      await app.type("id:setup-question", " now");
+      await app.press(act);
+      await app.waitFor("text:/Saving yours as a copy leaves that run as it is/");
+      await app.press("role:alertdialog >> role:button[Save as copy]");
+      await app.waitFor(row(`${FINISHED_ELSEWHERE} copy`));
+      if (act === "id:setup-run") {
+        await app.waitFor("label:Round 0 of 6");
+      } else {
+        await app.waitFor("id:setup-saved");
+        expect(app.value("id:setup-question")).toBe(`${FINISHED_ELSEWHERE} now`);
+        await app.type("id:setup-question", " or never");
+        await app.press("role:button[Save draft]");
+        await app.waitFor("text:Draft saved");
+        expect(app.shows(title)).toBe(false);
+      }
+      await app.press(row(FINISHED_ELSEWHERE));
+      await app.waitFor("role:tab[Overview]");
+    }
   });
 
   test("is not what a run of the form is: its copy, and it once stopped, save and run again unasked", async () => {
@@ -481,7 +511,7 @@ describe("a change made somewhere else", () => {
       await app.type("id:setup-question", more);
       await app.press("role:button[Save draft]");
       await app.waitFor("text:Draft saved");
-      expect(app.shows("role:dialog")).toBe(false);
+      expect(app.shows("role:alertdialog")).toBe(false);
     }
 
     // The original started once, so its revision is past the one its form had.

@@ -12,8 +12,10 @@ interface DialogProps {
   action: string;
   onAction: () => void;
   actionDisabled?: boolean;
-  /** Set when the action removes something: it is drawn as destructive, and Return does not run it. */
+  /** Set when the action removes something: it is drawn as destructive, and Return cancels. */
   destructive?: boolean;
+  /** Set when every way on loses something, if less than `destructive` says: no button is filled, and Return cancels. */
+  cautious?: boolean;
   /** What the button that changes nothing says, or `null` for a sheet with only its action, such as "Done". */
   cancel?: string | null;
   /** A second way to go on, apart from the other two, such as leaving without saving. */
@@ -26,6 +28,9 @@ interface DialogProps {
   children?: JSX.Element;
 }
 
+/** Whether Return and the focus belong to Cancel, as whatever else the dialog offers cannot be undone. */
+const cancels = (props: DialogProps): boolean => (props.destructive || props.cautious) === true;
+
 /** Made each time the dialog opens, so that the focus and the keys belong to that opening. */
 function Content(props: DialogProps) {
   const wide = props.size === "wide";
@@ -33,13 +38,13 @@ function Content(props: DialogProps) {
     if (!props.actionDisabled) props.onAction();
   };
   // A focused button takes Return itself. This is Return while nothing in the dialog has the focus.
-  keymap.bind("enter", () => (props.destructive ? props.onClose() : act()), { when: "notEditing" });
+  keymap.bind("enter", () => (cancels(props) ? props.onClose() : act()), { when: "notEditing" });
   // Escape is the dialog's while it is open, before anything the page under it does with the key.
   keymap.bind("escape", () => props.onClose(), { when: "notEditing" });
 
   /** Focuses what Return should press, once it is in the window. */
   const focusFirst = (which: "action" | "cancel") => (button: ViewRef) => {
-    const first = props.destructive && props.cancel !== null ? "cancel" : "action";
+    const first = cancels(props) && props.cancel !== null ? "cancel" : "action";
     if (which === first && !props.hasField) queueMicrotask(() => button.focus());
   };
   return (
@@ -77,7 +82,7 @@ function Content(props: DialogProps) {
         <Button
           ref={focusFirst("action")}
           label={props.action}
-          look={props.destructive ? "destructive" : "primary"}
+          look={props.destructive ? "destructive" : props.cautious ? "secondary" : "primary"}
           disabled={props.actionDisabled}
           onPress={act}
         />
@@ -88,7 +93,7 @@ function Content(props: DialogProps) {
 
 /**
  * A panel over the dimmed window for one short task. Escape and a press outside close it. Return runs the
- * action, unless the action removes something: then Cancel has the focus, and Return presses that.
+ * action, unless that would lose something for good: then Cancel has the focus, and Return presses that.
  */
 export function Dialog(props: DialogProps) {
   const wide = props.size === "wide";
@@ -100,7 +105,7 @@ export function Dialog(props: DialogProps) {
       }}
       animation="fade"
       autoFocus={props.hasField === true}
-      role={props.destructive ? "alertdialog" : "dialog"}
+      role={cancels(props) ? "alertdialog" : "dialog"}
       accessibilityLabel={props.title}
       accessibilityDescription={props.message}
       backdropClass="bg-backdrop"

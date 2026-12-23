@@ -3,7 +3,7 @@
  * `nsh test tests/setup/screens.test.tsx --target linux --headless` as `.nsh/shot-setup-*.png`.
  */
 import { test, type App } from "nsh/test";
-import { CONTESTED, PLAIN, REFUSED } from "../fake-core";
+import { CONTESTED, FINISHED_ELSEWHERE, PLAIN, REFUSED, RUN_ELSEWHERE } from "../fake-core";
 import type { Setting } from "../FakeApp";
 import { choose, openFake } from "../open-fake";
 import { shoot } from "../shoot";
@@ -172,6 +172,20 @@ for (const colorScheme of ["light", "dark"] as const) {
     await contested.press("role:button[Save draft]");
     await contested.waitFor("role:button[Keep mine]");
     await take(contested, "form-conflict");
+    for (const [question, choice, name] of [
+      [RUN_ELSEWHERE, "Keep mine", "form-conflict-ran"],
+      [FINISHED_ELSEWHERE, "Save as copy", "form-conflict-finished"],
+    ] as const) {
+      const other = await newForm({ endpoints: 1, library: true });
+      await typeInto(other, "What do you want to find out?", question);
+      await other.press("role:button[Save draft]");
+      await other.waitFor(`role:treeitem[${question}]`);
+      await other.waitFor("id:setup-question");
+      await other.type("id:setup-question", " now");
+      await other.press("role:button[Save draft]");
+      await other.waitFor(`role:button[${choice}]`);
+      await take(other, name);
+    }
   }, 120_000);
 
   for (const [name, size] of [["880", small], ["1600", large]] as const) {
@@ -186,6 +200,8 @@ for (const colorScheme of ["light", "dark"] as const) {
   const openSettings = async (app: App, section: string): Promise<void> => {
     await app.press("role:button[Settings]");
     await app.press(`role:tab[${section}]`);
+    // The plate slides to the tab.
+    await app.wait(700);
   };
 
   test(`endpoints in ${colorScheme}`, async () => {
@@ -242,12 +258,10 @@ for (const colorScheme of ["light", "dark"] as const) {
     const app = await openFake("../FakeApp.tsx", setting, { colorScheme });
     for (const [section, name] of [["General", "general"], ["MCP server", "mcp"], ["About", "about"]] as const) {
       await openSettings(app, section);
-      await app.wait(100);
       await take(app, `settings-${name}`);
     }
     const without = await openFake("../FakeApp.tsx", { library: true }, { colorScheme });
     await openSettings(without, "MCP server");
-    await app.wait(100);
     await take(without, "settings-mcp-missing");
     const flatpak = await openFake("../FakeApp.tsx", { library: true, flatpak: true }, { colorScheme });
     await openSettings(flatpak, "MCP server");

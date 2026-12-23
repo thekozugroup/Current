@@ -3,8 +3,8 @@ import { mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { Button, Dialog, Input, Menu } from "../src/ui";
 
-type Shown = "plain" | "alternative" | "destructive" | "field" | "disabled" | "late" | "sheet";
-const names: Shown[] = ["plain", "alternative", "destructive", "field", "disabled", "late", "sheet"];
+type Shown = "plain" | "alternative" | "destructive" | "cautious" | "field" | "disabled" | "late" | "sheet";
+const names: Shown[] = ["plain", "alternative", "destructive", "cautious", "field", "disabled", "late", "sheet"];
 
 function Dialogs() {
   const shown = signal<Shown | null>(null);
@@ -48,6 +48,7 @@ function Dialogs() {
         alternative={{ label: "Another way", onPress: says("other") }}
       />
       <Dialog {...common} open={shown() === "destructive"} title="Destructive" destructive />
+      <Dialog {...common} open={shown() === "cautious"} title="Cautious" cautious />
       <Dialog {...common} open={shown() === "field"} title="Field" hasField>
         <Input label="Name" value={text()} onChange={text.set} onSubmit={says("submitted")} autoFocus />
       </Dialog>

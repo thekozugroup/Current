@@ -67,7 +67,8 @@ describe("endpoints", () => {
     await app.type("id:endpoint-key", KEY);
     await setAddress(app, REFUSED);
     await app.press("role:button[Test connection]");
-    await app.waitFor("text:/rejected the API key/");
+    // The key is in this sheet, so the advice does not lead to Settings.
+    await app.waitFor("text:The endpoint rejected the API key (401). Check the key above.");
     // The endpoint's own words stand apart from the app's.
     expect(app.shows(`text:The endpoint answered: “${REMOTE}”`)).toBe(true);
     await setAddress(app, PLAIN);
@@ -96,7 +97,7 @@ describe("endpoints", () => {
   test("tests from the list and deletes after asking", async () => {
     const app = await settings("Endpoints", { endpoints: 3 });
     await app.press("role:group[Office server] >> role:button[Test]");
-    await app.waitFor("role:group[Office server] >> text:/rejected the API key/");
+    await app.waitFor("role:group[Office server] >> text:/rejected the API key.*Check the key in Settings/");
     expect(app.shows(`role:group[Office server] >> text:The endpoint answered: “${REMOTE}”`)).toBe(true);
     expect(app.shows("text:No key, $OFFICE_KEY is not set")).toBe(true);
     await app.press("role:button[Delete Office server]");

@@ -69,9 +69,12 @@ const OWN_CHECKS = ["space", "name"];
 /** What to do about a change someone else saved: save the form over it, show it instead, or neither. */
 export type ConflictChoice = "mine" | "theirs" | "cancel";
 
-/** A change made elsewhere that is in the way. `ran` when the simulation was run since, so saving deletes results. */
-interface Conflict {
-  ran: boolean;
+/** A change made elsewhere that is in the way. */
+export interface Conflict {
+  /** What happened to the simulation. A run that `finished` fixes its setup, so what is here can only go in a copy. */
+  change: "edited" | "ran" | "finished";
+  /** Whether saving over it deletes what a run collected. */
+  deletes: boolean;
   answer: (choice: ConflictChoice) => void;
 }
 
@@ -315,23 +318,27 @@ export function createSetup(saved: Simulation | null, spaceId: string | null, sh
   cleanup(() => settleConflict("cancel"));
 
   /**
-   * Deals with a refusal because of a change made elsewhere. Resolves with how to go on: `again` when nothing
-   * the form shows was changed, `mine` to save over the change, or `null` to stop. Any other failure is thrown.
+   * Deals with a refusal, because of a change made elsewhere, to save or run the setup `sent`. Resolves with how
+   * to go on: `again` when nothing the form shows was changed, `over` to save over the change, `copy` to save
+   * beside it, or `null` to stop. Any other failure is thrown.
    */
-  const afterConflict = async (reason: unknown): Promise<"again" | "mine" | null> => {
+  const afterConflict = async (reason: unknown, sent: SimulationConfig): Promise<"again" | "over" | "copy" | null> => {
     const known = stored;
     if (known === null || normalizeError(reason).code !== "conflict") throw reason;
     const theirs = await request("simulations/get", { id: known.id });
     if (theirs.revision === known.revision) throw reason;
     // Each start of a run raises the revision too. Of one that is going the core says so itself.
-    const ran = theirs.status !== known.status && theirs.status !== "draft";
+    const ran = theirs.status !== "draft" && (theirs.status !== known.status || theirs.startedAt !== known.startedAt);
     const same = theirs.name === known.name && sameSetup(theirs.config, known.config);
     if (theirs.status === "running" || (same && !ran)) {
       stored = theirs;
       return "again";
     }
-    const choice = await new Promise<ConflictChoice>((answer) => conflict.set({ ran, answer }));
-    if (choice === "mine") return "mine";
+    const finished = theirs.status === "completed";
+    const change = finished ? "finished" : ran ? "ran" : "edited";
+    const deletes = !finished && theirs.status !== "draft" && (ran || !sameSetup(sent, theirs.config));
+    const choice = await new Promise<ConflictChoice>((answer) => conflict.set({ change, deletes, answer }));
+    if (choice === "mine") return finished ? "copy" : "over";
     if (choice === "theirs") {
       // Nothing here is to be kept, so leaving this form asks nothing.
       savedContent.set(content());
@@ -346,10 +353,10 @@ export function createSetup(saved: Simulation | null, spaceId: string | null, sh
   };
 
   /**
-   * Creates or updates the simulation with the setup `sent`. `over` saves it over whatever is there by now.
+   * Creates or updates the simulation with the setup `sent`: `over` whatever is there by now, or as a `copy`.
    * Resolves with its id, or `null` with the problems shown.
    */
-  const persist = async (sent: SimulationConfig, over = false): Promise<string | null> => {
+  const persist = async (sent: SimulationConfig, how: "checked" | "over" | "copy" = "checked"): Promise<string | null> => {
     const problem = spaceProblem();
     if ("space" in problem) {
       showErrors(problem);
@@ -364,9 +371,11 @@ export function createSetup(saved: Simulation | null, spaceId: string | null, sh
       });
     }
     const spaceNow = space()!;
-    const nameNow = name().trim() || nameFrom(sent.question);
-    const now = id();
-    const unchanged = !over && savedConfig !== null && sameSetup(sent, savedConfig);
+    const copied = how === "copy";
+    const called = name().trim() || nameFrom(sent.question);
+    const nameNow = copied ? `${called.slice(0, 110)} copy` : called;
+    const now = copied ? null : id();
+    const unchanged = how === "checked" && savedConfig !== null && sameSetup(sent, savedConfig);
     try {
       const answer =
         now === null
@@ -376,12 +385,12 @@ export function createSetup(saved: Simulation | null, spaceId: string | null, sh
               spaceId: spaceNow,
               name: nameNow,
               ...(unchanged ? {} : { config: sent }),
-              ...(over ? {} : { expectedRevision: stored?.revision }),
+              ...(how === "over" ? {} : { expectedRevision: stored?.revision }),
             });
       if (!unchanged) discards = false;
       savedConfig = sent;
       stored = answer;
-      const typedName = name().trim() ? answer.name : "";
+      const typedName = copied || name().trim() ? answer.name : "";
       givenName = typedName ? null : answer.name;
       batch(() => {
         id.set(answer.id);
@@ -395,8 +404,9 @@ export function createSetup(saved: Simulation | null, spaceId: string | null, sh
       return answer.id;
     } catch (reason) {
       try {
-        const next = await afterConflict(reason);
-        return next === null ? null : await persist(sent, next === "mine");
+        const next = await afterConflict(reason, sent);
+        if (next === null) return null;
+        return await persist(sent, next === "again" ? "checked" : next);
       } catch (failure) {
         showFailure(failure, sent);
         return null;
@@ -426,16 +436,16 @@ export function createSetup(saved: Simulation | null, spaceId: string | null, sh
     }
   };
 
-  /** Starts the saved simulation `started`. Resolves with whether it runs. */
-  const start = async (started: string, sent: SimulationConfig): Promise<boolean> => {
+  /** Starts the simulation `saved` with the setup `sent`. Resolves with the id of the one that runs, or `null`. */
+  const start = async (saved: string, sent: SimulationConfig): Promise<string | null> => {
     try {
-      await request("simulations/run", { id: started, expectedRevision: stored?.revision });
-      return true;
+      await request("simulations/run", { id: saved, expectedRevision: stored?.revision });
+      return saved;
     } catch (reason) {
-      const next = await afterConflict(reason);
-      if (next === null) return false;
-      if (next === "mine" && (await persist(sent, true)) === null) return false;
-      return start(started, sent);
+      const next = await afterConflict(reason, sent);
+      if (next === null) return null;
+      const kept = next === "again" ? saved : await persist(sent, next);
+      return kept === null ? null : start(kept, sent);
     }
   };
 
@@ -450,8 +460,9 @@ export function createSetup(saved: Simulation | null, spaceId: string | null, sh
         showErrors(problems);
         return;
       }
-      const started = await persist(sent);
-      if (started === null || !(await start(started, sent))) return;
+      const kept = await persist(sent);
+      const started = kept === null ? null : await start(kept, sent);
+      if (started === null) return;
       await refreshLibrary();
       navigate({ page: "simulation", simulationId: started, tab: "overview" });
     } catch (reason) {

@@ -103,6 +103,14 @@ export function createEndpointForm(provider: Provider | null, onSaved: (saved: P
     (field === "apiKey" && !asksForKey()) ||
     (["kind", "baseUrl"].includes(field) && service() !== null);
 
+  /** The core sends the person to Settings for the key or the timeout. The sheet has both, so it says where. */
+  const inSheet = (result: EndpointResult): EndpointResult => ({
+    ...result,
+    message: result.message
+      .replace("Check the key in Settings", asksForKey() ? "Check the key above" : "Check the key under Advanced")
+      .replace("Raise the timeout in Settings", "Raise the timeout under Advanced"),
+  });
+
   /** Shows a failure at the inputs it names, else under the form. */
   const showFailure = (reason: unknown): void => {
     const { fields, message, remoteText } = normalizeError(reason);
@@ -110,7 +118,7 @@ export function createEndpointForm(provider: Provider | null, onSaved: (saved: P
     batch(() => {
       errors.set(problems);
       if (Object.keys(problems).some(inAdvanced)) advancedOpen.set(true);
-      result.set(fields.length > 0 ? null : { tone: "danger", message, remoteText });
+      result.set(fields.length > 0 ? null : inSheet({ tone: "danger", message, remoteText }));
     });
   };
   const during = async (what: "test" | "models" | "save", work: () => Promise<void>): Promise<void> => {
@@ -186,7 +194,7 @@ export function createEndpointForm(provider: Provider | null, onSaved: (saved: P
         const answer = await request("providers/test", { id: provider?.id, draft: draft() });
         batch(() => {
           warning.set(answer.warning);
-          result.set(testMessage(answer));
+          result.set(inSheet(testMessage(answer)));
           // The model that answered is a good one to start with.
           if (answer.ok && !defaultModel()) defaultModel.set(answer.model);
         });

@@ -34,7 +34,7 @@ describe("the shared dialog", () => {
   const start = async (name: string): Promise<App> => {
     const app = await open("../Dialogs.tsx", { platform: "linux", width: 1000, height: 600 });
     await app.press(`role:button[Open ${name}]`);
-    await app.waitFor(name === "destructive" ? "role:alertdialog" : "role:dialog");
+    await app.waitFor(name === "destructive" || name === "cautious" ? "role:alertdialog" : "role:dialog");
     return app;
   };
   const log = (app: App) => app.texts().find((one) => one.startsWith("Log: "))!.slice(5);
@@ -47,6 +47,7 @@ describe("the shared dialog", () => {
     ["plain", "acted"],
     ["alternative", "acted"],
     ["destructive", "closed"],
+    ["cautious", "closed"],
     ["field", "submitted"],
     ["disabled", ""],
     ["sheet", "acted"],
@@ -194,6 +195,24 @@ describe("the app's dialogs", () => {
       // The key closed the dialog and no more: the page under it is still there, with what was typed.
       expect(form.value("id:setup-question")).toContain("Every day?");
     }
+  });
+
+  test("leaving a changed setup that has results: Return and Escape stay, as saving deletes them", async () => {
+    const form = await app();
+    await menu(form, "Night buses every 20 minutes", "Edit Setup");
+    await form.type("id:setup-question", " Every day?");
+    for (const key of ["enter", "escape"]) {
+      await form.press("role:button[Settings]");
+      await form.waitFor("role:alertdialog >> text:/^Saving the new setup deletes/");
+      await form.keyboard.press(key);
+      await closed(form);
+      expect(form.value("id:setup-question")).toContain("Every day?");
+      expect(form.count("label:/^Failed/")).toBe(1);
+    }
+    await form.press("role:button[Settings]");
+    await form.press("role:alertdialog >> role:button[Delete and save]");
+    await form.waitFor("role:header[Settings]");
+    expect(form.count("label:/^Failed/")).toBe(0);
   });
 
   test("the endpoint sheet over a setup: Escape closes the sheet and leaves the setup", async () => {

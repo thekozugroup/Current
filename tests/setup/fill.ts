@@ -22,7 +22,7 @@ export async function fillScenario(app: App): Promise<void> {
   await typeInto(app, "Name of factor 2", "Late opening");
   await typeInto(app, "Value of Late opening", "Thursday until 9 pm");
   await app.press("role:button[Add note to Late opening]");
-  await typeInto(app, "Note on Late opening", "Asked for in last year's survey");
+  await typeInto(app, "Note on Late opening", "Asked for in last year’s survey");
   await app.press("role:button[Add segment]");
   await typeInto(app, "Name of segment 1", "Working parents");
   await typeInto(app, "Description of Working parents", "Can only come after work or on Saturdays with their children.");

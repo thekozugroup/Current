@@ -62,8 +62,10 @@ export const UNPRICED = "Unpriced";
 export const CONTESTED = "Contested";
 /** The same, but between the app saving the simulation and running it. */
 export const RACED = "Raced";
-/** The same, but the agent runs it to its end and leaves the setup as it is. */
+/** The same, but the agent runs it, stops that run and leaves the setup as it is. */
 export const RUN_ELSEWHERE = "Run elsewhere";
+/** The same, but that run finished, which fixes the setup. */
+export const FINISHED_ELSEWHERE = "Finished elsewhere";
 /** What the agent makes of such a question. */
 export const AGENT_QUESTION = "What does the agent want to know?";
 
@@ -251,7 +253,7 @@ export function fakeCore({ endpoints = 0, library = false }: Scenario = {}): Tra
       invalid("apiKeyEnv", "This looks like a key, not the name of a variable. Enter it in the API key field instead, where it is kept out of the database.");
     }
     if (Object.keys(draft.headers ?? {}).some(isKey)) {
-      invalid("headers", "The name of a header looks like a key. Enter the key in the API key field instead, or as the header's value, where it is kept out of the database.");
+      invalid("headers", "The name of a header looks like a key. Enter the key in the API key field instead, or as the header’s value, where it is kept out of the database.");
     }
     const listed = (draft.models ?? []).findIndex(isKey);
     if (listed >= 0) {
@@ -303,13 +305,14 @@ export function fakeCore({ endpoints = 0, library = false }: Scenario = {}): Tra
   };
 
   const meddled = new Set<string>();
-  /** Lets an agent change a simulation, once, when its question has `mark` in it. */
+  /** Lets an agent change a simulation, once for each mark, when its question has `mark` in it. */
   const meddle = (id: string, mark: string): void => {
     const before = found(simulations, id, "simulation");
-    if (!before.config.question.includes(mark) || meddled.has(id)) return;
-    meddled.add(id);
+    if (!before.config.question.includes(mark) || meddled.has(mark)) return;
+    meddled.add(mark);
     const revision = before.revision + 1;
-    if (mark === RUN_ELSEWHERE) put({ ...before, status: "completed", revision });
+    const ran = mark === RUN_ELSEWHERE ? "cancelled" : mark === FINISHED_ELSEWHERE ? "completed" : null;
+    if (ran !== null) put({ ...before, status: ran, startedAt: before.createdAt, revision });
     else put({ ...before, config: { ...before.config, question: AGENT_QUESTION }, revision });
   };
   const sameRevision = (id: string, expected: number | null | undefined): void => {
@@ -361,7 +364,7 @@ export function fakeCore({ endpoints = 0, library = false }: Scenario = {}): Tra
         ...smallSegments(sizes),
         ...outdated.map(
           ({ name, value }) =>
-            `Your statement mentions "${value}", but "${name}" has another value now. Change the statement, or clear it to have a new one written.`,
+            `Your statement mentions “${value}”, but “${name}” has another value now. Change the statement, or clear it to have a new one written.`,
         ),
       ],
       secondQuestionCalls: size * 2,
@@ -501,8 +504,12 @@ export function fakeCore({ endpoints = 0, library = false }: Scenario = {}): Tra
     "simulations/update": ({ id, name, spaceId, config, expectedRevision }) => {
       meddle(id, CONTESTED);
       meddle(id, RUN_ELSEWHERE);
+      meddle(id, FINISHED_ELSEWHERE);
       sameRevision(id, expectedRevision);
       const before = found(simulations, id, "simulation");
+      if (config && before.status === "completed") {
+        fail({ code: "conflict", message: "This simulation is finished, so its setup is fixed. Duplicate it to change something." });
+      }
       const fresh = config
         ? { config: { ...before.config, ...config }, status: "draft" as const, error: null, remoteText: null, progress: progress("draft", 0, config.rounds ?? 6) }
         : {};

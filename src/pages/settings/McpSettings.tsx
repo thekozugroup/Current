@@ -45,7 +45,7 @@ export function McpSettings() {
         <If when={found()?.flatpak}>
           <Text class="text-sm leading-5 text-muted-foreground">
             This copy of Current is a Flatpak, so other programs start the server through Flatpak. It then uses the
-            Flatpak's own data folder and sees the same spaces and endpoints as the app.
+            Flatpak’s own data folder and sees the same spaces and endpoints as the app.
           </Text>
         </If>
       </View>

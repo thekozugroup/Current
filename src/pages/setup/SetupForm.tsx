@@ -1,4 +1,4 @@
-import { cleanup, effect, resource, signal, untracked, View, type ScrollRef } from "nsh";
+import { cleanup, computed, effect, resource, signal, untracked, View, type ScrollRef } from "nsh";
 import { Application, currentWindow } from "nsh/desktop";
 import { type ApiError, normalizeError, request } from "../../api/client";
 import type { Simulation } from "../../api/types";
@@ -13,7 +13,7 @@ import { AdvancedSection, ModelSection } from "./ModelSections";
 import { OutcomesSection } from "./OutcomesSection";
 import { PeopleSection } from "./PeopleSection";
 import { BasicsSection, FactorsSection, QuestionSection } from "./ScenarioSections";
-import { createSetup } from "./setup";
+import { type Conflict, createSetup } from "./setup";
 import { SetupSummary } from "./SetupSummary";
 
 /** What the setup form edits. */
@@ -23,6 +23,25 @@ export type SetupFormProps = {
   /** The space a new simulation starts in, or `null` to let the person choose. */
   spaceId: string | null;
 };
+
+/** What there is to decide about a change made elsewhere: what each choice loses, and what keeping the form's setup is. */
+const CONFLICTS: Record<Conflict["change"], { happened: string; keep: string }> = {
+  edited: { happened: "Another window or an agent saved a change after you opened it.", keep: "Keep mine" },
+  ran: { happened: "Another window or an agent ran it after you opened it.", keep: "Keep mine" },
+  finished: {
+    happened: "Another window or an agent ran it to the end after you opened it, so its setup is fixed now.",
+    keep: "Save as copy",
+  },
+};
+function conflictMessage({ change, deletes }: Conflict): string {
+  const keeping =
+    change === "finished"
+      ? "Saving yours as a copy leaves that run as it is."
+      : change === "ran"
+        ? "Keeping yours deletes what that run collected."
+        : `Keeping yours replaces that change${deletes ? " and deletes what the last run collected" : ""}.`;
+  return `${CONFLICTS[change].happened} ${keeping} Loading theirs discards what you entered here.`;
+}
 
 /** A way out of the form that waits for the person to decide about unsaved changes. */
 interface Leaving {
@@ -88,8 +107,8 @@ function Editor(props: { saved: Simulation | null; spaceId: string | null; onRel
   cleanup(() => window.set({ closeOnPress: true }));
 
   const save = async (): Promise<void> => {
-    const wasNew = props.saved === null;
-    if (!(await setup.save()) || !wasNew) return;
+    if (!(await setup.save()) || setup.id() === props.saved?.id) return;
+    // The first save of a new simulation, or a copy beside a finished run: it has a page of its own.
     setup.rememberPlace(scrolledTo);
     const id = setup.id();
     if (id !== null) openSimulation(id);
@@ -108,6 +127,10 @@ function Editor(props: { saved: Simulation | null; spaceId: string | null; onRel
     if (how === "discard") way.go();
     if (how === "save") void setup.save().then((done) => (done ? way.go() : way.stay?.()));
   };
+
+  /** The change to decide about, which stays while the dialog fades out. */
+  let lastConflict: Conflict | null = null;
+  const conflict = computed(() => (lastConflict = setup.conflict() ?? lastConflict));
 
   const askToSave = () => (setup.discardsResults() ? discarding.set("save") : void save());
   const askToRun = () => (setup.hasResults() ? discarding.set("run") : void setup.run());
@@ -138,11 +161,12 @@ function Editor(props: { saved: Simulation | null; spaceId: string | null; onRel
         title={setup.id() === null ? "Save this setup as a draft?" : "Save your changes?"}
         message={
           setup.discardsResults()
-            ? "The new setup has not been saved. Saving it deletes what the last run collected."
+            ? "Saving the new setup deletes what the last run collected. Leaving without saving discards what you changed."
             : "What you entered is lost if you leave without saving."
         }
         alternative={{ label: "Leave without saving", onPress: () => settle("discard") }}
-        action="Save draft"
+        action={setup.discardsResults() ? "Delete and save" : "Save draft"}
+        destructive={setup.discardsResults()}
         onAction={() => settle("save")}
       />
       <Dialog
@@ -162,13 +186,11 @@ function Editor(props: { saved: Simulation | null; spaceId: string | null; onRel
         open={setup.conflict() !== null}
         onClose={() => setup.settleConflict("cancel")}
         title="This setup was changed somewhere else"
-        message={
-          setup.conflict()?.ran
-            ? "Another window or an agent ran it after you opened it. Keeping yours deletes what that run collected."
-            : "Another window or an agent saved a change after you opened it."
-        }
+        message={conflict() ? conflictMessage(conflict()!) : undefined}
         alternative={{ label: "Load theirs", onPress: () => setup.settleConflict("theirs") }}
-        action="Keep mine"
+        action={CONFLICTS[conflict()?.change ?? "edited"].keep}
+        cautious
+        destructive={conflict()?.deletes}
         onAction={() => setup.settleConflict("mine")}
       />
     </View>
