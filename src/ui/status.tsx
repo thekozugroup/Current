@@ -2,6 +2,7 @@ import { View } from "nsh";
 import { X } from "nsh-icon-lucide";
 import { Icon } from "./icon";
 import { remoteSays } from "./remote-text";
+import { steady } from "./styles";
 import { Tooltip } from "./tooltip";
 import type { Progress, SimulationStatus } from "../api/types";
 
@@ -14,9 +15,12 @@ export const statusNames: Record<SimulationStatus, string> = {
   cancelled: "Stopped",
 };
 
+/** The size of the mark, for a place that keeps its room without one. */
+export const markSize = "size-[7px]";
+
 const marks: Record<Exclude<SimulationStatus, "completed" | "failed">, string> = {
-  draft: "size-[7px] rounded-full border border-subtle-foreground",
-  running: "size-[7px] rounded-full bg-primary",
+  draft: `${markSize} rounded-full border border-subtle-foreground`,
+  running: `${markSize} rounded-full bg-primary`,
   cancelled: "h-0.5 w-[7px] rounded-full bg-subtle-foreground",
 };
 
@@ -36,7 +40,7 @@ export function StatusDot(props: {
   const says = () => (props.detail ? `${statusNames[props.status]}: ${props.detail}` : statusNames[props.status]);
   const note = () => (props.remoteText ? remoteSays(props.remoteText) : undefined);
   return (
-    <View class="size-[7px] shrink-0 items-center justify-center">
+    <View class={`${markSize} shrink-0 items-center justify-center`}>
       <If when={props.status !== "completed"}>
         <View
           role="image"
@@ -70,7 +74,7 @@ export function RoundTicks(props: { progress: Pick<Progress, "round" | "totalRou
       <Each of={marks()} key={(mark) => mark}>
         {(mark) => (
           <View
-            class={`rounded-[1px] transition-colors duration-[240ms] motion-reduce:transition-none ${large() ? "h-3 w-[3px]" : "h-2 w-0.5"} ${mark() < props.progress.round ? "bg-primary" : "bg-tick"}`}
+            class={`rounded-[1px] transition-colors ${steady} ${large() ? "h-3 w-[3px]" : "h-2 w-0.5"} ${mark() < props.progress.round ? "bg-primary" : "bg-tick"}`}
           />
         )}
       </Each>

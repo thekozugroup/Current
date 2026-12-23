@@ -2,8 +2,8 @@ import { signal } from "nsh";
 
 /** What the menus can do with the setup form on screen. */
 export interface OpenForm {
-  /** The simulation it edits, or `null` before the first save. */
-  simulationId: () => string | null;
+  /** Whether leaving it now would lose something. */
+  unsaved: () => boolean;
   save: () => void;
   run: () => void;
 }

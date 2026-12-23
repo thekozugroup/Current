@@ -54,17 +54,6 @@ export interface FormValues {
   seed: number | null;
 }
 
-/** The core's limits, which the form shows before it is asked. */
-export const LIMITS = {
-  factors: 20,
-  segments: 12,
-  outcomes: 8,
-  events: 20,
-  options: 10,
-  people: { min: 4, max: 200 },
-  rounds: { min: 0, max: 20 },
-} as const;
-
 const DEFAULTS = { size: 24, rounds: 6, temperature: 0.8, activeShare: 60, concurrency: 4 } as const;
 
 const newId = (): string => `row-${Math.random().toString(36).slice(2, 12)}`;
@@ -208,7 +197,7 @@ export function splitEvenly(segments: SegmentRow[]): SegmentRow[] {
 
 /** Whether splitting the shares evenly would change nothing. */
 export const isSplitEvenly = (segments: SegmentRow[]): boolean =>
-  segments.length === 0 || splitEvenly(segments).every(({ share }, index) => share === segments[index]!.share);
+  segments.length === 0 || splitEvenly(segments).every(({ share }, index) => share === segments[index]?.share);
 
 /** Adds a segment. Even shares stay even. Other shares stay, and the new segment gets what is left of 100. */
 export function withSegment(segments: SegmentRow[], added: SegmentRow): SegmentRow[] {
@@ -222,7 +211,31 @@ export function withoutSegment(segments: SegmentRow[], id: string): SegmentRow[]
   return isSplitEvenly(segments) && rest.length > 0 ? splitEvenly(rest) : rest;
 }
 
-type Row = FactorRow | SegmentRow | OutcomeRow | EventRow;
+/** The form's lists and what a row of each holds. */
+export interface Rows {
+  factors: FactorRow;
+  segments: SegmentRow;
+  outcomes: OutcomeRow;
+  events: EventRow;
+}
+export type RowList = keyof Rows;
+type Row = Rows[RowList];
+
+/** How to read a list of the form, write it, and add and take out a row. */
+interface List<R> {
+  of: (form: FormValues) => R[];
+  as: (rows: R[]) => Partial<FormValues>;
+  add: (rows: R[], row: R) => R[];
+  remove: (rows: R[], id: string) => R[];
+}
+const append = <R,>(rows: R[], row: R): R[] => [...rows, row];
+const without = <R extends { id: string }>(rows: R[], id: string): R[] => rows.filter((row) => row.id !== id);
+export const LISTS: { [L in RowList]: List<Rows[L]> } = {
+  factors: { of: ({ factors }) => factors, as: (factors) => ({ factors }), add: append, remove: without },
+  segments: { of: ({ segments }) => segments, as: (segments) => ({ segments }), add: withSegment, remove: withoutSegment },
+  outcomes: { of: ({ outcomes }) => outcomes, as: (outcomes) => ({ outcomes }), add: append, remove: without },
+  events: { of: ({ events }) => events, as: (events) => ({ events }), add: append, remove: without },
+};
 
 /** Whether a row holds something a person wrote, so that taking it out loses work. */
 export function hasText(row: Row): boolean {
@@ -240,7 +253,7 @@ export function hasText(row: Row): boolean {
 /** Problems by input. An input in a list goes by its row's id, so a message stays with its row. */
 export type FormErrors = Record<string, string>;
 
-export const errorKey = (list: "factors" | "segments" | "outcomes" | "events", id: string, input: string): string =>
+export const errorKey = (list: RowList, id: string, input: string): string =>
   `${list}.${id}.${input}`;
 
 const ROW = /^(factors|population\.segments|outcomes|events)\[(\d+)\](?:\.(\w+))?/;
@@ -251,7 +264,7 @@ export function inputOf(field: string, config: SimulationConfig): string {
   if (path === "population.segments") return "shares";
   const row = ROW.exec(path);
   if (!row) return path.replace(/^population\./, "");
-  const list = row[1] === "population.segments" ? "segments" : (row[1] as "factors" | "outcomes" | "events");
+  const list = row[1] === "population.segments" ? "segments" : (row[1] as Exclude<RowList, "segments">);
   const rows: { id: string }[] = list === "segments" ? config.population.segments : config[list];
   return errorKey(list, rows[Number(row[2])]?.id ?? "", row[3] ?? "name");
 }

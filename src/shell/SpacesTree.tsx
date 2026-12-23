@@ -1,11 +1,12 @@
 import { cleanup, computed, effect, keymap, signal, untracked, View } from "nsh";
 import { Button as BaseButton, Input, Tree, type TreeItem, type TreeRef } from "nsh/base";
 import { ChevronRight, Ellipsis, Plus } from "nsh-icon-lucide";
+import { LIMITS } from "../api/limits";
 import type { SimulationSummary, Space } from "../api/types";
 import { renameSimulation, renameSpace, simulations, simulationsIn, spaces } from "../state/library";
 import { openSpaces } from "../state/preferences";
 import { currentSimulation, openNewSimulation, openSimulation, openSpace, route } from "../state/router";
-import { ContextMenu, Icon, IconButton, Menu, rowSurface, RoundTicks, StatusDot } from "../ui";
+import { ContextMenu, Icon, IconButton, markSize, Menu, rowSurface, RoundTicks, StatusDot, turning } from "../ui";
 import { Cut } from "../viz/Cut";
 import { simulationMenu, spaceMenu } from "./entry-menus";
 import { renamingId, startRenaming, stopRenaming } from "./renaming";
@@ -85,11 +86,11 @@ function SpaceRow(props: { space: Space }) {
             hitSlop={{ top: 6, bottom: 6, left: 8, right: 4 }}
             class="mr-2 size-4 items-center justify-center"
           >
-            <View class="transition-transform duration-[180ms] group-aria-expanded:rotate-90 motion-reduce:transition-none">
+            <View class={`transition-transform ${turning} group-aria-expanded:rotate-90`}>
               <Icon icon={ChevronRight} size={14} />
             </View>
           </BaseButton>
-          <RowName id={props.space.id} name={props.space.name} maxLength={80} rename={renameSpace} />
+          <RowName id={props.space.id} name={props.space.name} maxLength={LIMITS.spaceName} rename={renameSpace} />
           <View class={actions(menuOpen())}>
             <IconButton
               size="row"
@@ -120,11 +121,11 @@ function SimulationRow(props: { simulation: SimulationSummary }) {
       trigger={
         <View class="h-7 flex-row items-center pl-8 pr-0.5">
           <View class="mr-[7px]">
-            <If when={!ticking()} else={<View class="size-[7px]" />}>
+            <If when={!ticking()} else={<View class={markSize} />}>
               <StatusDot status={props.simulation.status} detail={props.simulation.error} remoteText={props.simulation.remoteText} />
             </If>
           </View>
-          <RowName id={props.simulation.id} name={props.simulation.name} maxLength={120} rename={renameSimulation} />
+          <RowName id={props.simulation.id} name={props.simulation.name} maxLength={LIMITS.simulationName} rename={renameSimulation} />
           <If when={ticking()}>
             <View class="pl-0.5 pr-1.5">
               <RoundTicks progress={props.simulation.progress} />
@@ -215,12 +216,8 @@ export function SpacesTree() {
           const simulation = () => simulations().find((s) => s.id === entry.id);
           return (
             <>
-              <If when={!!space()}>
-                <SpaceRow space={space()!} />
-              </If>
-              <If when={!!simulation()}>
-                <SimulationRow simulation={simulation()!} />
-              </If>
+              <If when={space()}>{(shown) => <SpaceRow space={shown()} />}</If>
+              <If when={simulation()}>{(shown) => <SimulationRow simulation={shown()} />}</If>
             </>
           );
         }}

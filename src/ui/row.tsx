@@ -28,8 +28,8 @@ export function Row(props: {
       accessibilityLabel={props.label}
       class={`${props.below ? "h-11" : "h-7"} flex-row items-center gap-2 self-stretch px-2 ${rowSurface}`}
     >
-      <If when={!!props.icon}>
-        <Icon icon={props.icon!} class="text-muted-foreground group-selected:text-foreground" />
+      <If when={props.icon}>
+        {(icon) => <Icon icon={icon()} class="text-muted-foreground group-selected:text-foreground" />}
       </If>
       <View class="min-w-0 flex-1 gap-0.5">
         <Text class="text-sm text-foreground" style={{ numberOfLines: 1 }}>
@@ -46,10 +46,12 @@ export function Row(props: {
           {props.detail}
         </Text>
       </If>
-      <If when={!!props.shortcut}>
-        <View class="opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100">
-          <Keycap keys={props.shortcut!} />
-        </View>
+      <If when={props.shortcut}>
+        {(keys) => (
+          <View class="opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100">
+            <Keycap keys={keys()} />
+          </View>
+        )}
       </If>
     </BaseButton>
   );

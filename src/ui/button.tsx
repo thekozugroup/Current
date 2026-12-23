@@ -1,7 +1,7 @@
 import { Text, type ViewRef } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Icon } from "./icon";
-import { buttonFill, focusRing } from "./styles";
+import { buttonFill, focusRing, quick } from "./styles";
 import { Tooltip } from "./tooltip";
 
 export type ButtonLook = "primary" | "secondary" | "quiet" | "destructive";
@@ -58,11 +58,9 @@ export function Button(props: {
       disabled={props.disabled || props.busy}
       busy={props.busy}
       tooltip={props.tooltip ? <Tooltip label={props.tooltip} placement="top" /> : undefined}
-      class={`${props.size === "large" ? "h-8" : "h-7"} shrink-0 flex-row items-center justify-center gap-1.5 rounded-(--radius-control) px-3 transition-[background-color,transform,opacity] duration-[120ms] active:scale-[0.97] disabled:opacity-40 motion-reduce:transition-none motion-reduce:active:scale-100 ${props.flush ? flushed[props.flush] : ""} ${focusRing} ${frame()}`}
+      class={`${props.size === "large" ? "h-8" : "h-7"} shrink-0 flex-row items-center justify-center gap-1.5 rounded-(--radius-control) px-3 transition-[background-color,transform,opacity] ${quick} active:scale-[0.97] disabled:opacity-40 motion-reduce:active:scale-100 ${props.flush ? flushed[props.flush] : ""} ${focusRing} ${frame()}`}
     >
-      <If when={!!props.icon}>
-        <Icon icon={props.icon!} class={inks[look()]} />
-      </If>
+      <If when={props.icon}>{(icon) => <Icon icon={icon()} class={inks[look()]} />}</If>
       <Text class={`text-sm font-medium ${inks[look()]}`} style={{ numberOfLines: 1 }}>
         {props.label}
       </Text>
@@ -91,7 +89,7 @@ export function IconButton(props: {
       disabled={props.disabled}
       hasPopup={props.hasPopup}
       tooltip={<Tooltip label={props.label} shortcut={props.shortcut} />}
-      class={`group shrink-0 items-center justify-center rounded-(--radius-control) transition-[background-color,transform,opacity] duration-[120ms] hover:bg-accent active:scale-95 active:bg-accent-active aria-expanded:bg-accent disabled:opacity-40 motion-reduce:transition-none motion-reduce:active:scale-100 ${focusRing} ${props.size === "row" ? "size-6" : "size-7"}`}
+      class={`group shrink-0 items-center justify-center rounded-(--radius-control) transition-[background-color,transform,opacity] ${quick} hover:bg-accent active:scale-95 active:bg-accent-active aria-expanded:bg-accent disabled:opacity-40 motion-reduce:active:scale-100 ${focusRing} ${props.size === "row" ? "size-6" : "size-7"}`}
     >
       <Icon icon={props.icon} class="text-muted-foreground group-hover:text-foreground" />
     </BaseButton>

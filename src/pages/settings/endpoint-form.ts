@@ -1,9 +1,10 @@
-import { batch, computed, resource, signal } from "nsh";
-import { normalizeError, request } from "../../api/client";
+import { batch, cleanup, computed, resource, signal } from "nsh";
+import { type ApiError, normalizeError, request } from "../../api/client";
 import type { Provider, ProviderDraft, ProviderKind, ProviderPreset } from "../../api/types";
+import { createNewest } from "../../state/answers";
 import { refreshProviders } from "../../state/providers";
 import { counted } from "../../ui";
-import { type EndpointResult, serviceAt, testMessage } from "./endpoints";
+import { type EndpointResult, fromHere, serviceAt, testMessage } from "./endpoints";
 
 /** What the core shows for a header value it keeps secret, and takes to mean "as it was". */
 const HIDDEN = "[hidden]";
@@ -32,13 +33,19 @@ const CUSTOM: ProviderPreset = {
 /** Inputs that Advanced holds, by what is known of the endpoint. */
 const ALWAYS_ADVANCED = ["apiKeyEnv", "headers", "timeoutSecs"];
 
+/** Inputs that say which endpoint is asked, and how. What it answers is about them. */
+const ASKED_WITH = ["kind", "baseUrl", "apiKey", "apiKeyEnv", "headers"];
+
 /** The input that shows a problem with `field` of the draft. The list of models has none of its own. */
 const inputFor = (field: string): string => {
   const [first = field] = field.replace(/^draft\./, "").split(/[.[]/);
   return first === "models" ? "defaultModel" : first;
 };
 
-/** The state of the endpoint sheet: what it holds, what is wrong with it, and testing and saving it. */
+/**
+ * The state of the endpoint sheet: what it holds, what is wrong with it, and testing and saving it. `onSaved` hears
+ * of the endpoint, unless the sheet was closed before it was saved.
+ */
 export function createEndpointForm(provider: Provider | null, onSaved: (saved: Provider) => void) {
   let rows = 0;
   const headerRow = (name = "", value = ""): HeaderRow => ({
@@ -99,17 +106,14 @@ export function createEndpointForm(provider: Provider | null, onSaved: (saved: P
     (field === "apiKey" && !asksForKey()) ||
     (["name", "kind", "baseUrl"].includes(field) && service() !== null);
 
-  /** The core sends the person to Settings for the key or the timeout. The sheet has both, so it says where. */
-  const inSheet = (result: EndpointResult): EndpointResult => ({
-    ...result,
-    message: result.message
-      .replace("Check the key in Settings", asksForKey() ? "Check the key above" : "Check the key under Advanced")
-      .replace("Raise the timeout in Settings", "Raise the timeout under Advanced"),
-  });
+  const inSheet = (result: EndpointResult): EndpointResult =>
+    fromHere(result, {
+      key: asksForKey() ? "Check the key above" : "Check the key under Advanced",
+      timeout: "Raise the timeout under Advanced",
+    });
 
   /** Shows a failure at the inputs it names, else under the form. */
-  const showFailure = (reason: unknown): void => {
-    const { fields, message, remoteText } = normalizeError(reason);
+  const showFailure = ({ fields, message, remoteText }: ApiError): void => {
     const problems = Object.fromEntries(fields.map((field) => [inputFor(field.field), field.message]));
     batch(() => {
       errors.set(problems);
@@ -117,26 +121,38 @@ export function createEndpointForm(provider: Provider | null, onSaved: (saved: P
       result.set(fields.length > 0 ? null : inSheet({ tone: "danger", message, remoteText }));
     });
   };
-  const during = async (what: "test" | "models" | "save", work: () => Promise<void>): Promise<void> => {
-    if (busy() !== null) return;
+  const starts = (what: "test" | "models" | "save"): boolean => {
+    if (busy() !== null) return false;
     batch(() => {
       busy.set(what);
       result.set(null);
       errors.set({});
     });
-    try {
-      await work();
-    } catch (reason) {
-      showFailure(reason);
-    } finally {
-      busy.set(null);
-    }
+    return true;
   };
-  const listModels = async (): Promise<string[]> => {
-    const found = (await request("providers/models", { id: provider?.id, draft: draft() })).models;
-    if (found.length > 0) models.set(found);
-    return found;
+  const newest = createNewest();
+  /** Asks the endpoint for something, and shows what comes back while the form still asks the same. */
+  const ask = async <T>(what: "test" | "models", question: () => Promise<T>, arrived: (answer: T) => void): Promise<void> => {
+    if (!starts(what)) return;
+    const done = (show: () => void): void =>
+      batch(() => {
+        busy.set(null);
+        show();
+      });
+    await newest(
+      question,
+      (answer) => done(() => arrived(answer)),
+      (error) => done(() => showFailure(error)),
+    );
   };
+  /** Gives up on an answer that is on its way, as it would be about something else than the form holds now. */
+  const dropAnswer = (): void => {
+    if (busy() === null || busy() === "save") return;
+    newest.drop();
+    busy.set(null);
+  };
+  let closed = false;
+  cleanup(() => (closed = true));
 
   return {
     isNew: provider === null,
@@ -166,6 +182,7 @@ export function createEndpointForm(provider: Provider | null, onSaved: (saved: P
     /** Fills the form from a preset. What names no particular service stays. */
     start: (next: ProviderPreset): void => {
       const before = picked();
+      dropAnswer();
       batch(() => {
         picked.set(next);
         if (!name().trim() || name() === before?.name) name.set(next.id === "custom" ? "" : next.name);
@@ -180,24 +197,22 @@ export function createEndpointForm(provider: Provider | null, onSaved: (saved: P
     },
     /** Forgets what an answer said about `field`, as it is being changed. */
     touch: (field: string): void => {
+      if (ASKED_WITH.includes(field)) dropAnswer();
       if (result() !== null) result.set(null);
       if (field in errors()) {
         errors.set(Object.fromEntries(Object.entries(errors()).filter(([key]) => key !== field)));
       }
     },
     test: () =>
-      during("test", async () => {
-        const answer = await request("providers/test", { id: provider?.id, draft: draft() });
-        batch(() => {
-          warning.set(answer.warning);
-          result.set(inSheet(testMessage(answer)));
-          // The model that answered is a good one to start with.
-          if (answer.ok && !defaultModel()) defaultModel.set(answer.model);
-        });
+      ask("test", () => request("providers/test", { id: provider?.id, draft: draft() }), (answer) => {
+        warning.set(answer.warning);
+        result.set(inSheet(testMessage(answer)));
+        // The model that answered is a good one to start with.
+        if (answer.ok && !defaultModel()) defaultModel.set(answer.model);
       }),
     fetch: () =>
-      during("models", async () => {
-        const found = await listModels();
+      ask("models", () => request("providers/models", { id: provider?.id, draft: draft() }), ({ models: found }) => {
+        if (found.length > 0) models.set(found);
         const text = `${counted(found.length, "model", "models")} found.`;
         result.set(
           found.length > 0
@@ -205,14 +220,20 @@ export function createEndpointForm(provider: Provider | null, onSaved: (saved: P
             : { tone: "warning", message: "The endpoint lists no models. Type a name." },
         );
       }),
-    save: () =>
-      during("save", async () => {
+    save: async (): Promise<void> => {
+      if (!starts("save")) return;
+      try {
         const saved = await (provider
           ? request("providers/update", { id: provider.id, ...draft() })
           : request("providers/create", draft()));
         await refreshProviders();
-        onSaved(saved);
-      }),
+        if (!closed) onSaved(saved);
+      } catch (reason) {
+        showFailure(normalizeError(reason));
+      } finally {
+        busy.set(null);
+      }
+    },
   };
 }
 

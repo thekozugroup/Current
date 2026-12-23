@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, open, test, type App, type OpenOptions } from "nsh/test";
-import { UNSAVABLE } from "./fake-core";
+import { NOT_WRITTEN, UNSAVABLE, USUAL_FOLDER } from "./fake-core";
 import { choose } from "./open-fake";
 
 const desktop: OpenOptions = { platform: "linux", width: 1180, height: 780 };
@@ -67,7 +67,7 @@ describe("the shell", () => {
     if (!open()) await app.keyboard.press("right");
     expect(open()).toBe(true);
     await app.keyboard.press("down");
-    expect(app.shows("role:header[Raise the monthly plan to $49]")).toBe(true);
+    expect(selected(app, "Annual billing by default")).toBe(true);
     await app.keyboard.press("down");
     expect(selected(app, "Remove the free tier")).toBe(true);
     await app.keyboard.press("left");
@@ -142,7 +142,7 @@ describe("the shell", () => {
     await app.press("label:New space");
     await app.type("id:name-field", UNSAVABLE);
     await app.press("role:button[Create space]");
-    await app.waitFor("text:The disk is full.");
+    await app.waitFor(`text:${NOT_WRITTEN}`);
     await app.press("role:button[Dismiss]");
     expect(app.shows("role:alert")).toBe(false);
   });
@@ -163,6 +163,6 @@ describe("the shell", () => {
     await app.press("role:tab[About]");
     await app.waitFor("text:Version 0.1.0");
     await app.press("role:tab[General]");
-    await app.waitFor("text:data/current");
+    await app.waitUntil(() => app.texts().includes(USUAL_FOLDER));
   });
 });

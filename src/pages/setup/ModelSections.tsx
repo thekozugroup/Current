@@ -1,22 +1,24 @@
-import { Text, View } from "nsh";
+import { View } from "nsh";
 import { Plus } from "nsh-icon-lucide";
+import { LIMITS } from "../../api/limits";
 import { addEndpoint, providers, providersError, providersState, refreshProviders } from "../../state/providers";
 import { Button, Checkbox, Disclosure, Notice, NumberField, RemoteText, Select, SuggestField } from "../../ui";
 import { ENDPOINT_IN_SHORT } from "../settings/endpoints";
 import { Anchor, Section } from "./parts";
-import type { Setup } from "./setup";
+import type { Uses } from "./setup";
 
 /** The last choice of the endpoint select. No endpoint has it as its id. */
 const ADD_ENDPOINT = "add-endpoint";
 
-export function ModelSection(props: { setup: Setup }) {
+export function ModelSection(props: { setup: Uses<"draft" | "edits" | "problems" | "suggestions" | "models"> }) {
   const { setup } = props;
-  const add = () => addEndpoint((provider) => setup.chooseProvider(provider.id));
-  const deleted = () => setup.form().providerId !== null && setup.provider() === null;
-  const defaultModel = () => setup.provider()?.defaultModel ?? "";
+  const add = () => addEndpoint((provider) => setup.models.chooseProvider(provider.id));
+  const deleted = () => setup.draft.form().providerId !== null && setup.draft.provider() === null;
+  const unconnected = () => providersState() === "ready" && providers().length === 0;
+  const defaultModel = () => setup.draft.provider()?.defaultModel ?? "";
   return (
-    <Section title="Model" help="The AI model that plays the people.">
-      <Anchor at={setup.anchor("providerId")}>
+    <Section title="Model" help={unconnected() ? ENDPOINT_IN_SHORT : "The AI model that plays the people."}>
+      <Anchor at={setup.problems.anchor("providerId")}>
         <If
           when={providers().length > 0}
           else={
@@ -24,12 +26,11 @@ export function ModelSection(props: { setup: Setup }) {
               when={providersState() === "failed"}
               else={
                 <View class="gap-3">
-                  <Text class="text-sm leading-5 text-muted-foreground">{ENDPOINT_IN_SHORT}</Text>
-                  <If when={!!setup.error("providerId")}>
+                  <If when={!!setup.problems.error("providerId")}>
                     <Notice live tone="danger" message="Add an endpoint, or save this as a draft." />
                   </If>
                   <View class="flex-row">
-                    <Button ref={setup.input("providerId")} label="Add endpoint…" icon={Plus} onPress={add} />
+                    <Button ref={setup.problems.input("providerId")} label="Add endpoint…" icon={Plus} onPress={add} />
                   </View>
                 </View>
               }
@@ -48,39 +49,39 @@ export function ModelSection(props: { setup: Setup }) {
               ...providers().map((one) => ({ value: one.id, label: one.name })),
               { value: ADD_ENDPOINT, label: "Add endpoint…" },
             ]}
-            value={setup.provider()?.id ?? null}
-            ref={setup.input("providerId")}
-            hint={setup.suggestHint("providerId")}
-            error={setup.error("providerId") ?? (deleted() ? "This endpoint was deleted. Choose another one." : undefined)}
-            onChange={(value) => (value === ADD_ENDPOINT ? add() : setup.chooseProvider(value))}
+            value={setup.draft.provider()?.id ?? null}
+            ref={setup.problems.input("providerId")}
+            hint={setup.suggestions.hint("providerId")}
+            error={setup.problems.error("providerId") ?? (deleted() ? "This endpoint was deleted. Choose another one." : undefined)}
+            onChange={(value) => (value === ADD_ENDPOINT ? add() : setup.models.chooseProvider(value))}
           />
         </If>
       </Anchor>
-      <If when={setup.provider() !== null}>
-        <Anchor at={setup.anchor("model")}>
+      <If when={setup.draft.provider() !== null}>
+        <Anchor at={setup.problems.anchor("model")}>
           <View class="gap-1">
             <SuggestField
               label="Model"
               testID="setup-model"
               placeholder={defaultModel() ? `${defaultModel()} (default)` : "Choose or type a model"}
-              suggestions={setup.provider()?.models ?? []}
+              suggestions={setup.draft.provider()?.models ?? []}
               empty="No known models. Fetch them or type a name."
-              hint={setup.modelsNote()?.text ?? setup.suggestHint("model")}
-              spokenHint={setup.form().model === "" && defaultModel() ? `Left empty, ${defaultModel()} is used.` : undefined}
-              ref={setup.input("model")}
-              error={setup.error("model") ?? (setup.modelsNote()?.error ? setup.modelsNote()!.text : undefined)}
-              value={setup.form().model}
-              onChange={(model) => setup.patch({ model })}
+              hint={setup.models.note()?.text ?? setup.suggestions.hint("model")}
+              spokenHint={setup.draft.form().model === "" && defaultModel() ? `Left empty, ${defaultModel()} is used.` : undefined}
+              ref={setup.problems.input("model")}
+              error={setup.problems.error("model") ?? (setup.models.note()?.error ? setup.models.note()?.text : undefined)}
+              value={setup.draft.form().model}
+              onChange={(model) => setup.edits.patch({ model })}
               trailing={
                 <Button
-                  label={setup.fetching() ? "Fetching models…" : "Fetch models"}
-                  busy={setup.fetching()}
+                  label={setup.models.busy() ? "Fetching models…" : "Fetch models"}
+                  busy={setup.models.busy()}
                   tooltip="Asks the endpoint which models it has"
-                  onPress={() => void setup.loadModels()}
+                  onPress={() => void setup.models.load()}
                 />
               }
             />
-            <RemoteText text={setup.error("model") ? null : setup.modelsNote()?.remoteText} />
+            <RemoteText text={setup.problems.error("model") ? null : setup.models.note()?.remoteText} />
           </View>
         </Anchor>
       </If>
@@ -88,75 +89,69 @@ export function ModelSection(props: { setup: Setup }) {
   );
 }
 
-export function AdvancedSection(props: { setup: Setup }) {
+export function AdvancedSection(props: { setup: Uses<"draft" | "edits" | "problems" | "advanced"> }) {
   const { setup } = props;
-  const form = () => setup.form();
+  const form = () => setup.draft.form();
   return (
     <Disclosure
       title="Advanced"
       summary="The defaults suit most simulations."
-      open={setup.advancedOpen()}
-      onChange={setup.advancedOpen.set}
+      open={setup.advanced.isOpen()}
+      onChange={setup.advanced.setOpen}
       content={
         <View class="gap-4 pt-4">
-          <Anchor at={setup.anchor("activeShare")}>
+          <Anchor at={setup.problems.anchor("activeShare")}>
             <NumberField
               label="People active in each round"
               unit="%"
-              min={10}
-              max={100}
-              step={5}
+              {...LIMITS.activeShare}
               hint="Everyone takes part in a round with an event."
-              ref={setup.input("activeShare")}
-              error={setup.error("activeShare")}
+              ref={setup.problems.input("activeShare")}
+              error={setup.problems.error("activeShare")}
               value={form().activeShare}
-              onChange={(activeShare) => setup.patch({ activeShare })}
+              onChange={(activeShare) => setup.edits.patch({ activeShare })}
             />
           </Anchor>
           <Checkbox
             label="Ask for first answers twice"
             hint="Shows how much answers vary without any discussion."
             checked={form().stabilityCheck}
-            onChange={(stabilityCheck) => setup.patch({ stabilityCheck })}
+            onChange={(stabilityCheck) => setup.edits.patch({ stabilityCheck })}
           />
-          <Anchor at={setup.anchor("temperature")}>
+          <Anchor at={setup.problems.anchor("temperature")}>
             <NumberField
               label="Temperature"
-              min={0}
-              max={2}
-              step={0.1}
+              {...LIMITS.temperature}
               hint="Higher values make people answer less alike."
-              ref={setup.input("temperature")}
-              error={setup.error("temperature")}
+              ref={setup.problems.input("temperature")}
+              error={setup.problems.error("temperature")}
               value={form().temperature}
-              onChange={(temperature) => setup.patch({ temperature })}
+              onChange={(temperature) => setup.edits.patch({ temperature })}
             />
           </Anchor>
-          <Anchor at={setup.anchor("concurrency")}>
+          <Anchor at={setup.problems.anchor("concurrency")}>
             <NumberField
               label="Requests at once"
-              min={1}
-              max={32}
+              {...LIMITS.concurrency}
               hint="Lower this if the endpoint limits requests."
-              ref={setup.input("concurrency")}
-              error={setup.error("concurrency")}
+              ref={setup.problems.input("concurrency")}
+              error={setup.problems.error("concurrency")}
               value={form().concurrency}
-              onChange={(concurrency) => setup.patch({ concurrency })}
+              onChange={(concurrency) => setup.edits.patch({ concurrency })}
             />
           </Anchor>
-          <Anchor at={setup.anchor("seed")}>
+          <Anchor at={setup.problems.anchor("seed")}>
             <NumberField
               plain
               label="Seed"
               width={160}
-              min={0}
-              max={4_294_967_295}
+              {...LIMITS.seed}
               placeholder="Picked at the start"
               hint="The same seed gives the same mix of people."
-              ref={setup.input("seed")}
-              error={setup.error("seed")}
+              ref={setup.problems.input("seed")}
+              error={setup.problems.error("seed")}
               value={form().seed}
-              onChange={(seed) => setup.patch({ seed })}
+              onChange={(seed) => setup.edits.patch({ seed })}
             />
           </Anchor>
         </View>

@@ -1,8 +1,8 @@
 import { Scroll, signal, View, type JSX, type ScrollRef } from "nsh";
 
 /** The column a page of text or fields reads in, 640 points between its margins. `class` sets what is inside it. */
-export function Column(props: { class?: string; children: JSX.Element }) {
-  return <View class={`mx-auto w-[688px] max-w-full px-6 ${props.class ?? ""}`}>{props.children}</View>;
+export function Column(props: { class?: string; testID?: string; children: JSX.Element }) {
+  return <View testID={props.testID} class={`mx-auto w-[688px] max-w-full px-6 ${props.class ?? ""}`}>{props.children}</View>;
 }
 
 /** A page's content under the title bar. A line parts the two once content has gone beneath it. */

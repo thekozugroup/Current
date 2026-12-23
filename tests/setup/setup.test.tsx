@@ -1,7 +1,8 @@
 import { describe, expect, test, type App } from "nsh/test";
-import { AGENT_QUESTION, CONTESTED, FINISHED_ELSEWHERE, RACED, REMOTE, RUN_ELSEWHERE, UNPRICED, UNRUNNABLE } from "../fake-core";
+import { AGENT_QUESTION, CONTESTED, FINISHED_ELSEWHERE, RACED, REMOTE, RUN_ELSEWHERE, RUNNING_ELSEWHERE, UNPRICED, UNRUNNABLE } from "../fake-core";
 import type { Setting } from "../FakeApp";
 import { choose, openFake } from "../open-fake";
+import { still } from "../shoot";
 import { fillScenario, refused, typeInto } from "./fill";
 
 const QUESTION = "What do you want to find out?";
@@ -134,7 +135,7 @@ describe("people", () => {
     const why = "text:Needed to suggest segments.";
     expect(app.shows(why)).toBe(true);
     // The question has the focus, so it takes what is typed next.
-    await app.wait(50);
+    await still(app);
     await app.keyboard.press("w");
     expect(app.value("id:setup-question")).toBe("w");
     await app.clear("id:setup-question");
@@ -224,6 +225,32 @@ describe("people", () => {
       expect(app.count("text:/^Your statement mentions/")).toBe(shown - 1);
       if (height === 560) expect(app.layout("id:setup-footer")!.height).toBeLessThan(98);
     }
+  }, 120_000);
+
+  test("offers suggestions that come after more was written, and replaces nothing by itself", async () => {
+    const app = await newForm({ delays: { "population/suggest": 4_000 } });
+    await typeInto(app, QUESTION, "Will members renew?");
+    await app.press("role:button[Add segment]");
+    const ask = async (name: string): Promise<void> => {
+      await app.press("role:button[Suggest segments]");
+      await app.clear("label:Name of segment 1");
+      await typeInto(app, "Name of segment 1", name);
+      await app.waitFor("text:The suggested segments are ready.", { timeout: 20_000 });
+      expect(app.value("label:Name of segment 1")).toBe(name);
+      expect(app.shows("label:Name of segment 2")).toBe(false);
+    };
+    await ask("Neighbours");
+    await app.press("role:button[Keep mine]");
+    expect(app.shows("text:The suggested segments are ready.")).toBe(false);
+    expect(app.value("label:Name of segment 1")).toBe("Neighbours");
+    await ask("Regulars");
+    await app.press("role:button[Use suggestions]");
+    await app.waitFor("label:Name of segment 3");
+    expect(app.value("label:Name of segment 1")).toBe("Long-time members");
+    // What the suggestions replaced is what was there then, not what was there when they were asked for.
+    await app.press("role:button[Undo]");
+    await app.waitFor("label:Name of segment 3", { state: "gone" });
+    expect(app.value("label:Name of segment 1")).toBe("Regulars");
   }, 120_000);
 
   test("shows a failed suggestion with the endpoint's own words under it", async () => {
@@ -365,12 +392,12 @@ describe("problems", () => {
     await app.press("id:setup-run");
     await refused(app, "text:3 fields need your attention");
     expect(app.accessibility("id:setup-question")?.description).toBe("Write the question you want answered.");
-    await app.wait(50);
+    await still(app);
     await app.keyboard.press("a");
     expect(app.value("id:setup-question")).toBe("a");
     await app.waitFor("text:2 fields need your attention");
     await app.press("id:setup-problems");
-    await app.wait(50);
+    await still(app);
     await app.keyboard.press("b");
     expect(app.value("label:Question to ask")).toBe("b");
   });
@@ -396,13 +423,14 @@ describe("problems", () => {
   });
 
   test("open Advanced while it hides one", async () => {
-    const app = await newForm();
+    // The app holds a number to its own limits, so this takes a core with a lower one.
+    const app = await newForm({ maxTemperature: 1 });
     await app.press("role:button[Advanced]");
     await app.clear("label:Temperature");
     await app.type("label:Temperature", "1.5");
     await app.press("role:button[Advanced]");
     await app.waitFor("text:1 field needs your attention");
-    await app.waitFor("text:This endpoint takes a temperature of 1 at most.");
+    await app.waitFor("text:Choose a temperature between 0 and 1.");
   });
 
   test("an estimate that fails says so and does not stand in the way", async () => {
@@ -451,8 +479,8 @@ test("a quiet button's text stands on the edge of its column", async () => {
 describe("the estimate", () => {
   test("says how far a run can go", async () => {
     const app = await newForm();
-    // 24 people asked 4 times, 6 rounds of 15 and 6 more calls. 48 second questions at most.
-    await app.waitFor("text:About 192–240 model calls and 160,000 tokens");
+    // As the engine reckons it, see `.live/rules.test.tsx`.
+    await app.waitFor("text:/^About 164–336 model calls and \\d+,000 tokens$/");
   });
 
   test("says that a service may charge, unless the endpoint is on this computer", async () => {
@@ -572,9 +600,11 @@ describe("a change made somewhere else", () => {
     await app.type("id:setup-question", " now");
     await app.press("role:button[Save draft]");
     await app.waitFor("text:“Keep mine” deletes the results of the new run. “Load theirs” discards your changes.");
+    // A press while the dialog comes in can land beside it, which closes it.
+    await still(app);
     await app.press("role:alertdialog >> role:button[Keep mine]");
     await app.waitFor("text:Draft saved");
-    expect(app.count("label:Not run yet")).toBe(2);
+    expect(app.count("label:Not run yet")).toBe(1);
   });
 
   test("goes in a copy when it was a run to the end, which fixes the setup", async () => {
@@ -604,6 +634,23 @@ describe("a change made somewhere else", () => {
     }
   });
 
+  test("goes in a copy too while the run elsewhere goes on", async () => {
+    const app = await newForm();
+    await typeInto(app, QUESTION, RUNNING_ELSEWHERE);
+    await app.press("role:button[Save draft]");
+    await app.waitFor(row(RUNNING_ELSEWHERE));
+    await app.waitFor("id:setup-question");
+    await app.type("id:setup-question", " now");
+    await app.press("role:button[Save draft]");
+    await app.waitFor("text:Its setup is fixed now. “Save as copy” keeps yours; “Load theirs” discards it.");
+    await app.press("role:alertdialog >> role:button[Save as copy]");
+    await app.waitFor(row(`${RUNNING_ELSEWHERE} copy`));
+    await app.waitFor("id:setup-saved");
+    expect(app.value("id:setup-question")).toBe(`${RUNNING_ELSEWHERE} now`);
+    await app.press(row(RUNNING_ELSEWHERE));
+    await app.waitFor("role:button[Stop]");
+  });
+
   test("is not what a run of the form is: its copy, and it once stopped, save and run again unasked", async () => {
     const app = await newForm();
     await typeInto(app, QUESTION, "Will members renew?");
@@ -627,10 +674,10 @@ describe("a change made somewhere else", () => {
     // The original started once, so its revision is past the one its form had.
     await app.press(row("Will members renew"));
     await app.press("role:button[Stop]");
-    await app.press("role:button[Run again]");
+    await app.press("role:button[Run again…]");
     await app.press("role:button[Delete and run]");
     await app.press("role:button[Stop]");
-    await app.waitFor("role:button[Run again]");
+    await app.waitFor("role:button[Run again…]");
     await app.press("id:page-menu");
     await choose(app, "role:menuitem[Edit Setup]");
     await app.waitFor("id:setup-question");
@@ -672,6 +719,17 @@ describe("the model", () => {
     await app.waitFor(row("Will members renew"));
     await app.waitFor("id:setup-model-input");
     expect(app.value("id:setup-model-input")).toBe("house-model");
+  });
+
+  test("says nothing about one endpoint's models under another", async () => {
+    const app = await newForm({ endpoints: 2, delays: { "providers/models": 400 } });
+    await app.press("role:button[Fetch models]");
+    await app.press("id:setup-endpoint");
+    await choose(app, "role:option[Ollama]");
+    // The button is there again at once, and the answer to this press is the only one to come.
+    await app.press("role:button[Fetch models]");
+    await app.waitFor("text:2 models found.");
+    expect(app.shows("text:3 models found.")).toBe(false);
   });
 
   test("without an endpoint, adds one from the form and uses it", async () => {

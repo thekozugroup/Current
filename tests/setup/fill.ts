@@ -1,4 +1,5 @@
 import type { App } from "nsh/test";
+import { still } from "../shoot";
 
 /** Types into the field with a label. */
 export const typeInto = (app: App, label: string, text: string): Promise<void> => app.type(`label:${label}`, text);
@@ -40,17 +41,8 @@ export async function fillScenario(app: App): Promise<void> {
   await typeInto(app, "What happens in event 1", "The council publishes the visitor numbers for each day of the week.");
 }
 
-/**
- * Waits for the form to say `message` about what keeps it from running, and to stand still again. It scrolls to the
- * first field with a problem then, and a press during that would land where its field was a moment ago.
- */
+/** Waits for the form to say `message` about what keeps it from running, and to stand at the first field with a problem. */
 export async function refused(app: App, message: string): Promise<void> {
   await app.waitFor(message);
-  const place = (): number | undefined => app.layout("id:setup-question")?.y;
-  for (let before = place(), still = 0; still < 3; ) {
-    await app.wait(100);
-    const now = place();
-    still = now === before ? still + 1 : 0;
-    before = now;
-  }
+  await still(app);
 }

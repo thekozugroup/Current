@@ -1,4 +1,4 @@
-import { signal } from "nsh";
+import { computed, signal } from "nsh";
 import type { SimulationSummary, Space } from "../api/types";
 import {
   createSpace,
@@ -11,6 +11,7 @@ import {
 import { currentSimulation, navigate, openSpace, selectedSpace } from "../state/router";
 import { runSimulation } from "../state/simulation-actions";
 import { counted, Dialog, Input } from "../ui";
+import { RunCost } from "./RunCost";
 
 type Naming =
   | { kind: "create-space" }
@@ -110,6 +111,9 @@ function removalMessage(task: Removal | null): string {
 /** The dialogs the sidebar, the menus and the page headers open. One of each for the window. */
 export function ShellDialogs() {
   const copy = () => namingCopy[naming()?.kind ?? "create-space"];
+  /** The simulation to run again, which stays while the dialog fades out. */
+  let lastAsked: SimulationSummary | null = null;
+  const asked = computed(() => (lastAsked = rerun() ?? lastAsked));
   return (
     <>
       <Dialog
@@ -143,7 +147,7 @@ export function ShellDialogs() {
       <Dialog
         open={rerun() !== null}
         onClose={() => rerun.set(null)}
-        title={`Run “${rerun()?.name ?? ""}” again?`}
+        title={`Run “${asked()?.name ?? ""}” again?`}
         message="Running again deletes the last results. To keep them, run a duplicate instead."
         action="Delete and run"
         destructive
@@ -152,7 +156,9 @@ export function ShellDialogs() {
           rerun.set(null);
           if (simulation) void runSimulation(simulation.id);
         }}
-      />
+      >
+        <If when={asked()?.id}>{(id) => <RunCost simulationId={id()} />}</If>
+      </Dialog>
     </>
   );
 }

@@ -43,7 +43,7 @@ export function SetupSummary(props: { simulation: Simulation }) {
               </Entry>
             </If>
             <If when={!!statement}>
-              <Entry label="Statement measured">
+              <Entry label="Statement">
                 <Value text={statement} />
               </Entry>
             </If>
@@ -125,8 +125,8 @@ export function SetupSummary(props: { simulation: Simulation }) {
             <Entry label="First answers asked twice">
               <Value text={config.stabilityCheck ? "Yes" : "No"} />
             </Entry>
-            <Entry label="Active per round">
-              <Value text={`${percent(config.activeShare)} of the people`} />
+            <Entry label="People active in each round">
+              <Value text={percent(config.activeShare)} />
             </Entry>
             <Entry label="Temperature">
               <Value text={exact(config.temperature)} />

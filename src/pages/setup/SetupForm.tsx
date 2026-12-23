@@ -13,7 +13,8 @@ import { AdvancedSection, ModelSection } from "./ModelSections";
 import { OutcomesSection } from "./OutcomesSection";
 import { PeopleSection } from "./PeopleSection";
 import { BasicsSection, FactorsSection, QuestionSection } from "./ScenarioSections";
-import { type Conflict, createSetup } from "./setup";
+import type { Conflict } from "./conflicts";
+import { createSetup } from "./setup";
 import { SetupSummary } from "./SetupSummary";
 
 /** What the setup form edits. */
@@ -30,11 +31,13 @@ const RAN_ELSEWHERE = "This simulation was run somewhere else";
 const CONFLICTS: Record<Conflict["change"], { title: string; keep: string }> = {
   edited: { title: "This setup was changed somewhere else", keep: "Keep mine" },
   ran: { title: RAN_ELSEWHERE, keep: "Keep mine" },
-  finished: { title: RAN_ELSEWHERE, keep: "Save as copy" },
+  fixed: { title: RAN_ELSEWHERE, keep: "Save as copy" },
 };
 /** What each choice loses. */
-function conflictMessage({ change, deletes }: Conflict): string {
-  if (change === "finished") return "Its setup is fixed now. “Save as copy” keeps yours; “Load theirs” discards it.";
+function conflictMessage(conflict: Conflict | null): string {
+  if (conflict === null) return "";
+  const { change, deletes } = conflict;
+  if (change === "fixed") return "Its setup is fixed now. “Save as copy” keeps yours; “Load theirs” discards it.";
   if (change === "ran") return "“Keep mine” deletes the results of the new run. “Load theirs” discards your changes.";
   return `“Keep mine” replaces the other change${deletes ? " and deletes the last results" : ""}. “Load theirs” discards yours.`;
 }
@@ -66,8 +69,8 @@ function Editor(props: { saved: Simulation | null; spaceId: string | null; onRel
     const { spaceId } = props;
     if (props.saved === null && spaceId !== null) {
       untracked(() => {
-        if (setup.id() === null && setup.space() !== spaceId) {
-          queueMicrotask(() => setup.chooseSpace({ id: spaceId }));
+        if (setup.draft.id() === null && setup.draft.space() !== spaceId) {
+          queueMicrotask(() => setup.edits.chooseSpace({ id: spaceId }));
         }
       });
     }
@@ -75,7 +78,7 @@ function Editor(props: { saved: Simulation | null; spaceId: string | null; onRel
 
   /** Whether leaving now would lose something. What was deleted meanwhile has nothing to save. */
   const unsaved = (): boolean =>
-    setup.dirty() && (setup.id() === null || simulations().some((one) => one.id === setup.id()));
+    setup.draft.dirty() && (setup.draft.id() === null || simulations().some((one) => one.id === setup.draft.id()));
 
   cleanup(
     guardNavigation((next, proceed) => {
@@ -103,17 +106,17 @@ function Editor(props: { saved: Simulation | null; spaceId: string | null; onRel
   cleanup(() => window.set({ closeOnPress: true }));
 
   const save = async (): Promise<void> => {
-    if (!(await setup.save()) || setup.id() === props.saved?.id) return;
+    if (!(await setup.saving.save()) || setup.draft.id() === props.saved?.id) return;
     // The first save of a new simulation, or a copy beside a finished run: it has a page of its own.
     setup.rememberPlace(scrolledTo);
-    const id = setup.id();
+    const id = setup.draft.id();
     if (id !== null) openSimulation(id);
   };
   const finishDiscarding = (): void => {
     const action = discarding();
     discarding.set(null);
     if (action === "save") void save();
-    if (action === "run") void setup.run();
+    if (action === "run") void setup.saving.run();
   };
   const settle = (how: "save" | "discard" | "stay"): void => {
     const way = leaving();
@@ -121,16 +124,17 @@ function Editor(props: { saved: Simulation | null; spaceId: string | null; onRel
     if (!way) return;
     if (how === "stay") way.stay?.();
     if (how === "discard") way.go();
-    if (how === "save") void setup.save().then((done) => (done ? way.go() : way.stay?.()));
+    if (how === "save") void setup.saving.save().then((done) => (done ? way.go() : way.stay?.()));
   };
 
   /** The change to decide about, which stays while the dialog fades out. */
   let lastConflict: Conflict | null = null;
-  const conflict = computed(() => (lastConflict = setup.conflict() ?? lastConflict));
+  const conflict = computed(() => (lastConflict = setup.conflicts.now() ?? lastConflict));
+  const conflictWords = () => CONFLICTS[conflict()?.change ?? "edited"];
 
-  const askToSave = () => (setup.discardsResults() ? discarding.set("save") : void save());
-  const askToRun = () => (setup.hasResults() ? discarding.set("run") : void setup.run());
-  cleanup(offerForm({ simulationId: setup.id, save: askToSave, run: askToRun }));
+  const askToSave = () => (setup.draft.discardsResults() ? discarding.set("save") : void save());
+  const askToRun = () => (setup.draft.hasResults() ? discarding.set("run") : void setup.saving.run());
+  cleanup(offerForm({ unsaved, save: askToSave, run: askToRun }));
 
   return (
     <View class="flex-1">
@@ -154,15 +158,15 @@ function Editor(props: { saved: Simulation | null; spaceId: string | null; onRel
       <Dialog
         open={leaving() !== null}
         onClose={() => settle("stay")}
-        title={setup.id() === null ? "Save this setup as a draft?" : "Save your changes?"}
+        title={setup.draft.id() === null ? "Save this setup as a draft?" : "Save your changes?"}
         message={
-          setup.discardsResults()
+          setup.draft.discardsResults()
             ? "Saving deletes the results of the last run. Leaving discards your changes."
             : "What you entered is lost if you leave without saving."
         }
         alternative={{ label: "Leave without saving", onPress: () => settle("discard") }}
-        action={setup.discardsResults() ? "Delete and save" : "Save draft"}
-        destructive={setup.discardsResults()}
+        action={setup.draft.discardsResults() ? "Delete and save" : "Save draft"}
+        destructive={setup.draft.discardsResults()}
         onAction={() => settle("save")}
       />
       <Dialog
@@ -179,15 +183,15 @@ function Editor(props: { saved: Simulation | null; spaceId: string | null; onRel
         onAction={finishDiscarding}
       />
       <Dialog
-        open={setup.conflict() !== null}
-        onClose={() => setup.settleConflict("cancel")}
-        title={CONFLICTS[conflict()?.change ?? "edited"].title}
-        message={conflict() ? conflictMessage(conflict()!) : undefined}
-        alternative={{ label: "Load theirs", onPress: () => setup.settleConflict("theirs") }}
-        action={CONFLICTS[conflict()?.change ?? "edited"].keep}
+        open={setup.conflicts.now() !== null}
+        onClose={() => setup.conflicts.settle("cancel")}
+        title={conflictWords().title}
+        message={conflictMessage(conflict())}
+        alternative={{ label: "Load theirs", onPress: () => setup.conflicts.settle("theirs") }}
+        action={conflictWords().keep}
         cautious
         destructive={conflict()?.deletes}
-        onAction={() => setup.settleConflict("mine")}
+        onAction={() => setup.conflicts.settle("mine")}
       />
     </View>
   );
@@ -213,10 +217,17 @@ export function SetupForm(props: SetupFormProps) {
     if (props.simulationId === null) return [{ key: "new", saved: null }];
     const now = loaded();
     if (now?.id !== props.simulationId) return [];
-    const saved = newer()?.than === now.simulation ? newer()!.simulation : now.simulation;
+    const later = newer();
+    const saved = later?.than === now.simulation ? later.simulation : now.simulation;
     return [{ key: `${now.id} ${saved.revision}`, saved }];
   };
-  const fixed = (saved: Simulation | null) => saved?.status === "completed" || saved?.status === "running";
+  /** The simulation when its setup cannot be changed any more. */
+  const fixed = (saved: Simulation | null) =>
+    saved?.status === "completed" || saved?.status === "running" ? saved : null;
+  const showNewer = (simulation: Simulation): void => {
+    const now = loaded();
+    if (now) newer.set({ than: now.simulation, simulation });
+  };
   return (
     <If
       when={failure() !== null}
@@ -229,11 +240,11 @@ export function SetupForm(props: SetupFormProps) {
                 <Editor
                   saved={form().saved}
                   spaceId={props.spaceId}
-                  onReload={(simulation) => newer.set({ than: loaded()!.simulation, simulation })}
+                  onReload={showNewer}
                 />
               }
             >
-              <SetupSummary simulation={form().saved!} />
+              {(simulation) => <SetupSummary simulation={simulation()} />}
             </If>
           )}
         </Each>

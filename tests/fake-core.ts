@@ -1,8 +1,10 @@
 /**
  * Stands in for the core in tests of the interface: the routes the sidebar, the setup and the settings use,
  * kept in memory. Its sample has a simulation in every state. A page that asks for more is told there is no
- * such route. `.live/core.test.tsx` runs on the real core.
+ * such route. It keeps the engine's rules, from `setup-rules.ts`, and says its sentences, from `engine-sentences.ts`.
+ * `.live/rules.test.tsx` asks the same of the real core and of this one, and compares.
  */
+import { LIMITS } from "../src/api/limits";
 import type { Transport } from "../src/api/client";
 import type {
   ApiError,
@@ -23,6 +25,8 @@ import type {
   Space,
   Usage,
 } from "../src/api/types";
+import { endpoint as endpointWords, failures, fill, refusals } from "./engine-sentences";
+import { carryOver, estimateOf, missing, type Origin, originOf, outOfRange, statementWarnings, tidy } from "./setup-rules";
 
 type Answers = { [R in RouteName]?: (body: Routes[R]["request"]) => unknown };
 
@@ -32,8 +36,23 @@ const now = "2026-01-05T09:00:00Z";
 const fail = (error: Omit<ApiError, "fields" | "remoteText"> & { fields?: FieldError[]; remoteText?: string }): never => {
   throw new Error(JSON.stringify({ fields: [], remoteText: null, ...error }));
 };
-const invalid = (field: string, message: string): never =>
-  fail({ code: "invalid", message, fields: [{ field, message }] });
+const conflict = (message: string): never => fail({ code: "conflict", message });
+/** Refuses what was sent when something is wrong with it, with every problem at its input. */
+const refuse = (fields: FieldError[]): void => {
+  const [first, ...rest] = fields;
+  if (!first) return;
+  const more = fill(refusals.moreFields, first.message, rest.length, rest.length === 1 ? "field needs" : "fields need");
+  fail({ code: "invalid", message: rest.length > 0 ? more : first.message, fields });
+};
+/** A name without spaces around it, which has to be there and to be short enough. */
+const named = (name: string, max: number): string => {
+  const kept = name.trim();
+  if (!kept) refuse([{ field: "name", message: refusals.name }]);
+  if ([...kept].length > max) refuse([{ field: "name", message: fill(refusals.nameTooLong, max) }]);
+  return kept;
+};
+/** The quoted text ends the sentence, whose full stop a mark of its own replaces. */
+const quotedLast = (text: string): string => `“${text}”${/[?!.]$/.test(text) ? "" : "."}`;
 
 const progress = (status: SimulationStatus, round: number, totalRounds: number): Progress => ({
   phase: status === "draft" ? "idle" : status === "running" ? "rounds" : "done",
@@ -52,7 +71,7 @@ export const UNSAVABLE = "Unsavable";
 export const REFUSED = "https://refused.example.com/v1";
 /** An endpoint at this address is reached without encryption. */
 export const PLAIN = "http://models.example.com:8000/v1";
-/** A run with this question cannot start: its endpoint cannot be used. */
+/** The endpoint of a run with this question was deleted elsewhere, which the app has not heard of yet. */
 export const UNRUNNABLE = "Unrunnable";
 
 /** What a run of this question takes cannot be worked out, though nothing in the form is wrong. */
@@ -66,6 +85,14 @@ export const RACED = "Raced";
 export const RUN_ELSEWHERE = "Run elsewhere";
 /** The same, but that run finished, which fixes the setup. */
 export const FINISHED_ELSEWHERE = "Finished elsewhere";
+/** The same, but that run is still going, which fixes the setup too. */
+export const RUNNING_ELSEWHERE = "Running elsewhere";
+/** How far the agent's run is by the time the app hears of it, by the mark. */
+const RUNS_ELSEWHERE: Record<string, SimulationStatus | undefined> = {
+  [RUN_ELSEWHERE]: "cancelled",
+  [FINISHED_ELSEWHERE]: "completed",
+  [RUNNING_ELSEWHERE]: "running",
+};
 /** What the agent makes of such a question. */
 export const AGENT_QUESTION = "What does the agent want to know?";
 
@@ -76,13 +103,34 @@ const MAYBE_KEY = /[0-9a-f]{32}/;
 /** What an endpoint at `REFUSED` says itself. */
 export const REMOTE = "Incorrect API key provided. You can find your key in the dashboard.";
 
+/** What the core makes of that. */
+export const KEY_REFUSED = fill(failures.key, 401);
+/** What it says when it cannot write. */
+export const NOT_WRITTEN = fill(refusals.database, "database or disk is full");
+/** Where the core keeps its data unless told otherwise. */
+export const USUAL_FOLDER = "/home/me/.local/share/current";
+
 /** What the core starts with. */
 export interface Scenario {
   /** How many endpoints there are, up to 3. */
   endpoints?: number;
   /** Whether the sample's spaces are there from the start. */
   library?: boolean;
+  /** Ids of spaces that a fake on top of this one keeps, where simulations can be made too. */
+  otherSpaces?: string[];
+  /** Its data folder, when that is not the usual one. */
+  dataDir?: string;
+  /** The highest temperature it takes, for a core with another limit than the app shows. */
+  maxTemperature?: number;
+  /** How long it takes to answer on a route, in milliseconds. */
+  delays?: { [R in RouteName]?: number };
 }
+
+/** The host of an address, with its port. */
+const hostOf = (url: string): string => /^https?:\/\/([^/]+)/.exec(url)?.[1] ?? "";
+const isLoopback = (host: string): boolean => /^(localhost|127\.[\d.]+|\[::1\])(:\d+)?$/.test(host);
+/** Headers that never carry a secret. */
+const PUBLIC_HEADERS = ["anthropic-beta", "anthropic-version", "http-referer", "openai-organization", "openai-project", "user-agent", "x-title"];
 
 const noUsage: Usage = { calls: 0, failedCalls: 0, steps: 0, promptTokens: 0, completionTokens: 0, durationMs: 0 };
 
@@ -121,69 +169,44 @@ const defaults: SimulationConfig = {
   seed: null,
 };
 
+/** What a simulation has of a run before there is one. */
+const NO_RUN = {
+  status: "draft",
+  error: null,
+  remoteText: null,
+  usage: noUsage,
+  headline: null,
+  proposition: "",
+  brief: "",
+  providerName: null,
+  model: null,
+  startedAt: null,
+  finishedAt: null,
+} as const;
+
 const questions: Record<string, string> = {
   "Raise the monthly plan to $49": "Will customers stay if the monthly plan goes from $39 to $49?",
   "Night buses every 20 minutes": "Would you leave the car at home if night buses ran every 20 minutes?",
 };
 
-/** What keeps a setup from running, by the core's rules for what a run needs. */
-function problemsOf(config: SimulationConfig, endpoint: Provider | undefined): FieldError[] {
-  const problems: FieldError[] = [];
-  const need = (ok: boolean, field: string, message: string): void => {
-    if (!ok) problems.push({ field: `config.${field}`, message });
-  };
-  need(!!config.question.trim(), "question", "Write the question you want answered.");
-  need(config.providerId !== null, "providerId", "Choose an endpoint to run on.");
-  config.factors.forEach((factor, i) => {
-    need(!!factor.name.trim(), `factors[${i}].name`, "Name this factor or remove it.");
-    need(!!factor.value.trim(), `factors[${i}].value`, "Enter a value for this factor or remove it.");
-  });
-  const { segments } = config.population;
-  const names = segments.map(({ name }) => name.trim().toLowerCase());
-  names.forEach((name, i) => {
-    need(!!name, `population.segments[${i}].name`, "Name this segment or remove it.");
-    need(!name || names.indexOf(name) === i, `population.segments[${i}].name`, "Give each segment a different name.");
-  });
-  const total = segments.reduce((sum, { share }) => sum + share, 0);
-  need(segments.length === 0 || total > 0, "population.segments", "Give at least one segment a share above 0.");
-  config.outcomes.forEach((outcome, i) => {
-    need(!!outcome.prompt.trim(), `outcomes[${i}].prompt`, "Write the question for this outcome or remove it.");
-    if (outcome.kind === "choice") need(outcome.options.length >= 2, `outcomes[${i}].options`, "Add between 2 and 10 options.");
-    if (outcome.kind === "scale") {
-      need((outcome.scaleMin ?? 0) < (outcome.scaleMax ?? 10), `outcomes[${i}].scaleMax`, "Set the highest value above the lowest.");
-    }
-  });
-  config.events.forEach((event, i) => {
-    need(!!event.content.trim(), `events[${i}].content`, "Write what happens or remove this event.");
-    need(event.round >= 1 && event.round <= config.rounds, `events[${i}].round`, `Choose a round between 1 and ${config.rounds}.`);
-  });
-  if (config.providerId !== null) {
-    const usable = endpoint !== undefined && config.question !== UNRUNNABLE;
-    need(usable, "providerId", "The endpoint for this simulation was deleted. Choose another one.");
-    need(!usable || !!(config.model || endpoint?.defaultModel), "model", "Choose a model, or set a default model for the endpoint.");
-  }
-  return problems;
-}
-
-/** The core's one warning about all segments that are too small. */
-function smallSegments(segments: Estimate["segments"]): string[] {
-  const small = segments.filter(({ size }) => size < 3);
-  const [only] = small;
-  if (!only) return [];
-  if (small.length > 1) {
-    return [`${small.length} segments get fewer than 3 people each, which says very little. Add people or use fewer segments.`];
-  }
-  const name = only.name ? `“${only.name}”` : `Segment ${segments.indexOf(only) + 1}`;
-  const people = only.size === 1 ? "person" : "people";
-  return [`${name} gets ${only.size} ${people}, which says very little. Raise its share or add people.`];
-}
-
-export function fakeCore({ endpoints = 0, library = false }: Scenario = {}): Transport {
+export function fakeCore({
+  endpoints = 0,
+  library = false,
+  otherSpaces = [],
+  dataDir = USUAL_FOLDER,
+  maxTemperature,
+  delays = {},
+}: Scenario = {}): Transport {
   let spaces: Space[] = [];
   let simulations: Simulation[] = [];
   let providers: Provider[] = [];
   let created = 0;
   const nextId = (): string => `id-${++created}`;
+  /** Where each simulation's statement comes from. */
+  const origins = new Map<string, Origin>();
+  let runs = 0;
+  /** When the next run starts, a minute after the one before. */
+  const nextStart = (): string => new Date(Date.parse(now) + ++runs * 60_000).toISOString().replace(".000", "");
 
   const space = (name: string): Space => {
     const made = { id: nextId(), name, description: "", simulationCount: 0, createdAt: now, updatedAt: now };
@@ -197,7 +220,8 @@ export function fakeCore({ endpoints = 0, library = false }: Scenario = {}): Tra
     round: number,
     config: ConfigDraft,
   ): Simulation => {
-    const whole = { ...defaults, question: questions[name] ?? `${name}?`, ...config };
+    const whole = tidy({ ...defaults, question: questions[name] ?? `${name}?`, ...config });
+    const startedAt = status === "draft" ? null : nextStart();
     const made: Simulation = {
       id: nextId(),
       spaceId,
@@ -205,10 +229,11 @@ export function fakeCore({ endpoints = 0, library = false }: Scenario = {}): Tra
       status,
       config: whole,
       progress: progress(status, round, whole.rounds),
-      error: status === "failed" ? "The endpoint rejected the API key (401). Check the key in Settings." : null,
+      error: status === "failed" ? KEY_REFUSED : null,
       usage: noUsage,
       headline: null,
-      proposition: status === "draft" ? "" : whole.proposition,
+      // A run writes a statement when the person did not.
+      proposition: status === "draft" ? "" : whole.proposition || "This change is good for me.",
       brief: "",
       providerName: status === "draft" ? null : "OpenAI",
       model: null,
@@ -218,10 +243,11 @@ export function fakeCore({ endpoints = 0, library = false }: Scenario = {}): Tra
       remoteText: status === "failed" ? REMOTE : null,
       createdAt: now,
       updatedAt: now,
-      startedAt: null,
-      finishedAt: null,
+      startedAt,
+      finishedAt: status === "running" ? null : startedAt,
     };
     simulations = [...simulations, made];
+    origins.set(made.id, originOf(whole, false));
     return made;
   };
   const summary = ({ config, ...rest }: Simulation): SimulationSummary => ({
@@ -244,51 +270,72 @@ export function fakeCore({ endpoints = 0, library = false }: Scenario = {}): Tra
     finishedAt: rest.finishedAt,
   });
   const provider = (draft: ProviderDraft, before?: Provider): Provider => {
-    if (!(draft.name ?? before?.name)?.trim()) invalid("name", "Enter a name.");
-    if (!(draft.baseUrl ?? before?.baseUrl)?.startsWith("http")) invalid("baseUrl", "Enter a full URL, for example https://api.example.com/v1.");
-    const baseUrl = draft.baseUrl ?? before?.baseUrl ?? "";
-    const model = draft.defaultModel ?? before?.defaultModel ?? "";
-    if (isKey(draft.name)) invalid("name", "This looks like a key, not a name. Enter it in the API key field instead.");
-    if (isKey(draft.apiKeyEnv)) {
-      invalid("apiKeyEnv", "This looks like a key, not the name of a variable. Enter it in the API key field instead.");
-    }
-    if (Object.keys(draft.headers ?? {}).some(isKey)) {
-      invalid("headers", "The name of a header looks like a key. Enter the key in the API key field instead, or as the header’s value.");
-    }
-    const listed = (draft.models ?? []).findIndex(isKey);
-    if (listed >= 0) {
-      invalid(`models[${listed}]`, "This looks like a key, not a model name. Enter it in the API key field instead.");
-    }
-    const stored = draft.apiKey === undefined || draft.apiKey === null ? before?.keySource === "stored" : draft.apiKey !== "";
+    const problems: FieldError[] = [];
+    const need = (ok: boolean, field: string, message: string): void => {
+      if (!ok) problems.push({ field, message });
+    };
+    const name = (draft.name ?? before?.name ?? "").trim();
+    const baseUrl = (draft.baseUrl ?? before?.baseUrl ?? "").trim().replace(/\/+$/, "");
+    const defaultModel = (draft.defaultModel ?? before?.defaultModel ?? "").trim();
+    const models = draft.models ?? before?.models ?? [];
+    const timeoutSecs = draft.timeoutSecs ?? before?.timeoutSecs ?? 120;
+    const apiKeyEnv = (draft.apiKeyEnv ?? before?.apiKeyEnv ?? "").trim() || null;
+    const headers = Object.entries(draft.headers ?? before?.headers ?? {});
+    need(!isKey(name), "name", endpointWords.keyAsName);
+    need(hostOf(baseUrl) !== "", "baseUrl", endpointWords.url);
+    need(!isKey(defaultModel), "defaultModel", endpointWords.keyAsModel);
+    models.forEach((model, i) => need(!isKey(model), `models[${i}]`, endpointWords.keyAsModel));
+    need(!headers.some(([header]) => isKey(header)), "headers", endpointWords.keyAsHeader);
+    need(!isKey(apiKeyEnv), "apiKeyEnv", endpointWords.keyAsVariable);
+    need(timeoutSecs >= LIMITS.timeout.min && timeoutSecs <= LIMITS.timeout.max, "timeoutSecs", endpointWords.timeout);
+    refuse(problems);
+
+    const isPublic = (header: string): boolean => PUBLIC_HEADERS.includes(header.toLowerCase());
+    const keepsKey = draft.apiKey === undefined || draft.apiKey === null;
+    const stored = keepsKey ? before?.keySource === "stored" : draft.apiKey?.trim() !== "";
+    const host = hostOf(baseUrl);
+    const { sent } = endpointWords;
+    const secretHeaders = headers.some(([header]) => !isPublic(header));
+    const what = stored ? (secretHeaders ? sent.both : sent.key) : secretHeaders ? sent.headers : sent.prompts;
+    const moved = before !== undefined && stored && keepsKey && hostOf(before.baseUrl) !== host;
     const warnings = [
-      ...(MAYBE_KEY.test(model)
-        ? ["Something in a model name looks like a key. It is stored and shown as it is. If it is a key, enter it in the API key field instead."]
+      ...(moved ? [fill(endpointWords.moved, host, hostOf(before.baseUrl))] : []),
+      ...(baseUrl.startsWith("http:") && !isLoopback(host)
+        ? [fill(endpointWords.unencrypted, what, host.replace(/:\d+$/, ""))]
         : []),
-      ...(stored && baseUrl === PLAIN ? ["The key is sent unencrypted to models.example.com."] : []),
+      ...([defaultModel, ...models].some((model) => MAYBE_KEY.test(model))
+        ? [fill(endpointWords.inTheOpen, endpointWords.modelInTheOpen, endpointWords.harmless)]
+        : []),
     ];
     return {
       id: before?.id ?? nextId(),
-      name: draft.name ?? before?.name ?? "",
+      name,
       kind: draft.kind ?? before?.kind ?? "openai",
       baseUrl,
-      defaultModel: model,
-      models: draft.models ?? before?.models ?? [],
-      headers: Object.fromEntries(Object.keys(draft.headers ?? before?.headers ?? {}).map((name) => [name, "[hidden]"])),
-      apiKeyEnv: (draft.apiKeyEnv ?? before?.apiKeyEnv) || null,
+      defaultModel,
+      models,
+      headers: Object.fromEntries(headers.map(([header, value]) => [header, isPublic(header) ? value : "[hidden]"])),
+      apiKeyEnv,
       keySource: stored ? "stored" : "none",
       warning: warnings.join(" ") || null,
-      timeoutSecs: draft.timeoutSecs ?? before?.timeoutSecs ?? 120,
-      createdAt: now,
+      timeoutSecs,
+      createdAt: before?.createdAt ?? now,
       updatedAt: now,
     };
   };
   const found = <T extends { id: string }>(list: T[], id: string, what: string): T =>
     list.find((one) => one.id === id) ??
-    fail({ code: "not_found", message: `This ${what} no longer exists. It may have been deleted.` });
-  const probed = ({ id, draft }: { id?: string | null; draft?: ProviderDraft | null }): Provider => {
-    const saved = id ? found(providers, id, "provider") : undefined;
-    return draft ? provider(draft, saved) : saved!;
+    fail({ code: "not_found", message: fill(refusals.gone, what) });
+  const spaceThere = (id: string): void => {
+    if (!otherSpaces.includes(id)) found(spaces, id, "space");
   };
+  const probed = ({ id, draft }: { id?: string | null; draft?: ProviderDraft | null }): Provider => {
+    const saved = id ? found(providers, id, "endpoint") : undefined;
+    return saved && !draft ? saved : provider(draft ?? {}, saved);
+  };
+  /** Asks an endpoint for something, which one of them refuses. */
+  const asked = <T>({ baseUrl }: Provider, answer: T): T =>
+    baseUrl === REFUSED ? fail({ code: "provider", message: KEY_REFUSED, remoteText: REMOTE }) : answer;
   const runState = ({ id, status, progress: at, usage, headline, error, remoteText, revision }: Simulation): RunState => ({
     id,
     revision,
@@ -311,67 +358,33 @@ export function fakeCore({ endpoints = 0, library = false }: Scenario = {}): Tra
     if (!before.config.question.includes(mark) || meddled.has(mark)) return;
     meddled.add(mark);
     const revision = before.revision + 1;
-    const ran = mark === RUN_ELSEWHERE ? "cancelled" : mark === FINISHED_ELSEWHERE ? "completed" : null;
-    if (ran !== null) put({ ...before, status: ran, startedAt: before.createdAt, revision });
+    const ran = RUNS_ELSEWHERE[mark];
+    const startedAt = nextStart();
+    const finishedAt = ran === "running" ? null : startedAt;
+    if (ran) put({ ...before, status: ran, startedAt, finishedAt, revision, progress: progress(ran, 1, before.config.rounds) });
     else put({ ...before, config: { ...before.config, question: AGENT_QUESTION }, revision });
   };
-  const sameRevision = (id: string, expected: number | null | undefined): void => {
-    if (typeof expected !== "number" || expected === found(simulations, id, "simulation").revision) return;
-    fail({
-      code: "conflict",
-      message: "This simulation changed since it was read, so nothing was done. Load it again and repeat your change.",
-    });
+  const sameRevision = (expected: number | null | undefined, stored: number): void => {
+    if (typeof expected === "number" && expected !== stored) conflict(refusals.changed);
   };
+  /** What a caller sends of a setup, with the engine's own values for the rest. */
+  const checked = (draft: ConfigDraft): SimulationConfig => {
+    const config = tidy({ ...defaults, ...draft });
+    refuse(outOfRange(config, maxTemperature));
+    return config;
+  };
+  const problemsOf = (config: SimulationConfig): FieldError[] =>
+    missing(config, config.question === UNRUNNABLE ? undefined : providers.find(({ id }) => id === config.providerId));
 
   const estimate = (id: string | null | undefined, draft: ConfigDraft): Estimate => {
-    const config = { ...defaults, ...draft };
-    const { population, rounds, activeShare, stabilityCheck } = config;
-    const { size, segments } = population;
-    if (draft.question === UNPRICED) fail({ code: "internal", message: "The core is busy." });
-    if (draft.temperature !== undefined && draft.temperature > 1) {
-      invalid("config.temperature", "This endpoint takes a temperature of 1 at most.");
-    }
-    if (size < 4 || size > 200) invalid("config.population.size", "Choose between 4 and 200 people.");
-    if (rounds < 0 || rounds > 20) invalid("config.rounds", "Choose between 0 and 20 rounds.");
-    const activePerRound = Math.ceil(size * activeShare);
-    const calls = size * (stabilityCheck ? 4 : 3) + rounds * activePerRound + 6;
-    const total = segments.reduce((sum, { share }) => sum + share, 0) || 1;
-    const sizes = segments.map(({ id, name, share }) => ({ segmentId: id, name, size: Math.round((share / total) * size) }));
-    const before = simulations.find((one) => one.id === id)?.config;
-    // The person's own statement may name a value that is another one now.
-    const outdated = (before?.factors ?? []).filter(
-      ({ id: factor, value }) =>
-        config.proposition.includes(value) && config.factors.some((one) => one.id === factor && one.value !== value),
-    );
-    const problems = problemsOf(config, providers.find((one) => one.id === config.providerId));
-    return {
-      calls,
-      breakdown: {
-        prepare: 1,
-        population: 3,
-        baseline: size,
-        stability: stabilityCheck ? size : 0,
-        rounds: rounds * activePerRound,
-        finalPoll: size,
-        themes: 1,
-        report: 1,
-      },
-      promptTokens: calls * 720,
-      completionTokens: calls * 110,
-      activePerRound,
-      segments: sizes,
-      warnings: [
-        ...smallSegments(sizes),
-        ...outdated.map(
-          ({ name, value }) =>
-            `Your statement mentions “${value}” while “${name}” has changed. Change it, or clear it to get a new one.`,
-        ),
-      ],
-      secondQuestionCalls: size * 2,
-      maxCalls: calls + size * 2,
-      problems,
-      ready: problems.length === 0,
-    };
+    if (draft.question === UNPRICED) fail({ code: "internal", message: refusals.internal });
+    const config = checked(draft);
+    const estimated = estimateOf(config, problemsOf(config));
+    const before = simulations.find((one) => one.id === id);
+    const from = before && origins.get(before.id);
+    if (!before || !from) return estimated;
+    const { config: kept, origin } = carryOver(before.config, from, config);
+    return { ...estimated, warnings: [...estimated.warnings, ...statementWarnings(origin, kept)] };
   };
 
   const loadSample = (): { spaceId: string; simulationId: string; created: boolean } => {
@@ -418,23 +431,32 @@ export function fakeCore({ endpoints = 0, library = false }: Scenario = {}): Tra
 
   const models = ["gpt-5-mini", "gpt-5", "gpt-5-nano"];
   const drafts: ProviderDraft[] = [
-    { name: "OpenAI", baseUrl: "https://api.openai.com/v1", apiKey: "key", defaultModel: "gpt-5-mini", models },
-    { name: "Ollama", baseUrl: "http://localhost:11434/v1", defaultModel: "llama3.3", models: ["llama3.3", "qwen3:14b"] },
-    { name: "Office server", baseUrl: REFUSED, apiKeyEnv: "OFFICE_KEY", defaultModel: "" },
+    { name: "OpenAI", kind: "openai", baseUrl: "https://api.openai.com/v1", apiKey: "key", defaultModel: "gpt-5-mini", models },
+    { name: "Ollama", kind: "openai", baseUrl: "http://localhost:11434/v1", defaultModel: "llama3.3", models: ["llama3.3", "qwen3:14b"] },
+    { name: "Office server", kind: "openai", baseUrl: REFUSED, apiKeyEnv: "OFFICE_KEY", defaultModel: "" },
   ];
   providers = drafts.slice(0, endpoints).map((draft) => provider(draft));
   if (library) loadSample();
 
+  const counted = (one: Space): Space => ({
+    ...one,
+    simulationCount: simulations.filter(({ spaceId }) => spaceId === one.id).length,
+  });
+
   const answers: Answers = {
-    "app/info": () => ({ version: "0.1.0", dataDir: "data/current", empty: spaces.length === 0 }),
+    "app/info": () => ({ version: "0.1.0", dataDir, empty: spaces.length === 0 }),
     "app/sample/load": loadSample,
-    "spaces/list": () => spaces,
-    "spaces/create": ({ name }) =>
-      name === UNSAVABLE ? fail({ code: "storage", message: "The disk is full." }) : space(name),
-    "spaces/update": ({ id, name }) => {
-      const changed = { ...found(spaces, id, "space"), ...(name ? { name } : {}) };
+    "spaces/list": () => spaces.map(counted),
+    "spaces/create": ({ name }) => {
+      const kept = named(name, LIMITS.spaceName);
+      return kept === UNSAVABLE ? fail({ code: "storage", message: NOT_WRITTEN }) : space(kept);
+    },
+    "spaces/update": ({ id, name, description }) => {
+      const kept = typeof name === "string" ? named(name, LIMITS.spaceName) : undefined;
+      const before = found(spaces, id, "space");
+      const changed = { ...before, name: kept ?? before.name, description: description?.trim() ?? before.description };
       spaces = spaces.map((one) => (one.id === id ? changed : one));
-      return changed;
+      return counted(changed);
     },
     "spaces/delete": ({ id }) => {
       found(spaces, id, "space");
@@ -443,82 +465,89 @@ export function fakeCore({ endpoints = 0, library = false }: Scenario = {}): Tra
       return { id };
     },
     "providers/presets": () => presets,
+    // What a change warns of once, such as a key that moved, is not kept.
     "providers/list": () => providers,
     "providers/create": (draft) => {
+      if (!draft.kind) refuse([{ field: "kind", message: endpointWords.kind }]);
       const made = provider(draft);
+      named(made.name, 80);
       providers = [...providers, made];
       return made;
     },
     "providers/update": ({ id, ...draft }) => {
-      const changed = provider(draft, found(providers, id, "provider"));
-      providers = providers.map((one) => (one.id === id ? changed : one));
+      const changed = provider(draft, found(providers, id, "endpoint"));
+      named(changed.name, 80);
+      providers = providers.map((one) => (one.id === id ? provider({}, changed) : one));
       return changed;
     },
     "providers/delete": ({ id }) => {
-      found(providers, id, "provider");
+      found(providers, id, "endpoint");
       providers = providers.filter((one) => one.id !== id);
       return { id };
     },
     "providers/test": (probe) => {
-      const { baseUrl, defaultModel, warning } = probed(probe);
-      const refused = baseUrl === REFUSED;
+      const tested = probed(probe);
+      const refused = tested.baseUrl === REFUSED;
       return {
         ok: !refused,
-        model: defaultModel || models[0],
+        model: probe.model?.trim() || tested.defaultModel || tested.models[0] || models[0],
         latencyMs: 640,
-        error: refused ? "The endpoint rejected the API key (401). Check the key in Settings." : null,
+        error: refused ? KEY_REFUSED : null,
         remoteText: refused ? REMOTE : null,
-        warning,
+        warning: tested.warning,
       };
     },
     "providers/models": (probe) => {
-      const { baseUrl } = probed(probe);
-      if (baseUrl === REFUSED) {
-        fail({
-          code: "provider",
-          message: "The endpoint rejected the API key (401). Check the key in Settings.",
-          remoteText: REMOTE,
-        });
-      }
-      return { models: baseUrl.includes("11434") ? ["llama3.3", "qwen3:14b"] : models };
+      const from = probed(probe);
+      return asked(from, { models: from.baseUrl.includes("11434") ? ["llama3.3", "qwen3:14b"] : models });
     },
-    "population/suggest": ({ providerId }) => {
-      if (providers.find((one) => one.id === providerId)?.baseUrl === REFUSED) {
-        fail({
-          code: "provider",
-          message: "The endpoint rejected the API key (401). Check the key in Settings.",
-          remoteText: REMOTE,
-        });
-      }
-      return {
+    "population/suggest": ({ providerId }) =>
+      asked(found(providers, providerId, "endpoint"), {
         segments: [
           { id: nextId(), name: "Long-time members", description: "Joined years ago and know the staff by name.", share: 40 },
           { id: nextId(), name: "New members", description: "Joined in the last year for the vegetable box.", share: 35 },
           { id: nextId(), name: "Volunteers", description: "Work a shift each month and feel they already contribute.", share: 25 },
         ],
-      };
-    },
-    "simulations/list": () => simulations.map(summary),
+      }),
+    "simulations/list": ({ spaceId }) =>
+      simulations
+        .filter((one) => !spaceId || one.spaceId === spaceId)
+        .map(summary)
+        .reverse(),
     "simulations/get": ({ id }) => found(simulations, id, "simulation"),
-    "simulations/create": ({ spaceId, name, config }) => simulation(spaceId, name, "draft", 0, config ?? {}),
-    "simulations/update": ({ id, name, spaceId, config, expectedRevision }) => {
-      meddle(id, CONTESTED);
-      meddle(id, RUN_ELSEWHERE);
-      meddle(id, FINISHED_ELSEWHERE);
-      sameRevision(id, expectedRevision);
-      const before = found(simulations, id, "simulation");
-      if (config && before.status === "completed") {
-        fail({ code: "conflict", message: "This simulation is finished, so its setup is fixed. Duplicate it to change something." });
-      }
-      const fresh = config
-        ? { config: { ...before.config, ...config }, status: "draft" as const, error: null, remoteText: null, progress: progress("draft", 0, config.rounds ?? 6) }
-        : {};
-      const revision = before.revision + (config || (name && name !== before.name) ? 1 : 0);
-      return put({ ...before, ...(name ? { name } : {}), ...(spaceId ? { spaceId } : {}), ...fresh, revision });
+    "simulations/create": ({ spaceId, name, config }) => {
+      const kept = named(name, LIMITS.simulationName);
+      const setup = checked(config ?? {});
+      spaceThere(spaceId);
+      return simulation(spaceId, kept, "draft", 0, setup);
     },
-    "simulations/duplicate": ({ id }) => {
+    "simulations/update": ({ id, name, spaceId, config, expectedRevision }) => {
+      for (const mark of [CONTESTED, ...Object.keys(RUNS_ELSEWHERE)]) meddle(id, mark);
+      const kept = typeof name === "string" ? named(name, LIMITS.simulationName) : undefined;
+      const setup = config ? checked(config) : undefined;
+      if (spaceId) spaceThere(spaceId);
+      const before = found(simulations, id, "simulation");
+      sameRevision(expectedRevision, before.revision);
+      const next = { ...before, name: kept ?? before.name, spaceId: spaceId ?? before.spaceId };
+      const moved = next.name !== before.name || next.spaceId !== before.spaceId;
+      const revision = before.revision + 1;
+      if (!setup) return put(moved ? { ...next, revision } : next);
+      if (before.status === "running") conflict(refusals.setupRunning);
+      if (before.status === "completed") conflict(refusals.setupFinished);
+      const carried = carryOver(before.config, origins.get(id) ?? originOf(before.config, false), setup);
+      if (JSON.stringify(carried.config) === JSON.stringify(before.config)) return put(moved ? { ...next, revision } : next);
+      origins.set(id, carried.origin);
+      const clean = before.status === "draft" ? {} : { ...NO_RUN, progress: progress("draft", 0, 0) };
+      return put({ ...next, ...clean, config: carried.config, revision });
+    },
+    "simulations/duplicate": ({ id, name, spaceId }) => {
       const from = found(simulations, id, "simulation");
-      return simulation(from.spaceId, `${from.name} copy`, "draft", 0, from.config);
+      const written = from.config.proposition;
+      const config = { ...from.config, proposition: written || from.proposition };
+      const called = typeof name === "string" ? named(name, LIMITS.simulationName) : `${from.name.slice(0, 110)} copy`;
+      const copy = simulation(spaceId ?? from.spaceId, called, "draft", 0, config);
+      origins.set(copy.id, (written ? origins.get(id) : undefined) ?? originOf(config, true));
+      return copy;
     },
     "simulations/delete": ({ id }) => {
       found(simulations, id, "simulation");
@@ -528,13 +557,31 @@ export function fakeCore({ endpoints = 0, library = false }: Scenario = {}): Tra
     "simulations/estimate": ({ id, config }) => estimate(id, config ?? found(simulations, id ?? "", "simulation").config),
     "simulations/run": ({ id, expectedRevision }) => {
       meddle(id, RACED);
-      sameRevision(id, expectedRevision);
       const before = found(simulations, id, "simulation");
-      const problems = problemsOf(before.config, providers.find((one) => one.id === before.config.providerId));
-      if (problems.length > 0) fail({ code: "invalid", message: problems[0]!.message, fields: problems });
-      return runState(put({ ...before, revision: before.revision + 1, status: "running", error: null, remoteText: null, progress: progress("running", 0, before.config.rounds) }));
+      sameRevision(expectedRevision, before.revision);
+      const { config } = before;
+      refuse(problemsOf(config));
+      if (before.status === "running") conflict(refusals.alreadyRunning);
+      if (before.status === "completed") conflict(refusals.finished);
+      const on = providers.find((one) => one.id === config.providerId);
+      const run = put({
+        ...before,
+        ...NO_RUN,
+        config: { ...config, seed: config.seed ?? 41 },
+        revision: before.revision + 1,
+        status: "running",
+        progress: progress("running", 0, config.rounds),
+        providerName: on?.name ?? null,
+        model: config.model || on?.defaultModel || null,
+        startedAt: nextStart(),
+      });
+      return runState(run);
     },
-    "simulations/cancel": ({ id }) => runState(put({ ...found(simulations, id, "simulation"), status: "cancelled" })),
+    "simulations/cancel": ({ id }) => {
+      const before = found(simulations, id, "simulation");
+      if (before.status !== "running") conflict(refusals.notRunning);
+      return runState(put({ ...before, status: "cancelled", finishedAt: before.startedAt }));
+    },
     "simulations/export": ({ id, format }) => ({
       fileName: `simulation.${format === "json" ? "json" : "md"}`,
       mediaType: "text/plain",
@@ -544,7 +591,10 @@ export function fakeCore({ endpoints = 0, library = false }: Scenario = {}): Tra
 
   return async (route: string, body: string): Promise<string> => {
     const answer = answers[route as RouteName] as ((body: unknown) => unknown) | undefined;
-    if (!answer) return fail({ code: "not_found", message: `There is no route named ${route}.` });
-    return JSON.stringify(answer(JSON.parse(body)));
+    if (!answer) return fail({ code: "not_found", message: fill(refusals.route, quotedLast(route)) });
+    const reply = JSON.stringify(answer(JSON.parse(body)));
+    const delay = delays[route as RouteName];
+    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+    return reply;
   };
 }

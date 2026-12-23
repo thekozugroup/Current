@@ -1,6 +1,7 @@
 import { batch, signal } from "nsh";
-import { type ApiError, normalizeError, request } from "../api/client";
+import { type ApiError, request } from "../api/client";
 import type { Provider } from "../api/types";
+import { createInOrder } from "./answers";
 
 const list = signal<Provider[]>([]);
 const state = signal<"loading" | "ready" | "failed">("loading");
@@ -13,22 +14,24 @@ export const providersState = (): "loading" | "ready" | "failed" => state();
 /** Why reading the endpoints failed last. */
 export const providersError = (): ApiError | null => failure();
 
+const inOrder = createInOrder();
+
 /** Reads the endpoints again. */
-export async function refreshProviders(): Promise<void> {
-  try {
-    const next = await request("providers/list");
-    batch(() => {
-      list.set(next);
-      failure.set(null);
-      state.set("ready");
-    });
-  } catch (reason) {
-    batch(() => {
-      failure.set(normalizeError(reason));
-      if (state() === "loading") state.set("failed");
-    });
-  }
-}
+export const refreshProviders = (): Promise<void> =>
+  inOrder(
+    () => request("providers/list"),
+    (next) =>
+      batch(() => {
+        list.set(next);
+        failure.set(null);
+        state.set("ready");
+      }),
+    (error) =>
+      batch(() => {
+        failure.set(error);
+        if (state() === "loading") state.set("failed");
+      }),
+  );
 
 /** Asks an endpoint for its models and keeps them, so that every picker offers them. */
 export async function fetchModels(id: string): Promise<string[]> {

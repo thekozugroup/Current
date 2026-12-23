@@ -83,7 +83,7 @@ test("from a first run to a run, a failure, and a copy", async () => {
 
   // So is the setup of the one that ran, whose start raised its revision, and it starts again.
   await app.press(row("Fee rise"));
-  await app.waitFor("role:button[Run again]");
+  await app.waitFor("role:button[Run again…]");
   await app.press("id:page-menu");
   await choose(app, "role:menuitem[Edit Setup]");
   await app.waitFor("id:setup-question");

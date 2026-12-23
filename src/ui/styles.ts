@@ -15,11 +15,17 @@ export const captionText = "text-(length:--text-caption) leading-(--leading-capt
 export const focusRing = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 /** The keyboard focus of a row whose list clips what reaches past it. */
 export const focusRingInside = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
+/** How long a change takes. Each stands beside what it changes, and none lasts for people who asked for less motion. */
+export const quick = "duration-[120ms] motion-reduce:transition-none";
+/** For a part that moves within its control: the thumb of a switch, the arrow of a disclosure. */
+export const turning = "duration-[180ms] motion-reduce:transition-none";
+/** For what follows a run on its own, such as the marks of its rounds. */
+export const steady = "duration-[240ms] motion-reduce:transition-none";
 /** Hover and press washes. */
-export const washTransition = "transition-colors duration-[120ms] motion-reduce:transition-none";
+export const washTransition = `transition-colors ${quick}`;
 /** The surface of every popup: menus, selects. */
 export const popupSurface =
-  "min-w-48 rounded-(--radius-card) border border-border bg-popover p-1 shadow-lg transition-opacity duration-[120ms] motion-reduce:transition-none";
+  `min-w-48 rounded-(--radius-card) border border-border bg-popover p-1 shadow-lg transition-opacity ${quick}`;
 /**
  * What a popup fades in from, and a menu out to. A list of options has no fade out: its items cannot be taken
  * out of reach for the time it would take.
@@ -30,7 +36,7 @@ export const popupRow =
   "group h-7 flex-row items-center gap-2 rounded-(--radius-control) px-2 hover:bg-accent focus:bg-accent active:bg-accent-active disabled:opacity-40";
 /** The frame of a text field or a select, without its fill, which depends on the surface under it. */
 export const fieldFrame =
-  "rounded-(--radius-control) border border-input transition-colors duration-[120ms] motion-reduce:transition-none disabled:opacity-40";
+  `rounded-(--radius-control) border border-input ${washTransition} disabled:opacity-40`;
 /** The ring around a text field while it is edited, however the focus got there. */
 const fieldFocus = "focus:outline-[3px] focus:outline-offset-1 focus:outline-ring/50";
 const fieldFocusWithin = "focus-within:outline-[3px] focus-within:outline-offset-1 focus-within:outline-ring/50";

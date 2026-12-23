@@ -6,7 +6,7 @@ import { test, type App } from "nsh/test";
 import { CONTESTED, FINISHED_ELSEWHERE, PLAIN, REFUSED, RUN_ELSEWHERE } from "../fake-core";
 import type { Setting } from "../FakeApp";
 import { choose, openFake } from "../open-fake";
-import { shoot } from "../shoot";
+import { shootStill, still } from "../shoot";
 import { fillScenario, refused, typeInto } from "./fill";
 
 const small = { width: 880, height: 560 };
@@ -14,7 +14,7 @@ const tall = { width: 1180, height: 2500 };
 const large = { width: 1600, height: 1000 };
 
 for (const colorScheme of ["light", "dark"] as const) {
-  const take = (app: App, name: string): Promise<void> => shoot(app, `setup-${name}-${colorScheme}`);
+  const take = (app: App, name: string): Promise<void> => shootStill(app, `setup-${name}-${colorScheme}`);
   const newForm = async (setting: Setting): Promise<App> => {
     const app = await openFake("../FakeApp.tsx", setting, { colorScheme });
     await app.waitFor("role:treeitem[Pricing changes]");
@@ -37,7 +37,6 @@ for (const colorScheme of ["light", "dark"] as const) {
     await take(app, "form-empty-whole");
     await fillScenario(app);
     await app.press("role:button[Advanced]");
-    await app.wait(400);
     await take(app, "form-filled-whole");
     const without = await newForm({ library: true, size: tall });
     await take(without, "form-no-endpoint-whole");
@@ -64,7 +63,11 @@ for (const colorScheme of ["light", "dark"] as const) {
   test(`the most the form takes in ${colorScheme}`, async () => {
     const app = await newForm({ endpoints: 1, library: true, size: { width: 1180, height: 1600 } });
     const add = async (what: string, times: number): Promise<void> => {
-      for (let i = 0; i < times; i++) await app.press(`role:button[Add ${what}]`);
+      for (let i = 0; i < times; i++) {
+        // A warning that comes with the estimate moves the button away from under the press.
+        await still(app);
+        await app.press(`role:button[Add ${what}]`);
+      }
     };
     const segments = ["Founders", "Long-time members", "New members", "Staff", "Volunteers", "Students", "Retired", "Families", "Neighbours", "Suppliers", "Former members", "Visitors"];
     for (const [index, name] of segments.entries()) {
@@ -74,14 +77,12 @@ for (const colorScheme of ["light", "dark"] as const) {
       await typeInto(app, `Description of ${name}`, `Who ${name.toLowerCase()} are and what they care about most.`);
     }
     await app.waitFor("text:/12 segments get fewer/");
-    await app.wait(300);
     await take(app, "form-segments-most");
     for (let i = 1; i <= 20; i++) {
       await add("event", 1);
       await app.waitFor(`label:What happens in event ${i}`);
       await typeInto(app, `What happens in event ${i}`, `The board publishes letter number ${i}.`);
     }
-    await app.wait(300);
     await take(app, "form-events-most");
   }, 300_000);
 
@@ -95,7 +96,6 @@ for (const colorScheme of ["light", "dark"] as const) {
         await app.type(`label:Option ${option} >> nth=${outcome}`, `Choice ${option} of month ${outcome + 1}`);
       }
     }
-    await app.wait(300);
     await take(app, "form-outcomes-most");
   }, 300_000);
 
@@ -104,18 +104,15 @@ for (const colorScheme of ["light", "dark"] as const) {
     await fillScenario(app);
     await app.press("role:button[Add outcome]");
     await app.press("label:Remove outcome 1");
-    await app.wait(200);
     await take(app, "form-removed");
     const usual = await newForm({ endpoints: 1, library: true });
     await usual.press("role:button[Suggest segments]");
     await refused(usual, "text:Write the question first.");
     await take(usual, "form-suggest-missing");
     await typeInto(usual, "What do you want to find out?", "Will members renew if the fee goes from $40 to $55?");
-    await usual.wait(200);
     await take(usual, "form-focus");
     await usual.clear("id:setup-size");
     await usual.type("id:setup-size", "30");
-    await usual.wait(200);
     await take(usual, "form-focus-number");
   }, 300_000);
 
@@ -154,6 +151,22 @@ for (const colorScheme of ["light", "dark"] as const) {
     await choose(app, "role:menuitem[Show Setup]");
     await app.waitFor("role:button[Duplicate]");
     await take(app, "form-read-only");
+  }, 120_000);
+
+  test(`running again and what comes late in ${colorScheme}`, async () => {
+    const app = await openFake("../FakeApp.tsx", { endpoints: 1, library: true }, { colorScheme });
+    await app.press("label:Expand City transit");
+    await app.press("role:treeitem[Contactless fares only]");
+    await app.keyboard.press("mod+r");
+    await app.waitFor("text:/^About .* model calls/");
+    await take(app, "run-again");
+    const late = await newForm({ endpoints: 1, library: true, delays: { "population/suggest": 4_000 } });
+    await typeInto(late, "What do you want to find out?", "Will members renew if the fee goes from $40 to $55?");
+    await late.press("role:button[Add segment]");
+    await late.press("role:button[Suggest segments]");
+    await typeInto(late, "Name of segment 1", "Neighbours");
+    await late.waitFor("text:The suggested segments are ready.", { timeout: 20_000 });
+    await take(late, "form-suggestions-offered");
   }, 120_000);
 
   test(`leaving and discarding in ${colorScheme}`, async () => {
@@ -203,8 +216,6 @@ for (const colorScheme of ["light", "dark"] as const) {
   const openSettings = async (app: App, section: string): Promise<void> => {
     await app.press("role:button[Settings]");
     await app.press(`role:tab[${section}]`);
-    // The plate slides to the tab.
-    await app.wait(700);
   };
 
   test(`endpoints in ${colorScheme}`, async () => {
@@ -223,6 +234,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await app.waitFor("text:/rejected the API key/");
     await take(app, "endpoints-test-failed");
     await app.press("role:button[Delete OpenAI]");
+    await app.waitFor("role:alertdialog");
     await take(app, "endpoints-delete");
   }, 120_000);
 
@@ -242,8 +254,13 @@ for (const colorScheme of ["light", "dark"] as const) {
     await app.waitFor("text:/replied in/");
     await take(app, "sheet-passed");
     await app.press("role:dialog >> role:button[Advanced]");
-    await app.wait(400);
     await take(app, "sheet-advanced");
+    // The value of a header is hidden as a key is, which only a picture shows.
+    await app.press("role:button[Add header]");
+    await app.type("label:Name of header 1", "X-Team");
+    await app.type("label:Value of header 1", "not-a-real-secret");
+    await take(app, "sheet-header");
+    await app.press("label:Remove header 1");
     await app.clear("id:endpoint-url");
     await app.type("id:endpoint-url", REFUSED);
     await app.press("role:button[Test connection]");
@@ -268,8 +285,12 @@ for (const colorScheme of ["light", "dark"] as const) {
     await take(without, "settings-mcp-missing");
     const flatpak = await openFake("../FakeApp.tsx", { library: true, flatpak: true }, { colorScheme });
     await openSettings(flatpak, "MCP server");
-    await flatpak.waitFor("text:Command");
+    await flatpak.waitFor("text:/flatpak run/");
     await take(flatpak, "settings-mcp-flatpak");
+    const elsewhere = await openFake("../FakeApp.tsx", { ...setting, dataDir: "/data/My simulations" }, { colorScheme });
+    await openSettings(elsewhere, "MCP server");
+    await elsewhere.waitFor("text:/--data-dir/ >> nth=0");
+    await take(elsewhere, "settings-mcp-folder");
   }, 120_000);
 
   test(`the settings at 880 in ${colorScheme}`, async () => {
@@ -292,11 +313,10 @@ for (const colorScheme of ["light", "dark"] as const) {
     await app.press("label:Expand City transit");
     await take(app, "sidebar-statuses");
     await app.hover("label:/^Failed/");
-    await app.wait(1200);
+    await app.waitFor("text:/^The endpoint answered/");
     await take(app, "sidebar-failed");
     await app.hover("role:tree >> text:Remove the free tier");
     await app.rightClick("role:tree >> text:Remove the free tier");
-    await app.wait(150);
     await take(app, "context-menu");
     await app.keyboard.press("escape");
     await app.waitFor("role:menuitem[Duplicate]", { state: "gone" });

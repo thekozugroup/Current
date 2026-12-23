@@ -1,10 +1,11 @@
 import { Text, View } from "nsh";
 import { Plus } from "nsh-icon-lucide";
+import { LIMITS } from "../../api/limits";
 import type { OutcomeKind } from "../../api/types";
 import { Button, FieldLabel, FieldMessage, Input, NumberField, SegmentedControl, type Option } from "../../ui";
-import { errorKey, LIMITS, newOption, newOutcome, type OptionRow, type OutcomeRow } from "./form";
+import { errorKey, newOption, newOutcome, type OptionRow, type OutcomeRow } from "./form";
 import { Anchor, RemoveButton, RemovedNotice, Section } from "./parts";
-import type { Setup } from "./setup";
+import type { Uses } from "./setup";
 
 const kinds: Option<OutcomeKind>[] = [
   { value: "choice", label: "Choice" },
@@ -19,11 +20,11 @@ const examples: Record<OutcomeKind, string> = {
 };
 const optionExamples = ["Renew", "Wait and see", "Cancel"];
 
-function Options(props: { setup: Setup; outcome: OutcomeRow }) {
+function Options(props: { setup: Uses<"edits" | "problems">; outcome: OutcomeRow }) {
   const { setup } = props;
   const { id } = props.outcome;
   let added = "";
-  const change = (options: OptionRow[]) => setup.editRow("outcomes", id, { options });
+  const change = (options: OptionRow[]) => setup.edits.editRow("outcomes", id, { options });
   const add = () => {
     const option = newOption();
     added = option.id;
@@ -46,7 +47,7 @@ function Options(props: { setup: Setup; outcome: OutcomeRow }) {
                     change(props.outcome.options.map((one) => (one.id === option().id ? { ...one, text } : one)))
                   }
                   ref={(field) => {
-                    if (index() === 0) setup.input(errorKey("outcomes", id, "options"))(field);
+                    if (index() === 0) setup.problems.input(errorKey("outcomes", id, "options"))(field);
                   }}
                   autoFocus={option().id === added}
                 />
@@ -63,7 +64,7 @@ function Options(props: { setup: Setup; outcome: OutcomeRow }) {
           )}
         </Each>
       </View>
-      <FieldMessage error={setup.error(errorKey("outcomes", id, "options"))} />
+      <FieldMessage error={setup.problems.error(errorKey("outcomes", id, "options"))} />
       <If when={props.outcome.options.length < LIMITS.options}>
         <View class="flex-row pt-0.5">
           <Button label="Add option" look="quiet" flush="start" icon={Plus} onPress={add} />
@@ -73,7 +74,7 @@ function Options(props: { setup: Setup; outcome: OutcomeRow }) {
   );
 }
 
-function ScaleEnd(props: { setup: Setup; outcome: OutcomeRow; end: "min" | "max" }) {
+function ScaleEnd(props: { setup: Uses<"edits" | "problems">; outcome: OutcomeRow; end: "min" | "max" }) {
   const { setup, end } = props;
   const { id } = props.outcome;
   const low = end === "min";
@@ -86,37 +87,37 @@ function ScaleEnd(props: { setup: Setup; outcome: OutcomeRow; end: "min" | "max"
           plain
           width={92}
           label={low ? "Lowest" : "Highest"}
-          ref={setup.input(errorKey("outcomes", id, value))}
-          marked={!!setup.error(errorKey("outcomes", id, value))}
+          ref={setup.problems.input(errorKey("outcomes", id, value))}
+          marked={!!setup.problems.error(errorKey("outcomes", id, value))}
           value={props.outcome[value]}
-          onChange={(next) => setup.editRow("outcomes", id, { [value]: next })}
+          onChange={(next) => setup.edits.editRow("outcomes", id, { [value]: next })}
         />
       </View>
       <View class="min-w-0 flex-1">
         <Input
           label={low ? "What the lowest means (optional)" : "What the highest means (optional)"}
           placeholder={low ? "Not at all likely" : "Extremely likely"}
-          ref={setup.input(errorKey("outcomes", id, label))}
-          error={setup.error(errorKey("outcomes", id, label))}
+          ref={setup.problems.input(errorKey("outcomes", id, label))}
+          error={setup.problems.error(errorKey("outcomes", id, label))}
           value={props.outcome[label]}
-          onChange={(next) => setup.editRow("outcomes", id, { [label]: next })}
+          onChange={(next) => setup.edits.editRow("outcomes", id, { [label]: next })}
         />
       </View>
     </View>
   );
 }
 
-function Outcome(props: { setup: Setup; outcome: OutcomeRow; index: number }) {
+function Outcome(props: { setup: Uses<"edits" | "problems">; outcome: OutcomeRow; index: number }) {
   const { setup } = props;
   const { id } = props.outcome;
   return (
-    <Anchor at={setup.anchor(`outcomes.${id}`)}>
-      <View class={`gap-3 border-t border-border pt-3`}>
+    <Anchor at={setup.problems.anchor(`outcomes.${id}`)}>
+      <View class="gap-3 border-t border-border pt-3">
         <View class="h-7 flex-row items-center justify-between">
           <Text role="header" class="text-sm font-medium text-foreground">{`Outcome ${props.index + 1}`}</Text>
           <RemoveButton
             label={`Remove outcome ${props.index + 1}`}
-            onPress={() => setup.removeRow("outcomes", id, `Outcome ${props.index + 1}`)}
+            onPress={() => setup.edits.removeRow("outcomes", id, `Outcome ${props.index + 1}`)}
           />
         </View>
         <View class="gap-1.5">
@@ -125,18 +126,18 @@ function Outcome(props: { setup: Setup; outcome: OutcomeRow; index: number }) {
             label={`Answer type of outcome ${props.index + 1}`}
             options={kinds}
             value={props.outcome.kind}
-            onChange={(kind) => setup.editRow("outcomes", id, { kind })}
+            onChange={(kind) => setup.edits.editRow("outcomes", id, { kind })}
           />
         </View>
         <Input
           label="Question to ask"
           lines={2}
           placeholder={examples[props.outcome.kind]}
-          ref={setup.input(errorKey("outcomes", id, "prompt"))}
-          error={setup.error(errorKey("outcomes", id, "prompt"))}
+          ref={setup.problems.input(errorKey("outcomes", id, "prompt"))}
+          error={setup.problems.error(errorKey("outcomes", id, "prompt"))}
           value={props.outcome.prompt}
-          onChange={(prompt) => setup.editRow("outcomes", id, { prompt })}
-          autoFocus={setup.isAdded(id)}
+          onChange={(prompt) => setup.edits.editRow("outcomes", id, { prompt })}
+          autoFocus={setup.edits.isAdded(id)}
         />
         <If when={props.outcome.kind === "choice"}>
           <Options setup={setup} outcome={props.outcome} />
@@ -146,7 +147,7 @@ function Outcome(props: { setup: Setup; outcome: OutcomeRow; index: number }) {
             <ScaleEnd setup={setup} outcome={props.outcome} end="min" />
             <ScaleEnd setup={setup} outcome={props.outcome} end="max" />
             <FieldMessage
-              error={setup.error(errorKey("outcomes", id, "scaleMin")) ?? setup.error(errorKey("outcomes", id, "scaleMax"))}
+              error={setup.problems.error(errorKey("outcomes", id, "scaleMin")) ?? setup.problems.error(errorKey("outcomes", id, "scaleMax"))}
             />
           </View>
         </If>
@@ -155,23 +156,23 @@ function Outcome(props: { setup: Setup; outcome: OutcomeRow; index: number }) {
   );
 }
 
-export function OutcomesSection(props: { setup: Setup }) {
+export function OutcomesSection(props: { setup: Uses<"draft" | "edits" | "problems"> }) {
   const { setup } = props;
-  const rows = () => setup.form().outcomes;
+  const rows = () => setup.draft.form().outcomes;
   const full = () => rows().length >= LIMITS.outcomes;
   return (
     <Section title="Outcomes" help="The questions that everyone in the simulation answers.">
-      <Anchor at={setup.anchor("proposition")}>
+      <Anchor at={setup.problems.anchor("proposition")}>
         <Input
           label="Statement (optional)"
           testID="setup-statement"
           lines={2}
           placeholder="The new membership fee is acceptable."
           hint="People support or oppose this. If empty, Current writes it."
-          ref={setup.input("proposition")}
-          error={setup.error("proposition")}
-          value={setup.form().proposition}
-          onChange={(proposition) => setup.patch({ proposition })}
+          ref={setup.problems.input("proposition")}
+          error={setup.problems.error("proposition")}
+          value={setup.draft.form().proposition}
+          onChange={(proposition) => setup.edits.patch({ proposition })}
         />
       </Anchor>
       <Each of={rows()} key={(outcome) => outcome.id}>
@@ -189,7 +190,7 @@ export function OutcomesSection(props: { setup: Setup }) {
           icon={Plus}
           disabled={full()}
           tooltip={full() ? `At most ${LIMITS.outcomes} outcomes` : undefined}
-          onPress={() => setup.addRow("outcomes", newOutcome())}
+          onPress={() => setup.edits.addRow("outcomes", newOutcome())}
         />
       </View>
     </Section>

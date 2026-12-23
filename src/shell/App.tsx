@@ -31,22 +31,24 @@ import { Sidebar } from "./Sidebar";
 /** What went wrong with the last change, over the foot of the window until it is dismissed or works. */
 function ErrorNotice() {
   return (
-    <If when={libraryError() !== null}>
-      <View class="absolute inset-x-0 bottom-4 items-center" style={{ pointerEvents: "box-none" }}>
-        <View
-          role="alert"
-          class="max-w-[480px] flex-row items-center gap-3 rounded-(--radius-card) border border-border bg-popover py-2 pl-3 pr-2 shadow-lg"
-        >
-          <View class="shrink gap-1">
-            <Text class="text-sm text-popover-foreground">{libraryError()!.message}</Text>
-            <RemoteText text={libraryError()!.remoteText} />
+    <If when={libraryError()}>
+      {(error) => (
+        <View class="absolute inset-x-0 bottom-4 items-center" style={{ pointerEvents: "box-none" }}>
+          <View
+            role="alert"
+            class="max-w-[480px] flex-row items-center gap-3 rounded-(--radius-card) border border-border bg-popover py-2 pl-3 pr-2 shadow-lg"
+          >
+            <View class="shrink gap-1">
+              <Text class="text-sm text-popover-foreground">{error().message}</Text>
+              <RemoteText text={error().remoteText} />
+            </View>
+            <If when={isReadError()}>
+              <Button label="Reload spaces" onPress={() => void refreshLibrary()} />
+            </If>
+            <IconButton icon={X} label="Dismiss" onPress={dismissError} />
           </View>
-          <If when={isReadError()}>
-            <Button label="Reload spaces" onPress={() => void refreshLibrary()} />
-          </If>
-          <IconButton icon={X} label="Dismiss" onPress={dismissError} />
         </View>
-      </View>
+      )}
     </If>
   );
 }
@@ -63,7 +65,8 @@ function resumeLastSimulation(): void {
       resumed = true;
       queueMicrotask(() => {
         if (shown && shown !== last) lastSimulation.set(shown);
-        if (first && route().page === "home" && simulations().some((one) => one.id === last)) openSimulation(last!);
+        const there = simulations().find((one) => one.id === last);
+        if (first && there && route().page === "home") openSimulation(there.id);
       });
     });
   });

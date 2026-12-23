@@ -1,6 +1,7 @@
 import { Text, View } from "nsh";
 import { Tooltip as BaseTooltip } from "nsh/base";
 import { Keycap } from "./keycap";
+import { quick } from "./styles";
 
 /** What the pointer or the keyboard focus resting on a control tells: its name and shortcut. For `tooltip` props. */
 export function Tooltip(props: {
@@ -15,7 +16,7 @@ export function Tooltip(props: {
       placement={props.placement ?? "bottom"}
       offset={6}
       margin={8}
-      class="flex-row items-center gap-2 rounded-(--radius-control) bg-tooltip px-2 py-1 transition-opacity duration-[120ms] motion-reduce:transition-none"
+      class={`flex-row items-center gap-2 rounded-(--radius-control) bg-tooltip px-2 py-1 transition-opacity ${quick}`}
       startingClass="opacity-0"
       endingClass="opacity-0"
     >
@@ -25,9 +26,7 @@ export function Tooltip(props: {
           <Text class="text-xs text-tooltip-foreground opacity-75">{props.note}</Text>
         </If>
       </View>
-      <If when={!!props.shortcut}>
-        <Keycap keys={props.shortcut!} class="text-tooltip-foreground opacity-75" />
-      </If>
+      <If when={props.shortcut}>{(keys) => <Keycap keys={keys()} class="text-tooltip-foreground opacity-75" />}</If>
     </BaseTooltip>
   );
 }

@@ -22,6 +22,19 @@ export function testMessage({ ok, latencyMs, model, error, remoteText }: Provide
   return { tone: "success", message: `${model} replied in ${time}.` };
 }
 
+/** What in an endpoint's setup its failure asks to change, and how the core words that. */
+const REMEDIES = { key: "Check the key in Settings", timeout: "Raise the timeout in Settings" };
+type Remedy = keyof typeof REMEDIES;
+/** The change a failure asks for. The one place that decides it, from the core's sentence. */
+const remedyFor = ({ message }: EndpointResult): Remedy | null =>
+  message.includes(REMEDIES.key) ? "key" : message.includes(REMEDIES.timeout) ? "timeout" : null;
+
+/** The core sends the person to Settings to put a failure right. In Settings, `steps` say what to do from there. */
+export function fromHere(result: EndpointResult, steps: Record<Remedy, string>): EndpointResult {
+  const remedy = remedyFor(result);
+  return remedy ? { ...result, message: result.message.replace(REMEDIES[remedy], steps[remedy]) } : result;
+}
+
 /** Where an endpoint's key comes from, in the words of the list. */
 export function keyState({ keySource, apiKeyEnv }: Provider): string {
   if (keySource === "stored") return "Key saved";

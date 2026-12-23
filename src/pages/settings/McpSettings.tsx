@@ -1,36 +1,15 @@
 import { resource, Text, View } from "nsh";
+import { request } from "../../api/client";
 import { inFlatpak, mcpServerPath } from "../../api/native";
 import { WebLink } from "../../ui";
-import { Snippet } from "./parts";
 import { REPOSITORY } from "./links";
-
-/** Stands for the program's place until the person has it. */
-const PLACEHOLDER = "/path/to/current-mcp";
-
-/** How another program starts the server: the program and its arguments. */
-interface Command {
-  command: string;
-  args?: string[];
-}
-
-/** The server in the app's Flatpak, started from outside its sandbox. */
-const FLATPAK: Command = {
-  command: "flatpak",
-  args: ["run", "--command=current-mcp", "io.github.thekozugroup.Current"],
-};
-
-const clientConfig = (server: Command): string => JSON.stringify({ mcpServers: { current: server } }, null, 2);
-
-/** The path as one word of a shell command. */
-const quoted = (path: string): string => (/^[\w./-]+$/.test(path) ? path : `"${path.replace(/(["\\$`])/g, "\\$1")}"`);
-
-const shellCommand = ({ command, args = [] }: Command): string => [quoted(command), ...args].join(" ");
+import { clientConfig, serverCommand, shellCommand } from "./mcp";
+import { Snippet } from "./parts";
 
 export function McpSettings() {
   const found = resource(async () => {
-    const [path, flatpak] = await Promise.all([mcpServerPath(), inFlatpak()]);
-    const server: Command = flatpak ? FLATPAK : { command: path ?? PLACEHOLDER };
-    return { server, flatpak, missing: !flatpak && path === null };
+    const [path, flatpak, { dataDir }] = await Promise.all([mcpServerPath(), inFlatpak(), request("app/info")]);
+    return { server: serverCommand({ path, flatpak, dataDir }), missing: !flatpak && path === null };
   });
   return (
     <View class="gap-6">
@@ -45,21 +24,32 @@ export function McpSettings() {
           text="cargo build --release -p current-mcp"
         />
       </If>
-      <If when={found()}>
-        {(answer) => (
+      <If when={found()?.server}>
+        {(server) => (
           <>
             <Snippet
               title="Claude Code"
               help="Run this once in a terminal."
-              text={`claude mcp add --transport stdio current -- ${shellCommand(answer().server)}`}
+              text={`claude mcp add --transport stdio current -- ${shellCommand(server())}`}
             />
             <Snippet
-              title="Other clients"
-              help="Add this to its configuration file, such as claude_desktop_config.json."
-              text={clientConfig(answer().server)}
+              title="Codex"
+              help="Run this once in a terminal."
+              text={`codex mcp add current -- ${shellCommand(server())}`}
             />
-            <If when={!answer().missing}>
-              <Snippet title={answer().flatpak ? "Command" : "Program"} text={[answer().server.command, ...(answer().server.args ?? [])].join(" ")} />
+            <Snippet
+              title="Claude Desktop"
+              help="Add this under Settings, Developer, Edit Config. Then quit and reopen it."
+              text={clientConfig(server())}
+              note="If the file already has “mcpServers”, add only the “current” part inside it, after a comma."
+            />
+            <Snippet
+              title="Another agent"
+              help="Add a local server with the transport stdio and this command."
+              text={server().command}
+            />
+            <If when={server().args}>
+              {(args) => <Snippet title="Arguments" help="For the command above, one per line." text={args().join("\n")} />}
             </If>
           </>
         )}

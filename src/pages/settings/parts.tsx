@@ -1,4 +1,4 @@
-import { Clipboard, signal, Text, View, type JSX } from "nsh";
+import { cleanup, Clipboard, signal, Text, View, type JSX } from "nsh";
 import { Button } from "../../ui";
 
 /** One setting: its name and what it does at the left, its control at the right. */
@@ -16,19 +16,25 @@ export function SettingRow(props: { label: string; hint?: string; children: JSX.
   );
 }
 
+/** How long a button says that it copied, in milliseconds. */
+const COPIED_FOR = 1_500;
+
 /** Copies `text` and says so for a moment. */
 export function CopyButton(props: { text: string; label?: string }) {
   const copied = signal(false);
+  let back: number | undefined;
+  cleanup(() => clearTimeout(back));
   const copy = async (): Promise<void> => {
     await Clipboard.writeText(props.text);
     copied.set(true);
-    setTimeout(() => copied.set(false), 1500);
+    clearTimeout(back);
+    back = setTimeout(() => copied.set(false), COPIED_FOR);
   };
   return <Button label={copied() ? "Copied" : (props.label ?? "Copy")} onPress={() => void copy()} />;
 }
 
 /** Text to paste somewhere else, such as a command, with a button that copies it. */
-export function Snippet(props: { title: string; help?: string; text: string }) {
+export function Snippet(props: { title: string; help?: string; text: string; /** What to mind about it, below. */ note?: string }) {
   return (
     <View class="gap-2">
       <View class="flex-row items-end gap-4">
@@ -43,6 +49,7 @@ export function Snippet(props: { title: string; help?: string; text: string }) {
       <View class="rounded-(--radius-control) border border-border bg-muted px-3 py-2.5">
         <Text class="select-text font-mono text-(length:--text-caption) leading-4.5 text-foreground">{props.text}</Text>
       </View>
+      <If when={props.note}>{(note) => <Text class="text-xs text-subtle-foreground">{note()}</Text>}</If>
     </View>
   );
 }

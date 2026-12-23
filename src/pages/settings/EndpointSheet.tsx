@@ -1,6 +1,7 @@
 import { keymap, Scroll, Text, untracked, View } from "nsh";
 import { Dialog as BaseDialog } from "nsh/base";
 import { Plus, X } from "nsh-icon-lucide";
+import { LIMITS } from "../../api/limits";
 import type { ProviderKind } from "../../api/types";
 import { closeEndpointSheet, endpointTask, type EndpointTask } from "../../state/providers";
 import {
@@ -37,7 +38,7 @@ function StartFrom(props: { form: EndpointForm }) {
   return (
     <View class="gap-1">
       <Select
-        label="Start from"
+        label="Service"
         testID="endpoint-preset"
         placeholder="Choose a service"
         options={form.presets().map((one) => ({ value: one.id, label: one.name }))}
@@ -114,7 +115,13 @@ function ApiKey(props: { form: EndpointForm }) {
       </If>
       <If when={form.hasKey() && !form.apiKey()}>
         <View class="flex-row">
-          <Button label="Remove saved key" onPress={() => form.removeKey.set(true)} />
+          <Button
+            label="Remove saved key"
+            onPress={() => {
+              form.removeKey.set(true);
+              form.touch("apiKey");
+            }}
+          />
         </View>
       </If>
     </View>
@@ -164,6 +171,7 @@ function Headers(props: { form: EndpointForm }) {
               <View class="min-w-0 flex-1">
                 <Input
                   literal
+                  masked
                   hideLabel
                   label={`Value of header ${index() + 1}`}
                   placeholder={header().kept ? "Saved. Leave empty to keep it." : "Value"}
@@ -230,9 +238,7 @@ function Advanced(props: { form: EndpointForm }) {
           <Headers form={form} />
           <NumberField
             label="Timeout in seconds"
-            min={5}
-            max={1800}
-            step={5}
+            {...LIMITS.timeout}
             hint="How long to wait for one reply."
             error={form.errors().timeoutSecs}
             value={form.timeout()}

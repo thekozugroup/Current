@@ -1,26 +1,45 @@
-import { resource, signal, Text, View } from "nsh";
+import { batch, computed, resource, signal, Text, View } from "nsh";
 import { Plus, Trash2 } from "nsh-icon-lucide";
 import { normalizeError, request } from "../../api/client";
 import type { Provider, ProviderPreset } from "../../api/types";
+import { createNewest } from "../../state/answers";
 import { reportError } from "../../state/library";
 import { addEndpoint, editEndpoint, providers, providersError, providersState, refreshProviders } from "../../state/providers";
 import { Button, captionText, Dialog, IconButton, Notice } from "../../ui";
-import { type EndpointResult, hostOf, keyState, kindName, serviceAt, testMessage, WHAT_AN_ENDPOINT_IS } from "./endpoints";
+import { type EndpointResult, fromHere, hostOf, keyState, kindName, serviceAt, testMessage, WHAT_AN_ENDPOINT_IS } from "./endpoints";
+
+/** What to do about a failure from an endpoint's row, whose Edit button opens all of it. */
+const IN_THE_ROW = { key: "Choose Edit to check the key", timeout: "Choose Edit to raise the timeout" };
+
+/** What deleting an endpoint takes along. */
+function deletionMessage(provider: Provider | null): string {
+  return provider?.keySource === "stored"
+    ? "Its saved key is deleted too, and drafts that use it need another endpoint. This cannot be undone."
+    : "Drafts that use it need another endpoint. This cannot be undone.";
+}
 
 function EndpointRow(props: { provider: Provider; presets: ProviderPreset[] | undefined; first: boolean; onDelete: () => void }) {
   const testing = signal(false);
   const result = signal<EndpointResult | null>(null);
-  const test = async (): Promise<void> => {
-    testing.set(true);
-    result.set(null);
-    try {
-      result.set(testMessage(await request("providers/test", { id: props.provider.id })));
-    } catch (reason) {
-      const { message, remoteText } = normalizeError(reason);
-      result.set({ tone: "danger", message, remoteText });
-    } finally {
+  const newest = createNewest();
+  const settle = (next: EndpointResult | null): void =>
+    batch(() => {
       testing.set(false);
-    }
+      result.set(next && fromHere(next, IN_THE_ROW));
+    });
+  const test = (): Promise<void> => {
+    result.set(null);
+    testing.set(true);
+    return newest(
+      () => request("providers/test", { id: props.provider.id }),
+      (answer) => settle(testMessage(answer)),
+      ({ message, remoteText }) => settle({ tone: "danger", message, remoteText }),
+    );
+  };
+  /** What was said about the endpoint as it was before a change. */
+  const forget = (): void => {
+    newest.drop();
+    settle(null);
   };
   /** A known service's address says how it is spoken to. Any other endpoint's does not. */
   const facts = () =>
@@ -47,7 +66,7 @@ function EndpointRow(props: { provider: Provider; presets: ProviderPreset[] | un
         </View>
         <View class="flex-row items-center gap-2">
           <Button label={testing() ? "Testing…" : "Test"} disabled={testing()} onPress={() => void test()} />
-          <Button label="Edit" onPress={() => editEndpoint(props.provider, () => result.set(null))} />
+          <Button label="Edit" onPress={() => editEndpoint(props.provider, forget)} />
           <IconButton icon={Trash2} label={`Delete ${props.provider.name}`} onPress={() => props.onDelete()} />
         </View>
       </View>
@@ -64,6 +83,9 @@ export function EndpointsSettings() {
   /** The known services, or `undefined` while they are read. */
   const presets = () => (answer.error() ? [] : answer());
   const removing = signal<Provider | null>(null);
+  /** The endpoint to delete, which stays while the dialog fades out. */
+  let lastRemoving: Provider | null = null;
+  const shown = computed(() => (lastRemoving = removing() ?? lastRemoving));
   const remove = async (): Promise<void> => {
     const provider = removing();
     removing.set(null);
@@ -106,8 +128,8 @@ export function EndpointsSettings() {
       <Dialog
         open={removing() !== null}
         onClose={() => removing.set(null)}
-        title={`Delete “${removing()?.name ?? ""}”?`}
-        message="Its saved key is deleted too. Drafts that use it need another endpoint."
+        title={`Delete “${shown()?.name ?? ""}”?`}
+        message={deletionMessage(shown())}
         action="Delete endpoint"
         destructive
         onAction={() => void remove()}

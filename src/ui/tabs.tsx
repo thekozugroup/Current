@@ -1,7 +1,7 @@
 import { Text } from "nsh";
 import { Tab, Tabs as BaseTabs, Toggle, ToggleGroup } from "nsh/base";
 import type { Option } from "./select";
-import { focusRing, Surface } from "./styles";
+import { focusRing, Surface, washTransition } from "./styles";
 
 /** The groove the choices lie in. On a sheet in the dark it is cut into it, as the sheet is as light as the groove. */
 const track = (): string =>
@@ -57,7 +57,7 @@ export function SegmentedControl<K extends string>(props: {
             disabled={option().disabled}
             accessibilityLabel={option().label}
             onChange={() => props.onChange(option().value)}
-            class={`${segment} transition-colors duration-[120ms] aria-pressed:bg-segment aria-pressed:shadow-sm motion-reduce:transition-none`}
+            class={`${segment} ${washTransition} aria-pressed:bg-segment aria-pressed:shadow-sm`}
           >
             <Text class="text-sm font-medium text-muted-foreground group-hover:text-foreground group-aria-pressed:text-foreground">
               {option().label}

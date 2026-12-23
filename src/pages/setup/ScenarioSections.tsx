@@ -1,11 +1,12 @@
 /** The first parts of the form: where the simulation goes, what it asks, and the conditions it runs under. */
 import { View } from "nsh";
 import { Plus } from "nsh-icon-lucide";
+import { LIMITS } from "../../api/limits";
 import { spaces } from "../../state/library";
 import { Button, Input, Select } from "../../ui";
-import { errorKey, LIMITS, nameFrom, newFactor, type FactorRow } from "./form";
+import { errorKey, nameFrom, newFactor, type FactorRow } from "./form";
 import { Anchor, ColumnLabel, RemoveButton, RemovedNotice, Section } from "./parts";
-import type { Setup } from "./setup";
+import type { Uses } from "./setup";
 
 /** The last choice of the space select. No space has it as its id. */
 const NEW_SPACE = "new-space";
@@ -14,54 +15,54 @@ const ABOUT_SPACES = "Keeps related simulations together.";
 /** Two inputs side by side. A third takes a row of its own. */
 const half = "min-w-[280px] flex-1";
 
-export function BasicsSection(props: { setup: Setup }) {
+export function BasicsSection(props: { setup: Uses<"draft" | "edits" | "problems"> }) {
   const { setup } = props;
-  const naming = () => setup.newSpace() !== null;
+  const naming = () => setup.draft.newSpace() !== null;
   return (
     <Section title="Basics">
       <View class="flex-row flex-wrap items-start gap-x-3 gap-y-4">
         <If when={spaces().length > 0}>
-          <View ref={setup.anchor("space")} class={half}>
+          <View ref={setup.problems.anchor("space")} class={half}>
             <Select
               label="Space"
               testID="setup-space"
-              ref={setup.input("space")}
+              ref={setup.problems.input("space")}
               placeholder="Choose a space"
               spokenHint={ABOUT_SPACES}
-              error={naming() ? undefined : setup.error("space")}
+              error={naming() ? undefined : setup.problems.error("space")}
               options={[
                 ...spaces().map((space) => ({ value: space.id, label: space.name })),
                 { value: NEW_SPACE, label: "New space…" },
               ]}
-              value={naming() ? NEW_SPACE : setup.space()}
-              onChange={(value) => setup.chooseSpace(value === NEW_SPACE ? { newName: "" } : { id: value })}
+              value={naming() ? NEW_SPACE : setup.draft.space()}
+              onChange={(value) => setup.edits.chooseSpace(value === NEW_SPACE ? { newName: "" } : { id: value })}
             />
           </View>
         </If>
         <If when={naming()}>
-          <View ref={setup.anchor("space")} class={half}>
+          <View ref={setup.problems.anchor("space")} class={half}>
             <Input
               label={spaces().length > 0 ? "Name of the new space" : "Space"}
               testID="setup-new-space"
-              ref={setup.input("space")}
+              ref={setup.problems.input("space")}
               placeholder="Membership"
               spokenHint={ABOUT_SPACES}
-              error={setup.error("space")}
-              value={setup.newSpace() ?? ""}
-              onChange={(newName) => setup.chooseSpace({ newName })}
+              error={setup.problems.error("space")}
+              value={setup.draft.newSpace() ?? ""}
+              onChange={(newName) => setup.edits.chooseSpace({ newName })}
               autoFocus={spaces().length > 0}
             />
           </View>
         </If>
-        <View ref={setup.anchor("name")} class={half}>
+        <View ref={setup.problems.anchor("name")} class={half}>
           <Input
             label="Name (optional)"
             testID="setup-name"
-            ref={setup.input("name")}
-            placeholder={setup.form().question.trim() ? nameFrom(setup.form().question) : "Fee rise to $55"}
-            error={setup.error("name")}
-            value={setup.name()}
-            onChange={setup.rename}
+            ref={setup.problems.input("name")}
+            placeholder={setup.draft.form().question.trim() ? nameFrom(setup.draft.form().question) : "Fee rise to $55"}
+            error={setup.problems.error("name")}
+            value={setup.draft.name()}
+            onChange={setup.edits.rename}
           />
         </View>
       </View>
@@ -69,34 +70,34 @@ export function BasicsSection(props: { setup: Setup }) {
   );
 }
 
-export function QuestionSection(props: { setup: Setup }) {
+export function QuestionSection(props: { setup: Uses<"draft" | "edits" | "problems" | "suggestions"> }) {
   const { setup } = props;
   return (
     <Section title="Question">
-      <Anchor at={setup.anchor("question")}>
+      <Anchor at={setup.problems.anchor("question")}>
         <Input
           label="What do you want to find out?"
           testID="setup-question"
-          ref={setup.input("question")}
+          ref={setup.problems.input("question")}
           lines={3}
           placeholder="How will members react if the co-op raises its annual fee from $40 to $55?"
-          hint={setup.suggestHint("question")}
-          error={setup.error("question")}
-          value={setup.form().question}
-          onChange={(question) => setup.patch({ question })}
+          hint={setup.suggestions.hint("question")}
+          error={setup.problems.error("question")}
+          value={setup.draft.form().question}
+          onChange={(question) => setup.edits.patch({ question })}
         />
       </Anchor>
-      <Anchor at={setup.anchor("context")}>
+      <Anchor at={setup.problems.anchor("context")}>
         <Input
           label="Background (optional)"
           testID="setup-context"
-          ref={setup.input("context")}
+          ref={setup.problems.input("context")}
           lines={5}
           placeholder="The co-op has 2,300 members. The fee has been $40 since 2016. Rent for the shop went up 18% this year."
           hint="Facts everyone in the simulation knows."
-          error={setup.error("context")}
-          value={setup.form().context}
-          onChange={(context) => setup.patch({ context })}
+          error={setup.problems.error("context")}
+          value={setup.draft.form().context}
+          onChange={(context) => setup.edits.patch({ context })}
         />
       </Anchor>
     </Section>
@@ -109,7 +110,7 @@ const examples = [
   { name: "Discount", value: "Half price for students" },
 ];
 
-function Factor(props: { setup: Setup; factor: FactorRow; index: number }) {
+function Factor(props: { setup: Uses<"edits" | "problems">; factor: FactorRow; index: number }) {
   const { setup } = props;
   const { id } = props.factor;
   const called = () => props.factor.name.trim() || `factor ${props.index + 1}`;
@@ -118,18 +119,18 @@ function Factor(props: { setup: Setup; factor: FactorRow; index: number }) {
   let noteAdded = false;
   const key = (input: string) => errorKey("factors", id, input);
   return (
-    <Anchor at={setup.anchor(`factors.${id}`)}>
+    <Anchor at={setup.problems.anchor(`factors.${id}`)}>
       <View class="flex-row items-start gap-2">
         <View class="w-[190px]">
           <Input
             label={`Name of factor ${props.index + 1}`}
             hideLabel
             placeholder={example().name}
-            ref={setup.input(key("name"))}
-            error={setup.error(key("name"))}
+            ref={setup.problems.input(key("name"))}
+            error={setup.problems.error(key("name"))}
             value={props.factor.name}
-            onChange={(name) => setup.editRow("factors", id, { name })}
-            autoFocus={setup.isAdded(id)}
+            onChange={(name) => setup.edits.editRow("factors", id, { name })}
+            autoFocus={setup.edits.isAdded(id)}
           />
         </View>
         <View class="min-w-0 flex-1 gap-1">
@@ -137,10 +138,10 @@ function Factor(props: { setup: Setup; factor: FactorRow; index: number }) {
             label={`Value of ${called()}`}
             hideLabel
             placeholder={example().value}
-            ref={setup.input(key("value"))}
-            error={setup.error(key("value"))}
+            ref={setup.problems.input(key("value"))}
+            error={setup.problems.error(key("value"))}
             value={props.factor.value}
-            onChange={(value) => setup.editRow("factors", id, { value })}
+            onChange={(value) => setup.edits.editRow("factors", id, { value })}
           />
           <If
             when={props.factor.note !== null}
@@ -154,7 +155,7 @@ function Factor(props: { setup: Setup; factor: FactorRow; index: number }) {
                     spokenLabel={`Add note to ${called()}`}
                     onPress={() => {
                       noteAdded = true;
-                      setup.editRow("factors", id, { note: "" });
+                      setup.edits.editRow("factors", id, { note: "" });
                     }}
                   />
                 </View>
@@ -167,35 +168,35 @@ function Factor(props: { setup: Setup; factor: FactorRow; index: number }) {
                   label={`Note on ${called()}`}
                   hideLabel
                   placeholder="Note, such as why it has this value"
-                  ref={setup.input(key("note"))}
-                  error={setup.error(key("note"))}
+                  ref={setup.problems.input(key("note"))}
+                  error={setup.problems.error(key("note"))}
                   value={props.factor.note ?? ""}
-                  onChange={(note) => setup.editRow("factors", id, { note })}
+                  onChange={(note) => setup.edits.editRow("factors", id, { note })}
                   autoFocus={noteAdded}
                 />
               </View>
               <RemoveButton
                 label={`Remove note of ${called()}`}
-                onPress={() => setup.removeNote(id, `Note of factor ${props.index + 1}`)}
+                onPress={() => setup.edits.removeNote(id, `Note of factor ${props.index + 1}`)}
               />
             </View>
           </If>
         </View>
         <RemoveButton
           label={`Remove ${called()}`}
-          onPress={() => setup.removeRow("factors", id, `Factor ${props.index + 1}`)}
+          onPress={() => setup.edits.removeRow("factors", id, `Factor ${props.index + 1}`)}
         />
       </View>
     </Anchor>
   );
 }
 
-export function FactorsSection(props: { setup: Setup }) {
+export function FactorsSection(props: { setup: Uses<"draft" | "edits" | "problems"> }) {
   const { setup } = props;
-  const rows = () => setup.form().factors;
+  const rows = () => setup.draft.form().factors;
   return (
     <Section title="Factors (optional)" help="Details you may want to change and compare, such as a price.">
-      <If when={rows().length > 0 || setup.removal("factors") !== undefined}>
+      <If when={rows().length > 0 || setup.edits.removal("factors") !== undefined}>
         <View class="gap-1.5">
           <If when={rows().length > 0}>
             <View class="flex-row gap-2">
@@ -222,7 +223,7 @@ export function FactorsSection(props: { setup: Setup }) {
           icon={Plus}
           disabled={rows().length >= LIMITS.factors}
           tooltip={rows().length >= LIMITS.factors ? `At most ${LIMITS.factors} factors` : undefined}
-          onPress={() => setup.addRow("factors", newFactor())}
+          onPress={() => setup.edits.addRow("factors", newFactor())}
         />
       </View>
     </Section>

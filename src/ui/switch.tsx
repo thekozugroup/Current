@@ -1,6 +1,6 @@
 import { Text, View } from "nsh";
 import { Switch as BaseSwitch } from "nsh/base";
-import { focusRing } from "./styles";
+import { focusRing, turning } from "./styles";
 
 /** A setting that takes effect at once. The label and its hint lead, the switch ends the row. */
 export function Switch(props: {
@@ -25,8 +25,8 @@ export function Switch(props: {
         hitSlop={6}
         onChange={({ checked }) => props.onChange(checked)}
         class={`rounded-full disabled:opacity-40 ${focusRing}`}
-        trackClass="h-5 w-9 rounded-full bg-track p-0.5 transition-colors duration-[180ms] checked:bg-primary motion-reduce:transition-none"
-        thumbClass="size-4 rounded-full bg-thumb shadow-sm transition-transform duration-[180ms] checked:translate-x-4 motion-reduce:transition-none"
+        trackClass={`h-5 w-9 rounded-full bg-track p-0.5 transition-colors ${turning} checked:bg-primary`}
+        thumbClass={`size-4 rounded-full bg-thumb shadow-sm transition-transform ${turning} checked:translate-x-4`}
       />
     </View>
   );

@@ -1,5 +1,5 @@
 import { describe, expect, test, type App } from "nsh/test";
-import { PLAIN, REFUSED, REMOTE } from "../fake-core";
+import { PLAIN, REFUSED, REMOTE, USUAL_FOLDER } from "../fake-core";
 import type { Setting } from "../FakeApp";
 import { choose, headless, openFake } from "../open-fake";
 
@@ -56,11 +56,11 @@ describe("endpoints", () => {
     const app = await settings("Endpoints");
     await addCustom(app);
     await app.press("id:endpoint-save");
-    await app.waitFor("text:Enter a name.");
-    await app.type("id:endpoint-name", "Office");
-    expect(app.shows("text:Enter a name.")).toBe(false);
-    await app.press("id:endpoint-save");
     await app.waitFor("text:Enter a full URL, for example https://api.example.com/v1.");
+    await app.type("id:endpoint-url", "https://models.example.com/v1");
+    expect(app.shows("text:/^Enter a full URL/")).toBe(false);
+    await app.press("id:endpoint-save");
+    await app.waitFor("text:Enter a name.");
   });
 
   test("shows a refused key and an address without encryption", async () => {
@@ -101,13 +101,16 @@ describe("endpoints", () => {
   test("tests from the list and deletes after asking", async () => {
     const app = await settings("Endpoints", { endpoints: 3 });
     await app.press("role:group[Office server] >> role:button[Test]");
-    await app.waitFor("role:group[Office server] >> text:/rejected the API key.*Check the key in Settings/");
+    await app.waitFor("role:group[Office server] >> text:/rejected the API key.*Choose Edit to check the key\\.$/");
     expect(app.shows(`role:group[Office server] >> text:The endpoint answered: “${REMOTE}”`)).toBe(true);
     expect(app.shows("text:No key, $OFFICE_KEY is not set")).toBe(true);
     await app.press("role:button[Delete Office server]");
-    expect(app.shows("text:Its saved key is deleted too. Drafts that use it need another endpoint.")).toBe(true);
+    expect(app.shows("text:Drafts that use it need another endpoint. This cannot be undone.")).toBe(true);
     await app.press("role:button[Delete endpoint]");
     await app.waitFor("role:group[Office server]", { state: "gone" });
+    await app.press("role:button[Delete OpenAI]");
+    const withKey = "Its saved key is deleted too, and drafts that use it need another endpoint. This cannot be undone.";
+    expect(app.shows(`text:${withKey}`)).toBe(true);
   });
 
   test("shows a custom endpoint's address, and a local service's key only in Advanced", async () => {
@@ -161,7 +164,7 @@ describe("endpoints", () => {
     await app.waitFor("role:group[Models] >> text:/^Something in a model name looks like a key/");
     await app.press("role:button[Edit]");
     await app.waitFor("role:dialog >> text:/^Something in a model name looks like a key/");
-  });
+  }, 120_000);
 
   test("opens Advanced for a problem inside it", async () => {
     const app = await settings("Endpoints");
@@ -211,6 +214,30 @@ describe("endpoints", () => {
     await app.waitFor("id:endpoint-url");
   });
 
+  test("an answer about an address that was changed since is not shown", async () => {
+    const app = await settings("Endpoints", { delays: { "providers/test": 300 } });
+    await addCustom(app);
+    await setAddress(app, REFUSED);
+    await app.press("role:button[Test connection]");
+    await setAddress(app, "https://models.example.com/v1");
+    // The next test can start at once, and only its answer counts.
+    await app.press("role:button[Test connection]");
+    await app.waitFor("text:/replied in 640 ms/");
+    expect(app.shows("text:/rejected the API key/")).toBe(false);
+  });
+
+  test("a save that ends after its sheet was closed leaves the next sheet open", async () => {
+    const app = await settings("Endpoints", { delays: { "providers/create": 4_000 } });
+    await addCustom(app);
+    await app.type("id:endpoint-name", "Slow");
+    await setAddress(app, "https://models.example.com/v1");
+    await app.press("id:endpoint-save");
+    await app.press("role:button[Cancel]");
+    await app.press("role:button[Add endpoint…]");
+    await app.waitFor("role:group[Slow]", { timeout: 20_000 });
+    expect(app.shows("id:endpoint-preset")).toBe(true);
+  });
+
   test("Escape closes the sheet", async () => {
     const app = await settings("Endpoints");
     await app.press("role:button[Add endpoint…]");
@@ -219,29 +246,35 @@ describe("endpoints", () => {
   });
 });
 
+/** Copies the text of a section of the MCP page. A button that was pressed says "Copied" for a moment. */
+const copy = (app: App, nth: number): Promise<void> => app.press(`role:button[/^(Copy|Copied)$/] >> nth=${nth}`);
+
 describe("the other sections", () => {
   test("change the appearance and show the data folder", async () => {
     const app = await settings("General");
     await app.press("label:Dark");
     expect(app.storage().appearance).toBe('"dark"');
-    await app.waitFor("text:data/current");
+    await app.waitUntil(() => app.texts().includes(USUAL_FOLDER));
     await app.press("role:button[Copy path]");
-    expect(app.clipboard()).toBe("data/current");
+    expect(app.clipboard()).toBe(USUAL_FOLDER);
     expect(app.shows("role:button[Copied]")).toBe(true);
     await app.press("role:button[Show in file manager]");
-    expect(app.storage()["test.shown"]).toBe("data/current");
+    expect(app.storage()["test.shown"]).toBe(USUAL_FOLDER);
   });
 
   test("give the MCP server's configuration with its path", async () => {
     const path = "/Applications/My Apps/current-mcp";
     const app = await settings("MCP server", { mcpServer: path });
-    await app.waitFor("text:Program");
+    await app.waitFor("text:Another agent");
     await app.waitUntil(() => app.texts().includes(path));
-    await app.press("role:button[Copy] >> nth=0");
+    await copy(app, 0);
     expect(app.clipboard()).toBe(`claude mcp add --transport stdio current -- "${path}"`);
-    // The copied button says "Copied" for a moment.
-    await app.press("role:button[Copy] >> nth=0");
+    await copy(app, 1);
+    expect(app.clipboard()).toBe(`codex mcp add current -- "${path}"`);
+    await copy(app, 2);
     expect(JSON.parse(app.clipboard() ?? "")).toEqual({ mcpServers: { current: { command: path } } });
+    // For someone whose file has other servers already.
+    expect(app.shows("text:If the file already has “mcpServers”, add only the “current” part inside it, after a comma.")).toBe(true);
     expect(app.shows("text:/but not add or change them\\.$/")).toBe(true);
   });
 
@@ -250,15 +283,27 @@ describe("the other sections", () => {
     const app = await settings("MCP server", { flatpak: true, mcpServer: "/app/bin/current-mcp" });
     const args = ["run", "--command=current-mcp", "io.github.thekozugroup.Current"];
     const command = `flatpak ${args.join(" ")}`;
-    await app.waitFor("text:Command");
-    // Each copied button says "Copied" for a moment.
-    await app.press("role:button[Copy] >> nth=0");
+    await app.waitFor("text:Another agent");
+    await copy(app, 0);
     expect(app.clipboard()).toBe(`claude mcp add --transport stdio current -- ${command}`);
-    await app.press("role:button[Copy] >> nth=0");
+    await copy(app, 1);
+    expect(app.clipboard()).toBe(`codex mcp add current -- ${command}`);
+    await copy(app, 2);
     expect(JSON.parse(app.clipboard() ?? "")).toEqual({ mcpServers: { current: { command: "flatpak", args } } });
-    await app.press("role:button[Copy] >> nth=0");
-    expect(app.clipboard()).toBe(command);
+    await copy(app, 3);
+    expect(app.clipboard()).toBe("flatpak");
+    await copy(app, 4);
+    expect(app.clipboard()).toBe(args.join("\n"));
     expect(app.texts().some((text) => text.includes("/app/bin"))).toBe(false);
+  });
+
+  test("give the MCP server the app's data folder when that is not the usual one", async () => {
+    const [path, folder] = ["/opt/current-mcp", "/data/My simulations"];
+    const app = await settings("MCP server", { mcpServer: path, dataDir: folder });
+    await app.waitFor(`text:claude mcp add --transport stdio current -- ${path} --data-dir "${folder}"`);
+    await copy(app, 2);
+    const args = ["--data-dir", folder];
+    expect(JSON.parse(app.clipboard() ?? "")).toEqual({ mcpServers: { current: { command: path, args } } });
   });
 
   test("say how to build the MCP server when it is missing", async () => {

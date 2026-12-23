@@ -2,7 +2,7 @@ import { Text, View } from "nsh";
 import { Checkbox as BaseCheckbox } from "nsh/base";
 import { Check } from "nsh-icon-lucide";
 import { Icon } from "./icon";
-import { fieldFill, focusRing } from "./styles";
+import { fieldFill, focusRing, washTransition } from "./styles";
 
 /** One thing that is on or off among a form's fields. The box leads, its title follows, the hint is below the title. */
 export function Checkbox(props: {
@@ -22,7 +22,7 @@ export function Checkbox(props: {
         accessibilityDescription={props.hint}
         onChange={({ checked }) => props.onChange(checked)}
         class={`group min-h-6 flex-row items-center gap-2 rounded-(--radius-tick) disabled:opacity-40 ${focusRing}`}
-        indicatorClass={`size-4 items-center justify-center rounded-(--radius-tick) border border-input ${fill} transition-colors duration-[120ms] checked:border-primary checked:bg-primary motion-reduce:transition-none`}
+        indicatorClass={`size-4 items-center justify-center rounded-(--radius-tick) border border-input ${fill} ${washTransition} checked:border-primary checked:bg-primary`}
         indicator={
           <View class="opacity-0 group-checked:opacity-100">
             <Icon icon={Check} size={12} class="text-primary-foreground" />

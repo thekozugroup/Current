@@ -1,6 +1,6 @@
 import { describe, expect, test, type App } from "nsh/test";
 import { REMOTE } from "../fake-core";
-import { choose, openFake } from "../open-fake";
+import { choose, headless, openFake } from "../open-fake";
 
 const row = (name: string): string => `role:treeitem[${name}]`;
 
@@ -140,4 +140,24 @@ test("the app opens the simulation that was open last", async () => {
   expect(last).toBeTruthy();
   const again = await openFake("../FakeApp.tsx", { endpoints: 1, library: true }, { storage: { "simulation.last": last! } });
   await again.waitFor("role:header[Close Harbour Street to cars]");
+});
+
+test("the lists are read while the app is in view, and not in the background", async () => {
+  const app = await openFake("../FakeApp.tsx", { library: true }, { clock: {} });
+  // A platform's own app is in view or not as its window is.
+  if (!headless(app) || !app.clock) return;
+  const reads = (): number => JSON.parse(app.storage()["test.asked"] ?? "{}")["simulations/list"] ?? 0;
+  const minute = async (): Promise<number> => {
+    const before = reads();
+    await app.clock?.runFor(60_000);
+    return reads() - before;
+  };
+  expect((await minute()) > 3).toBe(true);
+  await app.setLifecycle("background");
+  expect((await minute()) <= 1).toBe(true);
+  expect(await minute()).toBe(0);
+  const before = reads();
+  await app.setLifecycle("active");
+  await app.waitUntil(() => reads() > before);
+  expect((await minute()) > 3).toBe(true);
 });

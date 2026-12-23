@@ -22,7 +22,14 @@ export interface Setting extends Scenario {
 const text = await Storage.getItem("test.setting");
 const { size, mcpServer = null, flatpak = false, ...scenario } = JSON.parse(text ?? "{}") as Setting;
 const saved: string[] = [];
-useTransport(fakeCore(scenario));
+const core = fakeCore(scenario);
+/** How often the app asked for each route. */
+const asked: Record<string, number> = {};
+useTransport((route, body) => {
+  asked[route] = (asked[route] ?? 0) + 1;
+  void Storage.setItem("test.asked", JSON.stringify(asked));
+  return core(route, body);
+});
 useNative({
   mcpServerPath: async () => mcpServer,
   inFlatpak: async () => flatpak,

@@ -6,13 +6,17 @@ import { METRICS_GUIDE, REPOSITORY, REPORT_A_PROBLEM } from "./links";
 
 export function AboutSettings() {
   const info = resource(() => request("app/info"));
+  const version = () => {
+    const app = info();
+    return app ? `Version ${app.version}` : "";
+  };
   return (
     <View class="gap-6">
       <View class="flex-row items-center gap-4">
         <Image src={appIcon} accessibilityLabel="Current’s icon" class="-ml-1.5 size-16" />
         <View class="gap-1">
           <Text class="text-lg font-semibold text-foreground">Current</Text>
-          <Text class="select-text text-sm text-muted-foreground">{info() ? `Version ${info()!.version}` : ""}</Text>
+          <Text class="select-text text-sm text-muted-foreground">{version()}</Text>
         </View>
       </View>
       <Text class="text-sm leading-5 text-muted-foreground">

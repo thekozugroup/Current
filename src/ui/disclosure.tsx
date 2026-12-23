@@ -2,7 +2,7 @@ import { Text, View, type JSX } from "nsh";
 import { Button as BaseButton, Collapsible } from "nsh/base";
 import { ChevronRight } from "nsh-icon-lucide";
 import { Icon } from "./icon";
-import { focusRing } from "./styles";
+import { focusRing, turning } from "./styles";
 
 /** A titled region that opens and closes. What is inside keeps its state while closed. */
 export function Disclosure(props: {
@@ -24,7 +24,7 @@ export function Disclosure(props: {
         class={`group flex-row gap-2 self-start rounded-(--radius-control) ${props.size === "field" ? "min-h-6 items-center" : "items-start"} ${focusRing}`}
       >
         <View
-          class={`transition-transform duration-[180ms] group-aria-expanded:rotate-90 motion-reduce:transition-none ${props.size === "field" ? "" : "pt-0.5"}`}
+          class={`transition-transform ${turning} group-aria-expanded:rotate-90 ${props.size === "field" ? "" : "pt-0.5"}`}
         >
           <Icon icon={ChevronRight} />
         </View>

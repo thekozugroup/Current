@@ -1,9 +1,10 @@
 import { Text, untracked, View } from "nsh";
 import { Plus } from "nsh-icon-lucide";
+import { LIMITS } from "../../api/limits";
 import { Button, exactPercent, FieldLabel, Input, Notice, NumberField, people } from "../../ui";
-import { errorKey, isSplitEvenly, LIMITS, newSegment, shareTotal, splitEvenly, type SegmentRow } from "./form";
+import { errorKey, isSplitEvenly, newSegment, shareTotal, splitEvenly, type SegmentRow } from "./form";
 import { Anchor, ColumnLabel, RemoveButton, RemovedNotice, Section } from "./parts";
-import type { Setup } from "./setup";
+import type { Uses } from "./setup";
 
 const examples = [
   { name: "Long-time members", description: "Joined more than five years ago and shop there every week." },
@@ -11,15 +12,18 @@ const examples = [
   { name: "Staff", description: "Work in the shop and hear complaints first." },
 ];
 
-function Segment(props: { setup: Setup; segment: SegmentRow; index: number }) {
+function Segment(props: { setup: Uses<"edits" | "problems" | "estimate">; segment: SegmentRow; index: number }) {
   const { setup } = props;
   const { id } = props.segment;
   const called = () => props.segment.name.trim() || `segment ${props.index + 1}`;
   const example = () => examples[props.index % examples.length]!;
   const key = (input: string) => errorKey("segments", id, input);
-  const size = () => setup.estimate()?.segments.find((one) => one.segmentId === id)?.size;
+  const size = () => {
+    const found = setup.estimate.now()?.segments.find((one) => one.segmentId === id);
+    return found ? people(found.size) : "";
+  };
   return (
-    <Anchor at={setup.anchor(`segments.${id}`)}>
+    <Anchor at={setup.problems.anchor(`segments.${id}`)}>
       <View class="gap-2">
         <View class="flex-row items-start gap-2">
           <View class="min-w-0 flex-1">
@@ -27,11 +31,11 @@ function Segment(props: { setup: Setup; segment: SegmentRow; index: number }) {
               label={`Name of segment ${props.index + 1}`}
               hideLabel
               placeholder={example().name}
-              ref={setup.input(key("name"))}
-              error={setup.error(key("name"))}
+              ref={setup.problems.input(key("name"))}
+              error={setup.problems.error(key("name"))}
               value={props.segment.name}
-              onChange={(name) => setup.editRow("segments", id, { name })}
-              autoFocus={setup.isAdded(id)}
+              onChange={(name) => setup.edits.editRow("segments", id, { name })}
+              autoFocus={setup.edits.isAdded(id)}
             />
           </View>
           <NumberField
@@ -40,23 +44,22 @@ function Segment(props: { setup: Setup; segment: SegmentRow; index: number }) {
             label={`Share of ${called()} in percent`}
             unit="%"
             width={68}
-            min={0}
-            max={100}
+            {...LIMITS.share}
             ref={(field) => {
-              setup.input(key("share"))(field);
+              setup.problems.input(key("share"))(field);
               // A wrong total is put right at any share. The first one is as good as another.
-              if (untracked(() => props.index) === 0) setup.input("shares")(field);
+              if (untracked(() => props.index) === 0) setup.problems.input("shares")(field);
             }}
-            error={setup.error(key("share"))}
+            error={setup.problems.error(key("share"))}
             value={props.segment.share}
-            onChange={(share) => setup.editRow("segments", id, { share })}
+            onChange={(share) => setup.edits.editRow("segments", id, { share })}
           />
           <View class="h-7 w-[72px] justify-center">
             <Text class="text-right text-sm tabular-nums text-subtle-foreground">
-              {size() === undefined ? "" : people(size()!)}
+              {size()}
             </Text>
           </View>
-          <RemoveButton label={`Remove ${called()}`} onPress={() => setup.removeRow("segments", id, `Segment ${props.index + 1}`)} />
+          <RemoveButton label={`Remove ${called()}`} onPress={() => setup.edits.removeRow("segments", id, `Segment ${props.index + 1}`)} />
         </View>
         <View class="pr-9">
           <Input
@@ -64,10 +67,10 @@ function Segment(props: { setup: Setup; segment: SegmentRow; index: number }) {
             spokenLabel={`Description of ${called()}`}
             lines={2}
             placeholder={example().description}
-            ref={setup.input(key("description"))}
-            error={setup.error(key("description"))}
+            ref={setup.problems.input(key("description"))}
+            error={setup.problems.error(key("description"))}
             value={props.segment.description}
-            onChange={(description) => setup.editRow("segments", id, { description })}
+            onChange={(description) => setup.edits.editRow("segments", id, { description })}
           />
         </View>
       </View>
@@ -75,25 +78,25 @@ function Segment(props: { setup: Setup; segment: SegmentRow; index: number }) {
   );
 }
 
-export function PeopleSection(props: { setup: Setup }) {
+export function PeopleSection(props: { setup: Uses<"draft" | "edits" | "problems" | "estimate" | "suggestions"> }) {
   const { setup } = props;
-  const rows = () => setup.form().segments;
-  const total = () => shareTotal(rows());
-  const wrongTotal = () => total() !== null && Math.abs(total()! - 100) >= 0.5;
+  const rows = () => setup.draft.form().segments;
+  const total = () => shareTotal(rows()) ?? 100;
+  const wrongTotal = () => Math.abs(total() - 100) >= 0.5;
   const uneven = () => rows().length > 1 && !isSplitEvenly(rows());
   const full = () => rows().length >= LIMITS.segments;
   return (
     <Section title="People" help="Each person gets a name, a background and habits.">
-      <Anchor at={setup.anchor("size")}>
+      <Anchor at={setup.problems.anchor("size")}>
         <NumberField
           label="Number of people"
           testID="setup-size"
-          ref={setup.input("size")}
+          ref={setup.problems.input("size")}
           {...LIMITS.people}
           hint="More people give steadier numbers and take more model calls."
-          error={setup.error("size")}
-          value={setup.form().size}
-          onChange={(size) => setup.patch({ size })}
+          error={setup.problems.error("size")}
+          value={setup.draft.form().size}
+          onChange={(size) => setup.edits.patch({ size })}
         />
       </Anchor>
       <View class="gap-3">
@@ -123,14 +126,14 @@ export function PeopleSection(props: { setup: Setup }) {
         </If>
         <RemovedNotice setup={setup} list="segments" at={rows().length} />
         <If when={wrongTotal()}>
-          <Anchor at={setup.anchor("shares")}>
+          <Anchor at={setup.problems.anchor("shares")}>
             <Notice
               live
-              tone={setup.error("shares") ? "danger" : "warning"}
+              tone={setup.problems.error("shares") ? "danger" : "warning"}
               message={
-                setup.error("shares")
-                  ? `${exactPercent((total() ?? 0) / 100)} in total. ${setup.error("shares")}`
-                  : `Shares add up to ${exactPercent((total() ?? 0) / 100)}. People are divided in proportion.`
+                setup.problems.error("shares")
+                  ? `${exactPercent(total() / 100)} in total. ${setup.problems.error("shares")}`
+                  : `Shares add up to ${exactPercent(total() / 100)}. People are divided in proportion.`
               }
             />
           </Anchor>
@@ -142,19 +145,19 @@ export function PeopleSection(props: { setup: Setup }) {
               icon={Plus}
               disabled={full()}
               tooltip={full() ? `At most ${LIMITS.segments} segments` : undefined}
-              onPress={() => setup.addRow("segments", newSegment())}
+              onPress={() => setup.edits.addRow("segments", newSegment())}
             />
             <Button
-              label={setup.suggesting() ? "Suggesting segments…" : "Suggest segments"}
-              busy={setup.suggesting()}
+              label={setup.suggestions.busy() ? "Suggesting segments…" : "Suggest segments"}
+              busy={setup.suggestions.busy()}
               tooltip="Asks your model for groups that fit the question"
-              onPress={() => void setup.suggestSegments()}
+              onPress={() => void setup.suggestions.ask()}
             />
             <If when={uneven()}>
-              <Button label="Split evenly" onPress={() => setup.patch({ segments: splitEvenly(rows()) })} />
+              <Button label="Split evenly" onPress={() => setup.edits.patch({ segments: splitEvenly(rows()) })} />
             </If>
           </View>
-          <If when={setup.suggestProblem()}>
+          <If when={setup.suggestions.problem()}>
             {(problem) => (
               <Text accessibilityLiveRegion="polite" class="text-xs text-subtle-foreground">
                 {problem()}
@@ -162,19 +165,18 @@ export function PeopleSection(props: { setup: Setup }) {
             )}
           </If>
         </View>
-        <If when={setup.suggestError()}>
+        <If when={setup.suggestions.error()}>
           {(failure) => <Notice live tone="danger" message={failure().message} remoteText={failure().remoteText} />}
         </If>
-        <If when={setup.replaced() !== null}>
+        <If when={setup.suggestions.hasReplaced()}>
           <Notice live tone="plain" message="Your segments were replaced.">
-            <Button
-              label="Undo"
-              onPress={() => {
-                const before = setup.replaced();
-                if (before) setup.patch({ segments: before });
-                setup.replaced.set(null);
-              }}
-            />
+            <Button label="Undo" onPress={setup.suggestions.undo} />
+          </Notice>
+        </If>
+        <If when={setup.suggestions.hasOffered()}>
+          <Notice live tone="plain" message="The suggested segments are ready.">
+            <Button label="Keep mine" onPress={() => setup.suggestions.settle("keep")} />
+            <Button label="Use suggestions" onPress={() => setup.suggestions.settle("use")} />
           </Notice>
         </If>
       </View>

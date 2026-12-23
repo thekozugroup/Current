@@ -1,6 +1,7 @@
-import { batch, computed, effect, lifecycle, signal } from "nsh";
+import { batch, computed, effect, lifecycle, signal, untracked } from "nsh";
 import { type ApiError, normalizeError, request } from "../api/client";
 import type { Deleted, SampleLoaded, Simulation, SimulationSummary, Space } from "../api/types";
+import { createInOrder } from "./answers";
 
 const spaceList = signal<Space[]>([]);
 const simulationList = signal<SimulationSummary[]>([]);
@@ -36,53 +37,53 @@ const IDLE_INTERVAL = 10_000;
 let nextRead: number | undefined;
 /** The lists as they came last. Reading the same again changes nothing on screen. */
 let lastRead = "";
-let readsSent = 0;
-/** The newest read whose answer is in. An older one that arrives after it is out of date. */
-let newestAnswer = 0;
+const inOrder = createInOrder();
+
+/** Whether any of the app can be seen. What nobody sees is not read again until somebody does. */
+const inView = (): boolean => untracked(lifecycle) !== "background";
 
 function scheduleRead(running: boolean): void {
   clearTimeout(nextRead);
-  nextRead = setTimeout(() => void refreshLibrary(), running ? RUNNING_INTERVAL : IDLE_INTERVAL);
+  if (!inView()) return;
+  nextRead = setTimeout(() => {
+    if (inView()) void refreshLibrary();
+  }, running ? RUNNING_INTERVAL : IDLE_INTERVAL);
 }
 
-/** Reads every space and simulation again, and goes on reading from time to time. */
-export async function refreshLibrary(): Promise<void> {
-  const number = ++readsSent;
-  try {
-    const [nextSpaces, nextSimulations] = await Promise.all([
-      request("spaces/list"),
-      request("simulations/list"),
-    ]);
-    if (number < newestAnswer) return;
-    newestAnswer = number;
-    const read = JSON.stringify([nextSpaces, nextSimulations]);
-    batch(() => {
-      if (read !== lastRead) {
-        spaceList.set(nextSpaces);
-        simulationList.set(nextSimulations);
-      }
-      loadState.set("ready");
-      readError.set(null);
-    });
-    lastRead = read;
-    scheduleRead(nextSimulations.some((s) => s.status === "running"));
-  } catch (reason) {
-    scheduleRead(false);
-    batch(() => {
-      readError.set(normalizeError(reason));
-      if (loadState() === "loading") loadState.set("failed");
-    });
-  }
-}
+/** Reads every space and simulation again, and goes on reading from time to time while the app is in view. */
+export const refreshLibrary = (): Promise<void> =>
+  inOrder(
+    () => Promise.all([request("spaces/list"), request("simulations/list")]),
+    ([nextSpaces, nextSimulations]) => {
+      const read = JSON.stringify([nextSpaces, nextSimulations]);
+      batch(() => {
+        if (read !== lastRead) {
+          spaceList.set(nextSpaces);
+          simulationList.set(nextSimulations);
+        }
+        loadState.set("ready");
+        readError.set(null);
+      });
+      lastRead = read;
+      scheduleRead(nextSimulations.some((s) => s.status === "running"));
+    },
+    (error) => {
+      batch(() => {
+        readError.set(error);
+        if (loadState() === "loading") loadState.set("failed");
+      });
+      scheduleRead(false);
+    },
+  );
 
-/** Reads the lists now and whenever the app comes back to the front, as the MCP server changes them too. */
+/** Reads the lists now, and at once whenever the app comes back to the front or into view. */
 export function watchLibrary(): void {
   void refreshLibrary();
-  let away = false;
+  let before = untracked(lifecycle);
   effect(() => {
-    const active = lifecycle() === "active";
-    if (active && away) void refreshLibrary();
-    away = !active;
+    const now = lifecycle();
+    if (now !== before && (now === "active" || before === "background")) void refreshLibrary();
+    before = now;
   });
 }
 

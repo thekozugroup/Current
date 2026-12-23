@@ -84,9 +84,7 @@ function Entries(props: { entries: MenuEntry[]; closing: boolean }) {
               >
                 {item.label}
               </Text>
-              <If when={!!item.shortcut}>
-                <Keycap keys={item.shortcut!} />
-              </If>
+              <If when={item.shortcut}>{(keys) => <Keycap keys={keys()} />}</If>
             </MenuItem>
           );
         }}
