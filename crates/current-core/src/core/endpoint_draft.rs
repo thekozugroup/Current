@@ -1,10 +1,12 @@
 //! Checks what somebody entered for an endpoint and puts it on top of what is saved.
 
+use std::collections::{BTreeMap, HashSet};
+
 use crate::{
     api::{types::ProviderDraft, validate},
     error::{ApiError, ErrorReason, FieldError},
     keys::{self, Look},
-    model::Provider,
+    model::{Provider, ProviderKind},
     providers::{is_secret_header, normalize_base_url},
     secrets::{HIDDEN, ProviderSecrets, Secret},
     util::{clip, quoted_last},
@@ -66,38 +68,76 @@ pub(super) fn change(
 /// Puts a draft's values on top of a provider and checks the result. Secret values go
 /// to the secrets, never to the provider.
 pub(super) fn apply(
-    mut provider: Provider,
-    mut secrets: ProviderSecrets,
+    provider: Provider,
+    secrets: ProviderSecrets,
     draft: ProviderDraft,
 ) -> Result<(Provider, ProviderSecrets), ApiError> {
-    let mut check = validate::Checker::default();
-    // What was typed is never repeated where it may be a key.
-    let is_key = ErrorReason::LooksLikeKey;
+    let mut edit = Edit {
+        provider,
+        secrets,
+        check: validate::Checker::default(),
+    };
     if let Some(name) = draft.name {
-        provider.name = name.trim().to_owned();
-        check.require_or(
-            is_key,
-            keys::find(&provider.name).is_none(),
+        edit.name(&name);
+    }
+    edit.address(draft.kind, draft.base_url);
+    edit.models(draft.default_model, draft.models);
+    edit.hide_old_values();
+    if let Some(headers) = draft.headers {
+        edit.headers(headers);
+    }
+    if let Some(key) = draft.api_key {
+        edit.key(&key);
+    }
+    if let Some(name) = draft.api_key_env {
+        edit.key_variable(name.trim());
+    }
+    if let Some(secs) = draft.timeout_secs {
+        edit.timeout(secs);
+    }
+    edit.check.finish()?;
+    Ok((edit.provider, edit.secrets))
+}
+
+/// An endpoint while a draft is put on top of it, and what is wrong with the draft. What was
+/// typed is never repeated where it may be a key.
+struct Edit {
+    provider: Provider,
+    secrets: ProviderSecrets,
+    check: validate::Checker,
+}
+
+impl Edit {
+    fn name(&mut self, name: &str) {
+        name.trim().clone_into(&mut self.provider.name);
+        self.check.require_or(
+            ErrorReason::LooksLikeKey,
+            keys::find(&self.provider.name).is_none(),
             "name",
             "This looks like a key, not a name. Enter it in the API key field instead.",
         );
     }
-    if let Some(kind) = draft.kind {
-        provider.kind = kind;
-    }
-    if let Some(url) = draft.base_url {
-        provider.base_url = url;
-    }
-    check.limit(&provider.base_url, validate::URL, "baseUrl", "the base URL");
-    provider.base_url = normalize_base_url(provider.kind, &provider.base_url);
-    let url = reqwest::Url::parse(&provider.base_url).ok();
-    check.require(
-        url.as_ref()
-            .is_some_and(|url| matches!(url.scheme(), "http" | "https") && url.has_host()),
-        "baseUrl",
-        "Enter a full URL, for example https://api.example.com/v1.",
-    );
-    if let Some(url) = &url {
+
+    /// The API format and the base URL, which is written differently for each format.
+    fn address(&mut self, kind: Option<ProviderKind>, base_url: Option<String>) {
+        let provider = &mut self.provider;
+        if let Some(kind) = kind {
+            provider.kind = kind;
+        }
+        if let Some(url) = base_url {
+            provider.base_url = url;
+        }
+        let check = &mut self.check;
+        check.limit(&provider.base_url, validate::URL, "baseUrl", "the base URL");
+        provider.base_url = normalize_base_url(provider.kind, &provider.base_url);
+        let url = reqwest::Url::parse(&provider.base_url).ok();
+        check.require(
+            url.as_ref()
+                .is_some_and(|url| matches!(url.scheme(), "http" | "https") && url.has_host()),
+            "baseUrl",
+            "Enter a full URL, for example https://api.example.com/v1.",
+        );
+        let Some(url) = url else { return };
         check.require_or(
             ErrorReason::PartsInUrl,
             url.username().is_empty()
@@ -108,165 +148,207 @@ pub(super) fn apply(
             "Leave keys and parameters out of the URL. Use the API key field or a header.",
         );
         check.require_or(
-            is_key,
+            ErrorReason::LooksLikeKey,
             keys::find_in_url(&provider.base_url) != Some(Look::Known),
             "baseUrl",
             "There is a key in this URL. Take it out and enter it in the API key field.",
         );
     }
-    if let Some(model) = draft.default_model {
-        provider.default_model = model.trim().to_owned();
-    }
-    if let Some(models) = draft.models {
-        let mut seen = std::collections::HashSet::new();
-        provider.models = models
-            .into_iter()
-            .map(|model| model.trim().to_owned())
-            .filter(|model| !model.is_empty() && seen.insert(model.clone()))
-            .collect();
-        check.require(
-            provider.models.len() <= validate::MODELS,
-            "models",
-            "Keep at most 2,000 models.",
-        );
-    }
-    check.model(&provider.default_model, "defaultModel", USE_KEY_FIELD);
-    for (index, model) in provider.models.iter().enumerate() {
-        check.model(model, format!("models[{index}]"), USE_KEY_FIELD);
-    }
-    // Values from before every header counted as a secret, when they could not move.
-    for (name, value) in &mut provider.headers {
-        if is_secret_header(name) && value != HIDDEN {
-            let value = std::mem::replace(value, HIDDEN.to_owned());
-            secrets.headers.insert(name.clone(), Secret::new(value));
+
+    fn models(&mut self, default_model: Option<String>, models: Option<Vec<String>>) {
+        let (provider, check) = (&mut self.provider, &mut self.check);
+        if let Some(model) = default_model {
+            model.trim().clone_into(&mut provider.default_model);
+        }
+        if let Some(models) = models {
+            let mut seen = HashSet::new();
+            provider.models = models
+                .into_iter()
+                .map(|model| model.trim().to_owned())
+                .filter(|model| !model.is_empty() && seen.insert(model.clone()))
+                .collect();
+            check.require(
+                provider.models.len() <= validate::MODELS,
+                "models",
+                "Keep at most 2,000 models.",
+            );
+        }
+        check.model(&provider.default_model, "defaultModel", USE_KEY_FIELD);
+        for (index, model) in provider.models.iter().enumerate() {
+            check.model(model, format!("models[{index}]"), USE_KEY_FIELD);
         }
     }
-    if let Some(headers) = draft.headers {
-        let mut kept = std::mem::take(&mut secrets.headers);
-        provider.headers.clear();
-        check.require(
+
+    /// Moves values to the secrets that are still with the endpoint, from before every header
+    /// counted as one, when they could not move.
+    fn hide_old_values(&mut self) {
+        for (name, value) in &mut self.provider.headers {
+            if is_secret_header(name) && value != HIDDEN {
+                let value = std::mem::replace(value, HIDDEN.to_owned());
+                self.secrets
+                    .headers
+                    .insert(name.clone(), Secret::new(value));
+            }
+        }
+    }
+
+    /// Replaces all headers. A value that is the placeholder stays the saved one.
+    fn headers(&mut self, headers: BTreeMap<String, String>) {
+        let mut saved = std::mem::take(&mut self.secrets.headers);
+        self.provider.headers.clear();
+        self.check.require(
             headers.len() <= validate::HEADERS,
             "headers",
             format!("Use at most {} headers.", validate::HEADERS),
         );
-        let mut names = std::collections::HashSet::new();
+        let mut names = HashSet::new();
         for (name, value) in headers {
-            let name = name.trim().to_owned();
-            let value = value.trim();
-            if name.is_empty() {
+            let (name, value) = (name.trim(), value.trim());
+            if name.is_empty() || !self.header_name(name) {
                 continue;
             }
-            if keys::find(&name).is_some() {
-                check.require_or(
-                    is_key,
-                    false,
-                    "headers",
-                    "The name of a header looks like a key. Enter the key in the API key field instead, or as the header’s value.",
-                );
-                continue;
-            }
-            if reqwest::header::HeaderName::from_bytes(name.as_bytes()).is_err() {
-                check.require(
-                    false,
-                    "headers",
-                    "The name of a header has characters that are not allowed there, such as a space or a colon. Enter only the name, such as X-Api-Key, and put the rest in its value.",
-                );
-                continue;
-            }
-            let shown = clip(&name, 60);
-            check.limit(&name, validate::HEADER_NAME, "headers", "the header’s name");
-            check.limit(
-                value,
-                validate::HEADER_VALUE,
-                "headers",
-                &format!("the value of the header “{shown}”"),
-            );
-            check.require(
-                names.insert(name.to_lowercase()),
-                "headers",
-                format!("The header “{shown}” is there twice. Capitals make no difference in a header’s name. Keep one of them."),
-            );
-            check.require(
-                reqwest::header::HeaderValue::from_str(value).is_ok(),
-                "headers",
-                format!("The value of the header “{shown}” has characters that cannot be sent. Enter it again."),
-            );
-            if !is_secret_header(&name) {
-                check.require_or(
-                    is_key,
-                    keys::find(value) != Some(Look::Known),
-                    "headers",
-                    format!("The value of the header “{shown}” looks like a key, and this header is stored and shown as it is. Enter the key in the API key field instead."),
-                );
-                provider.headers.insert(name, value.to_owned());
-                continue;
-            }
-            let secret = if value == HIDDEN {
-                kept.remove(&name)
+            self.header(name, value, names.insert(name.to_lowercase()));
+            if is_secret_header(name) {
+                self.secret_header(name, value, &mut saved);
             } else {
-                Some(Secret::new(value))
-            };
-            check.require(
-                secret.is_some(),
-                "headers",
-                format!("Enter a value for the header {}", quoted_last(&shown)),
-            );
-            if let Some(secret) = secret {
-                secrets.headers.insert(name.clone(), secret);
-                provider.headers.insert(name, HIDDEN.to_owned());
+                self.open_header(name, value);
             }
         }
     }
-    if let Some(key) = draft.api_key {
+
+    /// Checks a header's name. Returns whether its value is worth a look.
+    fn header_name(&mut self, name: &str) -> bool {
+        let field = "headers";
+        if keys::find(name).is_some() {
+            self.check.require_or(
+                ErrorReason::LooksLikeKey,
+                false,
+                field,
+                "The name of a header looks like a key. Enter the key in the API key field instead, or as the header’s value.",
+            );
+            return false;
+        }
+        let allowed = reqwest::header::HeaderName::from_bytes(name.as_bytes()).is_ok();
+        self.check.require(
+            allowed,
+            field,
+            "The name of a header has characters that are not allowed there, such as a space or a colon. Enter only the name, such as X-Api-Key, and put the rest in its value.",
+        );
+        if allowed {
+            (self.check).limit(name, validate::HEADER_NAME, field, "the header’s name");
+        }
+        allowed
+    }
+
+    /// Checks what applies to every header. `first` is whether no other one has its name.
+    fn header(&mut self, name: &str, value: &str, first: bool) {
+        let shown = clip(name, 60);
+        self.check.limit(
+            value,
+            validate::HEADER_VALUE,
+            "headers",
+            &format!("the value of the header “{shown}”"),
+        );
+        self.check.require(
+            first,
+            "headers",
+            format!("The header “{shown}” is there twice. Capitals make no difference in a header’s name. Keep one of them."),
+        );
+        self.check.require(
+            can_be_sent(value),
+            "headers",
+            format!("The value of the header “{shown}” has characters that cannot be sent. Enter it again."),
+        );
+    }
+
+    /// A header whose value is stored and shown as it is.
+    fn open_header(&mut self, name: &str, value: &str) {
+        self.check.require_or(
+            ErrorReason::LooksLikeKey,
+            keys::find(value) != Some(Look::Known),
+            "headers",
+            format!(
+                "The value of the header “{}” looks like a key, and this header is stored and shown as it is. Enter the key in the API key field instead.",
+                clip(name, 60)
+            ),
+        );
+        (self.provider.headers).insert(name.to_owned(), value.to_owned());
+    }
+
+    /// A header whose value nobody gets to see again. `saved` has the ones from before.
+    fn secret_header(&mut self, name: &str, value: &str, saved: &mut BTreeMap<String, Secret>) {
+        let secret = if value == HIDDEN {
+            saved.remove(name)
+        } else {
+            Some(Secret::new(value))
+        };
+        self.check.require(
+            secret.is_some(),
+            "headers",
+            format!(
+                "Enter a value for the header {}",
+                quoted_last(&clip(name, 60))
+            ),
+        );
+        if let Some(secret) = secret {
+            self.secrets.headers.insert(name.to_owned(), secret);
+            (self.provider.headers).insert(name.to_owned(), HIDDEN.to_owned());
+        }
+    }
+
+    /// The key itself. An empty one removes the saved one.
+    fn key(&mut self, key: &str) {
         let key = key.trim();
-        check.require(
-            reqwest::header::HeaderValue::from_str(key).is_ok(),
+        self.check.require(
+            can_be_sent(key),
             "apiKey",
             "The key has characters that cannot be sent. Paste it again.",
         );
-        check.limit(key, validate::HEADER_VALUE, "apiKey", "the key");
-        secrets.api_key = (!key.is_empty()).then(|| Secret::new(key));
+        (self.check).limit(key, validate::HEADER_VALUE, "apiKey", "the key");
+        self.secrets.api_key = (!key.is_empty()).then(|| Secret::new(key));
     }
-    if let Some(name) = draft.api_key_env {
-        let name = name.trim();
-        let is_name = !name.starts_with(|c: char| c.is_ascii_digit())
-            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+
+    /// The variable that holds the key. An empty name means none.
+    fn key_variable(&mut self, name: &str) {
+        let check = &mut self.check;
         if keys::find(name).is_some() {
             check.require_or(
-                is_key,
+                ErrorReason::LooksLikeKey,
                 false,
                 "apiKeyEnv",
                 "This looks like a key, not the name of a variable. Enter it in the API key field instead.",
             );
         } else {
             check.require(
-                is_name,
+                !name.starts_with(|c: char| c.is_ascii_digit())
+                    && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'),
                 "apiKeyEnv",
                 "Enter the name of an environment variable, such as OPENAI_API_KEY: letters, digits and underscores, not starting with a digit.",
             );
             check.limit(name, validate::VARIABLE, "apiKeyEnv", "the variable’s name");
         }
-        provider.api_key_env = (!name.is_empty()).then(|| name.to_owned());
+        self.provider.api_key_env = (!name.is_empty()).then(|| name.to_owned());
     }
-    if let Some(secs) = draft.timeout_secs {
-        check.require(
+
+    fn timeout(&mut self, secs: u32) {
+        self.check.require(
             (5..=1800).contains(&secs),
             "timeoutSecs",
             "Choose between 5 and 1,800 seconds.",
         );
-        provider.timeout_secs = secs;
+        self.provider.timeout_secs = secs;
     }
-    check.finish()?;
-    Ok((provider, secrets))
+}
+
+/// Whether a text can be the value of a header.
+fn can_be_sent(value: &str) -> bool {
+    reqwest::header::HeaderValue::from_str(value).is_ok()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        core::{Core, CoreOptions},
-        model::ProviderKind,
-    };
+    use crate::core::{Core, CoreOptions};
 
     #[test]
     fn an_api_key_pasted_as_a_variable_name_is_caught_without_echoing_it() {

@@ -227,19 +227,48 @@ pub(crate) fn config(config: &SimulationConfig, complete: bool) -> Result<(), Ap
 
 /// Everything wrong with a setup, see [`config`].
 pub(crate) fn problems(config: &SimulationConfig, complete: bool) -> Vec<FieldError> {
-    let c = config;
     let mut check = Checker::default();
+    main_texts(&mut check, config);
+    ranges(&mut check, config);
+    counts(&mut check, config);
+    // These go into every prompt, so a pasted document would cost more than the run.
+    factor_texts(&mut check, config);
+    segment_texts(&mut check, config);
+    outcome_texts(&mut check, config);
+    event_texts(&mut check, config);
+    check.model(&config.model, "config.model", KEEP_KEYS);
+    shares(&mut check, config);
+    if complete {
+        question_and_endpoint(&mut check, config);
+        factors_to_run(&mut check, config);
+        segments_to_run(&mut check, config);
+        outcomes_to_run(&mut check, config);
+        events_to_run(&mut check, config);
+    }
+    check.problems()
+}
 
-    check.limit(&c.question, QUESTION, "config.question", "the question");
+/// The lengths of the question, the statement and the background.
+fn main_texts(check: &mut Checker, setup: &SimulationConfig) {
+    check.limit(&setup.question, QUESTION, "config.question", "the question");
     check.limit(
-        &c.proposition,
+        &setup.proposition,
         limits::STATEMENT,
         "config.proposition",
         "the statement",
     );
-    check.limit(&c.context, BACKGROUND, "config.context", "the background");
+    check.limit(
+        &setup.context,
+        BACKGROUND,
+        "config.context",
+        "the background",
+    );
+}
+
+/// The numbers that have a lowest and a highest value.
+fn ranges(check: &mut Checker, setup: &SimulationConfig) {
     check.require(
-        (limits::MIN_PEOPLE..=limits::MAX_PEOPLE).contains(&c.population.size),
+        (limits::MIN_PEOPLE..=limits::MAX_PEOPLE).contains(&setup.population.size),
         "config.population.size",
         format!(
             "Choose between {} and {} people.",
@@ -248,12 +277,12 @@ pub(crate) fn problems(config: &SimulationConfig, complete: bool) -> Vec<FieldEr
         ),
     );
     check.require(
-        c.rounds <= limits::ROUNDS,
+        setup.rounds <= limits::ROUNDS,
         "config.rounds",
         format!("Choose between 0 and {} rounds.", limits::ROUNDS),
     );
     check.require(
-        (0.0..=limits::TEMPERATURE).contains(&c.temperature),
+        (0.0..=limits::TEMPERATURE).contains(&setup.temperature),
         "config.temperature",
         format!(
             "Choose a temperature between 0 and {}.",
@@ -261,7 +290,7 @@ pub(crate) fn problems(config: &SimulationConfig, complete: bool) -> Vec<FieldEr
         ),
     );
     check.require(
-        (1..=limits::CONCURRENCY).contains(&c.concurrency),
+        (1..=limits::CONCURRENCY).contains(&setup.concurrency),
         "config.concurrency",
         format!(
             "Choose between 1 and {} requests at once.",
@@ -269,84 +298,97 @@ pub(crate) fn problems(config: &SimulationConfig, complete: bool) -> Vec<FieldEr
         ),
     );
     check.require(
-        (limits::MIN_ACTIVE_SHARE..=1.0).contains(&c.active_share),
+        (limits::MIN_ACTIVE_SHARE..=1.0).contains(&setup.active_share),
         "config.activeShare",
         format!(
             "Choose a share between {:.0}% and 100%.",
             limits::MIN_ACTIVE_SHARE * 100.0
         ),
     );
+}
+
+/// How many of each thing a setup may have.
+fn counts(check: &mut Checker, setup: &SimulationConfig) {
     check.require(
-        c.factors.len() <= limits::FACTORS,
+        setup.factors.len() <= limits::FACTORS,
         "config.factors",
         format!("Use at most {} factors.", limits::FACTORS),
     );
     check.require(
-        c.population.segments.len() <= limits::SEGMENTS,
+        setup.population.segments.len() <= limits::SEGMENTS,
         "config.population.segments",
         format!("Use at most {} segments.", limits::SEGMENTS),
     );
     check.require(
-        c.outcomes.len() <= limits::OUTCOMES,
+        setup.outcomes.len() <= limits::OUTCOMES,
         "config.outcomes",
         format!("Use at most {} outcomes.", limits::OUTCOMES),
     );
     check.require(
-        c.events.len() <= limits::EVENTS,
+        setup.events.len() <= limits::EVENTS,
         "config.events",
         format!("Use at most {} events.", limits::EVENTS),
     );
-    // These go into every prompt, so a pasted document would cost more than the run.
-    let mut limit =
-        |text: &str, max: usize, field: String, what: &str| check.limit(text, max, field, what);
-    for (i, factor) in c.factors.iter().enumerate() {
+}
+
+/// The lengths of the factors’ texts.
+fn factor_texts(check: &mut Checker, setup: &SimulationConfig) {
+    for (i, factor) in setup.factors.iter().enumerate() {
         let field = |name: &str| format!("config.factors[{i}].{name}");
-        limit(
+        check.limit(
             &factor.name,
             limits::FACTOR_NAME,
             field("name"),
             "the factor’s name",
         );
-        limit(
+        check.limit(
             &factor.value,
             limits::FACTOR_VALUE,
             field("value"),
             "the factor’s value",
         );
         let note = factor.note.as_deref().unwrap_or_default();
-        limit(
+        check.limit(
             note,
             limits::FACTOR_NOTE,
             field("note"),
             "the factor’s note",
         );
     }
-    for (i, segment) in c.population.segments.iter().enumerate() {
+}
+
+/// The lengths of the segments’ texts.
+fn segment_texts(check: &mut Checker, setup: &SimulationConfig) {
+    for (i, segment) in setup.population.segments.iter().enumerate() {
         let field = |name: &str| format!("config.population.segments[{i}].{name}");
-        limit(
+        check.limit(
             &segment.name,
             limits::SEGMENT_NAME,
             field("name"),
             "the segment’s name",
         );
         let text = &segment.description;
-        limit(
+        check.limit(
             text,
             limits::SEGMENT_DESCRIPTION,
             field("description"),
             "the description",
         );
     }
-    for (i, outcome) in c.outcomes.iter().enumerate() {
+}
+
+/// The lengths of the outcomes’ texts.
+fn outcome_texts(check: &mut Checker, setup: &SimulationConfig) {
+    for (i, outcome) in setup.outcomes.iter().enumerate() {
         let field = |name: &str| format!("config.outcomes[{i}].{name}");
-        limit(
+        check.limit(
             &outcome.prompt,
             limits::OUTCOME_PROMPT,
             field("prompt"),
             "the question",
         );
         for (j, option) in outcome.options.iter().enumerate() {
-            limit(
+            check.limit(
                 option,
                 limits::OPTION,
                 field(&format!("options[{j}]")),
@@ -358,123 +400,151 @@ pub(crate) fn problems(config: &SimulationConfig, complete: bool) -> Vec<FieldEr
             ("maxLabel", &outcome.max_label),
         ] {
             let label = label.as_deref().unwrap_or_default();
-            limit(label, limits::LABEL, field(name), "the label");
+            check.limit(label, limits::LABEL, field(name), "the label");
         }
     }
-    for (i, event) in c.events.iter().enumerate() {
+}
+
+/// The lengths of the events’ texts.
+fn event_texts(check: &mut Checker, setup: &SimulationConfig) {
+    for (i, event) in setup.events.iter().enumerate() {
         let field = format!("config.events[{i}].content");
-        limit(&event.content, limits::EVENT, field, "the event");
+        check.limit(&event.content, limits::EVENT, field, "the event");
     }
-    check.model(&c.model, "config.model", KEEP_KEYS);
-    for (i, segment) in c.population.segments.iter().enumerate() {
+}
+
+/// Whether each segment’s share is a number within its limits.
+fn shares(check: &mut Checker, setup: &SimulationConfig) {
+    for (i, segment) in setup.population.segments.iter().enumerate() {
         check.require(
             segment.share.is_finite() && (0.0..=limits::SHARE).contains(&segment.share),
             format!("config.population.segments[{i}].share"),
             format!("Enter a share between 0 and {}.", limits::SHARE),
         );
     }
+}
 
-    if complete {
+/// What no run can do without.
+fn question_and_endpoint(check: &mut Checker, setup: &SimulationConfig) {
+    check.require(
+        !setup.question.is_empty(),
+        "config.question",
+        "Write the question you want answered.",
+    );
+    check.require(
+        setup.provider_id.is_some(),
+        "config.providerId",
+        "Choose an endpoint to run on.",
+    );
+}
+
+/// Whether every factor has a name and a value.
+fn factors_to_run(check: &mut Checker, setup: &SimulationConfig) {
+    for (i, factor) in setup.factors.iter().enumerate() {
         check.require(
-            !c.question.is_empty(),
-            "config.question",
-            "Write the question you want answered.",
+            !factor.name.is_empty(),
+            format!("config.factors[{i}].name"),
+            "Name this factor or remove it.",
         );
         check.require(
-            c.provider_id.is_some(),
-            "config.providerId",
-            "Choose an endpoint to run on.",
+            !factor.value.is_empty(),
+            format!("config.factors[{i}].value"),
+            "Enter a value for this factor or remove it.",
         );
-        for (i, factor) in c.factors.iter().enumerate() {
-            check.require(
-                !factor.name.is_empty(),
-                format!("config.factors[{i}].name"),
-                "Name this factor or remove it.",
-            );
-            check.require(
-                !factor.value.is_empty(),
-                format!("config.factors[{i}].value"),
-                "Enter a value for this factor or remove it.",
-            );
-        }
-        let segments = &c.population.segments;
-        let mut names = HashSet::new();
-        for (i, segment) in segments.iter().enumerate() {
-            let field = format!("config.population.segments[{i}].name");
-            check.require(
-                !segment.name.is_empty(),
-                field.clone(),
-                "Name this segment or remove it.",
-            );
-            check.require(
-                segment.name.is_empty() || names.insert(segment.name.to_lowercase()),
-                field,
-                "Give each segment a different name.",
-            );
-        }
+    }
+}
+
+/// Whether the segments can be told apart and somebody is in one.
+fn segments_to_run(check: &mut Checker, setup: &SimulationConfig) {
+    let segments = &setup.population.segments;
+    let mut names = HashSet::new();
+    for (i, segment) in segments.iter().enumerate() {
+        let field = format!("config.population.segments[{i}].name");
         check.require(
-            segments.is_empty() || segments.iter().map(|s| s.share).sum::<f64>() > 0.0,
-            "config.population.segments",
-            "Give at least one segment a share above 0.",
+            !segment.name.is_empty(),
+            field.clone(),
+            "Name this segment or remove it.",
         );
-        for (i, outcome) in c.outcomes.iter().enumerate() {
-            let field = |name: &str| format!("config.outcomes[{i}].{name}");
-            check.require(
-                !outcome.prompt.is_empty(),
-                field("prompt"),
-                "Write the question for this outcome or remove it.",
-            );
-            match outcome.kind {
-                OutcomeKind::Choice => {
-                    check.require(
-                        (2..=limits::OPTIONS).contains(&outcome.options.len()),
-                        field("options"),
-                        format!("Add between 2 and {} options.", limits::OPTIONS),
-                    );
-                    if outcome.options.iter().any(String::is_empty) {
-                        check.require(false, field("options"), "Give every option its own text.");
-                    } else if let Some((first, second)) = matching::confusable(&outcome.options) {
-                        let show = |at: usize| outcome.options.get(at).map_or("", String::as_str);
-                        check.require(
-                            false,
-                            field("options"),
-                            format!(
-                                "“{}” and “{}” cannot be told apart in an answer. Reword one of them.",
-                                show(first),
-                                show(second)
-                            ),
-                        );
-                    }
-                }
-                OutcomeKind::Scale => {
-                    let (min, max) = outcome.range();
-                    check.require(
-                        min.is_finite() && max.is_finite() && min < max,
-                        field("scaleMax"),
-                        "Set the highest value above the lowest.",
-                    );
-                }
-                OutcomeKind::Open => {}
+        check.require(
+            segment.name.is_empty() || names.insert(segment.name.to_lowercase()),
+            field,
+            "Give each segment a different name.",
+        );
+    }
+    check.require(
+        segments.is_empty() || segments.iter().map(|s| s.share).sum::<f64>() > 0.0,
+        "config.population.segments",
+        "Give at least one segment a share above 0.",
+    );
+}
+
+/// Whether every outcome asks something that can be answered.
+fn outcomes_to_run(check: &mut Checker, setup: &SimulationConfig) {
+    for (i, outcome) in setup.outcomes.iter().enumerate() {
+        let field = |name: &str| format!("config.outcomes[{i}].{name}");
+        check.require(
+            !outcome.prompt.is_empty(),
+            field("prompt"),
+            "Write the question for this outcome or remove it.",
+        );
+        match outcome.kind {
+            OutcomeKind::Choice => {
+                options_to_run(check, &outcome.options, &field("options"));
             }
-        }
-        for (i, event) in c.events.iter().enumerate() {
-            check.require(
-                !event.content.is_empty(),
-                format!("config.events[{i}].content"),
-                "Write what happens or remove this event.",
-            );
-            check.require(
-                (1..=c.rounds).contains(&event.round),
-                format!("config.events[{i}].round"),
-                if c.rounds == 0 {
-                    "Events need at least one round. Add rounds or remove this event.".to_owned()
-                } else {
-                    format!("Choose a round between 1 and {}.", c.rounds)
-                },
-            );
+            OutcomeKind::Scale => {
+                let (min, max) = outcome.range();
+                check.require(
+                    min.is_finite() && max.is_finite() && min < max,
+                    field("scaleMax"),
+                    "Set the highest value above the lowest.",
+                );
+            }
+            OutcomeKind::Open => {}
         }
     }
-    check.problems()
+}
+
+/// Whether there are enough options and an answer can name one of them.
+fn options_to_run(check: &mut Checker, options: &[String], field: &str) {
+    check.require(
+        (2..=limits::OPTIONS).contains(&options.len()),
+        field,
+        format!("Add between 2 and {} options.", limits::OPTIONS),
+    );
+    if options.iter().any(String::is_empty) {
+        check.require(false, field, "Give every option its own text.");
+    } else if let Some((first, second)) = matching::confusable(options) {
+        let show = |at: usize| options.get(at).map_or("", String::as_str);
+        check.require(
+            false,
+            field,
+            format!(
+                "“{}” and “{}” cannot be told apart in an answer. Reword one of them.",
+                show(first),
+                show(second)
+            ),
+        );
+    }
+}
+
+/// Whether every event happens, and in a round of the run.
+fn events_to_run(check: &mut Checker, setup: &SimulationConfig) {
+    for (i, event) in setup.events.iter().enumerate() {
+        check.require(
+            !event.content.is_empty(),
+            format!("config.events[{i}].content"),
+            "Write what happens or remove this event.",
+        );
+        check.require(
+            (1..=setup.rounds).contains(&event.round),
+            format!("config.events[{i}].round"),
+            if setup.rounds == 0 {
+                "Events need at least one round. Add rounds or remove this event.".to_owned()
+            } else {
+                format!("Choose a round between 1 and {}.", setup.rounds)
+            },
+        );
+    }
 }
 
 #[cfg(test)]
