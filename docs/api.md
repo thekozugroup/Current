@@ -117,7 +117,8 @@ complete. `simulations/estimate` tells beforehand: `problems` lists by field eve
 No endpoint is asked, so a wrong key only shows when the run starts. In Rust,
 `Core::check_setup` returns the same list. A completed simulation keeps its setup: use `simulations/duplicate` to change
 something and run again. The copy keeps the statement and the seed, so
-`simulations/compare` shows the effect of what you changed.
+`simulations/compare` shows the effect of what you changed. `copiedFrom` has the id and the
+current name of its original, or null once that is deleted.
 
 **Quitting during a run.** A run lives in the program that started it. `ownRuns` of `app/info`
 has the simulations that this program runs right now, so an app can ask first. Then

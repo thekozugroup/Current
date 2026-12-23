@@ -237,6 +237,11 @@ pub(super) const MIGRATIONS: &[&str] = &[
         SET error = 'Current stopped before this run was finished. Run it again to get the full result.'
         WHERE error_reason = 'interrupted';
     ",
+    // 10: what a simulation is a copy of.
+    r"
+    ALTER TABLE simulations ADD COLUMN copied_from TEXT REFERENCES simulations(id) ON DELETE SET NULL;
+    CREATE INDEX simulations_by_original ON simulations(copied_from);
+    ",
 ];
 
 /// The error for a file that this version is too old for.

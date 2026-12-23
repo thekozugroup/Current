@@ -6,7 +6,7 @@ mod migrations;
 mod runs;
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     fs,
     path::Path,
     sync::{Mutex, MutexGuard, PoisonError, TryLockError},
@@ -19,7 +19,10 @@ use serde::{Serialize, de::DeserializeOwned};
 use crate::{
     error::{ApiError, ErrorCode, ErrorReason, Failure, Unreadable},
     metrics::Headline,
-    model::{Progress, Provider, Simulation, SimulationConfig, SimulationStatus, Space, Usage},
+    model::{
+        CopiedFrom, Progress, Provider, Simulation, SimulationConfig, SimulationStatus, Space,
+        Usage,
+    },
     statement::{self, Origin},
     trace::Trace,
     util::{now, off_worker, private_file, quoted_last},
@@ -59,6 +62,8 @@ pub(crate) struct NewSimulation<'a> {
     pub config: &'a SimulationConfig,
     /// Where the statement in the setup comes from.
     pub origin: &'a Origin,
+    /// Id of the simulation it is a copy of.
+    pub copied_from: Option<&'a str>,
 }
 
 /// The parts of a new space.
@@ -380,7 +385,7 @@ impl Store {
     pub(crate) fn simulations(&self, space_id: Option<&str>) -> Result<Vec<Simulation>, ApiError> {
         self.read(|c| {
             let mut statement = c.prepare_cached(
-                "SELECT * FROM simulations WHERE ?1 IS NULL OR space_id = ?1 ORDER BY created_at DESC, rowid DESC",
+                &format!("{SIMULATION} WHERE ?1 IS NULL OR s.space_id = ?1 ORDER BY s.created_at DESC, s.rowid DESC"),
             )?;
             let rows = statement.query_map([space_id], simulation_row)?;
             Ok(rows
@@ -415,6 +420,7 @@ impl Store {
             name,
             config,
             origin,
+            copied_from: None,
         };
         self.write(|t| insert_simulation(t, &new))
     }
@@ -450,6 +456,15 @@ impl Store {
         self.write(|t| hand_out(t, key))
     }
 
+    /// The names of all simulations.
+    pub(crate) fn simulation_names(&self) -> Result<HashSet<String>, ApiError> {
+        self.read(|c| {
+            Ok(c.prepare_cached("SELECT name FROM simulations")?
+                .query_map([], |row| row.get(0))?
+                .collect::<Result<_, _>>()?)
+        })
+    }
+
     /// Where the statement in a simulation's setup comes from.
     pub(crate) fn statement_origin(&self, id: &str) -> Result<Origin, ApiError> {
         self.read(|c| {
@@ -482,7 +497,7 @@ impl Store {
         self.write(|t| {
             let before = t
                 .query_row(
-                    "SELECT * FROM simulations WHERE id = ?1",
+                    &format!("{SIMULATION} WHERE s.id = ?1"),
                     [id],
                     |row| Ok((simulation_row(row)?, origin_row(row)?)),
                 )
@@ -584,7 +599,7 @@ fn transact<T>(
 fn read_simulation(connection: &Connection, id: &str) -> Result<Simulation, ApiError> {
     connection
         .query_row(
-            "SELECT * FROM simulations WHERE id = ?1",
+            &format!("{SIMULATION} WHERE s.id = ?1"),
             [id],
             simulation_row,
         )
@@ -667,6 +682,9 @@ fn damaged(data_dir: &Path, path: &Path) -> ApiError {
 
 const SPACE: &str = "SELECT s.*, (SELECT count(*) FROM simulations WHERE space_id = s.id) AS simulation_count FROM spaces s";
 
+/// Every simulation, with the name of its original.
+const SIMULATION: &str = "SELECT s.*, o.name AS original_name FROM simulations s LEFT JOIN simulations o ON o.id = s.copied_from";
+
 fn insert_space(t: &Connection, space: &NewSpace<'_>) -> Result<(), ApiError> {
     t.execute(
         "INSERT INTO spaces (id, name, description, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)",
@@ -678,8 +696,9 @@ fn insert_space(t: &Connection, space: &NewSpace<'_>) -> Result<(), ApiError> {
 fn insert_simulation(t: &Connection, new: &NewSimulation<'_>) -> Result<(), ApiError> {
     let changed = t.execute(
         "INSERT INTO simulations (id, space_id, name, status, config, progress, usage, statement_generated,
-            statement_factors, statement_question, created_at, updated_at)
-         SELECT ?1, id, ?3, 'draft', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10 FROM spaces WHERE id = ?2",
+            statement_factors, statement_question, created_at, updated_at, copied_from)
+         SELECT ?1, id, ?3, 'draft', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10,
+            (SELECT id FROM simulations WHERE id = ?11) FROM spaces WHERE id = ?2",
         params![
             new.id,
             new.space_id,
@@ -690,7 +709,8 @@ fn insert_simulation(t: &Connection, new: &NewSimulation<'_>) -> Result<(), ApiE
             new.origin.generated,
             json(&new.origin.factors)?,
             new.origin.question,
-            now()
+            now(),
+            new.copied_from
         ],
     )?;
     found(changed, "space")
@@ -731,7 +751,7 @@ fn clear_run(t: &Connection, id: &str) -> Result<(), ApiError> {
 fn find_sample(connection: &Connection) -> Result<Option<Simulation>, ApiError> {
     Ok(connection
         .query_row(
-            "SELECT * FROM simulations WHERE sample = 1 ORDER BY created_at LIMIT 1",
+            &format!("{SIMULATION} WHERE s.sample = 1 ORDER BY s.created_at LIMIT 1"),
             [],
             simulation_row,
         )
@@ -839,6 +859,8 @@ fn simulation_row(row: &Row<'_>) -> rusqlite::Result<Simulation> {
     let error: Option<String> = row.get("error")?;
     let reason: Option<String> = row.get("error_reason")?;
     let headline: Option<String> = row.get("headline")?;
+    let original: (Option<String>, Option<String>) =
+        (row.get("copied_from")?, row.get("original_name")?);
     Ok(Simulation {
         id: row.get("id")?,
         space_id: row.get("space_id")?,
@@ -860,6 +882,10 @@ fn simulation_row(row: &Row<'_>) -> rusqlite::Result<Simulation> {
         brief: row.get("brief")?,
         provider_name: row.get("provider_name")?,
         model: row.get("model")?,
+        copied_from: match original {
+            (Some(id), Some(name)) => Some(CopiedFrom { id, name }),
+            _ => None,
+        },
         sample: row.get("sample")?,
         external_key: row.get("external_key")?,
         created_at: row.get("created_at")?,

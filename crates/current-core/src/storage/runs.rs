@@ -301,6 +301,7 @@ impl Store {
                 name,
                 config: &data.config,
                 origin: &Origin::of(&data.config, false),
+                copied_from: None,
             };
             super::insert_simulation(t, &new)?;
             insert_themes(t, id, &data.themes)?;

@@ -443,6 +443,11 @@ pub struct Simulation {
     pub provider_name: Option<String>,
     /// Model the run used.
     pub model: Option<String>,
+    /// The simulation this one was copied from. Null when it is no copy, or the original is
+    /// deleted.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub copied_from: Option<CopiedFrom>,
     /// Whether this is the bundled example.
     pub sample: bool,
     /// Key the caller chose when creating it, unique among all simulations. Null without.
@@ -455,6 +460,16 @@ pub struct Simulation {
     pub started_at: Option<String>,
     /// RFC 3339 UTC.
     pub finished_at: Option<String>,
+}
+
+/// The original of a copy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CopiedFrom {
+    /// Id of the simulation.
+    pub id: String,
+    /// Its name now.
+    pub name: String,
 }
 
 /// Stance bands. Support is above +0.2, oppose is below -0.2.
@@ -831,6 +846,7 @@ pub(crate) fn test_simulation() -> Simulation {
         brief: String::new(),
         provider_name: None,
         model: None,
+        copied_from: None,
         sample: false,
         external_key: None,
         created_at: String::new(),

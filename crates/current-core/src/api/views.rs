@@ -29,6 +29,7 @@ pub(crate) fn summary(simulation: Simulation) -> SimulationSummary {
         error_reason: simulation.error_reason,
         remote_text: simulation.remote_text,
         headline: simulation.headline,
+        copied_from: simulation.copied_from,
         sample: simulation.sample,
         created_at: simulation.created_at,
         updated_at: simulation.updated_at,

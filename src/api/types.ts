@@ -273,6 +273,14 @@ export type ComparisonCaveat = "missingAnswers" | "partialRun";
 /** A setup in a request. Fields left out take their defaults. */
 export type ConfigDraft = Partial<SimulationConfig>;
 
+/** The original of a copy. */
+export type CopiedFrom = {
+  /** Id of the simulation. */
+  id: string;
+  /** Its name now. */
+  name: string;
+};
+
 /** Result of one outcome. */
 export type Decision = { kind: "choice";
   /** Outcome id. */
@@ -1736,6 +1744,11 @@ export type Simulation = {
   providerName: string | null;
   /** Model the run used. */
   model: string | null;
+  /**
+   * The simulation this one was copied from. Null when it is no copy, or the original is
+   * deleted.
+   */
+  copiedFrom?: CopiedFrom | null;
   /** Whether this is the bundled example. */
   sample: boolean;
   /** Key the caller chose when creating it, unique among all simulations. Null without. */
@@ -1811,7 +1824,10 @@ export type SimulationCreate = {
 export type SimulationDuplicate = {
   /** Simulation to copy. */
   id: string;
-  /** Name of the copy. Defaults to the original's name with "copy". */
+  /**
+   * Name of the copy. Defaults to "Copy of" and the original's name, or "Copy 2 of" and so
+   * on when that is taken. Copies then differ at the front, where a long name is not cut.
+   */
   name?: string | null;
   /** Space for the copy. Defaults to the original's. */
   spaceId?: string | null;
@@ -1868,6 +1884,11 @@ export type SimulationSummary = {
    * answers.
    */
   headline: Headline | null;
+  /**
+   * The simulation this one was copied from. Null when it is no copy, or the original is
+   * deleted.
+   */
+  copiedFrom?: CopiedFrom | null;
   /** Whether this is the bundled example. */
   sample: boolean;
   /** RFC 3339 UTC. */

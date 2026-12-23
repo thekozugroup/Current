@@ -9,9 +9,9 @@ use crate::{
     error::ErrorReason,
     metrics::{Bands, Headline},
     model::{
-        Action, Agent, AgentState, Emotion, Follow, Post, PostKind, Progress, ProviderKind,
-        ProviderWarning, Segment, Simulation, SimulationConfig, SimulationStatus, Space, Stage,
-        Usage,
+        Action, Agent, AgentState, CopiedFrom, Emotion, Follow, Post, PostKind, Progress,
+        ProviderKind, ProviderWarning, Segment, Simulation, SimulationConfig, SimulationStatus,
+        Space, Stage, Usage,
     },
 };
 
@@ -265,6 +265,11 @@ pub struct SimulationSummary {
     /// Key numbers of a run that is over. Null before that, and when it ended without
     /// answers.
     pub headline: Option<Headline>,
+    /// The simulation this one was copied from. Null when it is no copy, or the original is
+    /// deleted.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub copied_from: Option<CopiedFrom>,
     /// Whether this is the bundled example.
     pub sample: bool,
     /// RFC 3339 UTC.
@@ -358,7 +363,8 @@ pub struct SpaceFound {
 pub struct SimulationDuplicate {
     /// Simulation to copy.
     pub id: String,
-    /// Name of the copy. Defaults to the original's name with "copy".
+    /// Name of the copy. Defaults to "Copy of" and the original's name, or "Copy 2 of" and so
+    /// on when that is taken. Copies then differ at the front, where a long name is not cut.
     pub name: Option<String>,
     /// Space for the copy. Defaults to the original's.
     pub space_id: Option<String>,

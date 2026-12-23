@@ -547,3 +547,31 @@ async fn texts_around_a_setup_have_limits_too() {
         lab.call(route, body).await;
     }
 }
+
+/// A copy names its original by id and by the name it has now, until that is deleted.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_knows_what_it_was_copied_from() {
+    let lab = Lab::new("openai", Fault::None, 0).await;
+    let first = lab.create(lab.config()).await;
+    let look = async |id: &str| {
+        let one = lab.call("simulations/get", json!({"id": id})).await;
+        let list = lab.call("simulations/list", json!({})).await;
+        let row = (list.as_array().unwrap().iter()).find(|row| row["id"] == id);
+        assert_eq!(row.unwrap()["copiedFrom"], one["copiedFrom"]);
+        one["copiedFrom"].clone()
+    };
+    assert_eq!(look(&first).await, Value::Null);
+    let copy = lab
+        .call("simulations/duplicate", json!({"id": first}))
+        .await;
+    assert_eq!(copy["copiedFrom"], json!({"id": first, "name": "Prices"}));
+    let copy = copy["id"].as_str().unwrap();
+    let rename = json!({"id": first, "name": "Autumn prices"});
+    lab.call("simulations/update", rename).await;
+    assert_eq!(
+        look(copy).await,
+        json!({"id": first, "name": "Autumn prices"})
+    );
+    lab.call("simulations/delete", json!({"id": first})).await;
+    assert_eq!(look(copy).await, Value::Null);
+}

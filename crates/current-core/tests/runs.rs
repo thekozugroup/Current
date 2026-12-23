@@ -485,7 +485,7 @@ async fn the_same_seed_draws_the_same_people_and_links() {
     let copy = lab
         .call("simulations/duplicate", json!({"id": first}))
         .await;
-    assert_eq!(copy["name"], "Prices copy");
+    assert_eq!(copy["name"], "Copy of Prices");
     assert_eq!(
         copy["config"]["proposition"],
         "The cafe should raise prices."

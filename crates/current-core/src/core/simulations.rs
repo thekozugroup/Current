@@ -1,5 +1,7 @@
 //! Simulations and their setups: making, changing, copying and deleting them.
 
+use std::collections::HashSet;
+
 use super::Core;
 use crate::{
     api::{
@@ -67,6 +69,7 @@ impl Core {
             name: &name,
             config: &config,
             origin: &Origin::of(&config, false),
+            copied_from: None,
         };
         self.make(key, &new)
     }
@@ -145,10 +148,7 @@ impl Core {
         }
         let name = match request.name {
             Some(name) => validate::name(&name, "name", limits::SIMULATION_NAME)?,
-            None => {
-                let base: String = original.name.chars().take(110).collect();
-                format!("{base} copy")
-            }
+            None => copy_name(&original.name, &self.store.simulation_names()?),
         };
         let space_id = request.space_id.unwrap_or(original.space_id);
         let new = NewSimulation {
@@ -157,6 +157,7 @@ impl Core {
             name: &name,
             config: &config,
             origin: &origin,
+            copied_from: Some(&request.id),
         };
         self.make(key, &new)
     }
@@ -176,5 +177,60 @@ impl Core {
     /// Somebody who only saw the draft in a list and changed nothing does not keep it.
     pub fn delete_unused_draft(&self, made: &Simulation) -> Result<bool, ApiError> {
         self.store.delete_unused_draft(made)
+    }
+}
+
+/// A name for a copy that no other simulation has. What tells copies apart is at the front,
+/// because a long name is cut at its end. A copy of a copy is named after the first original.
+fn copy_name(original: &str, taken: &HashSet<String>) -> String {
+    let original = first_original(original);
+    let mut number = 1;
+    loop {
+        let name = match number {
+            1 => format!("Copy of {original}"),
+            _ => format!("Copy {number} of {original}"),
+        };
+        let name: String = name.chars().take(limits::SIMULATION_NAME).collect();
+        let name = name.trim_end().to_owned();
+        if !taken.contains(&name) {
+            return name;
+        }
+        number += 1;
+    }
+}
+
+/// The name without what [`copy_name`] puts in front of it.
+fn first_original(name: &str) -> &str {
+    let rest = name.strip_prefix("Copy ").and_then(|rest| {
+        rest.trim_start_matches(|c: char| c.is_ascii_digit())
+            .trim_start()
+            .strip_prefix("of ")
+    });
+    rest.unwrap_or(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copies_differ_where_a_long_name_is_not_cut() {
+        let mut taken = HashSet::new();
+        let mut copy = |of: &str| {
+            let name = copy_name(of, &taken);
+            assert!(name.chars().count() <= limits::SIMULATION_NAME);
+            taken.insert(name.clone());
+            name
+        };
+        assert_eq!(copy("Prices"), "Copy of Prices");
+        assert_eq!(copy("Prices"), "Copy 2 of Prices");
+        assert_eq!(copy("Copy of Prices"), "Copy 3 of Prices");
+        assert_eq!(copy("Copy 12 of Prices"), "Copy 4 of Prices");
+        // Names that only look alike.
+        assert_eq!(copy("Copy offer"), "Copy of Copy offer");
+        assert_eq!(copy("Marketing copy"), "Copy of Marketing copy");
+        let long = "é".repeat(limits::SIMULATION_NAME);
+        assert!(copy(&long).starts_with("Copy of é"));
+        assert!(copy(&long).starts_with("Copy 2 of é"));
     }
 }
