@@ -488,6 +488,13 @@ fn transcript(client: &mut Client, id: &str) {
     assert!(total >= 8);
     assert_eq!(all["next_offset"], Value::Null);
     assert!(all["_notice"].as_str().unwrap().contains("`untrusted`"));
+    let themed = all["posts"].as_array().unwrap().iter();
+    assert!(
+        themed
+            .filter(|p| p["untrusted"]["theme"] == "Price")
+            .count()
+            > 0
+    );
 
     let mut by_round = 0;
     for round in 0..=2 {
