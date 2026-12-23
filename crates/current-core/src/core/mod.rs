@@ -60,6 +60,9 @@ pub struct Core {
     layouts: Mutex<Vec<(String, Layout)>>,
 }
 
+/// What [`Core::give_space_back`] does, for the record of errors.
+const GIVING_BACK: &str = "giving free space back to the disk";
+
 impl std::fmt::Debug for Core {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Core")
@@ -129,7 +132,7 @@ impl Core {
             let doing = "moving header values to the keys file";
             store.trace.dropped(doing, &error);
         }
-        Ok(Arc::new(Self {
+        let core = Arc::new(Self {
             secrets,
             data_dir,
             store,
@@ -137,7 +140,29 @@ impl Core {
             closing: CancellationToken::new(),
             options,
             layouts: Mutex::default(),
-        }))
+        });
+        core.give_space_back();
+        Ok(core)
+    }
+
+    /// Makes the database file smaller in the background, when much of it is free. Nobody
+    /// waits for it, and it can be done another time.
+    fn give_space_back(&self) {
+        let store = Arc::clone(&self.store);
+        let begun = store.has_space_to_give_back().and_then(|worth_it| {
+            if worth_it {
+                let work = Arc::clone(&store);
+                runtime()?.spawn_blocking(move || {
+                    if let Err(error) = work.give_back() {
+                        work.trace.dropped(GIVING_BACK, &error);
+                    }
+                });
+            }
+            Ok(())
+        });
+        if let Err(error) = begun {
+            store.trace.dropped(GIVING_BACK, &error);
+        }
     }
 
     /// The keys by endpoint. A damaged file reads as empty here, so that an endpoint can

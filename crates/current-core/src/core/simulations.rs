@@ -166,6 +166,7 @@ impl Core {
     pub fn delete_simulation(&self, id: &str) -> Result<Deleted, ApiError> {
         self.store.delete_simulation(id)?;
         self.stop_runs(id);
+        self.give_space_back();
         Ok(Deleted { id: id.to_owned() })
     }
 

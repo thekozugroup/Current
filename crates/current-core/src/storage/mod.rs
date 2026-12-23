@@ -6,6 +6,7 @@ mod changes;
 mod migrations;
 mod parts;
 mod runs;
+mod space;
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -642,6 +643,9 @@ fn backups(data_dir: &Path) -> Vec<String> {
 fn connect(path: &Path) -> rusqlite::Result<Connection> {
     let connection = Connection::open(path)?;
     connection.busy_timeout(BUSY)?;
+    // Has to come before the log. Counts for a new file, and for an old one when it is written
+    // anew.
+    connection.pragma_update(None, "auto_vacuum", space::INCREMENTAL)?;
     // SQLite does not wait here when two processes switch the same new file to WAL, but
     // reports it as busy at once.
     let started = Instant::now();

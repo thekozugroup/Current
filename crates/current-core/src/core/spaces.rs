@@ -62,6 +62,7 @@ impl Core {
         for simulation in inside {
             self.stop_runs(&simulation.id);
         }
+        self.give_space_back();
         Ok(Deleted { id: id.to_owned() })
     }
 
