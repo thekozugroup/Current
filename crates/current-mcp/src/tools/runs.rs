@@ -198,6 +198,7 @@ fn run_reply(server: &Server, followed: &Followed) -> Result<Reply, ToolError> {
         SimulationStatus::Completed => None,
     };
     let result = output::RunResult {
+        unusable: results.as_ref().map(render::unusable).unwrap_or_default(),
         id: state.id.clone(),
         name: simulation.name.clone(),
         space: space_of(server, &simulation)?,
@@ -254,7 +255,7 @@ fn run_reply(server: &Server, followed: &Followed) -> Result<Reply, ToolError> {
         }
         Some(summary) => format!(
             "{}\nId `{id}`. get_transcript shows what was said.",
-            render::summary_text(&result.name, status.into(), summary)
+            render::summary_text(&simulation, summary, &result.unusable)
         ),
         None => format!(
             "“{name}” (id `{id}`) is {} and has no answers.",

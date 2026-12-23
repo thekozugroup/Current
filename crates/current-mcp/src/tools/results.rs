@@ -44,11 +44,14 @@ pub(super) fn get_results(server: &Server, args: input::GetResults) -> Result<Re
         .as_ref()
         .filter(|_| offset == 0)
         .map(|results| render::summary(&simulation, results));
+    let unusable = results.as_ref().map(render::unusable).unwrap_or_default();
     let mut text = match &summary {
-        Some(summary) => render::summary_text(&simulation.name, simulation.status.into(), summary),
-        None if results.is_some() => {
-            format!("“{}”: more of its full results.\n", line(&simulation.name))
-        }
+        Some(summary) => render::summary_text(&simulation, summary, &unusable),
+        None if results.is_some() => format!(
+            "{}“{}”: more of its full results.\n",
+            render::warned(&unusable),
+            line(&simulation.name)
+        ),
         None => format!(
             "“{}” is {} and has no results.",
             line(&simulation.name),
@@ -79,6 +82,7 @@ pub(super) fn get_results(server: &Server, args: input::GetResults) -> Result<Re
         text.push_str(&format!("\n\nNext: {next}"));
     }
     let result = output::Results {
+        unusable,
         estimate,
         usage,
         id: simulation.id,
@@ -250,11 +254,23 @@ fn delta(change: &current_core::ShareDelta) -> output::Delta {
     }
 }
 
-fn delta_text(change: &output::Delta, caveat: Option<Caveat>) -> String {
-    let side = |share: &output::Share| match share.total {
-        0 => "no clear answers".to_owned(),
-        _ => percent(share.share),
-    };
+const NO_ANSWERS: &str = "no clear answers";
+
+/// The end of a line about a difference: what keeps it from being clear.
+fn unless_clear(clear: bool, caveat: Option<Caveat>, unusable: bool) -> &'static str {
+    if unusable {
+        ", not to be used"
+    } else if caveat == Some(Caveat::MissingAnswers) {
+        ", in doubt because of people without a clear answer"
+    } else if clear {
+        ""
+    } else {
+        ", not clearly different from zero"
+    }
+}
+
+fn delta_text(change: &output::Delta, caveat: Option<Caveat>, unusable: bool) -> String {
+    let side = |share: &output::Share| share.share.map_or(NO_ANSWERS.to_owned(), percent);
     let (a, b) = (side(&change.a), side(&change.b));
     let (Some(delta), Some(low), Some(high)) = (change.delta, change.low, change.high) else {
         return format!("{a} to {b}, so there is no difference to show");
@@ -264,14 +280,36 @@ fn delta_text(change: &output::Delta, caveat: Option<Caveat>) -> String {
         points(delta),
         points(low),
         points(high),
-        if caveat == Some(Caveat::MissingAnswers) {
-            ", in doubt because of people without a clear answer"
-        } else if change.clear {
-            ""
-        } else {
-            ", not clearly different from zero"
-        }
+        unless_clear(change.clear, caveat, unusable)
     )
+}
+
+fn scale_text(scale: &output::ScaleDelta, unusable: bool) -> String {
+    let digits = scale.decimals as usize;
+    let side =
+        |mean: Option<f64>| mean.map_or(NO_ANSWERS.to_owned(), |mean| format!("{mean:.digits$}"));
+    let (a, b) = (side(scale.a), side(scale.b));
+    let ends = format!("on {} to {}", scale.min, scale.max);
+    let (Some(delta), Some(low), Some(high)) = (scale.delta, scale.low, scale.high) else {
+        return format!("mean {a} to {b} {ends}, so there is no difference to show");
+    };
+    // The interval has one more decimal. A difference of -0.0 is 0.
+    let fine = digits + 1;
+    format!(
+        "mean {a} to {b} {ends}, {:+.digits$} (95% interval {:+.fine$} to {:+.fine$}){}",
+        delta + 0.0,
+        low + 0.0,
+        high + 0.0,
+        unless_clear(scale.clear, scale.caveat, unusable)
+    )
+}
+
+fn pair(responses: &current_core::ResponsesPair) -> output::ResponsesPair {
+    let side = |side: &Option<current_core::Responses>| side.as_ref().map(render::responses);
+    output::ResponsesPair {
+        a: side(&responses.a),
+        b: side(&responses.b),
+    }
 }
 
 /// A simulation with its results, for a comparison. `argument` is the one that names it.
@@ -302,7 +340,15 @@ pub(super) fn compare(server: &Server, args: input::Compare) -> Result<Reply, To
         finished(server, &args.b, "b")?,
     );
     let comparison = current_core::compare((&a.0, &a.1), (&b.0, &b.1));
+    let mut unusable = Vec::new();
+    for (simulation, results) in [&a, &b] {
+        let reasons = render::unusable(results);
+        if !reasons.is_empty() {
+            unusable.push(format!("“{}”: {}", simulation.name, reasons.join(" ")));
+        }
+    }
     let [a, b] = [a, b].map(|(simulation, results)| output::Side {
+        unusable: !render::unusable(&results).is_empty(),
         status: simulation.status.into(),
         answered: results.answered,
         planned: simulation.config.population.size,
@@ -328,7 +374,15 @@ pub(super) fn compare(server: &Server, args: input::Compare) -> Result<Reply, To
             partial.join(", and ")
         )
     });
+    // The note ends with what is given on its own as well.
+    let chance_note = comparison.chance_note;
+    let note = chance_note
+        .as_deref()
+        .and_then(|chance| comparison.note.strip_suffix(chance))
+        .map_or(comparison.note.as_str(), str::trim_end)
+        .to_owned();
     let mut result = output::Comparison {
+        unusable,
         a,
         b,
         factors: comparison
@@ -342,6 +396,7 @@ pub(super) fn compare(server: &Server, args: input::Compare) -> Result<Reply, To
             .collect(),
         other_differences: comparison.other_differences,
         support: delta(&comparison.support),
+        support_responses: pair(&comparison.support_responses),
         decisions: comparison
             .decisions
             .iter()
@@ -355,11 +410,41 @@ pub(super) fn compare(server: &Server, args: input::Compare) -> Result<Reply, To
                         change: delta(&o.change),
                     })
                     .collect(),
+                responses: pair(&d.responses),
                 caveat: d.caveat.map(Caveat::from),
             })
             .collect(),
+        scales: comparison
+            .scales
+            .into_iter()
+            .map(|s| output::ScaleDelta {
+                responses: pair(&s.responses),
+                caveat: s.caveat.map(Caveat::from),
+                prompt: s.prompt,
+                min: s.min,
+                max: s.max,
+                decimals: s.decimals,
+                a: s.a,
+                b: s.b,
+                delta: s.delta,
+                low: s.low,
+                high: s.high,
+                clear: s.clear,
+            })
+            .collect(),
+        not_compared: comparison
+            .not_compared
+            .into_iter()
+            .map(|left_out| output::NotCompared {
+                prompt: left_out.prompt,
+                reason: left_out.reason.into(),
+                message: left_out.message,
+            })
+            .collect(),
+        differences: comparison.differences,
         caveat: comparison.caveat.map(Caveat::from),
-        note: comparison.note,
+        note,
+        chance_note,
         warning,
         basis: BASIS.to_owned(),
     };
@@ -388,6 +473,16 @@ fn shorten(comparison: &mut output::Comparison, most: usize) {
             option.option = clip(&option.option, most);
         }
     }
+    for scale in &mut comparison.scales {
+        scale.prompt = clip(&scale.prompt, most);
+    }
+    for left_out in &mut comparison.not_compared {
+        left_out.prompt = clip(&left_out.prompt, most);
+        // It ends with the question.
+        if let Some((why, _)) = left_out.message.split_once(": ") {
+            left_out.message = format!("{why}: “{}”", left_out.prompt);
+        }
+    }
 }
 
 fn comparison_text(result: &output::Comparison) -> String {
@@ -396,11 +491,13 @@ fn comparison_text(result: &output::Comparison) -> String {
         .as_ref()
         .map(|warning| format!("Warning: {warning}\n\n"))
         .unwrap_or_default();
-    let mut text = format!(
+    let unusable = result.a.unusable || result.b.unusable;
+    let mut text = render::warned(&result.unusable);
+    text.push_str(&format!(
         "{lead}## “{}” against “{}”\n{BASIS} Intervals cover sample size only.\n",
         line(&result.b.name),
         line(&result.a.name)
-    );
+    ));
     if result.factors.is_empty() {
         text.push_str("\nNo factor differs.");
     }
@@ -421,7 +518,7 @@ fn comparison_text(result: &output::Comparison) -> String {
     }
     text.push_str(&format!(
         "\n\nSupport: {}",
-        delta_text(&result.support, result.caveat)
+        delta_text(&result.support, result.caveat, unusable)
     ));
     for decision in &result.decisions {
         text.push_str(&format!("\n\n{}", line(&decision.prompt)));
@@ -429,10 +526,26 @@ fn comparison_text(result: &output::Comparison) -> String {
             text.push_str(&format!(
                 "\n- {}: {}",
                 line(&option.option),
-                delta_text(&option.change, decision.caveat)
+                delta_text(&option.change, decision.caveat, unusable)
             ));
         }
     }
+    for scale in &result.scales {
+        text.push_str(&format!(
+            "\n\n{}\n- {}",
+            line(&scale.prompt),
+            scale_text(scale, unusable)
+        ));
+    }
+    if !result.not_compared.is_empty() {
+        text.push_str("\n\nNot compared:");
+        for left_out in &result.not_compared {
+            text.push_str(&format!("\n- {}", line(&left_out.message)));
+        }
+    }
     text.push_str(&format!("\n\n{}", line(&result.note)));
+    if let Some(chance) = &result.chance_note {
+        text.push_str(&format!(" {chance}"));
+    }
     text
 }

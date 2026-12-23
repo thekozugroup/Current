@@ -67,7 +67,7 @@ pub(crate) struct TestedProvider {
     pub provider: Ref,
     /// Null when no person named it, see `untrusted_model`.
     pub model: Option<String>,
-    /// First model of the endpoint’s list, asked when none is named or set as default.
+    /// The endpoint’s first model, when none is named or default.
     pub untrusted_model: Option<String>,
     /// Whether the model replied.
     pub ok: bool,
@@ -90,9 +90,11 @@ pub(crate) struct SimulationRow {
     pub question: String,
     pub rounds: u32,
     pub population_size: u32,
-    /// Share whose stance is above +0.2, from 0 to 1. Null until there are answers.
+    /// Share, 0 to 1. Null until there are answers.
     pub support: Option<f64>,
-    /// Whether people without a clear answer could change it. Null when that is not known.
+    /// People with a clear answer.
+    pub support_total: Option<u32>,
+    /// Whether the others could change it. Null when unknown.
     pub support_in_doubt: Option<bool>,
     pub created_at: String,
 }
@@ -222,6 +224,10 @@ pub(crate) struct Progress {
 /// Status of a run, with its results once it has finished.
 #[derive(Debug, Serialize)]
 pub(crate) struct RunResult {
+    /// Why the numbers must not be used, only when that is so. The underscore sorts it before
+    /// them.
+    #[serde(rename = "_unusable", skip_serializing_if = "Vec::is_empty")]
+    pub unusable: Vec<String>,
     pub id: String,
     pub name: String,
     pub space: Ref,
@@ -311,10 +317,11 @@ pub(crate) struct SimulationDetail {
 pub(crate) struct Share {
     pub count: u32,
     pub total: u32,
-    pub share: f64,
+    /// Null, as the interval, when there is no one it could be a share of.
+    pub share: Option<f64>,
     /// Lower end of the 95% interval. It covers sample size only.
-    pub low: f64,
-    pub high: f64,
+    pub low: Option<f64>,
+    pub high: Option<f64>,
 }
 
 /// How many of the people asked are behind a result.
@@ -325,6 +332,8 @@ pub(crate) struct Responses {
     /// Replied, but with no clear answer to this question.
     pub unclear: u32,
     pub no_reply: u32,
+    /// Never asked, because the run ended first. Not part of `asked`.
+    pub not_reached: u32,
     /// Whether those without a clear answer could change how the result reads.
     pub in_doubt: bool,
 }
@@ -336,8 +345,12 @@ pub(crate) struct Support {
     pub responses: Responses,
     /// Change in the support share since before the discussion.
     pub change_from_baseline: Option<f64>,
-    pub neutral_share: f64,
-    pub oppose_share: f64,
+    /// Whether that is more than answers vary when a question is asked twice. False: it may be
+    /// noise. Null: not known, or no change.
+    pub change_beyond_noise: Option<bool>,
+    /// Null when no one took a clear position.
+    pub neutral_share: Option<f64>,
+    pub oppose_share: Option<f64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -350,6 +363,11 @@ pub(crate) struct Sentiment {
     pub positive_share: Option<f64>,
     pub neutral_share: Option<f64>,
     pub negative_share: Option<f64>,
+    pub responses: Responses,
+    /// Behind `baseline_mean`.
+    pub baseline_responses: Responses,
+    /// The same as for support, about `mean` against `baseline_mean`.
+    pub change_beyond_noise: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -358,6 +376,16 @@ pub(crate) struct Score {
     pub score: Option<f64>,
     pub label: String,
     pub note: Option<String>,
+    /// Whether people without a clear position could change it.
+    pub in_doubt: bool,
+}
+
+/// A difference between two shares with its 95% interval.
+#[derive(Debug, Serialize)]
+pub(crate) struct Interval {
+    pub delta: f64,
+    pub low: f64,
+    pub high: f64,
 }
 
 #[derive(Debug, Serialize)]
@@ -365,6 +393,11 @@ pub(crate) struct MindsChanged {
     pub changed: Share,
     /// Share whose answer moved when simply asked twice.
     pub answer_noise: Option<Share>,
+    /// `changed` minus `answer_noise`.
+    pub over_noise: Option<Interval>,
+    /// Whether people without a clear position could change this.
+    pub in_doubt: bool,
+    /// False: cannot be told apart from noise, which is not the same as no effect.
     pub detectable: Option<bool>,
     pub note: String,
 }
@@ -379,6 +412,8 @@ pub(crate) struct OptionResult {
     pub baseline_count: Option<u32>,
     pub baseline_share: Option<f64>,
     pub change: Option<f64>,
+    /// As for support.
+    pub change_beyond_noise: Option<bool>,
 }
 
 /// Answers to an `open` question that say the same.
@@ -396,8 +431,9 @@ pub(crate) struct Decision {
     pub prompt: String,
     /// False when nobody was asked again after the discussion, so there is no final answer.
     pub final_answers: bool,
-    /// People whose answer counts here. Unclear answers are left out.
-    pub answered: u32,
+    /// People whose answer counts here. Unclear answers are left out. Null without final
+    /// answers.
+    pub answered: Option<u32>,
     /// Null when nobody was asked in the poll that gives the result.
     pub responses: Option<Responses>,
     /// For a `choice`.
@@ -409,9 +445,13 @@ pub(crate) struct Decision {
     pub median: Option<f64>,
     pub baseline_mean: Option<f64>,
     pub change: Option<f64>,
+    /// As for support.
+    pub change_beyond_noise: Option<bool>,
     /// Range of a `scale`.
     pub min: Option<f64>,
     pub max: Option<f64>,
+    /// How many decimals the numbers of a `scale` have.
+    pub decimals: Option<u32>,
 }
 
 #[derive(Debug, Serialize)]
@@ -431,6 +471,8 @@ pub(crate) struct Theme {
     pub share: f64,
     /// Mean stance of those authors, -1 to 1.
     pub lean: Option<f64>,
+    /// Whether many of them have no clear stance.
+    pub lean_in_doubt: bool,
     pub quote: Option<Quote>,
 }
 
@@ -439,9 +481,16 @@ pub(crate) struct SegmentResult {
     pub name: String,
     pub size: u32,
     pub support: Share,
+    /// People of this segment behind `support`.
+    pub responses: Responses,
     pub support_change: Option<f64>,
+    /// As for support.
+    pub support_change_beyond_noise: Option<bool>,
     pub sentiment: Option<f64>,
+    pub sentiment_responses: Responses,
+    /// Option most of them chose, by count. Null without final answers.
     pub top_decision: Option<String>,
+    pub top_decision_in_doubt: Option<bool>,
     /// Too few people for percentages to mean much.
     pub counts_only: bool,
 }
@@ -510,6 +559,8 @@ pub(crate) struct Summary {
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Results {
+    #[serde(rename = "_unusable", skip_serializing_if = "Vec::is_empty")]
+    pub unusable: Vec<String>,
     pub id: String,
     pub name: String,
     pub status: Status,
@@ -595,7 +646,7 @@ pub(crate) struct Delta {
     /// 95% interval of the difference.
     pub low: Option<f64>,
     pub high: Option<f64>,
-    /// Whether the interval leaves out zero. False when a side is in doubt.
+    /// Whether the interval leaves out zero. False when a side is in doubt or unusable.
     pub clear: bool,
 }
 
@@ -609,7 +660,69 @@ pub(crate) struct OptionDelta {
 pub(crate) struct DecisionDelta {
     pub prompt: String,
     pub options: Vec<OptionDelta>,
+    pub responses: ResponsesPair,
     pub caveat: Option<Caveat>,
+}
+
+/// How many people are behind each side.
+#[derive(Debug, Serialize)]
+pub(crate) struct ResponsesPair {
+    pub a: Option<Responses>,
+    pub b: Option<Responses>,
+}
+
+/// Difference between the means of a `scale` that both runs asked.
+#[derive(Debug, Serialize)]
+pub(crate) struct ScaleDelta {
+    pub prompt: String,
+    pub min: f64,
+    pub max: f64,
+    /// Of the means and the difference. The interval has one more.
+    pub decimals: u32,
+    /// Mean. Null when no one gave a clear answer.
+    pub a: Option<f64>,
+    pub b: Option<f64>,
+    pub delta: Option<f64>,
+    pub low: Option<f64>,
+    pub high: Option<f64>,
+    pub clear: bool,
+    pub responses: ResponsesPair,
+    pub caveat: Option<Caveat>,
+}
+
+/// A question that is not compared, or not in whole.
+#[derive(Debug, Serialize)]
+pub(crate) struct NotCompared {
+    pub prompt: String,
+    pub reason: NotComparedReason,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum NotComparedReason {
+    Open,
+    OnlyInFirst,
+    OnlyInSecond,
+    DifferentKind,
+    DifferentScale,
+    /// The shared options are compared.
+    DifferentOptions,
+    NoFinalPoll,
+}
+
+impl From<core::NotComparedReason> for NotComparedReason {
+    fn from(reason: core::NotComparedReason) -> Self {
+        match reason {
+            core::NotComparedReason::Open => Self::Open,
+            core::NotComparedReason::OnlyInFirst => Self::OnlyInFirst,
+            core::NotComparedReason::OnlyInSecond => Self::OnlyInSecond,
+            core::NotComparedReason::DifferentKind => Self::DifferentKind,
+            core::NotComparedReason::DifferentScale => Self::DifferentScale,
+            core::NotComparedReason::DifferentOptions => Self::DifferentOptions,
+            core::NotComparedReason::NoFinalPoll => Self::NoFinalPoll,
+        }
+    }
 }
 
 /// One of the two runs in a comparison.
@@ -620,10 +733,14 @@ pub(crate) struct Side {
     pub status: Status,
     pub answered: u32,
     pub planned: u32,
+    /// Whether the result of this run must not be used.
+    pub unusable: bool,
 }
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Comparison {
+    #[serde(rename = "_unusable", skip_serializing_if = "Vec::is_empty")]
+    pub unusable: Vec<String>,
     /// Set when a run did not finish, so that the two are not alike.
     pub warning: Option<String>,
     pub a: Side,
@@ -633,10 +750,17 @@ pub(crate) struct Comparison {
     /// put down to the factors alone.
     pub other_differences: Vec<String>,
     pub support: Delta,
+    pub support_responses: ResponsesPair,
     /// Why the difference in support needs care.
     pub caveat: Option<Caveat>,
     pub decisions: Vec<DecisionDelta>,
+    pub scales: Vec<ScaleDelta>,
+    pub not_compared: Vec<NotCompared>,
+    /// How many differences there are here: support, each option and each scale.
+    pub differences: u32,
     pub note: String,
+    /// What `clear` leaves open. Null when nothing is clear.
+    pub chance_note: Option<String>,
     pub basis: String,
 }
 

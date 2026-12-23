@@ -1,11 +1,11 @@
 //! Markdown text blocks, and the compact summary they are made from.
 
-use current_core::{self as core, Decision, Results, Share, Simulation};
+use current_core::{self as core, Decision, Results, Share, Simulation, SimulationStatus};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::{
-    input::{AnswerKind, Status},
+    input::AnswerKind,
     output::{self, FinalSource, Summary},
 };
 
@@ -23,7 +23,7 @@ pub(crate) const ANSWER: usize = 50_000;
 pub(crate) const AROUND: usize = 2_000;
 /// Lengths to which the texts of a setup are cut when an answer that has no pages would be
 /// too large, one after the other until it fits. Only a setup near its limits needs this.
-pub(crate) const CUTS: [usize; 3] = [100, 50, 25];
+pub(crate) const CUTS: [usize; 4] = [100, 50, 25, 12];
 
 /// How many bytes a value takes up in an answer.
 pub(crate) fn size(value: &impl Serialize) -> usize {
@@ -34,7 +34,7 @@ pub(crate) fn size(value: &impl Serialize) -> usize {
 const QUOTE: usize = 240;
 
 /// How to read the numbers. Said with every result summary.
-const LEGEND: &str = "Support is a stance above +0.2, oppose below -0.2, on a scale from -1 to 1. Intervals cover sample size only, not how close personas are to real people.";
+const LEGEND: &str = "Support is a stance above +0.2, oppose below -0.2, on a scale from -1 to 1. Intervals cover sample size only, not how close personas are to real people. Noise is how much answers vary when a question is asked twice.";
 
 /// A mean with its sign.
 fn signed(value: Option<f64>) -> String {
@@ -52,6 +52,45 @@ pub(crate) fn points(delta: f64) -> String {
     format!("{value:+} points")
 }
 
+/// A change since the first answers, and whether it says anything: `amount` with its sign, or
+/// words when there is none.
+fn moved(amount: String, since: &str, beyond_noise: Option<bool>) -> String {
+    // What rounds to nothing is shown as nothing.
+    if !amount.contains(|c: char| ('1'..='9').contains(&c)) {
+        return format!("no change{since}");
+    }
+    let noise = match beyond_noise {
+        Some(true) => "beyond noise",
+        Some(false) => "may be noise",
+        None => "noise not measured",
+    };
+    format!("{amount}{since} ({noise})")
+}
+
+const SINCE: &str = " from before discussion";
+
+/// Said after a number that people without a clear answer could change.
+fn doubt(in_doubt: bool) -> &'static str {
+    if in_doubt { " (in doubt)" } else { "" }
+}
+
+/// Reasons why no number of these results must be used.
+pub(crate) fn unusable(results: &Results) -> Vec<String> {
+    let warnings = results.reliability.warnings.iter();
+    warnings
+        .filter(|warning| warning.unusable)
+        .map(|warning| warning.message.clone())
+        .collect()
+}
+
+/// Warnings that stand above everything else.
+pub(crate) fn warned(warnings: &[String]) -> String {
+    match warnings {
+        [] => String::new(),
+        _ => format!("Warning: {}\n\n", line(&warnings.join(" "))),
+    }
+}
+
 /// The word an enum serialises to, so that a text says what the structured result says.
 pub(crate) fn word(value: impl Serialize) -> String {
     serde_json::to_value(value)
@@ -64,18 +103,19 @@ pub(crate) fn share(share: &Share) -> output::Share {
     output::Share {
         count: share.count,
         total: share.total,
-        share: share.share,
-        low: share.low,
-        high: share.high,
+        share: share.known(),
+        low: share.known().map(|_| share.low),
+        high: share.known().map(|_| share.high),
     }
 }
 
-fn responses(responses: &core::Responses) -> output::Responses {
+pub(crate) fn responses(responses: &core::Responses) -> output::Responses {
     output::Responses {
         asked: responses.asked,
         clear: responses.clear,
         unclear: responses.unclear,
         no_reply: responses.no_reply,
+        not_reached: responses.not_reached,
         in_doubt: responses.in_doubt,
     }
 }
@@ -83,13 +123,25 @@ fn responses(responses: &core::Responses) -> output::Responses {
 /// Who is behind a result, in words.
 fn behind(responses: &output::Responses) -> String {
     format!(
-        "{} asked, {} clear, {} unclear, {} without a reply{}",
+        "{} asked, {} clear, {} unclear, {} without a reply{}{}",
         responses.asked,
         responses.clear,
         responses.unclear,
         responses.no_reply,
+        match responses.not_reached {
+            0 => String::new(),
+            late => format!(", {late} not asked before the run ended"),
+        },
         if responses.in_doubt { ", in doubt" } else { "" }
     )
+}
+
+/// Who is behind a result, only when that is not everyone.
+fn missing(responses: &output::Responses) -> String {
+    if responses.clear == responses.asked + responses.not_reached {
+        return String::new();
+    }
+    format!(" People: {}.", behind(responses))
 }
 
 /// A share of a band, or words when there is no one it could be a share of.
@@ -107,12 +159,12 @@ fn quote(quote: &core::Quote) -> output::Quote {
     }
 }
 
-fn decision(decision: &Decision, polled: bool) -> output::Decision {
+fn decision(decision: &Decision) -> output::Decision {
     let empty = |kind: AnswerKind, prompt: &str| output::Decision {
         kind,
         prompt: prompt.to_owned(),
-        final_answers: polled,
-        answered: 0,
+        final_answers: false,
+        answered: None,
         responses: None,
         options: Vec::new(),
         untrusted_groups: Vec::new(),
@@ -120,8 +172,10 @@ fn decision(decision: &Decision, polled: bool) -> output::Decision {
         median: None,
         baseline_mean: None,
         change: None,
+        change_beyond_noise: None,
         min: None,
         max: None,
+        decimals: None,
     };
     match decision {
         Decision::Choice {
@@ -134,16 +188,18 @@ fn decision(decision: &Decision, polled: bool) -> output::Decision {
             final_answers: options.iter().any(|option| option.latest.is_some()),
             answered: options
                 .first()
-                .map_or(0, |option| option.latest.unwrap_or(option.baseline).total),
+                .and_then(|option| option.latest)
+                .map(|latest| latest.total),
             options: options
                 .iter()
                 .map(|option| output::OptionResult {
                     option: option.option.clone(),
                     count: option.latest.map(|latest| latest.count),
-                    share: option.latest.map(|latest| latest.share),
+                    share: option.latest.and_then(|latest| latest.known()),
                     baseline_count: Some(option.baseline.count),
-                    baseline_share: Some(option.baseline.share),
+                    baseline_share: option.baseline.known(),
                     change: option.change,
+                    change_beyond_noise: option.change_beyond_noise,
                 })
                 .collect(),
             ..empty(AnswerKind::Choice, prompt)
@@ -157,16 +213,20 @@ fn decision(decision: &Decision, polled: bool) -> output::Decision {
             median,
             baseline_mean,
             change,
+            change_beyond_noise,
+            decimals,
             responses: behind,
             ..
         } => output::Decision {
             responses: behind.as_ref().map(responses),
             final_answers: mean.is_some() || behind.is_some(),
-            answered: *answered,
+            answered: behind.map(|_| *answered),
             mean: *mean,
             median: *median,
             baseline_mean: *baseline_mean,
             change: *change,
+            change_beyond_noise: *change_beyond_noise,
+            decimals: Some(*decimals),
             min: Some(*min),
             max: Some(*max),
             ..empty(AnswerKind::Scale, prompt)
@@ -202,7 +262,7 @@ fn decision(decision: &Decision, polled: bool) -> output::Decision {
             output::Decision {
                 responses: behind.as_ref().map(responses),
                 final_answers: *answered > 0 || behind.is_some(),
-                answered: *answered,
+                answered: (*answered > 0 || behind.is_some()).then_some(*answered),
                 untrusted_groups: shown,
                 ..empty(AnswerKind::Open, prompt)
             }
@@ -242,8 +302,9 @@ fn whole_summary(simulation: &Simulation, results: &Results) -> Summary {
             latest: share(&latest.support),
             responses: responses(&results.support.responses),
             change_from_baseline: results.support.change,
-            neutral_share: latest.neutral.share,
-            oppose_share: latest.oppose.share,
+            change_beyond_noise: results.support.change_beyond_noise,
+            neutral_share: latest.neutral.known(),
+            oppose_share: latest.oppose.known(),
         },
         sentiment: output::Sentiment {
             mean: results.sentiment.mean,
@@ -252,6 +313,9 @@ fn whole_summary(simulation: &Simulation, results: &Results) -> Summary {
             positive_share: results.sentiment.positive.map(|share| share.share),
             neutral_share: results.sentiment.neutral.map(|share| share.share),
             negative_share: results.sentiment.negative.map(|share| share.share),
+            responses: responses(&results.sentiment.responses),
+            baseline_responses: responses(&results.sentiment.baseline_responses),
+            change_beyond_noise: results.sentiment.change_beyond_noise,
         },
         consensus: score(&results.consensus),
         polarization: score(&results.polarization),
@@ -261,14 +325,16 @@ fn whole_summary(simulation: &Simulation, results: &Results) -> Summary {
             .map(|minds| output::MindsChanged {
                 changed: share(&minds.changed),
                 answer_noise: minds.noise.as_ref().map(share),
+                over_noise: minds.over_noise.map(|over| output::Interval {
+                    delta: over.delta,
+                    low: over.low,
+                    high: over.high,
+                }),
+                in_doubt: minds.in_doubt,
                 detectable: minds.detectable,
                 note: minds.note.clone(),
             }),
-        decisions: results
-            .decisions
-            .iter()
-            .map(|d| decision(d, results.final_source != core::FinalSource::LastRound))
-            .collect(),
+        decisions: results.decisions.iter().map(decision).collect(),
         untrusted_themes: results
             .themes
             .items
@@ -279,6 +345,7 @@ fn whole_summary(simulation: &Simulation, results: &Results) -> Summary {
                 summary: theme.summary.clone(),
                 share: theme.authors.share,
                 lean: theme.lean,
+                lean_in_doubt: theme.lean_in_doubt,
                 quote: theme.quotes.first().map(quote),
             })
             .collect(),
@@ -289,9 +356,15 @@ fn whole_summary(simulation: &Simulation, results: &Results) -> Summary {
                 name: segment.name.clone(),
                 size: segment.size,
                 support: share(&segment.bands.support),
+                responses: responses(&segment.responses),
                 support_change: segment.support_change,
+                support_change_beyond_noise: segment.support_change_beyond_noise,
                 sentiment: segment.sentiment,
+                sentiment_responses: responses(&segment.sentiment_responses),
                 top_decision: segment.top_decision.as_ref().map(|top| top.option.clone()),
+                top_decision_in_doubt: (segment.top_decision.as_ref())
+                    .and_then(|top| behind_top(results, top, &segment.id))
+                    .map(|behind| behind.in_doubt),
                 counts_only: segment.counts_only,
             })
             .collect(),
@@ -319,58 +392,94 @@ fn whole_summary(simulation: &Simulation, results: &Results) -> Summary {
     }
 }
 
+/// Who in a segment answered the question of its most chosen option.
+fn behind_top(
+    results: &Results,
+    top: &core::TopDecision,
+    segment: &str,
+) -> Option<core::Responses> {
+    results
+        .decisions
+        .iter()
+        .find_map(|decision| match decision {
+            Decision::Choice {
+                outcome_id,
+                segments,
+                ..
+            } if *outcome_id == top.outcome_id => {
+                segments.iter().find(|s| s.segment_id == segment)?.responses
+            }
+            _ => None,
+        })
+}
+
 fn score(score: &core::Score) -> output::Score {
     output::Score {
         score: score.score,
         label: score.label.clone(),
         note: score.note.clone(),
+        in_doubt: score.in_doubt,
     }
 }
 
 fn counted(share: &output::Share) -> String {
-    if share.total == 0 {
+    let (Some(part), Some(low), Some(high)) = (share.share, share.low, share.high) else {
         return "no clear answers".to_owned();
-    }
+    };
     format!(
         "{} ({} of {}, 95% interval {} to {})",
-        percent(share.share),
+        percent(part),
         share.count,
         share.total,
-        percent(share.low),
-        percent(share.high)
+        percent(low),
+        percent(high)
     )
 }
 
 /// The outcomes of a summary. Answers in the model's own words are quoted.
-fn decisions_text(summary: &Summary) -> String {
+fn decisions_text(simulation: &Simulation, summary: &Summary) -> String {
     let mut text = String::new();
     for decision in &summary.decisions {
         text.push_str(&format!(
             "- {} ({} answers)\n",
             line(&decision.prompt),
-            decision.answered
+            decision
+                .answered
+                .map_or_else(|| "no final".to_owned(), |answered| answered.to_string())
         ));
         if let Some(responses) = &decision.responses {
             text.push_str(&format!("  - {}\n", behind(responses)));
         }
-        if decision.final_answers && decision.answered == 0 {
+        if decision.answered == Some(0) {
             text.push_str("  - No clear answers.\n");
             continue;
         }
         if !decision.final_answers {
-            text.push_str("  - No final answers: the final poll did not happen.\n");
+            text.push_str(match simulation.status {
+                SimulationStatus::Running => "  - No final answers yet.\n",
+                _ if simulation.config.rounds == 0 => {
+                    "  - No final answers: the run ended first.\n"
+                }
+                _ => "  - No final answers: the final poll did not happen.\n",
+            });
         }
         if let (Some(min), Some(max)) = (decision.min, decision.max) {
+            let digits = decision.decimals.unwrap_or(1) as usize;
             match (decision.mean, decision.baseline_mean) {
                 (Some(mean), _) => {
                     let change = decision
                         .change
-                        .map(|change| format!(", {change:+.1} from before discussion"))
+                        .map(|change| {
+                            let amount = format!("{change:+.digits$}");
+                            format!(", {}", moved(amount, SINCE, decision.change_beyond_noise))
+                        })
                         .unwrap_or_default();
-                    text.push_str(&format!("  - Mean {mean:.1} on {min} to {max}{change}\n"));
+                    text.push_str(&format!(
+                        "  - Mean {mean:.digits$} on {min} to {max}{change}\n"
+                    ));
                 }
                 (None, Some(mean)) => text.push_str(&format!(
-                    "  - Before discussion: mean {mean:.1} on {min} to {max}\n"
+                    "  - Before discussion: mean {mean:.digits$} on {min} to {max}\n"
                 )),
                 (None, None) => {}
             }
@@ -390,7 +499,10 @@ fn decisions_text(summary: &Summary) -> String {
                 (Some(share), Some(count)) => {
                     let change = option
                         .change
-                        .map(|change| format!(", {}", points(change)))
+                        .map(|change| {
+                            let beyond = option.change_beyond_noise;
+                            format!(", {}", moved(points(change), "", beyond))
+                        })
                         .unwrap_or_default();
                     format!("{} ({count}){change}", percent(share))
                 }
@@ -422,19 +534,50 @@ fn report_text(report: &output::Report) -> String {
     quoted(lines)
 }
 
-/// The summary as Markdown.
-pub(crate) fn summary_text(name: &str, state: Status, summary: &Summary) -> String {
-    let mut text = format!("## {} ({})\n", line(name), word(state));
+/// Where the final numbers come from, when that is not a final poll.
+fn source_text(status: SimulationStatus, rounds: u32, source: FinalSource) -> &'static str {
+    let running = status == SimulationStatus::Running;
+    match source {
+        FinalSource::Poll => "",
+        FinalSource::LastRound if running => {
+            " The final poll is still to come: these numbers come from the last round people took part in."
+        }
+        FinalSource::LastRound => {
+            " The final poll did not happen: these numbers come from the last round people took part in."
+        }
+        FinalSource::Baseline if rounds == 0 => " These are first answers, without a discussion.",
+        FinalSource::Baseline if running => {
+            " These are first answers: the discussion has given none yet."
+        }
+        FinalSource::Baseline => {
+            " These are first answers: the run ended before the discussion gave any."
+        }
+    }
+}
+
+/// The summary as Markdown, below the reasons not to use it.
+pub(crate) fn summary_text(
+    simulation: &Simulation,
+    summary: &Summary,
+    unusable: &[String],
+) -> String {
+    let mut text = warned(unusable);
+    text.push_str(&format!(
+        "## {} ({})\n",
+        line(&simulation.name),
+        word(simulation.status)
+    ));
     text.push_str(&format!("{} {LEGEND}\n", summary.basis));
     text.push_str(&format!(
         "{} of {} people answered.",
         summary.answered, summary.planned
     ));
-    text.push_str(match summary.final_source {
-        FinalSource::LastRound => " The final poll did not happen: these numbers come from the last round people took part in.\n",
-        FinalSource::Baseline => " These are first answers, without a discussion.\n",
-        FinalSource::Poll => "\n",
-    });
+    text.push_str(source_text(
+        simulation.status,
+        simulation.config.rounds,
+        summary.final_source,
+    ));
+    text.push('\n');
     if !summary.untrusted_proposition.is_empty() {
         text.push_str(&format!(
             "\nStatement people supported or opposed. {}\n",
@@ -444,15 +587,16 @@ pub(crate) fn summary_text(name: &str, state: Status, summary: &Summary) -> Stri
     let change = summary
         .support
         .change_from_baseline
-        .map(|delta| format!(", {} from before discussion", points(delta)))
+        .map(|delta| {
+            let beyond = summary.support.change_beyond_noise;
+            format!(", {}", moved(points(delta), SINCE, beyond))
+        })
         .unwrap_or_default();
-    let others = match summary.support.latest.total {
-        0 => String::new(),
-        _ => format!(
-            " Neutral {}, oppose {}.",
-            percent(summary.support.neutral_share),
-            percent(summary.support.oppose_share)
-        ),
+    let others = match (summary.support.neutral_share, summary.support.oppose_share) {
+        (Some(neutral), Some(oppose)) => {
+            format!(" Neutral {}, oppose {}.", percent(neutral), percent(oppose))
+        }
+        _ => String::new(),
     };
     text.push_str(&format!(
         "\n- Support: {}{change}.{others} People: {}.\n",
@@ -461,13 +605,31 @@ pub(crate) fn summary_text(name: &str, state: Status, summary: &Summary) -> Stri
     ));
     let score = |score: &output::Score| {
         let value = score.score.map(|value| format!(" ({value:.2})"));
-        score.label.to_lowercase() + &value.unwrap_or_default()
+        let sure = if score.score.is_some() && score.in_doubt {
+            ", in doubt"
+        } else {
+            ""
+        };
+        score.label.to_lowercase() + &value.unwrap_or_default() + sure
+    };
+    let mood = &summary.sentiment;
+    let before = match (mood.mean, mood.baseline_mean) {
+        (Some(now), Some(before)) if summary.final_source != FinalSource::Baseline => {
+            let change = match mood.change_beyond_noise {
+                _ if signed(Some(now)) == signed(Some(before)) => "no change",
+                Some(true) => "a change beyond noise",
+                Some(false) => "the change may be noise",
+                None => "noise not measured",
+            };
+            format!("; {before:+.2} before discussion, {change}")
+        }
+        _ => String::new(),
     };
     text.push_str(&format!(
-        "- Sentiment: {}. Consensus: {}. Polarization: {}.\n",
+        "- Sentiment: {}.{} Consensus: {}. Polarization: {}.\n",
         match &summary.sentiment.label {
             Some(label) => format!(
-                "{} ({}; {} positive, {} negative)",
+                "{} ({}; {} positive, {} negative{before})",
                 label.to_lowercase(),
                 signed(summary.sentiment.mean),
                 percent(summary.sentiment.positive_share.unwrap_or_default()),
@@ -475,6 +637,7 @@ pub(crate) fn summary_text(name: &str, state: Status, summary: &Summary) -> Stri
             ),
             None => signed(None),
         },
+        missing(&summary.sentiment.responses),
         score(&summary.consensus),
         score(&summary.polarization),
     ));
@@ -482,17 +645,34 @@ pub(crate) fn summary_text(name: &str, state: Status, summary: &Summary) -> Stri
         let noise = minds
             .answer_noise
             .as_ref()
-            .map(|noise| format!(", answer noise {}", percent(noise.share)))
+            .and_then(|noise| noise.share)
+            .map(|share| format!(", answer noise {}", percent(share)))
             .unwrap_or_default();
+        let over = minds
+            .over_noise
+            .as_ref()
+            .map(|over| {
+                format!(
+                    ", a difference of {} (95% interval {} to {})",
+                    points(over.delta),
+                    points(over.low),
+                    points(over.high)
+                )
+            })
+            .unwrap_or_default();
+        let sure = if minds.in_doubt { ", in doubt" } else { "" };
         text.push_str(&format!(
-            "- Minds changed: {} of {}{noise}. {}\n",
+            "- Minds changed: {} of {}{noise}{over}{sure}. {}\n",
             minds.changed.count,
             minds.changed.total,
             line(&minds.note)
         ));
     }
     if !summary.decisions.is_empty() {
-        text.push_str(&format!("\n### Decisions\n{}", decisions_text(summary)));
+        text.push_str(&format!(
+            "\n### Decisions\n{}",
+            decisions_text(simulation, summary)
+        ));
     }
     if !summary.untrusted_themes.is_empty() {
         let themes = summary.untrusted_themes.iter().map(|theme| {
@@ -502,9 +682,10 @@ pub(crate) fn summary_text(name: &str, state: Status, summary: &Summary) -> Stri
                 .map(|quote| format!(": “{}” ({})", quote.text, quote.name))
                 .unwrap_or_default();
             format!(
-                "- {} of writers, lean {}: {}{quote}",
+                "- {} of writers, lean {}{}: {}{quote}",
                 percent(theme.share),
                 signed(theme.lean),
+                doubt(theme.lean.is_some() && theme.lean_in_doubt),
                 theme.title
             )
         });
@@ -513,29 +694,37 @@ pub(crate) fn summary_text(name: &str, state: Status, summary: &Summary) -> Stri
     if !summary.segments.is_empty() {
         text.push_str("\n### Segments\n");
         for segment in &summary.segments {
-            let support = if segment.support.total == 0 {
-                "no clear answers".to_owned()
-            } else if segment.counts_only {
-                format!("{} of {}", segment.support.count, segment.support.total)
-            } else {
-                percent(segment.support.share)
+            let support = match segment.support.share {
+                None => "no clear answers".to_owned(),
+                Some(_) if segment.counts_only => {
+                    format!("{} of {}", segment.support.count, segment.support.total)
+                }
+                Some(share) => percent(share),
             };
             let top = segment
                 .top_decision
                 .as_ref()
-                .map(|top| format!(", mostly “{}”", line(top)))
+                .map(|top| {
+                    let sure = doubt(segment.top_decision_in_doubt == Some(true));
+                    format!(", most chosen “{}”{sure}", line(top))
+                })
                 .unwrap_or_default();
             text.push_str(&format!(
-                "- {} (n={}): support {support}, sentiment {}{top}\n",
+                "- {} (n={}): support {support}{}, sentiment {}{}{top}\n",
                 line(&segment.name),
                 segment.size,
-                signed(segment.sentiment)
+                doubt(segment.support.share.is_some() && segment.responses.in_doubt),
+                signed(segment.sentiment),
+                doubt(segment.sentiment.is_some() && segment.sentiment_responses.in_doubt),
             ));
         }
     }
-    if !summary.warnings.is_empty() {
+    let mut others = (summary.warnings.iter())
+        .filter(|warning| !unusable.contains(warning))
+        .peekable();
+    if others.peek().is_some() {
         text.push_str("\n### Read with care\n");
-        for warning in &summary.warnings {
+        for warning in others {
             text.push_str(&format!("- {}\n", line(warning)));
         }
     }
@@ -666,15 +855,19 @@ fn opinion_text(results: &Results) -> String {
     let mut text = String::from("\n### Opinion over the run\n");
     for point in &results.opinion {
         text.push_str(&format!(
-            "- {}: support {}, neutral {}, oppose {}, mean stance {}, sentiment {}, consensus {}\n",
+            "- {}: support {}{}, neutral {}, oppose {}, mean stance {}, sentiment {}{}, consensus {}\n",
             line(&point.label),
             known(&point.bands.support),
+            doubt(point.bands.support.total > 0 && point.responses.in_doubt),
             known(&point.bands.neutral),
             known(&point.bands.oppose),
             signed(point.bands.mean_stance),
             signed(point.mean_sentiment),
-            (point.consensus.score)
-                .map_or_else(|| "no data".to_owned(), |score| format!("{score:.2}")),
+            doubt(point.mean_sentiment.is_some() && point.sentiment_responses.in_doubt),
+            point.consensus.score.map_or_else(
+                || "no data".to_owned(),
+                |score| format!("{score:.2}{}", doubt(point.consensus.in_doubt))
+            ),
         ));
     }
     text
@@ -691,7 +884,12 @@ fn moves_text(results: &Results) -> String {
     if flows.is_empty() {
         return String::new();
     }
-    format!("\nMoves between bands: {}.\n", flows.join(", "))
+    let in_doubt = (results.minds_changed.as_ref()).is_some_and(|minds| minds.in_doubt);
+    format!(
+        "\nMoves between bands: {}{}.\n",
+        flows.join(", "),
+        doubt(in_doubt)
+    )
 }
 
 fn emotions_text(results: &Results) -> String {
@@ -705,10 +903,15 @@ fn emotions_text(results: &Results) -> String {
     if emotions.is_empty() {
         return String::new();
     }
-    format!("\nEmotions: {}.\n", emotions.join(", "))
+    format!(
+        "\nEmotions: {}.{}\n",
+        emotions.join(", "),
+        missing(&responses(&results.sentiment.emotion_responses))
+    )
 }
 
 fn by_segment_text(decision: &Decision) -> String {
+    let mut digits = 1;
     let (prompt, options, segments) = match decision {
         Decision::Choice {
             prompt,
@@ -717,11 +920,18 @@ fn by_segment_text(decision: &Decision) -> String {
             ..
         } => (prompt, Some(options), segments),
         Decision::Scale {
-            prompt, segments, ..
-        } => (prompt, None, segments),
+            prompt,
+            segments,
+            decimals,
+            ..
+        } => {
+            digits = *decimals as usize;
+            (prompt, None, segments)
+        }
         Decision::Open { .. } => return String::new(),
     };
-    if segments.is_empty() {
+    // Without a final poll the counts are 0, which is not that no one chose an option.
+    if segments.iter().all(|segment| segment.responses.is_none()) {
         return String::new();
     }
     let mut text = format!("\n{}, by segment:\n", line(prompt));
@@ -733,13 +943,14 @@ fn by_segment_text(decision: &Decision) -> String {
                 .map(|(option, count)| format!("{} {count}", line(&clip(&option.option, OPTION))))
                 .collect::<Vec<_>>()
                 .join(", "),
-            (None, Some(mean)) => format!("mean {mean:.1}"),
+            (None, Some(mean)) => format!("mean {mean:.digits$}"),
             (None, None) => "no answers".to_owned(),
         };
         text.push_str(&format!(
-            "- {} (n={}): {answers}\n",
+            "- {} (n={}): {answers}{}\n",
             line(&segment.segment_name),
-            segment.total
+            segment.total,
+            doubt(segment.total > 0 && segment.responses.is_some_and(|behind| behind.in_doubt))
         ));
     }
     text
@@ -769,9 +980,10 @@ fn voices_text(results: &Results) -> String {
     let mut text = String::new();
     if let Some(gap) = &results.voices.gap {
         text.push_str(&format!(
-            "\nSupport among people who posted {}, among everyone {}.\n",
-            percent(gap.posters.share),
-            percent(gap.everyone.share)
+            "\nSupport among people who posted {}, among everyone {}{}.\n",
+            known(&gap.posters),
+            known(&gap.everyone),
+            doubt(gap.in_doubt)
         ));
     }
     if !results.voices.top.is_empty() {
@@ -823,8 +1035,13 @@ fn reliability_text(results: &Results) -> String {
         r.answered,
         r.planned,
         percent(r.failed_call_rate),
-        r.mean_confidence
-            .map_or_else(|| "no data".to_owned(), |mean| format!("{mean:.2}")),
+        r.mean_confidence.map_or_else(
+            || "no data".to_owned(),
+            |mean| {
+                let in_doubt = r.confidence_responses.is_some_and(|behind| behind.in_doubt);
+                format!("{mean:.2}{}", doubt(in_doubt))
+            }
+        ),
         r.baseline_spread
             .map_or_else(|| "no data".to_owned(), |spread| format!("{spread:.2}")),
         percent(r.repeated_posts),
@@ -853,5 +1070,64 @@ mod tests {
             behind(&responses(&people)),
             "24 asked, 13 clear, 9 unclear, 2 without a reply, in doubt"
         );
+        let stopped = core::Responses {
+            clear: 5,
+            unclear: 0,
+            no_reply: 0,
+            asked: 5,
+            not_reached: 3,
+            in_doubt: true,
+        };
+        let behind = " People: 5 asked, 5 clear, 0 unclear, 0 without a reply, 3 not asked before the run ended, in doubt.";
+        assert_eq!(missing(&responses(&stopped)), behind);
+        let all = core::Responses {
+            not_reached: 0,
+            in_doubt: false,
+            ..stopped
+        };
+        assert_eq!(missing(&responses(&all)), "");
+    }
+
+    /// A change is called no more than it is.
+    #[test]
+    fn a_change_says_whether_it_is_more_than_noise() {
+        let change = |delta, beyond| moved(points(delta), SINCE, beyond);
+        let since = "+14 points from before discussion";
+        assert_eq!(change(0.14, Some(true)), format!("{since} (beyond noise)"));
+        assert_eq!(change(0.14, Some(false)), format!("{since} (may be noise)"));
+        assert_eq!(change(0.14, None), format!("{since} (noise not measured)"));
+        for nothing in [0.0, 0.004, -0.004] {
+            assert_eq!(
+                change(nothing, Some(false)),
+                "no change from before discussion"
+            );
+        }
+        assert_eq!(moved("-0.0".to_owned(), "", Some(false)), "no change");
+        assert_eq!(
+            moved("-0.05".to_owned(), "", None),
+            "-0.05 (noise not measured)"
+        );
+    }
+
+    /// First answers stand for a run without rounds, and for one that ended before any.
+    #[test]
+    fn the_text_says_where_the_numbers_come_from() {
+        use SimulationStatus::{Cancelled, Completed, Running};
+        assert_eq!(source_text(Completed, 2, FinalSource::Poll), "");
+        let whole = source_text(Completed, 0, FinalSource::Baseline);
+        assert_eq!(whole, " These are first answers, without a discussion.");
+        for (status, source, words) in [
+            (
+                Cancelled,
+                FinalSource::Baseline,
+                "ended before the discussion",
+            ),
+            (Running, FinalSource::Baseline, "has given none yet"),
+            (Cancelled, FinalSource::LastRound, "did not happen"),
+            (Running, FinalSource::LastRound, "still to come"),
+        ] {
+            let text = source_text(status, 2, source);
+            assert!(text.contains(words), "{text}");
+        }
     }
 }

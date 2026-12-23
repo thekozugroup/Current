@@ -321,7 +321,7 @@ says so: `space_created` is true.
 | `delete_space` | `space` | Deletes a space without simulations. One with simulations is left alone |
 | `list_providers` | none | Lists model endpoints. Never returns keys or header values |
 | `test_provider` | `provider?`, `model?` | Sends one small request and reports the reply time or the error. Without a `model` and a default model it asks for the list of models first |
-| `list_simulations` | `space?`, `status?`, `limit?`, `offset?` | Lists simulations, newest first, 25 at a time |
+| `list_simulations` | `space?`, `status?`, `limit?`, `offset?` | Lists simulations, newest first, 25 at a time. `support` comes with how many people are behind it, and without the warnings: those are in `get_results` |
 | `create_simulation` | `space`, `name`, `question`, `idempotency_key?`, `context?`, `factors?`, `population?`, `outcomes?`, `events?`, `rounds?`, `provider?`, `model?`, `proposition?`, `temperature?`, `concurrency?`, `active_share?`, `stability_check?`, `seed?` | Saves a draft. An unknown space name creates the space. An incomplete setup comes back with `ready: false` and what to fix |
 | `update_simulation` | `id`, `name?`, `space?`, `discard_previous?`, and any part of the setup | Changes a draft, or a failed or cancelled simulation. A completed one keeps its setup |
 | `duplicate_simulation` | `id`, `name?`, `changes?` | Copies a setup, optionally changing any part of it |
@@ -331,7 +331,7 @@ says so: `space_created` is true.
 | `get_simulation` | `id`, `wait_seconds?`, `setup?` | Status, progress, setup, estimate and usage. While it is running, the setup only with `setup: true` |
 | `get_results` | `id`, `detail?` (`summary` or `full`), `offset?` | Results. `full` adds every metric, in pages: `next_offset` is `null` on the last one. Only the first has the summary |
 | `get_transcript` | `id`, `round?`, `author?`, `theme?`, `limit?`, `offset?` | What the simulated people wrote, 20 posts at a time and 200 at most |
-| `compare_simulations` | `a`, `b` | Differing factors and changes (`b` minus `a`) with 95% intervals. Warns when a run stopped early |
+| `compare_simulations` | `a`, `b` | Differing factors, and the changes (`b` minus `a`) in support, each option and the mean of each scale, with 95% intervals. Names the questions it leaves out. Warns when a run stopped early |
 | `cancel_simulation` | `id` | Stops a run for good and keeps what was collected |
 | `delete_simulation` | `id` | Deletes a simulation and its results |
 
@@ -357,12 +357,37 @@ five tries, with a short random pause between them, and says so.
 
 Each tool returns a short Markdown text and the same facts as structured content. Shares
 in results are 0 to 1. Support means a stance above +0.2 on a scale from -1 to 1. The 95%
-intervals cover sample size only. A tool that fails returns a result marked as an error,
+intervals cover sample size only. [What limits a number](#what-limits-a-number) comes with
+it. A tool that fails returns a result marked as an error,
 naming the arguments to fix and what to do next.
 
 One answer takes up at most about 50,000 bytes, its text and its structured content
 together. A list that is longer ends sooner than `limit` says, and `next_offset` is where
 to go on. Answers without pages cut long texts of the setup instead.
+
+## What limits a number
+
+- **`_unusable`** is there only when no number of the answer may be used: fewer than 80% of
+  the people answered, or many replies repeat the format example. It holds the reasons and
+  comes before every number, and the text starts with "Warning:". `run_simulation`,
+  `simulate`, `get_results` on every page and `compare_simulations` have it. In a comparison
+  it names the side.
+- **`change_beyond_noise`** goes with every change since the first answers. `true` means more
+  than answers vary when a question is asked twice, `false` that it may be noise, and `null`
+  that this is not known or nothing changed. The text says "beyond noise", "may be noise",
+  "noise not measured" or "no change".
+- **`responses`** says who is behind a number: how many people were asked, gave a clear or an
+  unclear answer, or did not reply, and how many a run that ended early did not ask
+  (`not_reached`). `in_doubt` means that the people without a clear answer could change the
+  reading.
+- **`null` is not 0.** A run that stopped before its final poll has no final answers to its
+  questions. The text then says so and shows the first answers.
+- **In a comparison**, `clear` is true only when the interval leaves out zero and neither side
+  is in doubt or unusable. `chance_note` says what a clear difference leaves open.
+  `not_compared` lists each question that is not compared, with the reason: `open` questions
+  have no numbers to compare, `only_in_first`, `only_in_second`, `different_kind`,
+  `different_scale` and `no_final_poll`. With `different_options`, the options that both runs
+  have are compared.
 
 ## Text you should not trust
 
@@ -449,8 +474,9 @@ loses the statement, and the reply says so.
 { "name": "compare_simulations", "arguments": { "a": "first id", "b": "second id" } }
 ```
 
-The reply lists the factor that differs, the change in support and in each option with a
-95% interval, and says when a change is not clearly different from zero. With 30 people
+The reply lists the factor that differs and the change in support, in each option and in the
+mean of each scale with a 95% interval. It says when a change is not clearly different from
+zero, and which questions it does not compare. With 30 people
 the intervals are wide, and they cover sample size only, not how close simulated people
 are to real customers. Treat a result as a lead to check with real people.
 

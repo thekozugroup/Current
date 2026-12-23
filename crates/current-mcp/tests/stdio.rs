@@ -12,10 +12,14 @@ use std::{
 };
 
 use common::{
-    Behaviour, Client, Endpoint, HOSTILE, KEY, conforms, id, providers, setup, small, text, with,
+    Behaviour, Client, Endpoint, HOSTILE, KEY, conforms, id, providers, setup, small, text, until,
+    with,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
+
+/// Milliseconds no test waits for: a reply that takes as long never comes.
+const NEVER: u64 = 3_600_000;
 
 const TOOLS: [&str; 19] = [
     "list_spaces",
@@ -403,7 +407,7 @@ async fn full_flow_to_comparison() {
         "- weighted share ",
         "Notable posts. ",
         "- most replies, round ",
-        "% negative)",
+        "% negative; ",
     ] {
         assert!(shown.contains(part), "{part} missing in {shown}");
     }
@@ -444,6 +448,43 @@ async fn full_flow_to_comparison() {
     assert_eq!(compared["other_differences"], json!([]));
     assert!(compared["support"]["delta"].as_f64().unwrap() > 0.0);
     assert_eq!(compared["decisions"].as_array().unwrap().len(), 1);
+    // The scale is compared too, and the open question is named as left out.
+    let theirs = client.ok("get_results", json!({"id": copy_id}));
+    let mean = |results: &Value| results["summary"]["decisions"][1]["mean"].clone();
+    let scale = &compared["scales"][0];
+    assert_eq!(compared["scales"].as_array().unwrap().len(), 1);
+    assert_eq!(scale["prompt"], "Trust in the owner?");
+    assert_eq!(
+        (scale["a"].clone(), scale["b"].clone()),
+        (mean(full), mean(&theirs))
+    );
+    let left_out = compared["not_compared"].as_array().unwrap();
+    assert_eq!(left_out.len(), 1);
+    assert_eq!(left_out[0]["prompt"], "What would help?");
+    assert_eq!(left_out[0]["reason"], "open");
+    let number = |key: &str| scale[key].as_f64().unwrap();
+    assert!(number("low") < number("delta") && number("delta") < number("high"));
+    let line = format!(
+        "Trust in the owner?\n- mean {:.1} to {:.1} on 0 to 10, {:+.1} (95% interval {:+.2} to {:+.2})",
+        number("a"),
+        number("b"),
+        number("delta"),
+        number("low"),
+        number("high")
+    );
+    assert!(text(&call).contains(&line), "{line} in {}", text(&call));
+    let line = format!(
+        "Not compared:\n- {}",
+        left_out[0]["message"].as_str().unwrap()
+    );
+    assert!(text(&call).contains(&line), "{line} in {}", text(&call));
+    // Support, two options and a scale.
+    assert_eq!(compared["differences"], 4);
+    for side in ["a", "b"] {
+        assert_eq!(compared["support_responses"][side]["clear"], 8);
+        assert_eq!(compared["decisions"][0]["responses"][side]["clear"], 8);
+        assert_eq!(scale["responses"][side]["clear"], 8);
+    }
     let line = format!(
         "Support: {} to {}, +",
         percent(&compared["support"]["a"]["share"]),
@@ -1168,7 +1209,8 @@ async fn a_run_that_stopped_early_is_not_shown_as_a_whole_one() {
     let (_dir, mut client) = setup(&endpoint);
     let args = with(
         small("Stopped"),
-        json!({"concurrency": 1, "wait_seconds": 0}),
+        json!({"concurrency": 1, "wait_seconds": 0, "population": {"size": 8, "segments": [
+            {"name": "Regulars", "share": 50}, {"name": "Tourists", "share": 50}]}}),
     );
     let id = id(&client.ok("simulate", args));
     // The first answers come at once, the discussion is slow.
@@ -1215,6 +1257,21 @@ async fn a_run_that_stopped_early_is_not_shown_as_a_whole_one() {
         "{}",
         text(&call)
     );
+    // What no one was asked is not a 0, in no part of an answer.
+    for decision in summary["decisions"].as_array().unwrap() {
+        assert_eq!(decision["answered"], Value::Null, "{decision}");
+    }
+    assert_eq!(text(&call).matches("? (no final answers)").count(), 3);
+    assert_eq!(summary["segments"].as_array().unwrap().len(), 2);
+    for segment in summary["segments"].as_array().unwrap() {
+        assert_eq!(segment["top_decision"], Value::Null);
+        assert_eq!(segment["top_decision_in_doubt"], Value::Null);
+    }
+    let every = text(&client.call("get_results", json!({"id": id, "detail": "full"})));
+    assert!(every.contains("### Opinion over the run"), "{every}");
+    for wrong in ["by segment", "Stay 0", "(0 answers)"] {
+        assert!(!every.contains(wrong), "{wrong} in {every}");
+    }
 
     endpoint.behaviour.lock().unwrap().round_delay = 0;
     let copy = client.ok("duplicate_simulation", json!({"id": id}));
@@ -1227,6 +1284,16 @@ async fn a_run_that_stopped_early_is_not_shown_as_a_whole_one() {
     assert_eq!(compared["caveat"], "partial_run");
     assert!(text(&call).starts_with("Warning: "), "{}", text(&call));
     assert!(!call.to_string().contains("so any difference shows"));
+    // Without a final poll there is nothing to compare in the questions.
+    assert_eq!(
+        (&compared["decisions"], &compared["scales"]),
+        (&json!([]), &json!([]))
+    );
+    let left_out = compared["not_compared"].as_array().unwrap().iter();
+    let reasons: Vec<_> = left_out
+        .map(|question| question["reason"].as_str().unwrap())
+        .collect();
+    assert_eq!(reasons, ["no_final_poll", "no_final_poll", "open"]);
 
     // Running again deletes what is there, so it takes consent.
     let message = client.fail("run_simulation", json!({"id": id}));
@@ -1813,8 +1880,9 @@ async fn a_summary_says_what_the_full_result_says() {
     let id = id(&client.ok("simulate", varied("Varied")));
     let call = client.call("get_results", json!({"id": id, "detail": "full"}));
     let shown = text(&call);
-    let summary = &call["structuredContent"]["summary"];
-    let full = &call["structuredContent"]["untrusted_full"];
+    let results = &call["structuredContent"];
+    let summary = &results["summary"];
+    let full = &results["untrusted_full"];
     let number = |value: &Value| value.as_f64().unwrap_or_else(|| panic!("{value}"));
     let percent = |value: &Value| format!("{:.0}%", number(value) * 100.0);
     let points = |value: &Value| format!("{:+} points", (number(value) * 100.0).round());
@@ -1832,6 +1900,18 @@ async fn a_summary_says_what_the_full_result_says() {
         }
     };
 
+    // Whether a change is more than noise is what the engine says, and is said.
+    let mut verdicts = HashSet::new();
+    let mut noise = |short: &Value, full: &Value| {
+        assert_eq!(short, full);
+        verdicts.insert(short.as_bool().unwrap());
+        if *short == json!(true) {
+            "beyond noise"
+        } else {
+            "may be noise"
+        }
+    };
+
     let latest = &full["support"]["latest"];
     let support = &summary["support"];
     same_share(support, &latest["support"]);
@@ -1846,13 +1926,17 @@ async fn a_summary_says_what_the_full_result_says() {
     ]);
     assert!(number(&support["low"]) < number(&support["high"]));
     says(format!(
-        "- Support: {} ({} of {}, 95% interval {} to {}), {} from before discussion. Neutral {}, oppose {}.",
+        "- Support: {} ({} of {}, 95% interval {} to {}), {} from before discussion ({}). Neutral {}, oppose {}.",
         percent(&support["share"]),
         support["count"],
         support["total"],
         percent(&support["low"]),
         percent(&support["high"]),
         points(&support["change_from_baseline"]),
+        noise(
+            &support["change_beyond_noise"],
+            &full["support"]["changeBeyondNoise"]
+        ),
         percent(&support["neutral_share"]),
         percent(&support["oppose_share"]),
     ));
@@ -1863,6 +1947,7 @@ async fn a_summary_says_what_the_full_result_says() {
             ("clear", "clear"),
             ("unclear", "unclear"),
             ("no_reply", "noReply"),
+            ("not_reached", "notReached"),
             ("in_doubt", "inDoubt"),
         ] {
             assert!(!short[key].is_null(), "{key} in {short}");
@@ -1890,18 +1975,34 @@ async fn a_summary_says_what_the_full_result_says() {
         full["sentiment"]["baselineMean"]
     );
     differ(&[&sentiment["mean"], &sentiment["baseline_mean"]]);
+    behind(&sentiment["responses"], &full["sentiment"]["responses"]);
+    behind(
+        &sentiment["baseline_responses"],
+        &full["sentiment"]["baselineResponses"],
+    );
+    let felt = noise(
+        &sentiment["change_beyond_noise"],
+        &full["sentiment"]["changeBeyondNoise"],
+    );
+    let felt = if felt == "beyond noise" {
+        "a change beyond noise"
+    } else {
+        "the change may be noise"
+    };
     for key in ["consensus", "polarization"] {
         for part in ["score", "label", "note"] {
             assert_eq!(summary[key][part], full[key][part], "{key}.{part}");
         }
+        assert_eq!(summary[key]["in_doubt"], full[key]["inDoubt"], "{key}");
     }
     let low = |value: &Value| value.as_str().unwrap().to_lowercase();
     says(format!(
-        "- Sentiment: {} ({:+.2}; {:.0}% positive, {:.0}% negative). Consensus: {} ({:.2}). Polarization: {} ({:.2}).",
+        "- Sentiment: {} ({:+.2}; {:.0}% positive, {:.0}% negative; {:+.2} before discussion, {felt}). Consensus: {} ({:.2}). Polarization: {} ({:.2}).",
         low(&sentiment["label"]),
         number(&sentiment["mean"]),
         number(&full["sentiment"]["positive"]["share"]) * 100.0,
         number(&full["sentiment"]["negative"]["share"]) * 100.0,
+        number(&sentiment["baseline_mean"]),
         low(&summary["consensus"]["label"]),
         number(&summary["consensus"]["score"]),
         low(&summary["polarization"]["label"]),
@@ -1915,11 +2016,20 @@ async fn a_summary_says_what_the_full_result_says() {
     for key in ["detectable", "note"] {
         assert_eq!(minds[key], all_minds[key]);
     }
+    assert_eq!(minds["in_doubt"], all_minds["inDoubt"]);
+    let over = &minds["over_noise"];
+    for key in ["delta", "low", "high"] {
+        assert!(over[key].is_number(), "{over}");
+        assert_eq!(over[key], all_minds["overNoise"][key], "{key}");
+    }
     says(format!(
-        "- Minds changed: {} of {}, answer noise {}. {}",
+        "- Minds changed: {} of {}, answer noise {}, a difference of {} (95% interval {} to {}). {}",
         minds["changed"]["count"],
         minds["changed"]["total"],
         percent(&minds["answer_noise"]["share"]),
+        points(&over["delta"]),
+        points(&over["low"]),
+        points(&over["high"]),
         minds["note"].as_str().unwrap()
     ));
 
@@ -1941,11 +2051,12 @@ async fn a_summary_says_what_the_full_result_says() {
         assert_eq!(choice["answered"], all["latest"]["total"]);
         differ(&[&option["count"], &option["baseline_count"]]);
         says(format!(
-            "  - {}: {} ({}), {}\n",
+            "  - {}: {} ({}), {} ({})\n",
             option["option"].as_str().unwrap(),
             percent(&option["share"]),
             option["count"],
-            points(&option["change"])
+            points(&option["change"]),
+            noise(&option["change_beyond_noise"], &all["changeBeyondNoise"])
         ));
     }
     let (scale, all) = decisions(1);
@@ -1964,10 +2075,15 @@ async fn a_summary_says_what_the_full_result_says() {
     differ(&[&scale["mean"], &scale["median"], &scale["baseline_mean"]]);
     assert!(number(&scale["change"]) > 0.05);
     says(format!(
-        "  - Mean {:.1} on 0 to 10, +{:.1} from before discussion\n",
+        "  - Mean {:.1} on 0 to 10, +{:.1} from before discussion ({})\n",
         number(&scale["mean"]),
-        number(&scale["change"])
+        number(&scale["change"]),
+        noise(&scale["change_beyond_noise"], &all["changeBeyondNoise"])
     ));
+    assert_eq!(
+        (&scale["decimals"], &all["decimals"]),
+        (&json!(1), &json!(1))
+    );
     for i in 0..2 {
         let (short, all) = decisions(i);
         behind(&short["responses"], &all["responses"]);
@@ -1998,6 +2114,7 @@ async fn a_summary_says_what_the_full_result_says() {
             assert_eq!(theme[key], all[key], "{key}");
         }
         assert_eq!(theme["share"], all["authors"]["share"]);
+        assert_eq!(theme["lean_in_doubt"], all["leanInDoubt"]);
         differ(&[&theme["share"], &theme["lean"], &all["sentiment"]]);
         let quote = &all["quotes"][0];
         assert_eq!(theme["quote"]["name"], quote["agentName"]);
@@ -2023,11 +2140,18 @@ async fn a_summary_says_what_the_full_result_says() {
         }
         same_share(&segment["support"], &all["bands"]["support"]);
         assert_eq!(segment["support_change"], all["supportChange"]);
+        noise(
+            &segment["support_change_beyond_noise"],
+            &all["supportChangeBeyondNoise"],
+        );
+        behind(&segment["responses"], &all["responses"]);
+        behind(&segment["sentiment_responses"], &all["sentimentResponses"]);
+        assert_eq!(segment["top_decision_in_doubt"], false);
         assert_eq!(segment["top_decision"], all["topDecision"]["option"]);
         assert_eq!(segment["counts_only"], all["countsOnly"]);
         differ(&[&segment["support_change"], &segment["support"]["share"]]);
         says(format!(
-            "- {} (n={}): support {}, sentiment {:+.2}, mostly “{}”\n",
+            "- {} (n={}): support {}, sentiment {:+.2}, most chosen “{}”\n",
             segment["name"].as_str().unwrap(),
             segment["size"],
             percent(&segment["support"]["share"]),
@@ -2039,6 +2163,9 @@ async fn a_summary_says_what_the_full_result_says() {
         &segments[0]["support"]["share"],
         &segments[1]["support"]["share"],
     ]);
+
+    assert_eq!(verdicts.len(), 2, "a swap would not show");
+    assert_eq!(results["_unusable"], Value::Null);
 
     let (report, all) = (&summary["untrusted_report"], &full["report"]);
     for key in ["headline", "summary", "risks", "recommendations"] {
@@ -2057,6 +2184,7 @@ async fn a_summary_says_what_the_full_result_says() {
     let listed = client.ok("list_simulations", json!({}));
     assert_eq!(listed["simulations"][0]["support"], support["share"]);
     assert_eq!(listed["simulations"][0]["support_in_doubt"], false);
+    assert_eq!(listed["simulations"][0]["support_total"], support["total"]);
 
     // So do the posts, with the right number behind the right word.
     let posts = client.ok("get_transcript", json!({"id": id, "limit": 200}));
@@ -2117,6 +2245,10 @@ async fn a_summary_says_what_the_full_result_says() {
         points(&change["high"])
     );
     assert!(text(&call).contains(&line), "{line} in {}", text(&call));
+    // What a clear difference leaves open is said once in the text.
+    let chance = compared["chance_note"].as_str().unwrap();
+    assert!(!compared["note"].as_str().unwrap().contains(chance));
+    assert_eq!(text(&call).matches(chance).count(), 1);
 
     // Clear is what the interval says, for every difference, and there are both kinds.
     let twin = client.ok("duplicate_simulation", json!({"id": id, "name": "Twin"}));
@@ -2163,7 +2295,66 @@ async fn a_result_in_doubt_is_said_to_be() {
         (&short["in_doubt"], &full["inDoubt"]),
         (&json!(true), &json!(true))
     );
-    assert!(text(&call).contains(" without a reply, in doubt"));
+    let shown = text(&call);
+    assert!(shown.contains(" without a reply, in doubt"));
+    // So is all that hangs on the same answers.
+    let (summary, whole) = (&results["summary"], &results["untrusted_full"]);
+    for key in ["consensus", "polarization", "minds_changed"] {
+        assert_eq!(summary[key]["in_doubt"], true, "{key}");
+    }
+    for name in ["Consensus", "Polarization"] {
+        let line = shown
+            .lines()
+            .find_map(|line| line.split_once(&format!(" {name}: ")));
+        let value = line
+            .unwrap()
+            .1
+            .split_once(". ")
+            .map_or("", |(value, _)| value);
+        let value = if value.is_empty() {
+            line.unwrap().1
+        } else {
+            value
+        };
+        assert!(
+            value.trim_end_matches('.').ends_with("), in doubt"),
+            "{name}: {value}"
+        );
+    }
+    let minds = shown
+        .lines()
+        .find(|line| line.starts_with("- Minds changed: "));
+    assert!(minds.unwrap().contains(", in doubt. "), "{minds:?}");
+    let segments = summary["segments"].as_array().unwrap();
+    for segment in segments {
+        let line = format!("- {} (n=", segment["name"].as_str().unwrap());
+        let line = shown
+            .lines()
+            .find(|shown| shown.starts_with(&line))
+            .unwrap();
+        let doubt = segment["responses"]["in_doubt"] == true;
+        assert_eq!(line.contains(" (in doubt), sentiment"), doubt, "{line}");
+    }
+    assert!(
+        segments
+            .iter()
+            .any(|segment| segment["responses"]["in_doubt"] == true)
+    );
+    assert_eq!(whole["voices"]["gap"]["inDoubt"], true);
+    assert!(shown.contains(", among everyone ") && shown.contains("% (in doubt).\n"));
+    assert_eq!(whole["opinion"][0]["consensus"]["inDoubt"], true);
+    let start = shown
+        .lines()
+        .find(|line| line.starts_with("- Start: support "))
+        .unwrap();
+    assert!(
+        start.contains("% (in doubt), neutral") && start.ends_with(" (in doubt)"),
+        "{start}"
+    );
+    let moves = shown
+        .lines()
+        .find(|line| line.starts_with("Moves between bands: "));
+    assert!(moves.unwrap().ends_with(" (in doubt)."), "{moves:?}");
     let list = client.call("list_simulations", json!({}));
     for row in list["structuredContent"]["simulations"].as_array().unwrap() {
         assert_eq!(row["support_in_doubt"], row["id"] == vague, "{row}");
@@ -2176,6 +2367,180 @@ async fn a_result_in_doubt_is_said_to_be() {
     assert_eq!(compared["support"]["clear"], false);
     assert_eq!(compared["decisions"][0]["caveat"], Value::Null);
     assert_eq!(text(&call).matches(", in doubt because").count(), 1);
+    client.close();
+}
+
+/// The reasons stand before everything else, in the text and in the structured answer.
+fn assert_unusable_first(result: &Value, names: &[&str]) {
+    let (shown, facts) = (text(result), &result["structuredContent"]);
+    let reasons = facts["_unusable"].as_array().unwrap();
+    assert_eq!(reasons.len(), names.len(), "{reasons:?}");
+    assert!(shown.starts_with("Warning: "), "{shown}");
+    for (reason, name) in reasons.iter().zip(names) {
+        let reason = reason.as_str().unwrap();
+        assert!(reason.contains(name), "{name} in {reason}");
+        assert!(shown.lines().next().unwrap().contains(reason), "{shown}");
+        assert_eq!(shown.matches(reason).count(), 1, "{shown}");
+    }
+    let written = facts.to_string();
+    let key = written.find("\"_unusable\"").unwrap();
+    // Only the notice about foreign text may come before it.
+    let notice = facts["_notice"].to_string().len() + 20;
+    assert!(key < notice, "{written}");
+    assert!(!written[..key].contains(|c: char| c.is_ascii_digit()));
+}
+
+/// Most replies repeat the example of the prompt: no number of such a run comes without that,
+/// on any page and on either side of a comparison.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_result_that_must_not_be_used_says_so_first() {
+    let endpoint = Endpoint::start(Behaviour::default()).await;
+    let (dir, mut client) = setup(&endpoint);
+    let copied = id(&client.ok("simulate", varied("Copied")));
+    let changes = json!({"factors": [{"name": "Price", "value": "3.00"}]});
+    let copy = json!({"id": copied, "name": "Fine", "changes": changes});
+    let fine = id(&client.ok("duplicate_simulation", copy));
+    client.ok("run_simulation", json!({"id": fine}));
+    let pair = json!({"a": copied, "b": fine});
+    let before = client.call("compare_simulations", pair.clone());
+    assert_eq!(before["structuredContent"]["_unusable"], Value::Null);
+    assert!(
+        before.to_string().contains("\"clear\":true"),
+        "nothing to take back"
+    );
+
+    let mark = |run: &str| {
+        let db = rusqlite::Connection::open(dir.path().join("current.db")).unwrap();
+        let mine = "agent_id IN (SELECT id FROM agents WHERE simulation_id = ?1)";
+        let mark = format!("UPDATE agent_states SET copied_example = 1 WHERE {mine}");
+        assert!(db.execute(&mark, [run]).unwrap() > 0);
+    };
+    mark(&copied);
+    // From the start, and from a page without the summary on.
+    for offset in [0, 1] {
+        let args = json!({"id": copied, "detail": "full", "offset": offset});
+        let call = client.call("get_results", args);
+        let facts = &call["structuredContent"];
+        assert_eq!(facts["summary"].is_null(), offset > 0);
+        assert!(facts["untrusted_full"].is_object());
+        assert_unusable_first(&call, &[facts["_unusable"][0].as_str().unwrap()]);
+    }
+    let call = client.call("get_results", json!({"id": copied}));
+    let message = call["structuredContent"]["_unusable"][0]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_unusable_first(&call, &[&message]);
+    let warnings = call["structuredContent"]["summary"]["warnings"].to_string();
+    assert!(warnings.contains(&message), "{warnings}");
+    let good = client.call("get_results", json!({"id": fine}));
+    assert!(!good.to_string().contains("_unusable"));
+
+    // Either side, and both.
+    let turned = json!({"a": fine, "b": copied});
+    for (pair, a, b) in [(&pair, true, false), (&turned, false, true)] {
+        let call = client.call("compare_simulations", pair.clone());
+        assert_unusable_first(&call, &["“Copied”: "]);
+        let compared = &call["structuredContent"];
+        assert_eq!(compared["a"]["unusable"], a);
+        assert_eq!(compared["b"]["unusable"], b);
+        assert!(
+            compared["note"]
+                .as_str()
+                .unwrap()
+                .starts_with("Do not use this comparison")
+        );
+        assert!(!call.to_string().contains("\"clear\":true"));
+        assert_eq!(compared["chance_note"], Value::Null);
+        // Support, two options and a scale.
+        assert_eq!(
+            text(&call).matches("), not to be used").count(),
+            4,
+            "{}",
+            text(&call)
+        );
+    }
+    mark(&fine);
+    let call = client.call("compare_simulations", pair);
+    assert_unusable_first(&call, &["“Copied”: ", "“Fine”: "]);
+    client.close();
+}
+
+/// The reply to the run itself says it as well.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_too_few_answered_is_unusable_from_the_start() {
+    let endpoint = Endpoint::start(Behaviour::default()).await;
+    let (_dir, mut client) = setup(&endpoint);
+    let few = json!({"population": {"size": 4}, "rounds": 0, "events": []});
+    let all = id(&client.ok("simulate", with(small("All"), few)));
+    let posts = client.ok("get_transcript", json!({"id": all}));
+    let silent = posts["posts"][0]["untrusted"]["author"].as_str().unwrap();
+    endpoint.behaviour.lock().unwrap().broken = Some(format!("You are {silent},"));
+    let some = id(&client.ok("duplicate_simulation", json!({"id": all})));
+    let call = client.call("run_simulation", json!({"id": some}));
+    assert_ne!(call["isError"], true, "{call}");
+    let message = call["structuredContent"]["_unusable"][0]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_unusable_first(&call, &[&message]);
+    client.close();
+}
+
+/// A question that cannot be compared is named with the reason, and one that can is there.
+/// The means of a narrow scale come with two decimals.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_comparison_names_every_question_it_leaves_out() {
+    let endpoint = Endpoint::start(Behaviour::default()).await;
+    let (_dir, mut client) = setup(&endpoint);
+    let scale = |prompt: &str, max: u32| json!({"kind": "scale", "prompt": prompt, "scale_min": 0, "scale_max": max});
+    let choice = |prompt: &str, options: &[&str]| json!({"kind": "choice", "prompt": prompt, "options": options});
+    let open = |prompt: &str| json!({"kind": "open", "prompt": prompt});
+    let first = json!({"outcomes": [
+        scale("Narrow?", 1), scale("Wider?", 5), choice("Options?", &["Stay", "Leave"]),
+        open("Kind?"), scale("Gone?", 5), open("Words?")]});
+    let second = json!({"outcomes": [
+        scale("Narrow?", 1), scale("Wider?", 7), choice("Options?", &["Stay", "Wait"]),
+        choice("Kind?", &["Yes", "No"]), scale("New?", 5), open("Words?")]});
+    let quick = json!({"rounds": 0, "events": []});
+    let a = id(&client.ok("simulate", with(with(small("First"), quick), first)));
+    let b = id(&client.ok("duplicate_simulation", json!({"id": a, "changes": second})));
+    client.ok("run_simulation", json!({"id": b}));
+    let call = client.call("compare_simulations", json!({"a": a, "b": b}));
+    let (shown, compared) = (text(&call), &call["structuredContent"]);
+    let mut reasons = HashMap::new();
+    for question in compared["not_compared"].as_array().unwrap() {
+        let field = |key: &str| question[key].as_str().unwrap().to_owned();
+        assert!(
+            shown.contains(&format!("\n- {}", field("message"))),
+            "{shown}"
+        );
+        reasons.insert(field("prompt"), field("reason"));
+    }
+    let expected = [
+        ("Wider?", "different_scale"),
+        ("Options?", "different_options"),
+        ("Kind?", "different_kind"),
+        ("Gone?", "only_in_first"),
+        ("New?", "only_in_second"),
+        ("Words?", "open"),
+    ];
+    let expected = expected.map(|(prompt, reason)| (prompt.to_owned(), reason.to_owned()));
+    assert_eq!(reasons, HashMap::from(expected));
+    let scales = compared["scales"].as_array().unwrap();
+    assert_eq!(scales.len(), 1);
+    assert_eq!(scales[0]["prompt"], "Narrow?");
+    assert_eq!(scales[0]["decimals"], 2);
+    let mean = |side: &str| format!("{:.2}", scales[0][side].as_f64().unwrap());
+    let line = format!("- mean {} to {} on 0 to 1, ", mean("a"), mean("b"));
+    assert!(shown.contains(&line), "{line} in {shown}");
+    let results = client.call("get_results", json!({"id": a}));
+    let line = format!("  - Mean {} on 0 to 1\n", mean("a"));
+    assert!(
+        text(&results).contains(&line),
+        "{line} in {}",
+        text(&results)
+    );
     client.close();
 }
 
@@ -2266,36 +2631,45 @@ fn assert_refused_for_what_happened(results: &[Value]) {
     }
 }
 
-/// Checks and starts of a run are one step: a larger setup never slips in between.
-fn race_for_the_limit(one: &mut Client, mut other: Option<&mut Client>, attempts: usize) {
+/// Checks and starts of a run are one step: a larger setup never slips in between. The
+/// endpoint must never answer, so that a run that has started goes on until it is deleted.
+fn race_for_the_limit(one: &mut Client, mut other: Option<&mut Client>, attempts: u64) {
     let draft = |name: String| {
         with(
             small(&name),
             json!({"population": {"size": 4}, "rounds": 1, "events": [], "concurrency": 1}),
         )
     };
-    let (mut started, mut refused) = (0, 0);
-    // Which one wins depends on the machine, so go on until both have won once.
-    for i in 0..10 * attempts {
-        if i >= attempts && refused > 0 && (started > 0 || other.is_none()) {
-            break;
-        }
-        let id = id(&one.ok("create_simulation", draft(format!("Race {i}"))));
+    let alone = other.is_none();
+    let (mut started, mut refused, mut turn) = (0, 0, 0);
+    // Which one wins depends on the machine, so go on until both have won. In one server, a
+    // change that comes with the start may win every time.
+    until("the race is over", || {
+        let id = id(&one.ok("create_simulation", draft(format!("Race {turn}"))));
         let run = ("run_simulation", json!({"id": id, "wait_seconds": 0}));
         let grow = (
             "update_simulation",
             json!({"id": id, "population": {"size": 200}, "rounds": 20}),
         );
+        let run_first = turn % 2 == 0;
         match &mut other {
             None => {
-                let calls = if i % 2 == 0 { [run, grow] } else { [grow, run] };
+                let calls = if run_first { [run, grow] } else { [grow, run] };
                 assert_refused_for_what_happened(&one.together(&calls));
             }
             Some(other) => {
-                let running = one.post_all(&[run]);
-                // Arrives at another moment of the start each time, or after it.
-                thread::sleep(Duration::from_millis(15 * (i as u64 % 10)));
-                let growing = other.post_all(&[grow]);
+                // The second comes at another moment of the first each time, or after it.
+                let pause = Duration::from_millis(15 * (turn / 2 % 10));
+                let (running, growing);
+                if run_first {
+                    running = one.post_all(&[run]);
+                    thread::sleep(pause);
+                    growing = other.post_all(&[grow]);
+                } else {
+                    growing = other.post_all(&[grow]);
+                    thread::sleep(pause);
+                    running = one.post_all(&[run]);
+                }
                 other.results(&growing);
                 assert_refused_for_what_happened(&one.results(&running));
             }
@@ -2313,15 +2687,14 @@ fn race_for_the_limit(one: &mut Client, mut other: Option<&mut Client>, attempts
             assert_eq!(now["config"]["rounds"], 1);
         }
         one.ok("delete_simulation", json!({"id": id}));
-    }
-    // Both happened, or nothing was tested.
-    assert!(refused > 0, "always started");
-    assert!(started > 0 || other.is_none(), "never started");
+        turn += 1;
+        turn >= attempts && refused > 0 && (started > 0 || alone)
+    });
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_setup_that_grows_while_it_starts_never_passes_the_limit() {
-    let endpoint = Endpoint::slow(200).await;
+    let endpoint = Endpoint::slow(NEVER).await;
     let dir = TempDir::new().unwrap();
     endpoint.add_to(dir.path());
     let mut client = Client::start_with(
@@ -2334,36 +2707,37 @@ async fn a_setup_that_grows_while_it_starts_never_passes_the_limit() {
 
     // A change within the limits: what is set aside is what the run that started can take.
     let args = json!({"population": {"size": 4}, "rounds": 1, "events": [], "concurrency": 1});
-    let mut started = 0;
-    // The change comes later each time. On a busy machine it takes more to let the run win.
-    for i in 0..100 {
-        if i >= 20 && started > 0 {
-            break;
-        }
+    let (mut started, mut turn) = (0, 0);
+    // The change comes later each time, so sooner or later the run wins.
+    until("a run has started", || {
         let draft = client.ok("create_simulation", with(small("Aside"), args.clone()));
         let about = json!({"id": draft["id"]});
-        let left = |client: &mut Client| {
+        let left = |client: &mut Client, key: &str| {
             let estimate = client.ok("estimate_simulation", about.clone());
-            let number = |key: &str| estimate[key].as_u64().unwrap();
-            (number("total_left"), number("max_calls"))
+            estimate[key].as_u64().unwrap()
         };
-        let (before, _) = left(&mut client);
+        // What the run before kept is given back only when that run has ended.
+        until("nothing is set aside", || {
+            left(&mut client, "total_set_aside") == 0
+        });
+        let before = left(&mut client, "total_left");
         let running = client.post_all(&[(
             "run_simulation",
             json!({"id": draft["id"], "wait_seconds": 0}),
         )]);
-        thread::sleep(Duration::from_millis(10 * i));
+        thread::sleep(Duration::from_millis(10 * turn));
         other.call("update_simulation", json!({"id": draft["id"], "rounds": 2}));
         let ran = client.results(&running);
         assert_refused_for_what_happened(&ran);
         if ran[0]["isError"] != true {
             started += 1;
-            let (after, most) = left(&mut client);
-            assert_eq!(before - after, most, "{i}");
+            let after = left(&mut client, "total_left");
+            assert_eq!(before - after, left(&mut client, "max_calls"), "{turn}");
         }
         client.ok("delete_simulation", about.clone());
-    }
-    assert!(started > 0);
+        turn += 1;
+        turn >= 20 && started > 0
+    });
     other.close();
     client.close();
 }
@@ -2552,15 +2926,12 @@ async fn a_server_makes_only_so_many_calls_in_total() {
     client.close();
 }
 
+/// The endpoint answers nothing here. So whatever the server says or does, it does while the
+/// run and two tests still wait, on a computer of any speed.
 #[tokio::test(flavor = "multi_thread")]
 async fn many_tests_hold_up_neither_other_calls_nor_the_end() {
-    let endpoint = Endpoint::start(Behaviour {
-        delay: 150,
-        test_delay: 20_000,
-        ..Behaviour::default()
-    })
-    .await;
-    let (_dir, mut client) = setup(&endpoint);
+    let endpoint = Endpoint::slow(NEVER).await;
+    let (dir, mut client) = setup(&endpoint);
     let going = client.ok(
         "simulate",
         with(varied("Going"), json!({"wait_seconds": 0})),
@@ -2576,31 +2947,29 @@ async fn many_tests_hold_up_neither_other_calls_nor_the_end() {
         assert!(message.contains("call the tool again"), "{message}");
         refused += 1;
     }
-    let asked = Instant::now();
+    // The first request of the run and the two tests are on their way.
+    until("three requests arrived", || endpoint.calls() == 3);
+    // Any other reply before these would be that of a test that had ended.
     client.request("ping", json!({}));
     let state = client.ok(
         "get_simulation",
         json!({"id": going["id"], "wait_seconds": 0}),
     );
     assert_eq!(state["status"], "running");
-    assert!(
-        asked.elapsed() < Duration::from_secs(1),
-        "{:?}",
-        asked.elapsed()
-    );
 
-    let closed = Instant::now();
+    // The tests are answered, although the endpoint never answers, and the process ends.
     client.hang_up();
-    thread::sleep(Duration::from_millis(100));
-    let calls = endpoint.calls();
+    for _ in 0..2 {
+        let message = text(&client.next()["result"]);
+        assert!(message.contains("server is closing"), "{message}");
+    }
     client.wait();
-    assert!(
-        closed.elapsed() < Duration::from_secs(2),
-        "{:?}",
-        closed.elapsed()
-    );
-    thread::sleep(Duration::from_millis(600));
-    assert_eq!(endpoint.calls(), calls, "requests went on after the end");
+    assert_eq!(endpoint.calls(), 3, "requests went on after the end");
+    // The run was stopped and stored, not left behind.
+    let mut later = Client::start(dir.path());
+    let state = later.ok("get_simulation", json!({"id": going["id"]}));
+    assert_eq!(state["status"], "cancelled");
+    later.close();
 }
 
 /// A test whose request was cancelled is over, although the endpoint has not answered.
@@ -3076,7 +3445,8 @@ async fn the_largest_setup_fits_into_every_answer() {
                 |i| json!({"name": long(i, 80), "description": long(i, 1000), "share": 8});
             let outcome = |i| {
                 json!({"kind": "choice", "prompt": long(i, 1000),
-                "options": (0..10).map(|i| long(i, 200)).collect::<Vec<_>>()})
+                "options": (0..10).map(|i| long(if i == 0 { value + 20 } else { i }, 200))
+                    .collect::<Vec<_>>()})
             };
             let event = |_| json!({"round": 1, "content": long(1, 2000)});
             json!({
@@ -3100,6 +3470,16 @@ async fn the_largest_setup_fits_into_every_answer() {
         assert_short(&client.call("get_results", json!({"id": ids[0]})));
         let call = client.call("compare_simulations", json!({"a": ids[0], "b": ids[1]}));
         assert_short(&call);
+        let left_out = &call["structuredContent"]["not_compared"];
+        assert_eq!(left_out.as_array().unwrap().len(), 8);
+        assert_eq!(left_out[0]["reason"], "different_options");
+        let question = format!(": “{}”", left_out[0]["prompt"].as_str().unwrap());
+        assert!(
+            left_out[0]["message"]
+                .as_str()
+                .unwrap()
+                .ends_with(&question)
+        );
         assert_eq!(
             call["structuredContent"]["factors"]
                 .as_array()

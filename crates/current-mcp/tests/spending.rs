@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use common::{Behaviour, Client, Endpoint, id, small, text, with};
+use common::{Behaviour, Client, Endpoint, id, small, text, until, with};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -88,15 +88,6 @@ impl Till {
 
     fn behave(&self, change: impl FnOnce(&mut Behaviour)) {
         change(&mut self.endpoint.behaviour.lock().unwrap());
-    }
-}
-
-/// Waits for something that takes as long as the computer is busy.
-fn until(what: &str, mut done: impl FnMut() -> bool) {
-    let started = Instant::now();
-    while !done() {
-        assert!(started.elapsed() < Duration::from_secs(120), "{what}");
-        thread::sleep(Duration::from_millis(20));
     }
 }
 

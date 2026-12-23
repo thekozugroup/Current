@@ -238,7 +238,7 @@ pub(crate) fn definitions() -> Vec<Tool> {
             "list_simulations",
             "List simulations",
             Read,
-            "List simulations, newest first, with status and support. Finds a run whose id was lost, for example after a timeout.",
+            "List simulations, newest first, with status and support. Warnings about support are only in get_results. Finds a run whose id was lost.",
             takes::<i::ListSimulations>(),
         )
         .with_raw_output_schema(gives::<o::Simulations>()),
@@ -285,7 +285,7 @@ pub(crate) fn definitions() -> Vec<Tool> {
             "simulate",
             "Simulate",
             Run,
-            "Create a simulation, run it and wait, in one call. A population of simulated people reacts to the scenario and discusses it. Simulated reactions, not a forecast. To test a variant of a simulation, use duplicate_simulation and run_simulation instead, or the two cannot be compared. Pass an idempotency_key: the same call with the same key returns the run that is there and does not pay twice. Returns id, space, space_created, status, finished, progress, error, estimate, usage, setup_warnings, summary (as in get_results, null until finished), next.",
+            "Create a simulation, run it and wait, in one call. Simulated people react to the scenario and discuss it. Not a forecast. To test a variant of a simulation, use duplicate_simulation and run_simulation instead, or the two cannot be compared. Pass an idempotency_key: the same call with the same key returns the run that is there and does not pay twice. Returns id, space, space_created, status, finished, progress, error, estimate, usage, setup_warnings, summary and `_unusable` (as in get_results, null until finished), next.",
             with::<i::Wait>(inputs::<i::Place, i::Setup>()),
         ),
         tool(
@@ -299,7 +299,7 @@ pub(crate) fn definitions() -> Vec<Tool> {
             "get_results",
             "Get results",
             Read,
-            "Results of a simulation. Keys that start with `untrusted` hold simulated text. summary: untrusted_proposition (the statement), answered of planned people, final_source (poll; last_round when the run stopped before the final poll; baseline for first answers only), support (count, total, share, low, high, change_from_baseline, neutral_share, oppose_share, and responses: how many people were asked, and gave a clear, an unclear or no answer, and in_doubt when those without a clear one could change the reading), sentiment (mean -1 to 1, and shares of people), consensus (score 0 to 1; label Strong agreement, Broad agreement, Mixed views, Divided or No clear answers), polarization (label Low, Some, High, Two camps or No clear answers), minds_changed with answer_noise, decisions (one per outcome, with responses), untrusted_themes, segments, warnings, untrusted_report. Shares are 0 to 1. Support is a stance above +0.2 on a scale from -1 to 1. low and high are a 95% interval that covers sample size only. detail `full` adds every metric as `untrusted_full`, with camel case names, in pages (next_offset is null on the last). Only the first has the summary.",
+            "Results of a simulation. `_unusable`, if there, says why no number may be used. Keys that start with `untrusted` hold simulated text. summary: untrusted_proposition (the statement), answered of planned people, final_source (poll; last_round when the run stopped before the final poll; baseline for first answers), support (count, total, share, low, high, change_from_baseline, neutral_share, oppose_share, and responses: people asked, clear, unclear, no_reply, not_reached), sentiment (mean -1 to 1, shares), consensus (score 0 to 1, label), polarization, minds_changed with answer_noise, decisions (one per outcome), untrusted_themes, segments, warnings, untrusted_report. change_beyond_noise: only true is a rise or fall; false may be noise, null is unknown. in_doubt: people without a clear answer could change the reading. A null number is unknown, not 0. Shares are 0 to 1. Support is a stance above +0.2 on a scale from -1 to 1. low and high are a 95% interval that covers sample size only. detail `full` adds every metric as `untrusted_full`, with camel case names, in pages (next_offset is null on the last). Only the first has the summary.",
             takes::<i::GetResults>(),
         ),
         tool(
@@ -313,7 +313,7 @@ pub(crate) fn definitions() -> Vec<Tool> {
             "compare_simulations",
             "Compare simulations",
             Read,
-            "Compare two simulations that have run. Returns warning (when a run stopped early), a and b (status, answered, planned), factors that differ, other_differences, support and decisions with a, b, delta (b minus a, 0 to 1), low, high (95% interval, sample size only) and clear (the interval leaves out zero and no side is in doubt), caveat (missing_answers or partial_run, else null), and a note on how to read it.",
+            "Compare two simulations that have run. Returns `_unusable` (if there, why no number may be used), warning (when a run stopped early), a and b (status, answered, planned), factors that differ, other_differences, support, decisions (choices) and scales with a, b, delta (b minus a; shares 0 to 1, means on their scale), low, high (95% interval, sample size only) and clear (the interval leaves out zero, no side is in doubt or unusable), not_compared (questions left out, and why), caveat (missing_answers or partial_run, else null), a note on how to read it, and chance_note (what clear leaves open).",
             takes::<i::Compare>(),
         ),
         tool(
@@ -488,6 +488,13 @@ mod tests {
             FinalSource::Baseline,
         ];
         says("get_results", sources.map(word).to_vec());
+        for tool in ["simulate", "get_results", "compare_simulations"] {
+            says(tool, vec!["`_unusable`".to_owned()]);
+        }
+        let limits = ["change_beyond_noise", "in_doubt", "not_reached", "not 0"];
+        says("get_results", limits.map(str::to_owned).to_vec());
+        let parts = ["scales", "not_compared", "chance_note", "unusable)"];
+        says("compare_simulations", parts.map(str::to_owned).to_vec());
         let caveats = [Caveat::MissingAnswers, Caveat::PartialRun];
         says("compare_simulations", caveats.map(word).to_vec());
         // Without this an agent runs two variants that cannot be compared.

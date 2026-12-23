@@ -35,11 +35,15 @@ const QUESTION: usize = 200;
 fn simulation_line(s: &output::SimulationRow) -> String {
     let doubt = match s.support_in_doubt {
         Some(true) => ", in doubt",
-        _ => "",
+        Some(false) => "",
+        None => ", missing answers not counted",
     };
+    let of = (s.support_total)
+        .map(|total| format!(" of {total} people"))
+        .unwrap_or_default();
     let support = s
         .support
-        .map(|share| format!(", support {}{doubt}", percent(share)))
+        .map(|share| format!(", support {}{of}{doubt}", percent(share)))
         // Every completed run has a poll behind it.
         .or_else(|| {
             (s.status == input::Status::Completed).then(|| ", no clear answers on support".into())
@@ -87,6 +91,9 @@ pub(super) fn list_simulations(
         .take(limit as usize)
         .map(|s| output::SimulationRow {
             support: s.headline.as_ref().and_then(|h| h.support.known()),
+            support_total: (s.headline.as_ref())
+                .filter(|h| h.support.known().is_some())
+                .map(|h| h.support.total),
             support_in_doubt: (s.headline.as_ref())
                 .and_then(|h| h.support_responses)
                 .map(|responses| responses.in_doubt),

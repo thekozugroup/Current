@@ -191,7 +191,7 @@ pub(crate) struct Event {
     /// Counted from 1. Not after the last round.
     #[schemars(range(min = 1, max = limits::ROUNDS))]
     pub round: u32,
-    /// The news everyone hears, for example `A competitor announces a free tier`.
+    /// The news everyone hears.
     #[schemars(length(max = limits::EVENT))]
     pub content: String,
 }
@@ -205,8 +205,8 @@ pub(crate) struct Place {
     /// Name of the simulation.
     #[schemars(length(max = limits::SIMULATION_NAME))]
     pub name: String,
-    /// A key of your choice. The same key returns the first simulation and never creates or
-    /// runs a second one, so pass one whenever the call may be repeated.
+    /// The same key returns the first simulation and never makes or runs a second one: pass one
+    /// when the call may be repeated.
     #[schemars(length(max = limits::EXTERNAL_KEY))]
     pub idempotency_key: Option<String>,
 }
@@ -217,8 +217,7 @@ pub(crate) struct Setup {
     /// What you want to learn, for example `Would customers accept the new price?`.
     #[schemars(length(max = limits::QUESTION))]
     pub question: String,
-    /// What people should know: an announcement, a policy, notes. Only the first 12,000
-    /// characters are used.
+    /// What people should know. Only the first 12,000 characters are used.
     #[schemars(length(max = limits::BACKGROUND))]
     pub context: Option<String>,
     /// Variables of the scenario, true for everyone. Change one between runs to see its
@@ -304,7 +303,7 @@ pub(crate) struct Changes {
     pub rounds: Option<u32>,
     /// Endpoint, by id or exact name.
     pub provider: Option<String>,
-    /// Model. When the endpoint changes and this is left out, its default model is used.
+    /// Left out with a new endpoint, its default model is used.
     #[schemars(length(max = limits::MODEL))]
     pub model: Option<String>,
     /// New statement. An empty text has a new one written.
@@ -336,7 +335,7 @@ pub(crate) struct Target {
     pub name: Option<String>,
     /// Space to move it to, by id or exact name.
     pub space: Option<String>,
-    /// Needed when a new setup would delete what a failed or cancelled run collected.
+    /// Needed to delete what a run collected.
     pub discard_previous: Option<bool>,
 }
 
