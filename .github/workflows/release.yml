@@ -114,15 +114,13 @@ jobs:
 
   # On the oldest macOS that GitHub still offers, on the newest, and on an Intel Mac for the other half of the programs.
   macos-start:
-    name: Start on ${{ matrix.name }}
+    # GitHub adds the system to the name. A name with `matrix` in it would show as that when the job is skipped.
+    name: Start on a Mac
     needs: [version, macos]
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: macOS 26, os: macos-26 }
-          - { name: macOS 15, os: macos-15 }
-          - { name: macOS 15 (Intel), os: macos-15-intel }
+        os: [macos-26, macos-15, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:

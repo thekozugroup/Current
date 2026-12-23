@@ -1,0 +1,48 @@
+name: Retry
+
+# GitHub cancels a job when it finds no machine for it within about 15 minutes, which happens with Macs on busy days.
+# That leaves main red although nothing is wrong. This runs such jobs again, once, when the rest of the run passed.
+#
+# It has the right to start workflow runs again, and nothing else. It is safe to have: a run repeats the same commit
+# with the same workflow file, this file always comes from main, no code is checked out, and all it takes from the
+# finished run is its number. Pull requests, and with them all forks, are left out by the event.
+on:
+  workflow_run:
+    workflows: [CI, Screens, Release, Icon]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  retry:
+    name: Run again what got no machine
+    if: >-
+      github.event.workflow_run.event == 'push' && github.event.workflow_run.run_attempt == 1 &&
+      github.event.workflow_run.conclusion != 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      actions: write
+      checks: read
+    steps:
+      - name: Look for the reason, and run the jobs again
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+        run: |
+          jobs=$(gh api --paginate "repos/$GH_REPO/actions/runs/$RUN/jobs" \
+            --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | .id')
+          [ -n "$jobs" ] || { echo "No job of this run failed or was cancelled"; exit 0; }
+          for job in $jobs; do
+            reason=$(gh api "repos/$GH_REPO/check-runs/$job/annotations" --jq '.[].message')
+            if ! grep -q "not acquired by Runner" <<< "$reason"; then
+              echo "Job $job had a machine, so a person has to look at this run"
+              exit 0
+            fi
+          done
+          # Straight away there would be no machine either.
+          sleep 1200
+          gh api --method POST "repos/$GH_REPO/actions/runs/$RUN/rerun-failed-jobs"
