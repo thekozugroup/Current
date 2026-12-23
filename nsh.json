@@ -55,6 +55,8 @@
   },
   "macos": {
     "infoPlist": {
+      "LSApplicationCategoryType": "public.app-category.productivity",
+      "NSHumanReadableCopyright": "Copyright © 2026 Current contributors",
       "NSLocalNetworkUsageDescription": "Current connects to model servers on your network when you add one as an endpoint."
     }
   },

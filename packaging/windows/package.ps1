@@ -31,9 +31,21 @@ if (-not $iscc) { throw 'Inno Setup 6 is not installed: winget install JRSoftwar
 # With the C runtime inside both programs, so that they start without the Visual C++ Redistributable.
 $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = '-C target-feature=+crt-static'
 
+# Changes the icon and the version details of a program.
+$rcedit = "$work\rcedit.exe"
+Invoke-WebRequest 'https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe' -OutFile $rcedit
+$expected = '3e7801db1a5edbec91b49a24a094aad776cb4515488ea5a4ca2289c400eade2a'
+if ((Get-FileHash $rcedit -Algorithm SHA256).Hash -ne $expected) { throw 'rcedit is not the expected file' }
+$copyright = (Select-String -Path LICENSE -Pattern '^Copyright').Line
+$company = $copyright -replace '^Copyright \(c\) \d+ '
+
 Write-Output '::group::Build current-mcp'
 cargo build --release --locked --package current-mcp --target $target
 $mcp = "target\$target\release\current-mcp.exe"
+& $rcedit $mcp --set-icon assets\icon\icon.ico --set-file-version $version --set-product-version $version `
+  --set-version-string ProductName Current --set-version-string FileDescription 'MCP server of Current' `
+  --set-version-string InternalName current-mcp --set-version-string OriginalFilename current-mcp.exe `
+  --set-version-string CompanyName $company --set-version-string LegalCopyright $copyright
 Write-Output '::endgroup::'
 
 Write-Output '::group::Build Current'
@@ -48,11 +60,13 @@ Write-Output '::group::Complete and pack Current'
 Copy-Item $mcp "$out\Current\"
 Copy-Item LICENSE "$out\Current\LICENSE.txt"
 # Our icon has a drawing for each size, so it stays clear at 16 pixels. Native Shell scales all sizes from the largest one.
-$rcedit = "$work\rcedit.exe"
-Invoke-WebRequest 'https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe' -OutFile $rcedit
-$expected = '3e7801db1a5edbec91b49a24a094aad776cb4515488ea5a4ca2289c400eade2a'
-if ((Get-FileHash $rcedit -Algorithm SHA256).Hash -ne $expected) { throw 'rcedit is not the expected file' }
-& $rcedit "$out\Current\Current.exe" --set-icon assets\icon\icon.ico
+& $rcedit "$out\Current\Current.exe" --set-icon assets\icon\icon.ico `
+  --set-version-string CompanyName $company --set-version-string LegalCopyright $copyright
+foreach ($program in $mcp, "$out\Current\Current.exe") {
+  $details = (Get-Item $program).VersionInfo
+  $details | Format-List ProductName, ProductVersion, FileDescription, CompanyName, LegalCopyright
+  if ($details.ProductVersion -ne $version -or $details.CompanyName -ne $company) { throw "$program lacks its details" }
+}
 Copy-Item assets\icon\icon.ico "$out\Current\nsh\icon.ico"
 & $bash packaging/licenses/build.sh app .nsh/out/Current/THIRD-PARTY-LICENSES.txt $target
 Compress-Archive "$out\Current" "$dist\Current-$version-windows-x64.zip" -Force

@@ -47,7 +47,13 @@ for file in "$app/Contents/MacOS/Current" "$app/Contents/MacOS/current-mcp"; do
 done
 codesign --verify --deep --strict --all-architectures --verbose=2 "$app"
 codesign --display --verbose=2 "$app"
-for program in Current current-mcp; do vtool -show-build "$app/Contents/MacOS/$program" | grep -E "architecture|minos"; done
+for program in Current current-mcp; do
+  built=$(vtool -show-build "$app/Contents/MacOS/$program" | grep -E "architecture|minos")
+  printf '%s\n' "$built"
+  # GitHub has no Mac with macOS 14 left to start the app on, so at least check what the programs ask for.
+  awk '$1 == "minos" && $2 != "14.0" { newer = 1 } END { exit newer }' <<<"$built" ||
+    { echo "$program was not built for macOS 14" >&2; exit 1; }
+done
 plutil -p "$app/Contents/Info.plist"
 echo "::endgroup::"
 
