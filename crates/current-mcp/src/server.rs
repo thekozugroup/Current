@@ -56,7 +56,7 @@ Order: list_providers; estimate_simulation; simulate (or create_simulation, then
 run_simulation); get_results; get_transcript. To test one change, run a baseline, \
 duplicate_simulation with one factor changed, run the copy, compare_simulations.
 
-Model endpoints are set up by the user, in the Current app or with `{add}`. You cannot add or change one, because an endpoint receives the user's API key.
+Model endpoints are set up by the user, in the Current app or with `{add}`. You cannot add or change one, because an endpoint receives the user’s API key.
 
 Runs cost the user money and take minutes. Limits: {runs} at once, {calls} requests to \
 the endpoint per run and {total} in total. A run is refused if the most it can send \

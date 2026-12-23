@@ -39,7 +39,7 @@ pub(super) fn get_results(server: &Server, args: input::GetResults) -> Result<Re
     let mut text = match &summary {
         Some(summary) => render::summary_text(&simulation.name, simulation.status, summary),
         None => format!(
-            "\"{}\" is {status} and has no results.",
+            "“{}” is {status} and has no results.",
             line(&simulation.name)
         ),
     };
@@ -174,7 +174,7 @@ pub(super) fn transcript(server: &Server, args: input::Transcript) -> Result<Rep
     let end = offset.saturating_add(shown);
     let next_offset = (end < page.total && shown > 0).then_some(end);
     let mut text = format!(
-        "\"{}\": {shown} of {} posts. {BASIS}",
+        "“{}”: {shown} of {} posts. {BASIS}",
         line(&simulation.name),
         page.total
     );
@@ -281,7 +281,7 @@ pub(super) fn compare(server: &Server, args: input::Compare) -> Result<Reply, To
         .filter(|side| side.status != "completed")
         .map(|side| {
             format!(
-                "\"{}\" is {} ({} of {} people answered)",
+                "“{}” is {} ({} of {} people answered)",
                 line(&side.name),
                 side.status,
                 side.answered,
@@ -336,7 +336,7 @@ pub(super) fn compare(server: &Server, args: input::Compare) -> Result<Reply, To
         .map(|warning| format!("Warning: {warning}\n\n"))
         .unwrap_or_default();
     let mut text = format!(
-        "{lead}## \"{}\" against \"{}\"\n{BASIS} Intervals cover sample size only.\n",
+        "{lead}## “{}” against “{}”\n{BASIS} Intervals cover sample size only.\n",
         line(&result.b.name),
         line(&result.a.name)
     );

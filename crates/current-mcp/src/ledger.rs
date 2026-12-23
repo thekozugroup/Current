@@ -38,7 +38,7 @@ impl Default for Limits {
     }
 }
 
-const ONLY_THE_USER: &str = "in the MCP client's configuration. You cannot raise it yourself.";
+const ONLY_THE_USER: &str = "in the MCP client’s configuration. You cannot raise it yourself.";
 
 /// A run this server started and has not counted yet.
 struct Going {
@@ -278,7 +278,7 @@ impl Ledger {
             .keys()
             .map(|id| {
                 let name = core.simulation(id).map(|s| s.name).unwrap_or_default();
-                format!("\"{}\" (`{id}`)", line(&name))
+                format!("“{}” (`{id}`)", line(&name))
             })
             .collect();
         ToolError::new(format!(

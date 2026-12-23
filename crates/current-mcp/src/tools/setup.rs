@@ -117,7 +117,7 @@ pub(super) fn apply(
     if let Some(question) = &changes.question {
         config.question.clone_from(question);
         if config.question.trim() != before.question {
-            changed.push(format!("Question: \"{}\"", show(question)));
+            changed.push(format!("Question: “{}”", show(question)));
         }
     }
     if let Some(context) = &changes.context {
@@ -138,7 +138,7 @@ pub(super) fn apply(
                 if has_the_shape_of_a_key(name) {
                     "One of these names is not the name of a factor.".to_owned()
                 } else {
-                    format!("There is no factor named \"{}\".", show(name))
+                    format!("There is no factor named “{}”.", show(name))
                 },
             ));
         }
@@ -149,7 +149,7 @@ pub(super) fn apply(
             Some(factor) => {
                 if factor.value != new.value.trim() {
                     changed.push(format!(
-                        "Factor {}: \"{}\" to \"{}\"",
+                        "Factor {}: “{}” to “{}”",
                         show(&factor.name),
                         show(&factor.value),
                         show(&new.value)
@@ -163,7 +163,7 @@ pub(super) fn apply(
             }
             None => {
                 changed.push(format!(
-                    "Added the factor {}: \"{}\"",
+                    "Added the factor {}: “{}”",
                     show(&new.name),
                     show(&new.value)
                 ));
@@ -210,7 +210,7 @@ pub(super) fn apply(
         changed.push(if proposition.trim().is_empty() {
             "Statement removed: the model writes a new one".to_owned()
         } else {
-            format!("Statement: \"{}\"", show(proposition))
+            format!("Statement: “{}”", show(proposition))
         });
     }
     config.rounds = changes.rounds.unwrap_or(config.rounds);

@@ -209,7 +209,7 @@ fn run_reply(server: &Server, followed: &Followed) -> Result<Reply, ToolError> {
         let structured = reply("", &result)?.structured;
         let error = result.error.as_deref().unwrap_or_default();
         let failed = ToolError::new(format!(
-            "{before}The run of \"{name}\" (id `{id}`) failed. {error}{notes}"
+            "{before}The run of “{name}” (id `{id}`) failed. {error}{notes}"
         ))
         .next(result.next.unwrap_or_default())
         .structured(structured);
@@ -225,7 +225,7 @@ fn run_reply(server: &Server, followed: &Followed) -> Result<Reply, ToolError> {
                 _ => "Running".to_owned(),
             };
             format!(
-                "{lead}: \"{name}\", id `{id}`. {} ({:.0}%).",
+                "{lead}: “{name}”, id `{id}`. {} ({:.0}%).",
                 result.progress.message, result.progress.percent
             )
         }
@@ -234,7 +234,7 @@ fn run_reply(server: &Server, followed: &Followed) -> Result<Reply, ToolError> {
             render::summary_text(&result.name, status, summary)
         ),
         (None, _) => format!(
-            "\"{name}\" (id `{id}`) is {} and has no answers.",
+            "“{name}” (id `{id}`) is {} and has no answers.",
             result.status
         ),
     };
@@ -436,7 +436,7 @@ fn detail(server: &Server, state: &RunState) -> Result<Reply, ToolError> {
     let estimate = cost(&estimate);
     let usage = usage_out(&simulation.usage);
     let mut text = format!(
-        "\"{}\" is {status}. Id `{}`.",
+        "“{}” is {status}. Id `{}`.",
         line(&simulation.name),
         simulation.id,
     );
@@ -551,7 +551,7 @@ pub(super) fn delete(server: &Server, args: input::ById) -> Result<Reply, ToolEr
         name: simulation.name,
         deleted: true,
     };
-    reply(format!("Deleted \"{}\".", line(&result.name)), &result)
+    reply(format!("Deleted “{}”.", line(&result.name)), &result)
 }
 
 #[cfg(test)]

@@ -348,10 +348,7 @@ fn decisions_text(summary: &Summary) -> String {
             if !decision.untrusted_groups.is_empty() {
                 let answers = decision.untrusted_groups.iter().map(|group| {
                     let example = group.example.as_deref().unwrap_or_default();
-                    format!(
-                        "- n={}: {}. Example: \"{example}\"",
-                        group.count, group.label
-                    )
+                    format!("- n={}: {}. Example: “{example}”", group.count, group.label)
                 });
                 text.push_str(&format!("\n{}\n\n", quoted(answers)));
             }
@@ -471,7 +468,7 @@ pub(crate) fn summary_text(name: &str, state: SimulationStatus, summary: &Summar
             let quote = theme
                 .quote
                 .as_ref()
-                .map(|quote| format!(": \"{}\" ({})", quote.text, quote.name))
+                .map(|quote| format!(": “{}” ({})", quote.text, quote.name))
                 .unwrap_or_default();
             format!(
                 "- {} of writers, lean {}: {}{quote}",
@@ -495,7 +492,7 @@ pub(crate) fn summary_text(name: &str, state: SimulationStatus, summary: &Summar
             let top = segment
                 .top_decision
                 .as_ref()
-                .map(|top| format!(", mostly \"{}\"", line(top)))
+                .map(|top| format!(", mostly “{}”", line(top)))
                 .unwrap_or_default();
             text.push_str(&format!(
                 "- {} (n={}): support {support}, sentiment {}{top}\n",

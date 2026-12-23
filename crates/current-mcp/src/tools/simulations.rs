@@ -196,9 +196,7 @@ fn draft_text(draft: &output::Draft, next: &str) -> String {
     let provider = draft
         .provider
         .as_ref()
-        .map_or("no endpoint".to_owned(), |p| {
-            format!("\"{}\"", line(&p.name))
-        });
+        .map_or("no endpoint".to_owned(), |p| format!("“{}”", line(&p.name)));
     let mut text = format!(
         "\n{} people, {} rounds, model {} on {provider}, {} requests to the endpoint planned, {} at most.{}",
         draft.population_size,
@@ -295,7 +293,7 @@ fn existing(
         _ => "get_simulation with this id.",
     };
     let text = format!(
-        "This idempotency key was used before, so nothing was created and the other arguments were ignored. It belongs to \"{}\", id `{}`, which is {}.{}",
+        "This idempotency key was used before, so nothing was created and the other arguments were ignored. It belongs to “{}”, id `{}`, which is {}.{}",
         line(&draft.name),
         draft.id,
         draft.status,
@@ -325,7 +323,7 @@ pub(super) fn create(
     }
     let draft = draft(server, &made.simulation)?;
     let text = format!(
-        "Created the draft \"{}\" in \"{}\"{}. Id `{}`.{}",
+        "Created the draft “{}” in “{}”{}. Id `{}`.{}",
         line(&draft.name),
         line(&draft.space.name),
         if made.space_created {
@@ -443,10 +441,10 @@ fn try_update(
     if let Some(name) = target.name.as_deref().map(str::trim)
         && name != before.name
     {
-        changed.push(format!("Name: \"{}\"", line(name)));
+        changed.push(format!("Name: “{}”", line(name)));
     }
     if let Some(space) = space.as_ref().filter(|space| space.id != before.space_id) {
-        changed.push(format!("Space: \"{}\"", line(&space.name)));
+        changed.push(format!("Space: “{}”", line(&space.name)));
     }
     if changed.is_empty() {
         return Err(ToolError::new("Nothing would change.").next("Pass at least one new value."));
@@ -486,7 +484,7 @@ fn try_update(
         _ => "run_simulation with this id.",
     };
     let text = format!(
-        "Changed \"{}\", id `{}`, now revision {}.{}{lost}\n{}",
+        "Changed “{}”, id `{}`, now revision {}.{}{lost}\n{}",
         line(&draft.name),
         draft.id,
         draft.revision,
@@ -559,7 +557,7 @@ pub(super) fn duplicate(server: &Server, args: input::Duplicate) -> Result<Reply
         "run_simulation with this id, then compare_simulations."
     };
     let text = format!(
-        "Created the draft \"{}\", id `{}`.{}\n{}",
+        "Created the draft “{}”, id `{}`.{}\n{}",
         line(&draft.name),
         draft.id,
         if changed.is_empty() {
@@ -582,7 +580,7 @@ pub(super) fn estimate(server: &Server, args: input::Estimate) -> Result<Reply, 
         (Some(id), None) => {
             let simulation = server.core.simulation(&id)?;
             let estimate = server.core.estimate_for(&id, simulation.config)?;
-            let name = format!("\"{}\"", line(&simulation.name));
+            let name = format!("“{}”", line(&simulation.name));
             (Some(id), name, estimate)
         }
         (None, Some(setup)) => {

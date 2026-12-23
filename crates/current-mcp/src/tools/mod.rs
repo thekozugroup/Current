@@ -184,21 +184,21 @@ pub(crate) fn definitions() -> Vec<Tool> {
         tool(
             "update_simulation",
             Replace,
-            "Change any part of a simulation's setup, its name or its space. Nested arguments have the shapes of create_simulation. A new setup for a failed or cancelled simulation deletes what that run collected. A completed simulation keeps its setup: use duplicate_simulation.",
+            "Change any part of a simulation’s setup, its name or its space. Nested arguments have the shapes of create_simulation. A new setup for a failed or cancelled simulation deletes what that run collected. A completed simulation keeps its setup: use duplicate_simulation.",
             schema::brief(inputs::<i::Target, i::Changes>()),
         )
         .with_raw_output_schema(gives::<o::Updated>()),
         tool(
             "duplicate_simulation",
             Add,
-            "Copy a simulation as a new draft, optionally with changes to any part of its setup, to test one variable. The copy keeps the original's statement and seed, so duplicate after the original has run. `changes` takes the arguments of update_simulation except id, name and space.",
+            "Copy a simulation as a new draft, optionally with changes to any part of its setup, to test one variable. The copy keeps the original’s statement and seed, so duplicate after the original has run. `changes` takes the arguments of update_simulation except id, name and space.",
             schema::brief(takes::<i::Duplicate>()),
         )
         .with_raw_output_schema(gives::<o::Duplicated>()),
         tool(
             "estimate_simulation",
             Read,
-            "What a run costs: calls (requests to the endpoint that are planned) and max_calls (the most it can send, with second questions after unclear answers), whether max_calls fits this server's limits, people per segment, problems and warnings. Takes the id of a simulation or a setup that is not saved. Use it before a large run.",
+            "What a run costs: calls (requests to the endpoint that are planned) and max_calls (the most it can send, with second questions after unclear answers), whether max_calls fits this server’s limits, people per segment, problems and warnings. Takes the id of a simulation or a setup that is not saved. Use it before a large run.",
             schema::brief(takes::<i::Estimate>()),
         )
         .with_raw_output_schema(gives::<o::Estimate>()),
@@ -217,7 +217,7 @@ pub(crate) fn definitions() -> Vec<Tool> {
         tool(
             "get_simulation",
             Read,
-            "A simulation's status, progress, setup, estimate and usage so far. While it is running, waits up to 45 s for it to end; pass wait_seconds to wait longer or 0 to return at once. Returns id, name, space, status, revision, finished, progress, error, provider, model, config (named as the arguments of create_simulation, the statement as untrusted_proposition), problems, estimate, usage, next.",
+            "A simulation’s status, progress, setup, estimate and usage so far. While it is running, waits up to 45 s for it to end; pass wait_seconds to wait longer or 0 to return at once. Returns id, name, space, status, revision, finished, progress, error, provider, model, config (named as the arguments of create_simulation, the statement as untrusted_proposition), problems, estimate, usage, next.",
             takes::<i::Get>(),
         ),
         tool(
@@ -350,6 +350,30 @@ mod tests {
             let text = serde_json::to_string(&tool).unwrap();
             assert!(!text.contains("$ref"), "{}", tool.name);
         }
+    }
+
+    /// What tools and their arguments say about themselves, apart from code in backticks.
+    #[test]
+    fn descriptions_have_curly_marks() {
+        fn check(value: &serde_json::Value, read: &mut usize) {
+            match value {
+                serde_json::Value::Object(map) => {
+                    for (key, value) in map {
+                        if let ("description", Some(text)) = (&**key, value.as_str()) {
+                            let plain: String = text.split('`').step_by(2).collect();
+                            assert!(!plain.contains(['"', '\'']), "{text}");
+                            *read += 1;
+                        }
+                        check(value, read);
+                    }
+                }
+                serde_json::Value::Array(items) => items.iter().for_each(|v| check(v, read)),
+                _ => {}
+            }
+        }
+        let mut read = 0;
+        check(&serde_json::to_value(definitions()).unwrap(), &mut read);
+        assert!(read > 100, "{read}");
     }
 
     #[test]

@@ -430,7 +430,14 @@ The server and the desktop app use the same folder:
 | Windows | `%APPDATA%\Current\data` |
 
 It holds `current.db` (SQLite) and `secrets.json`. `--data-dir` or `CURRENT_DATA_DIR`
-selects another folder; use the same one for the app and the server. The Flatpak app keeps
+selects another folder; use the same one for the app and the server.
+
+**The app and the server must be the same version** when they share a data folder. A newer
+version updates the database when it first opens it and keeps a copy of the old file beside
+it. An older server then refuses to start and says so: install the one of the app's version.
+A server that is already running when the app is updated has to be restarted by its client.
+
+The Flatpak app keeps
 its data in `~/.var/app/io.github.thekozugroup.Current/data/current/`:
 [run the server inside it](#with-the-flatpak-app).
 

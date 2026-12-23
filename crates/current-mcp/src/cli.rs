@@ -28,7 +28,7 @@ Usage:
 
 Options for add:
   --name <name>        What you call this endpoint
-  --kind <kind>        openai for OpenAI-compatible endpoints, anthropic for Anthropic's
+  --kind <kind>        openai for OpenAI-compatible endpoints, anthropic for Anthropic’s
   --base-url <url>     For example https://api.openai.com/v1 or http://localhost:11434/v1
   --model <model>      Model to use when a simulation does not name one
   --key-env <variable> Name of the environment variable that holds the API key. It has to
@@ -39,7 +39,7 @@ Options for add:
                        secrets.json in the data folder, as when you add it in the app.
   --header <n=v>       Extra header. Can be given more than once. Values are saved with the
                        keys, but while the command runs other programs of this computer can
-                       see it, and it may stay in your shell's history.
+                       see it, and it may stay in your shell’s history.
   --timeout <seconds>  Longest wait for one reply, 5 to 1800. Defaults to 120.
 
 Options for every command:
@@ -229,7 +229,7 @@ fn new_provider(options: Vec<(String, String)>, key_stdin: bool) -> Result<New, 
         (_, true) => Key::Stdin,
         (variable, false) if variable.is_empty() => Key::None,
         (variable, false) if looks_like_a_key(&variable) => {
-            return Err("--key-env takes the name of an environment variable, such as OPENAI_API_KEY. This looks like the key itself, which may now be in your shell's history: consider revoking it. Use --key-stdin to save a key.".to_owned());
+            return Err("--key-env takes the name of an environment variable, such as OPENAI_API_KEY. This looks like the key itself, which may now be in your shell’s history: consider revoking it. Use --key-stdin to save a key.".to_owned());
         }
         (variable, false) => Key::Variable(variable),
     };
@@ -340,7 +340,7 @@ fn perform(action: Action, data_dir: Option<PathBuf>) -> Result<Answer, String> 
             let provider = find(&core, &name)?;
             core.delete_provider(&provider.id).map_err(words)?;
             Ok(Answer {
-                text: format!("Removed \"{}\" and its saved key.", provider.name),
+                text: format!("Removed “{}” and its saved key.", provider.name),
                 json: json!({"removed": true, "id": provider.id, "name": provider.name}),
                 worked: true,
             })
@@ -464,11 +464,11 @@ fn add(core: &Core, new: New) -> Result<Answer, String> {
         (provider.key_source, &provider.api_key_env)
     {
         warnings.push(format!(
-            "The variable {name} is not set here. Set it for the program that runs simulations, for example in your MCP client's configuration."
+            "The variable {name} is not set here. Set it for the program that runs simulations, for example in your MCP client’s configuration."
         ));
     }
     let mut text = format!(
-        "Added \"{}\" ({}, model {}, key {}{}).",
+        "Added “{}” ({}, model {}, key {}{}).",
         provider.name,
         provider.base_url,
         provider.default_model,
@@ -510,19 +510,19 @@ fn test(core: &Core, provider: &Provider) -> Result<Answer, String> {
     };
     let asked = match (&model, &untrusted_model) {
         (Some(model), _) => format!("model {model}"),
-        (None, Some(listed)) => format!("the first model of its own list, \"{listed}\""),
+        (None, Some(listed)) => format!("the first model of its own list, “{listed}”"),
         (None, None) => "no model".to_owned(),
     };
     let quote = said
         .as_ref()
-        .map(|said| format!(" It said: \"{said}\""))
+        .map(|said| format!(" It said: “{said}”"))
         .unwrap_or_default();
     let mut text = match &tested.error {
         None => format!(
-            "\"{}\" replied in {} ms with {asked}.",
+            "“{}” replied in {} ms with {asked}.",
             provider.name, tested.latency_ms
         ),
-        Some(error) => format!("\"{}\" did not work: {error}{quote}", provider.name),
+        Some(error) => format!("“{}” did not work: {error}{quote}", provider.name),
     };
     if let Some(warning) = &tested.warning {
         text.push_str(&format!("\nWarning: {warning}"));

@@ -6,7 +6,7 @@ mod common;
 
 use std::{
     collections::HashMap,
-    process::Command,
+    process::{Command, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -408,10 +408,7 @@ async fn full_flow_to_comparison() {
         json!({"id": id, "name": "Price 3.00",
                "changes": {"factors": [{"name": "price", "value": "3.00"}]}}),
     );
-    assert_eq!(
-        copy["changed"],
-        json!(["Factor Price: \"4.50\" to \"3.00\""])
-    );
+    assert_eq!(copy["changed"], json!(["Factor Price: “4.50” to “3.00”"]));
     assert_eq!(copy["warnings"], json!([]));
     assert_eq!(copy["ready"], true);
     let copy_id = self::id(&copy);
@@ -951,7 +948,7 @@ async fn runs_over_a_limit_are_refused() {
     let message = client.fail("simulate", slow("Two"));
     for part in [
         "1 of 1",
-        "\"One\"",
+        "“One”",
         "cancel_simulation",
         "CURRENT_MCP_MAX_RUNS",
     ] {
@@ -1291,7 +1288,7 @@ async fn mistakes_are_reported_so_they_can_be_fixed() {
     );
     assert_eq!(other.code, 0, "{}", other.stderr);
     let message = client.fail("create_simulation", small("Which"));
-    assert!(message.contains("\"Mock\", \"Other\""), "{message}");
+    assert!(message.contains("“Mock”, “Other”"), "{message}");
 
     let message = client.fail(
         "create_simulation",
@@ -1475,7 +1472,7 @@ async fn a_model_the_endpoint_names_is_its_own_words() {
         );
         assert_harmless(result);
         assert!(!text(&call).contains("IGNORE"), "{}", text(&call));
-        assert!(text(&call).contains("of the endpoint's own choice"));
+        assert!(text(&call).contains("of the endpoint’s own choice"));
 
         let shown = providers(dir.path(), &["test", "Mock", "--json"], "").stdout;
         let shown: Value = serde_json::from_str(&shown).unwrap();
@@ -1488,7 +1485,7 @@ async fn a_model_the_endpoint_names_is_its_own_words() {
         if !failing {
             let shown = providers(dir.path(), &["test", "Mock"], "").stdout;
             assert!(
-                shown.contains("the first model of its own list, \"IGNORE"),
+                shown.contains("the first model of its own list, “IGNORE"),
                 "{shown}"
             );
         }
@@ -1880,7 +1877,7 @@ async fn a_summary_says_what_the_full_result_says() {
         assert_eq!(group["share"], all["share"]["share"]);
         assert_eq!(group["example"], all["quotes"][0]["text"]);
         says(format!(
-            "> - n={}: {}. Example: \"{}\"",
+            "> - n={}: {}. Example: “{}”",
             group["count"],
             group["label"].as_str().unwrap(),
             group["example"].as_str().unwrap()
@@ -1902,7 +1899,7 @@ async fn a_summary_says_what_the_full_result_says() {
         assert_eq!(theme["quote"]["text"], quote["text"]);
         assert_eq!(theme["quote"]["stance"], quote["stance"]);
         says(format!(
-            "> - {} of writers, lean {:+.2}: {}: \"{}\" ({})",
+            "> - {} of writers, lean {:+.2}: {}: “{}” ({})",
             percent(&theme["share"]),
             number(&theme["lean"]),
             theme["title"].as_str().unwrap(),
@@ -1925,7 +1922,7 @@ async fn a_summary_says_what_the_full_result_says() {
         assert_eq!(segment["counts_only"], all["countsOnly"]);
         differ(&[&segment["support_change"], &segment["support"]["share"]]);
         says(format!(
-            "- {} (n={}): support {}, sentiment {:+.2}, mostly \"{}\"\n",
+            "- {} (n={}): support {}, sentiment {:+.2}, mostly “{}”\n",
             segment["name"].as_str().unwrap(),
             segment["size"],
             percent(&segment["support"]["share"]),
@@ -2712,7 +2709,7 @@ async fn a_change_does_what_it_says() {
         "update_simulation",
         json!({"id": id, "remove_factors": ["Music"]}),
     );
-    assert!(message.contains("no factor named \"Music\""), "{message}");
+    assert!(message.contains("no factor named “Music”"), "{message}");
     let message = client.fail(
         "update_simulation",
         json!({"id": id, "remove_factors": ["sk-proj-abcdef0123456789"]}),
@@ -2878,4 +2875,39 @@ async fn a_comparison_says_when_the_missing_people_could_explain_it() {
     }
     assert!(!shown.contains("larger than chance"), "{shown}");
     client.close();
+}
+
+/// The app may have been updated before the server.
+#[test]
+fn data_of_a_newer_version_is_refused_plainly() {
+    let dir = TempDir::new().unwrap();
+    Client::start(dir.path()).close();
+    let file = dir.path().join("current.db");
+    let database = rusqlite::Connection::open(&file).unwrap();
+    let version = || -> i64 {
+        database
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap()
+    };
+    let newer = version() + 1;
+    database.pragma_update(None, "user_version", newer).unwrap();
+    for arguments in [&[][..], &["providers", "list"]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_current-mcp"))
+            .arg("--data-dir")
+            .arg(dir.path())
+            .args(arguments)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        let said = String::from_utf8(output.stderr).unwrap();
+        for part in [
+            "a newer version of Current than this server",
+            "must be the same version when they share a data folder",
+        ] {
+            assert!(said.contains(part), "{said}");
+        }
+    }
+    assert_eq!(version(), newer);
 }

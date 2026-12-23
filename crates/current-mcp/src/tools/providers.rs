@@ -30,7 +30,7 @@ pub(crate) fn provider_out(provider: current_core::Provider) -> output::Provider
 /// How the user adds an endpoint. The agent passes this on.
 fn how_to_add() -> String {
     format!(
-        "Ask the user to add one in the Current app under Settings, or with `{}` in a terminal. You cannot do this yourself, because an endpoint receives the user's API key.",
+        "Ask the user to add one in the Current app under Settings, or with `{}` in a terminal. You cannot do this yourself, because an endpoint receives the user’s API key.",
         program::command("providers add")
     )
 }
@@ -62,7 +62,7 @@ pub(super) fn list_providers(server: &Server) -> Result<Reply, ToolError> {
         }
         if let (Some(name), "none") = (&p.api_key_env, p.key_source.as_str()) {
             text.push_str(&format!(
-                ". The variable {name} is not set for this server: the user adds it to the MCP client's configuration"
+                ". The variable {name} is not set for this server: the user adds it to the MCP client’s configuration"
             ));
         }
     }
@@ -110,11 +110,11 @@ pub(super) async fn test_provider(
         (None, Some(tested.model).filter(|model| !model.is_empty()))
     };
     let mut text = format!(
-        "\"{}\" with model {}: ",
+        "“{}” with model {}: ",
         line(&provider.name),
         model
             .as_deref()
-            .map_or_else(|| "of the endpoint's own choice".to_owned(), line)
+            .map_or_else(|| "of the endpoint’s own choice".to_owned(), line)
     );
     match &tested.error {
         None => text.push_str(&format!("replied in {} ms.", tested.latency_ms)),
@@ -168,7 +168,7 @@ pub(super) fn find_provider(
     let mut providers = server.core.providers()?;
     let names = providers
         .iter()
-        .map(|p| format!("\"{}\"", line(&p.name)))
+        .map(|p| format!("“{}”", line(&p.name)))
         .collect::<Vec<_>>()
         .join(", ");
     let none = || ToolError::new("No model endpoint is set up.").next(how_to_add());

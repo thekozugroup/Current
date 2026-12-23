@@ -144,7 +144,7 @@ impl From<ApiError> for ToolError {
                 "Check the id. list_simulations, list_spaces and list_providers show the ids that exist."
             }
             ErrorCode::Busy => "Wait a moment and call the tool again.",
-            ErrorCode::Conflict => "Check the simulation's status with get_simulation.",
+            ErrorCode::Conflict => "Check the simulation’s status with get_simulation.",
             ErrorCode::Storage => {
                 "Ask the user to check that the data folder exists and that this account can write to it."
             }

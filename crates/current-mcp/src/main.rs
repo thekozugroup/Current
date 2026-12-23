@@ -34,8 +34,8 @@ Usage:
 
 Options:
   --data-dir <path>          Folder with the database and keys file. The desktop app and
-                             the server must use the same one to see each other's work.
-                             Defaults to the app's folder.
+                             the server must use the same one to see each other’s work.
+                             Defaults to the app’s folder.
   --max-concurrent-runs <n>  Runs this server may have going at once. Defaults to 2.
   --max-calls-per-run <n>    Most requests one run may send to the endpoint, counting
                              retries and a second question after every answer. Defaults
@@ -125,7 +125,7 @@ fn parse_args(
             // It could be a key that was pasted in the wrong place.
             _ if flag.starts_with('-') && !cli::looks_like_a_key(flag) => {
                 return Err(format!(
-                    "Unknown option \"{flag}\". See {}.",
+                    "Unknown option “{flag}”. See {}.",
                     program::command("--help")
                 ));
             }
@@ -196,11 +196,21 @@ fn tracing_to_stderr() {
         .try_init();
 }
 
+/// Opens the data. The advice for a newer file is about this program, not about the app.
 fn open(data_dir: Option<PathBuf>) -> Result<Arc<Core>, current_core::ApiError> {
-    match data_dir {
+    let core = match data_dir {
         Some(dir) => Core::open(dir, CoreOptions::default()),
         None => Core::global(),
-    }
+    };
+    core.map_err(|mut error| {
+        if error.message == current_core::NEWER_DATA {
+            error.message = format!(
+                "The data folder was last opened by a newer version of Current than this server, {}. The app and the server must be the same version when they share a data folder. Install the current-mcp of the app’s version. Nothing was changed.",
+                env!("CARGO_PKG_VERSION")
+            );
+        }
+        error
+    })
 }
 
 fn serve(data_dir: Option<PathBuf>, limits: Limits) -> ExitCode {
@@ -354,19 +364,21 @@ mod tests {
 
     #[test]
     fn a_pasted_key_is_not_repeated() {
+        // Joined here, so that no text in the source has the form of a key.
+        let secret = ["sk", "proj", "abcdefghijklmnop"].join("-");
         for key in [
-            "sk-proj-abcdefghijklmnop",
-            "-sk-proj-abcdefghijklmnop",
-            "--sk-proj-abc=defghijklmnop",
-            "AKfjq3Lm9Zt2Qv8Xc4Bn7Ds1",
-            "short",
+            secret.clone(),
+            format!("-{secret}"),
+            format!("--{}", secret.replace("abc", "abc=")),
+            ["AKfjq3Lm9Zt2", "Qv8Xc4Bn7Ds1"].concat(),
+            "short".to_owned(),
         ] {
-            let message = parse(&[key]).unwrap_err();
-            for start in [key, &key[..5]] {
+            let message = parse(&[&key]).unwrap_err();
+            for start in [&*key, &key[..5]] {
                 assert!(!message.contains(start), "{message}");
             }
         }
-        assert!(parse(&["--port=1"]).unwrap_err().contains("\"--port\""));
+        assert!(parse(&["--port=1"]).unwrap_err().contains("“--port”"));
     }
 
     #[test]

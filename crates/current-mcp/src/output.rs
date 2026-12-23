@@ -64,7 +64,7 @@ pub(crate) struct TestedProvider {
     pub provider: Ref,
     /// Null when no person named the model, see `untrusted_model`.
     pub model: Option<String>,
-    /// First model of the endpoint's list. Asked when none is named or set as default.
+    /// First model of the endpoint’s list. Asked when none is named or set as default.
     pub untrusted_model: Option<String>,
     /// Whether the model replied.
     pub ok: bool,
@@ -454,7 +454,7 @@ pub(crate) struct Report {
     pub confidence_note: String,
 }
 
-/// The compact form of a run's results.
+/// The compact form of a run’s results.
 #[derive(Debug, Serialize)]
 pub(crate) struct Summary {
     /// What this is and is not.
@@ -491,7 +491,7 @@ pub(crate) struct Results {
     pub estimate: Cost,
     pub usage: Usage,
     /// Every metric, only with `detail: "full"`. Its names are camel case, as in the
-    /// app's API.
+    /// app’s API.
     pub untrusted_full: Option<Map<String, Value>>,
     pub next: Option<String>,
 }
@@ -501,7 +501,7 @@ pub(crate) struct Post {
     pub seq: u32,
     pub round: u32,
     pub author_id: String,
-    /// Author's stance when they wrote it, -1 to 1. Null when they had not taken a clear one.
+    /// Author’s stance when they wrote it, -1 to 1. Null when they had not taken a clear one.
     pub stance: Option<f64>,
     pub replies: u32,
     pub agrees: u32,

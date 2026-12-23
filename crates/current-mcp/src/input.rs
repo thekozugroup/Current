@@ -30,7 +30,7 @@ pub(crate) struct CreateSpace {
 pub(crate) struct TestProvider {
     /// Endpoint, by id or exact name. May be left out when only one is set up.
     pub provider: Option<String>,
-    /// Model to ask. Defaults to the endpoint's default model.
+    /// Model to ask. Defaults to the endpoint’s default model.
     #[schemars(length(max = limits::MODEL))]
     pub model: Option<String>,
 }
@@ -197,7 +197,7 @@ pub(crate) struct Setup {
     pub rounds: Option<u32>,
     /// Model endpoint, by id or exact name. May be left out when only one is set up.
     pub provider: Option<String>,
-    /// Model to use. Defaults to the endpoint's default model.
+    /// Model to use. Defaults to the endpoint’s default model.
     #[schemars(length(max = limits::MODEL))]
     pub model: Option<String>,
     /// Statement that support is measured against. Written by the
@@ -297,7 +297,7 @@ pub(crate) struct Target {
 pub(crate) struct Duplicate {
     /// Simulation to copy.
     pub id: String,
-    /// Name of the copy. Defaults to the original name with "copy".
+    /// Name of the copy. Defaults to the original name with “copy”.
     #[schemars(length(max = limits::SIMULATION_NAME))]
     pub name: Option<String>,
     /// What to change in the copy. Same fields and shapes as in update_simulation.
@@ -384,7 +384,7 @@ pub(crate) struct Compare {
     pub b: String,
 }
 
-/// Arguments of a call whose names fit the tool's schema.
+/// Arguments of a call whose names fit the tool’s schema.
 pub(crate) struct Arguments<'a> {
     values: Value,
     schema: &'a JsonObject,

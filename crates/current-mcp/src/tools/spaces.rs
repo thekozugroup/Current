@@ -84,7 +84,7 @@ pub(super) fn create_space(server: &Server, args: input::CreateSpace) -> Result<
     let space = space_out(space);
     reply(
         format!(
-            "Created the space \"{}\", id `{}`.",
+            "Created the space “{}”, id `{}`.",
             line(&space.name),
             space.id
         ),
