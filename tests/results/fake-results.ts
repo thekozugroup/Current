@@ -576,6 +576,7 @@ class Run {
     return {
       id: this.id,
       status: this.status,
+      revision: 1,
       progress: this.progress(),
       usage: this.usage(),
       headline: this.headline(),

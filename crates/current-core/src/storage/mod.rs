@@ -293,7 +293,7 @@ impl Store {
         origin: &Origin,
     ) -> Result<(String, bool), ApiError> {
         self.write(|t| {
-            if let Some(existing) = find_key(t, key)? {
+            if let Some(existing) = hand_out(t, key)? {
                 return Ok((existing, false));
             }
             insert_simulation(t, id, space_id, name, config, origin)?;
@@ -305,9 +305,12 @@ impl Store {
         })
     }
 
-    /// Id of the simulation with an external key.
+    /// Id of the simulation with an external key. From now on the caller counts on it.
     pub(crate) fn simulation_id_by_key(&self, key: &str) -> Result<Option<String>, ApiError> {
-        find_key(&self.lock(), key)
+        if find_key(&self.lock(), key)?.is_none() {
+            return Ok(None);
+        }
+        self.write(|t| hand_out(t, key))
     }
 
     /// Where the statement in a simulation's setup comes from.
@@ -349,11 +352,12 @@ impl Store {
                 .optional()?;
             let (simulation, origin) = before.ok_or_else(|| ApiError::not_found("simulation"))?;
             same_revision(expected, simulation.revision)?;
-            let renamed = name.is_some_and(|name| name != simulation.name);
+            let changed = name.is_some_and(|name| name != simulation.name)
+                || space_id.is_some_and(|space_id| space_id != simulation.space_id);
             t.execute(
                 "UPDATE simulations SET name = coalesce(?2, name), space_id = coalesce(?3, space_id),
                     updated_at = ?4, revision = revision + ?5 WHERE id = ?1",
-                params![id, name, space_id, now(), renamed],
+                params![id, name, space_id, now(), changed],
             )?;
             let Some(mut config) = config else {
                 return read_simulation(t, id);
@@ -411,10 +415,12 @@ impl Store {
         found(changed, "simulation")
     }
 
-    pub(crate) fn delete_unused_draft(&self, id: &str, revision: u32) -> Result<bool, ApiError> {
+    /// Deletes a draft that is still as given and that no other caller got by its key.
+    pub(crate) fn delete_unused_draft(&self, made: &Simulation) -> Result<bool, ApiError> {
         let changed = self.lock().execute(
-            "DELETE FROM simulations WHERE id = ?1 AND status = 'draft' AND revision = ?2",
-            params![id, revision],
+            "DELETE FROM simulations WHERE id = ?1 AND status = 'draft' AND revision = ?2
+                AND space_id = ?3 AND handed_out = 0",
+            params![made.id, made.revision, made.space_id],
         )?;
         Ok(changed > 0)
     }
@@ -526,6 +532,15 @@ fn find_key(connection: &Connection, key: &str) -> Result<Option<String>, ApiErr
             |row| row.get(0),
         )
         .optional()?)
+}
+
+/// Finds a simulation by its key for a caller that did not make it, and remembers that.
+fn hand_out(t: &Connection, key: &str) -> Result<Option<String>, ApiError> {
+    t.execute(
+        "UPDATE simulations SET handed_out = 1 WHERE external_key = ?1 AND handed_out = 0",
+        [key],
+    )?;
+    find_key(t, key)
 }
 
 /// Deletes what a run collected.
@@ -717,6 +732,13 @@ mod tests {
         for step in &migrations::MIGRATIONS[1..version] {
             old.execute_batch(step).unwrap();
         }
+        if version > 2 {
+            old.execute(
+                "UPDATE agent_states SET unclear = '[\"stance\",\"o1\"]', copied_example = 1 WHERE agent_id = 'a1'",
+                [],
+            )
+            .unwrap();
+        }
         if version > 1 {
             old.execute(
                 "INSERT INTO issues (simulation_id, phase, message) VALUES ('sim1', 'rounds', 'Old trouble')",
@@ -744,6 +766,15 @@ mod tests {
             let data = store.run_data("sim1").unwrap();
             assert_eq!((data.agents.len(), data.states.len()), (2, 2));
             assert!(data.states.iter().all(|state| state.stance.is_some()));
+            // What stayed unclear comes along from the version that first kept it.
+            let mark = |id: &str| {
+                let state = data.states.iter().find(|s| s.agent_id == id).unwrap();
+                (state.unclear.join(" "), state.copied_example)
+            };
+            let kept = version > 2;
+            let marked = if kept { "stance o1" } else { "" };
+            assert_eq!(mark("a1"), (marked.to_owned(), kept), "{version}");
+            assert_eq!(mark("a2"), (String::new(), false));
             assert_eq!(data.issues.len(), usize::from(version > 1));
             // Everything the results have now is computed from what was stored then.
             let results = crate::metrics::compute("sim1", simulation.status, &data).unwrap();

@@ -15,7 +15,8 @@ use std::{
 
 use common::{Fault, Lab, options, send};
 use current_core::{
-    Core, ErrorCode, RunRequest, SimulationConfig, SimulationStatus, SimulationUpdate, SpaceCreate,
+    Core, ErrorCode, RunRequest, SimulationConfig, SimulationCreate, SimulationStatus,
+    SimulationUpdate, SpaceCreate,
 };
 use serde_json::{Value, json};
 
@@ -186,14 +187,17 @@ async fn a_revision_counts_changes_to_name_and_setup() {
     assert_eq!(update(json!({"name": "Prices"})).await, 1, "the same name");
     assert_eq!(update(json!({"config": first["config"]})).await, 1);
     let space = lab.call("spaces/create", json!({"name": "Else"})).await;
-    assert_eq!(update(json!({"spaceId": space["id"]})).await, 1, "a move");
-    assert_eq!(update(json!({"name": "Other"})).await, 2);
+    let there = json!({"spaceId": space["id"]});
+    assert_eq!(update(there.clone()).await, 2, "a move");
+    assert_eq!(update(there).await, 2, "the same space");
+    let both = json!({"name": "Other", "spaceId": lab.space});
+    assert_eq!(update(both).await, 3, "a move and a new name");
     let mut config = first["config"].clone();
     config["rounds"] = json!(1);
     config["events"] = json!([]);
-    let both = json!({"name": "Third", "config": config, "expectedRevision": 2});
+    let both = json!({"name": "Third", "config": config, "expectedRevision": 3});
     let now = update(both.clone()).await;
-    assert!(now > 2);
+    assert_eq!(now, 4, "a new name and a new setup");
     let mut stale = both;
     stale["id"] = json!(id);
     stale["name"] = json!("Never");
@@ -441,7 +445,7 @@ async fn undoing_leaves_alone_what_somebody_uses() {
     let lab = Lab::new("openai", Fault::None, 300).await;
     let space = lab.core.find_or_create_space("New").unwrap().space.id;
     let id = lab.create(lab.config()).await;
-    let revision = lab.core.simulation(&id).unwrap().revision;
+    let made = lab.core.simulation(&id).unwrap();
     lab.core
         .update_simulation(current_core::SimulationUpdate {
             id: id.clone(),
@@ -450,17 +454,115 @@ async fn undoing_leaves_alone_what_somebody_uses() {
             ..Default::default()
         })
         .unwrap();
-    assert!(!lab.core.delete_unused_draft(&id, revision).unwrap());
+    assert!(!lab.core.delete_unused_draft(&made).unwrap());
     assert!(!lab.core.delete_empty_space(&space).unwrap());
     lab.core.run_simulation(&id).unwrap();
-    let now = lab.core.simulation(&id).unwrap().revision;
-    assert!(!lab.core.delete_unused_draft(&id, now).unwrap());
+    let now = lab.core.simulation(&id).unwrap();
+    assert!(!lab.core.delete_unused_draft(&now).unwrap());
     lab.core.delete_simulation(&id).unwrap();
     assert!(lab.core.delete_empty_space(&space).unwrap());
     assert!(!lab.core.delete_empty_space(&space).unwrap());
     let id = lab.create(lab.config()).await;
-    assert!(lab.core.delete_unused_draft(&id, 1).unwrap());
+    let made = lab.core.simulation(&id).unwrap();
+    assert!(lab.core.delete_unused_draft(&made).unwrap());
     assert!(lab.core.simulation(&id).is_err());
+}
+
+/// Each core has its own connection, as a process would.
+#[test]
+fn a_draft_that_another_process_got_by_its_key_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let [one, two] = [(); 2].map(|()| Core::open(dir.path(), options()).unwrap());
+    let space = one.find_or_create_space("Here").unwrap().space.id;
+    let request = |key: &str| SimulationCreate {
+        space_id: space.clone(),
+        name: "x".into(),
+        config: None,
+        external_key: Some(key.into()),
+    };
+
+    // Nobody else has it, so it goes, and the key is free again.
+    let made = one.find_or_create_simulation(request("a")).unwrap();
+    assert!(made.created);
+    assert!(one.delete_unused_draft(&made.simulation).unwrap());
+    let again = two.find_or_create_simulation(request("a")).unwrap();
+    assert!(again.created);
+
+    // The other process created with the same key, or looked it up.
+    let got = one.find_or_create_simulation(request("a")).unwrap();
+    assert!(!got.created);
+    assert!(!two.delete_unused_draft(&again.simulation).unwrap());
+    let made = one.find_or_create_simulation(request("b")).unwrap();
+    let seen = two.simulation_by_key("b").unwrap().unwrap();
+    assert_eq!(seen.revision, 1, "being found is no change");
+    assert!(!one.delete_unused_draft(&made.simulation).unwrap());
+    assert!(!two.delete_unused_draft(&seen).unwrap());
+
+    // The other process moved it, or moved it and back.
+    let there = two.find_or_create_space("There").unwrap().space.id;
+    for places in [vec![&there], vec![&there, &space]] {
+        let request = SimulationCreate {
+            external_key: None,
+            ..request("")
+        };
+        let made = one.create_simulation(request).unwrap();
+        for place in places {
+            two.update_simulation(SimulationUpdate {
+                id: made.id.clone(),
+                space_id: Some(place.clone()),
+                ..SimulationUpdate::default()
+            })
+            .unwrap();
+        }
+        assert!(!one.delete_unused_draft(&made).unwrap());
+        // Neither does one that was not where the caller says.
+        let mut elsewhere = two.simulation(&made.id).unwrap();
+        elsewhere.space_id = "elsewhere".into();
+        assert!(!one.delete_unused_draft(&elsewhere).unwrap());
+    }
+    assert_eq!(one.simulations(None).unwrap().len(), 4);
+
+    // At the same time, whoever is told that it exists finds it.
+    for round in 0..40 {
+        let made = one
+            .find_or_create_simulation(request(&format!("k{round}")))
+            .unwrap();
+        let start = Barrier::new(2);
+        let (deleted, found) = std::thread::scope(|scope| {
+            let undo = scope.spawn(|| {
+                start.wait();
+                one.delete_unused_draft(&made.simulation).unwrap()
+            });
+            let get = scope.spawn(|| {
+                start.wait();
+                two.find_or_create_simulation(request(&format!("k{round}")))
+                    .unwrap()
+            });
+            (undo.join().unwrap(), get.join().unwrap())
+        });
+        assert_eq!(deleted, found.created);
+        assert!(one.simulation(&found.simulation.id).is_ok());
+    }
+}
+
+/// The caller can go on saving after its own start.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_answers_with_the_new_revision() {
+    let lab = Lab::new("openai", Fault::None, 100).await;
+    let id = lab.create(lab.config()).await;
+    let started = lab
+        .call("simulations/run", json!({"id": id, "expectedRevision": 1}))
+        .await;
+    assert_eq!(started["revision"], 2);
+    let rename = json!({"id": id, "name": "Mine", "expectedRevision": started["revision"]});
+    let renamed = lab.call("simulations/update", rename).await;
+    assert_eq!(renamed["revision"], 3);
+    let state = lab.call("simulations/progress", json!({"id": id})).await;
+    assert_eq!(state["revision"], 3);
+    let state = lab.call("simulations/cancel", json!({"id": id})).await;
+    assert_eq!(state["revision"], 3);
+    let state = lab.wait(&id).await;
+    assert_eq!(state["revision"], 3);
 }
 
 #[tokio::test(flavor = "multi_thread")]

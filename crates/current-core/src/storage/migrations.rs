@@ -213,6 +213,10 @@ pub(super) const MIGRATIONS: &[&str] = &[
     DROP TABLE agent_states;
     ALTER TABLE agent_states_new RENAME TO agent_states;
     ",
+    // 6: whether a caller other than the one that made a simulation got it by its key.
+    r"
+    ALTER TABLE simulations ADD COLUMN handed_out INTEGER NOT NULL DEFAULT 0;
+    ",
 ];
 
 /// Brings a database up to the newest schema. Each step commits on its own, and a copy

@@ -199,7 +199,8 @@ pub struct SimulationSummary {
     pub space_id: String,
     /// Display name.
     pub name: String,
-    /// Goes up with every change to the name or the setup.
+    /// Goes up with every change to the name, the setup or the space, and
+    /// with every start.
     pub revision: u32,
     /// Where it is in its life.
     pub status: SimulationStatus,
@@ -323,6 +324,9 @@ pub struct RunState {
     pub id: String,
     /// Where it is in its life.
     pub status: SimulationStatus,
+    /// The simulation's `revision`. `simulations/run` answers with the one its start made,
+    /// to send as `expectedRevision` with the next change.
+    pub revision: u32,
     /// How far it has come.
     pub progress: Progress,
     /// Cost so far.

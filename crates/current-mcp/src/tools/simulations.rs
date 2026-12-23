@@ -260,11 +260,11 @@ pub(super) fn make(
 }
 
 /// Removes what [`make`] saved, when the run could not start. Leaves alone what somebody
-/// changed or used since: a new simulation has revision 1.
+/// changed since or got by the same idempotency key.
 pub(super) fn undo(server: &Server, made: &Made) -> Result<(), ToolError> {
     let simulation = &made.simulation;
     if made.created {
-        server.core.delete_unused_draft(&simulation.id, 1)?;
+        server.core.delete_unused_draft(simulation)?;
     }
     if made.space_created {
         server.core.delete_empty_space(&simulation.space_id)?;
@@ -534,9 +534,7 @@ pub(super) fn duplicate(server: &Server, args: input::Duplicate) -> Result<Reply
     let (copy, mut changed) = match updated {
         Ok(updated) => updated,
         Err(error) => {
-            server
-                .core
-                .delete_unused_draft(&carried.id, carried.revision)?;
+            server.core.delete_unused_draft(&carried)?;
             return Err(error.inside("changes"));
         }
     };

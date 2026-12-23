@@ -1260,6 +1260,11 @@ export type RunState = {
   id: string;
   /** Where it is in its life. */
   status: SimulationStatus;
+  /**
+   * The simulation's `revision`. `simulations/run` answers with the one its start made,
+   * to send as `expectedRevision` with the next change.
+   */
+  revision: number;
   /** How far it has come. */
   progress: Progress;
   /** Cost so far. */
@@ -1433,8 +1438,8 @@ export type Simulation = {
   /** Display name. */
   name: string;
   /**
-   * Goes up with every change to the name or the setup. Send it back as
-   * `expectedRevision` to make sure that nothing changed in between.
+   * Goes up with every change to the name, the setup or the space, and
+   * with every start. Send it back as `expectedRevision` to make sure that nothing changed in between.
    */
   revision: number;
   /** Where it is in its life. */
@@ -1557,7 +1562,10 @@ export type SimulationSummary = {
   spaceId: string;
   /** Display name. */
   name: string;
-  /** Goes up with every change to the name or the setup. */
+  /**
+   * Goes up with every change to the name, the setup or the space, and
+   * with every start.
+   */
   revision: number;
   /** Where it is in its life. */
   status: SimulationStatus;

@@ -102,8 +102,9 @@ that run collected and makes it a draft again, because old answers do not belong
 question. A new name or another space changes nothing else.
 
 **Changes at the same time.** The app and the MCP server can open the same simulation.
-`revision` goes up with every change to its name or setup, and each time a run starts, which
-deletes what an earlier run collected. Send the revision you read as `expectedRevision` with `simulations/update` or
+`revision` goes up with every change to its name, setup or space, and each time a run
+starts, which deletes what an earlier run collected. The reply to `simulations/run` has the
+new one, so you can go on saving without loading the simulation again. Send the revision you read as `expectedRevision` with `simulations/update` or
 `simulations/run`. If the simulation changed since, the reply is `conflict` and nothing is
 written or started: load it again and repeat your change. Without `expectedRevision` the
 last change wins. A run never starts on a setup other than the one that was checked: when
@@ -228,7 +229,8 @@ leaves out 0 and that neither side is `inDoubt`. `caveat` says why the differenc
 needs care: `missingAnswers` when a side is in doubt, otherwise `partialRun` when a side is
 not the result of a completed run, otherwise `null`. Each entry of `decisions` has a
 `caveat` of its own. `partialRun` leaves `clear` as it is. `note` says how to read the
-result. When a side is not a final poll, it names where the numbers of each side come from,
+result, and names support and each question where the people without a clear answer could
+explain the difference. When a side is not a final poll, it names where the numbers of each side come from,
 and it calls a difference variation between runs only for the final polls of two completed
 runs with the same setup.
 

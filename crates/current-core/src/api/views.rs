@@ -40,6 +40,7 @@ pub(crate) fn run_state(simulation: Simulation) -> RunState {
     RunState {
         id: simulation.id,
         status: simulation.status,
+        revision: simulation.revision,
         progress: simulation.progress,
         usage: simulation.usage,
         headline: simulation.headline,

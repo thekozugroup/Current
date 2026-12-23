@@ -367,8 +367,8 @@ pub struct Simulation {
     pub space_id: String,
     /// Display name.
     pub name: String,
-    /// Goes up with every change to the name or the setup. Send it back as
-    /// `expectedRevision` to make sure that nothing changed in between.
+    /// Goes up with every change to the name, the setup or the space, and
+    /// with every start. Send it back as `expectedRevision` to make sure that nothing changed in between.
     pub revision: u32,
     /// Where it is in its life.
     pub status: SimulationStatus,

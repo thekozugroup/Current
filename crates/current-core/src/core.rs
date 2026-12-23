@@ -613,10 +613,14 @@ impl Core {
         Ok(Deleted { id: id.to_owned() })
     }
 
-    /// Deletes a draft that nobody has touched since the given revision, in one step. Returns
-    /// whether it did.
-    pub fn delete_unused_draft(&self, id: &str, revision: u32) -> Result<bool, ApiError> {
-        self.store.delete_unused_draft(id, revision)
+    /// Takes back a draft that the caller has just made, given as it was returned. Deletes
+    /// it, in one step, only if it is still a draft with that revision in that space, so it
+    /// was not renamed, changed, moved or started, and if no other call got it by its
+    /// external key. Returns whether it did.
+    ///
+    /// Somebody who only saw the draft in a list and changed nothing does not keep it.
+    pub fn delete_unused_draft(&self, made: &Simulation) -> Result<bool, ApiError> {
+        self.store.delete_unused_draft(made)
     }
 
     /// Everything `simulations/run` would refuse this setup for, by field. Empty when it
@@ -718,9 +722,9 @@ impl Core {
 
         let token = new_id();
         let stop = self.closing.child_token();
-        {
+        let revision = {
             let mut runs = self.runs();
-            self.store.start_run(&RunStart {
+            let revision = self.store.start_run(&RunStart {
                 id,
                 token: &token,
                 config: &simulation.config,
@@ -738,7 +742,8 @@ impl Core {
                     stop: stop.clone(),
                 },
             );
-        }
+            revision
+        };
         let run = Arc::new(Run {
             store: Arc::clone(&self.store),
             client,
@@ -762,7 +767,11 @@ impl Core {
                 runs.remove(&run.id);
             }
         });
-        self.run_state(id)
+        // Somebody else may have renamed it since, which the caller has not seen.
+        Ok(RunState {
+            revision,
+            ..self.run_state(id)?
+        })
     }
 
     /// Asks a run to stop, in this process or another.

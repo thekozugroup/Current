@@ -86,8 +86,8 @@ pub(crate) enum Pulse {
 impl Store {
     /// Moves a simulation to `running` and clears whatever an earlier run left. The setup
     /// has to be the one that was checked: another process may have changed it since. Only
-    /// the seed is written to it.
-    pub(crate) fn start_run(&self, start: &RunStart<'_>) -> Result<(), ApiError> {
+    /// the seed is written to it. Returns the revision it has now.
+    pub(crate) fn start_run(&self, start: &RunStart<'_>) -> Result<u32, ApiError> {
         self.write(|t| {
             let stored: Option<(String, SimulationConfig, u32)> = t
                 .query_row(
@@ -152,7 +152,7 @@ impl Store {
                     now(),
                 ],
             )?;
-            Ok(())
+            Ok(revision + 1)
         })
     }
 
