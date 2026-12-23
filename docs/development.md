@@ -101,6 +101,22 @@ nsh test
 
 `nsh check` compiles the Rust crates the app uses and type checks the TSX. `nsh test` runs the interface tests without opening a window.
 
+These tests answer the interface from a stand-in for the core, `tests/fake-core.ts`. The stand-in quotes sentences of the engine, and two checks keep it true. The first lists every quoted sentence that is no longer in the engine's source. It needs Node 22 or later:
+
+```sh
+node tests/compare-sentences.mjs
+```
+
+The second runs the interface on the real core. `nsh test` leaves the hidden folder `tests/.live/` out, because these tests write to a data folder. Give each file a folder of its own:
+
+```sh
+CURRENT_DATA_DIR="$(mktemp -d)" nsh test tests/.live/rules.test.tsx
+```
+
+`tests/.live/results.test.tsx` moves through the pages with the keyboard and measures what is on screen, so it needs a real window: add `--target linux --headless`, as in the next section.
+
+CI runs both.
+
 ### Screenshots
 
 With a target, the tests run in the real app and keep pictures of the window as `.nsh/shot-<name>.png`. On Linux, `--headless` draws on a virtual display, which needs Xvfb:

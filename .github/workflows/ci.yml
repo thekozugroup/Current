@@ -109,6 +109,13 @@ jobs:
           restore-keys: interface-Linux-${{ env.RUSTUP_TOOLCHAIN }}-
       - name: Check the types
         run: nsh check
+      # The stand-in core that the tests answer from quotes the engine. This fails when a quoted sentence is no longer
+      # in the engine's source.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: Compare the test data's sentences with the engine's
+        run: node tests/compare-sentences.mjs
       # Everything is compiled for the one test this runs, so the build is saved before a test can fail.
       - name: Build the tests
         run: nsh test --filter "an error of the core comes back whole"
