@@ -1,5 +1,5 @@
 //! Reading a part of a run: a page of posts, one person, or the newest frames of the graph.
-//! What that takes follows the part and not the run. Everything at once is in `runs`.
+//! What that takes follows the part and not the run. Everything at once is in `run_data`.
 
 use std::fmt::Write as _;
 
@@ -7,8 +7,8 @@ use rusqlite::{Connection, OptionalExtension, Row, ToSql, params, params_from_it
 
 use super::{
     RunData, Store,
-    rows::{from_json, word},
-    run_data::{agent_row, post_row, reaction_row, state_row, theme_row},
+    rows::{all, from_json, word},
+    run_data::{agent_row, agents, post_row, reaction_row, state_row, themes},
 };
 use crate::{
     api::types::{
@@ -73,22 +73,24 @@ impl Store {
                 .query_row([id, agent_id], agent_row)
                 .optional()?
                 .ok_or_else(|| ApiError::not_found("agent"))?;
-            let mut trajectory: Vec<AgentState> = c
-                .prepare_cached(
-                    "SELECT * FROM agent_states WHERE agent_id = ?1 AND stage <> 'stability'",
-                )?
-                .query_map([agent_id], state_row)?
-                .collect::<Result<_, _>>()?;
+            let mut trajectory: Vec<AgentState> = all(
+                c,
+                "SELECT * FROM agent_states WHERE agent_id = ?1 AND stage <> 'stability'",
+                [agent_id],
+                state_row,
+            )?;
             trajectory.sort_by_key(|state| (state.stage, state.round));
             let segment = (config.population.segments.iter())
                 .find(|segment| Some(&segment.id) == agent.segment_id.as_ref());
             Ok(AgentDetail {
                 segment_name: segment.map(|segment| segment.name.clone()),
                 trajectory,
-                posts: c
-                    .prepare_cached(&format!("{POST} WHERE p.agent_id = ?1 ORDER BY p.seq"))?
-                    .query_map([agent_id], view_row)?
-                    .collect::<Result<_, _>>()?,
+                posts: all(
+                    c,
+                    &format!("{POST} WHERE p.agent_id = ?1 ORDER BY p.seq"),
+                    [agent_id],
+                    view_row,
+                )?,
                 open_answers: open_answers(c, &config, agent_id)?,
                 following: linked(c, "followee_id", "follower_id", agent_id)?,
                 followers: linked(c, "follower_id", "followee_id", agent_id)?,
@@ -106,30 +108,10 @@ impl Store {
         let known = held.saturating_sub(1);
         self.read(|c| {
             let config = config(c, id)?;
-            let mut states: Vec<AgentState> = c
-                .prepare_cached(NEWEST_STATES)?
-                .query_map(params![id, known], state_row)?
-                .collect::<Result<_, _>>()?;
+            let mut states: Vec<AgentState> = all(c, NEWEST_STATES, params![id, known], state_row)?;
             states.sort_by_key(|state| (state.stage, state.round));
-            let reactions = c
-                .prepare_cached(
-                    "SELECT r.* FROM agents a JOIN reactions r ON r.agent_id = a.id AND r.round > ?2
-                     WHERE a.simulation_id = ?1 ORDER BY r.round, a.position",
-                )?
-                .query_map(params![id, known], reaction_row)?
-                .collect::<Result<_, _>>()?;
-            // The posts they are about can be older.
-            let posts = c
-                .prepare_cached(
-                    "WITH new AS (SELECT id, parent_id FROM posts WHERE simulation_id = ?1 AND round > ?2)
-                     SELECT * FROM posts WHERE id IN (
-                        SELECT id FROM new UNION SELECT parent_id FROM new UNION
-                        SELECT r.post_id FROM agents a JOIN reactions r ON r.agent_id = a.id AND r.round > ?2
-                            WHERE a.simulation_id = ?1)
-                     ORDER BY seq",
-                )?
-                .query_map(params![id, known], post_row)?
-                .collect::<Result<_, _>>()?;
+            let reactions = all(c, NEWEST_REACTIONS, params![id, known], reaction_row)?;
+            let posts = all(c, NEWEST_POSTS, params![id, known], post_row)?;
             Ok(RunData {
                 config,
                 agents: agents(c, id)?,
@@ -154,6 +136,19 @@ const NEWEST_STATES: &str = "WITH people AS (SELECT id, position FROM agents WHE
         ON s.agent_id = a.id AND s.stage = 'round' AND s.round =
             (SELECT max(round) FROM agent_states WHERE agent_id = a.id AND stage = 'round' AND round <= ?2)
     ORDER BY position";
+
+const NEWEST_REACTIONS: &str =
+    "SELECT r.* FROM agents a JOIN reactions r ON r.agent_id = a.id AND r.round > ?2
+     WHERE a.simulation_id = ?1 ORDER BY r.round, a.position";
+
+/// The posts that reactions and replies are about can be older.
+const NEWEST_POSTS: &str =
+    "WITH new AS (SELECT id, parent_id FROM posts WHERE simulation_id = ?1 AND round > ?2)
+     SELECT * FROM posts WHERE id IN (
+        SELECT id FROM new UNION SELECT parent_id FROM new UNION
+        SELECT r.post_id FROM agents a JOIN reactions r ON r.agent_id = a.id AND r.round > ?2
+            WHERE a.simulation_id = ?1)
+     ORDER BY seq";
 
 fn page(c: &Connection, request: &PostsRequest) -> Result<PostList, ApiError> {
     let kind = request.kind.map(|kind| word(&kind)).transpose()?;
@@ -230,22 +225,6 @@ fn config(c: &Connection, id: &str) -> Result<SimulationConfig, ApiError> {
         .query_row([id], |row| from_json(row, "config"))
         .optional()?
         .ok_or_else(|| ApiError::not_found("simulation"))
-}
-
-fn agents(c: &Connection, id: &str) -> Result<Vec<Agent>, ApiError> {
-    Ok(
-        c.prepare_cached("SELECT * FROM agents WHERE simulation_id = ?1 ORDER BY position")?
-            .query_map([id], agent_row)?
-            .collect::<Result<_, _>>()?,
-    )
-}
-
-fn themes(c: &Connection, id: &str) -> Result<Vec<Theme>, ApiError> {
-    Ok(
-        c.prepare_cached("SELECT * FROM themes WHERE simulation_id = ?1 ORDER BY position")?
-            .query_map([id], theme_row)?
-            .collect::<Result<_, _>>()?,
-    )
 }
 
 /// A person's answers to the open questions, in the order of the questions.

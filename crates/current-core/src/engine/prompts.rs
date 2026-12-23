@@ -199,6 +199,18 @@ impl Asking {
         }
         labels.join(", ")
     }
+
+    /// What every answer may say, by key.
+    fn allowed(&self) -> BTreeMap<String, String> {
+        [
+            ("stance", self.scale(STANCES)),
+            ("sentiment", self.scale(SENTIMENTS)),
+            ("emotion", self.emotions.join(", ")),
+        ]
+        .into_iter()
+        .map(|(key, list)| (key.to_owned(), format!("one of: {list}")))
+        .collect()
+    }
 }
 
 fn situation(scene: &Scene<'_>, known: &[&Event], news: &[&Event]) -> String {
@@ -293,47 +305,7 @@ pub(super) fn private(
 ) -> Asked {
     let mut asking = Asking::new(seed, agent.0);
     let mut user = situation(scene, events, &[]);
-    if let Some(memory) = memory {
-        if let Some(state) = memory.state {
-            let _ = write!(user, "\n{}\n", view_so_far(state));
-        }
-        if !memory.said.is_empty() {
-            user.push_str("\nYou said:\n");
-            for text in &memory.said {
-                let _ = writeln!(user, "- {}", quoted(text, 200));
-            }
-        }
-        if !memory.heard.is_empty() {
-            user.push_str("\nYou read, among others:\n");
-            for (author, text) in &memory.heard {
-                let _ = writeln!(user, "- {author}: {}", quoted(text, 200));
-            }
-        }
-        user.push_str(
-            "\nNow answer in private. No one else sees this. It is fine if your view is the same, and fine if it has moved.\n",
-        );
-    } else {
-        user.push_str("\nAnswer in private with your own first reaction. No one else has said anything yet.\n");
-    }
-
-    let mut allowed = BTreeMap::from([
-        (
-            "stance".to_owned(),
-            format!("one of: {}", asking.scale(STANCES)),
-        ),
-        (
-            "sentiment".to_owned(),
-            format!("one of: {}", asking.scale(SENTIMENTS)),
-        ),
-        (
-            "emotion".to_owned(),
-            format!("one of: {}", asking.emotions.join(", ")),
-        ),
-        (
-            "confidence".to_owned(),
-            format!("one of: {}", CONFIDENCES.map(|label| label.0).join(", ")),
-        ),
-    ]);
+    write_memory(&mut user, memory);
     let _ = write!(
         user,
         r#"Fill in these keys, in this order:
@@ -347,22 +319,10 @@ pub(super) fn private(
         asking.scale(SENTIMENTS),
         asking.emotions.join(", ")
     );
-    let stance = asking.rng.pick(&STANCES).unwrap_or(("neutral", 0.0));
-    let sentiment = asking.rng.pick(&SENTIMENTS).unwrap_or(("mixed", 0.0));
-    let emotion = asking.emotions.first().copied().unwrap_or("neutral");
-    let mut example = Example {
-        text: "I read it twice and talked it over at home.".to_owned(),
-        reason: String::new(),
-        stance: stance.1,
-        sentiment: sentiment.1,
-        emotion: Emotion::parse(emotion),
-        confidence: Some(0.5),
-        answers: BTreeMap::new(),
-    };
-    let mut shown = format!(
-        r#"{{"opinion": "{}", "stance": "{}", "sentiment": "{}", "emotion": "{emotion}", "confidence": "medium""#,
-        example.text, stance.0, sentiment.0,
-    );
+    let mut allowed = asking.allowed();
+    let confidences = CONFIDENCES.map(|label| label.0).join(", ");
+    allowed.insert("confidence".to_owned(), format!("one of: {confidences}"));
+    let (mut example, mut shown) = private_example(&mut asking);
     for (index, outcome) in scene.config.outcomes.iter().enumerate() {
         if outcome.kind == OutcomeKind::Open && !ask_open {
             continue;
@@ -385,6 +345,53 @@ pub(super) fn private(
         example,
         allowed,
     }
+}
+
+/// What an agent remembers of the discussion, or that there was none yet.
+fn write_memory(user: &mut String, memory: Option<&Memory<'_>>) {
+    let Some(memory) = memory else {
+        user.push_str("\nAnswer in private with your own first reaction. No one else has said anything yet.\n");
+        return;
+    };
+    if let Some(state) = memory.state {
+        let _ = write!(user, "\n{}\n", view_so_far(state));
+    }
+    if !memory.said.is_empty() {
+        user.push_str("\nYou said:\n");
+        for text in &memory.said {
+            let _ = writeln!(user, "- {}", quoted(text, 200));
+        }
+    }
+    if !memory.heard.is_empty() {
+        user.push_str("\nYou read, among others:\n");
+        for (author, text) in &memory.heard {
+            let _ = writeln!(user, "- {author}: {}", quoted(text, 200));
+        }
+    }
+    user.push_str(
+        "\nNow answer in private. No one else sees this. It is fine if your view is the same, and fine if it has moved.\n",
+    );
+}
+
+/// The example of a private answer, and its JSON up to where the outcomes go.
+fn private_example(asking: &mut Asking) -> (Example, String) {
+    let stance = asking.rng.pick(&STANCES).unwrap_or(("neutral", 0.0));
+    let sentiment = asking.rng.pick(&SENTIMENTS).unwrap_or(("mixed", 0.0));
+    let emotion = asking.emotions.first().copied().unwrap_or("neutral");
+    let example = Example {
+        text: "I read it twice and talked it over at home.".to_owned(),
+        reason: String::new(),
+        stance: stance.1,
+        sentiment: sentiment.1,
+        emotion: Emotion::parse(emotion),
+        confidence: Some(0.5),
+        answers: BTreeMap::new(),
+    };
+    let shown = format!(
+        r#"{{"opinion": "{}", "stance": "{}", "sentiment": "{}", "emotion": "{emotion}", "confidence": "medium""#,
+        example.text, stance.0, sentiment.0,
+    );
+    (example, shown)
 }
 
 /// How one outcome is asked.
@@ -465,6 +472,7 @@ pub(super) struct Turn<'a> {
     pub feed: Vec<FeedItem<'a>>,
 }
 
+/// One turn in the discussion.
 pub(super) fn round(
     scene: &Scene<'_>,
     agent: (usize, &Agent),
@@ -475,72 +483,12 @@ pub(super) fn round(
     let asking = Asking::new(seed, agent.0);
     let mut rng = Rng::new(seed, &[5, u64::from(turn.round), agent.0 as u64]);
     let mut user = situation(scene, &turn.known, &turn.news);
-    if let Some(state) = turn.state {
-        let _ = write!(user, "\n{}\n", view_so_far(state));
-    }
-    if !turn.said.is_empty() {
-        user.push_str("\nYou wrote earlier:\n");
-        for text in &turn.said {
-            let _ = writeln!(user, "- {}", quoted(text, 160));
-        }
-    }
-    if turn.feed.is_empty() {
-        user.push_str("\nNo one else has written anything yet.\n");
-    } else {
-        user.push_str("\nPosts from other people:\n");
-        for (index, item) in turn.feed.iter().enumerate() {
-            let answers = item
-                .answers
-                .map(|name| format!(", answering {name}"))
-                .unwrap_or_default();
-            let marked = if item.marked {
-                ", marked by you before"
-            } else {
-                ""
-            };
-            let _ = writeln!(
-                user,
-                "p{} {} ({}){answers}{marked}: {}",
-                index + 1,
-                item.author,
-                clip(item.occupation, 40),
-                quoted(&item.post.content, MAX_FEED_POST)
-            );
-        }
-    }
-
-    let mut actions = vec![
-        ("post", "write something new"),
-        ("pass", "read and move on"),
-    ];
-    if !turn.feed.is_empty() {
-        actions.push(("reply", "answer one post above"));
-    }
-    if turn.feed.iter().any(|item| !item.marked) {
-        actions.extend([
-            ("agree", "mark one post above, without writing"),
-            ("disagree", "mark one post above, without writing"),
-        ]);
-    }
-    rng.shuffle(&mut actions);
-    user.push_str(
-        "\nDo the one thing you would naturally do now. All of these are equally normal:\n",
-    );
-    for (name, meaning) in &actions {
-        let _ = writeln!(user, "- {name}: {meaning}");
-    }
+    write_own_part(&mut user, turn);
+    write_feed(&mut user, &turn.feed);
+    let actions = actions(&turn.feed, &mut rng);
+    write_actions(&mut user, &actions);
+    let (example, shown) = round_example(&actions, &asking, &mut rng);
     let names: Vec<&str> = actions.iter().map(|action| action.0).collect();
-    let sample = names.first().copied().unwrap_or("pass");
-    let (target, text) = match sample {
-        "reply" => ("p1", "Same here, my shift starts before it opens."),
-        "agree" | "disagree" => ("p1", ""),
-        "post" => ("", "Has anyone asked how this works in winter?"),
-        _ => ("", ""),
-    };
-    const REASON: &str = "One detail I had not thought about.";
-    let stance = rng.pick(&STANCES).unwrap_or(("neutral", 0.0));
-    let sentiment = rng.pick(&SENTIMENTS).unwrap_or(("mixed", 0.0));
-    let emotion = rng.pick(&asking.emotions).unwrap_or("neutral");
     let _ = write!(
         user,
         r#"
@@ -555,41 +503,117 @@ Fill in these keys, in this order:
 - "emotion": one of: {}
 
 Example of the format only. The values are random:
-{{"thought": "I should keep this short.", "action": "{sample}", "target": "{target}", "text": "{text}", "stance": "{}", "reason": "{REASON}", "sentiment": "{}", "emotion": "{}"}}"#,
+{shown}"#,
         names.join(", "),
         asking.scale(STANCES),
         asking.scale(SENTIMENTS),
         asking.emotions.join(", "),
-        stance.0,
-        sentiment.0,
-        emotion,
     );
     Asked {
         prompt: (persona(agent.1, segment), user),
-        example: Example {
-            text: text.to_owned(),
-            reason: REASON.to_owned(),
-            stance: stance.1,
-            sentiment: sentiment.1,
-            emotion: Emotion::parse(emotion),
-            confidence: None,
-            answers: BTreeMap::new(),
-        },
-        allowed: BTreeMap::from([
-            (
-                "stance".to_owned(),
-                format!("one of: {}", asking.scale(STANCES)),
-            ),
-            (
-                "sentiment".to_owned(),
-                format!("one of: {}", asking.scale(SENTIMENTS)),
-            ),
-            (
-                "emotion".to_owned(),
-                format!("one of: {}", asking.emotions.join(", ")),
-            ),
-        ]),
+        example,
+        allowed: asking.allowed(),
     }
+}
+
+/// The reader's view and what they wrote so far.
+fn write_own_part(user: &mut String, turn: &Turn<'_>) {
+    if let Some(state) = turn.state {
+        let _ = write!(user, "\n{}\n", view_so_far(state));
+    }
+    if !turn.said.is_empty() {
+        user.push_str("\nYou wrote earlier:\n");
+        for text in &turn.said {
+            let _ = writeln!(user, "- {}", quoted(text, 160));
+        }
+    }
+}
+
+fn write_feed(user: &mut String, feed: &[FeedItem<'_>]) {
+    if feed.is_empty() {
+        user.push_str("\nNo one else has written anything yet.\n");
+        return;
+    }
+    user.push_str("\nPosts from other people:\n");
+    for (index, item) in feed.iter().enumerate() {
+        let answers = item
+            .answers
+            .map(|name| format!(", answering {name}"))
+            .unwrap_or_default();
+        let marked = if item.marked {
+            ", marked by you before"
+        } else {
+            ""
+        };
+        let _ = writeln!(
+            user,
+            "p{} {} ({}){answers}{marked}: {}",
+            index + 1,
+            item.author,
+            clip(item.occupation, 40),
+            quoted(&item.post.content, MAX_FEED_POST)
+        );
+    }
+}
+
+/// An action by its name, and what it means.
+type NamedAction = (&'static str, &'static str);
+
+/// What the reader can do with this feed, in random order.
+fn actions(feed: &[FeedItem<'_>], rng: &mut Rng) -> Vec<NamedAction> {
+    let mut actions = vec![
+        ("post", "write something new"),
+        ("pass", "read and move on"),
+    ];
+    if !feed.is_empty() {
+        actions.push(("reply", "answer one post above"));
+    }
+    if feed.iter().any(|item| !item.marked) {
+        actions.extend([
+            ("agree", "mark one post above, without writing"),
+            ("disagree", "mark one post above, without writing"),
+        ]);
+    }
+    rng.shuffle(&mut actions);
+    actions
+}
+
+fn write_actions(user: &mut String, actions: &[NamedAction]) {
+    user.push_str(
+        "\nDo the one thing you would naturally do now. All of these are equally normal:\n",
+    );
+    for (name, meaning) in actions {
+        let _ = writeln!(user, "- {name}: {meaning}");
+    }
+}
+
+/// The example of a turn, which does the first of the actions, and its JSON.
+fn round_example(actions: &[NamedAction], asking: &Asking, rng: &mut Rng) -> (Example, String) {
+    const REASON: &str = "One detail I had not thought about.";
+    let action = actions.first().map_or("pass", |action| action.0);
+    let (target, text) = match action {
+        "reply" => ("p1", "Same here, my shift starts before it opens."),
+        "agree" | "disagree" => ("p1", ""),
+        "post" => ("", "Has anyone asked how this works in winter?"),
+        _ => ("", ""),
+    };
+    let stance = rng.pick(&STANCES).unwrap_or(("neutral", 0.0));
+    let sentiment = rng.pick(&SENTIMENTS).unwrap_or(("mixed", 0.0));
+    let emotion = rng.pick(&asking.emotions).unwrap_or("neutral");
+    let shown = format!(
+        r#"{{"thought": "I should keep this short.", "action": "{action}", "target": "{target}", "text": "{text}", "stance": "{}", "reason": "{REASON}", "sentiment": "{}", "emotion": "{emotion}"}}"#,
+        stance.0, sentiment.0,
+    );
+    let example = Example {
+        text: text.to_owned(),
+        reason: REASON.to_owned(),
+        stance: stance.1,
+        sentiment: sentiment.1,
+        emotion: Emotion::parse(emotion),
+        confidence: None,
+        answers: BTreeMap::new(),
+    };
+    (example, shown)
 }
 
 /// Asks for segments that fit a question.

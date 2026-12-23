@@ -25,43 +25,62 @@ pub(super) fn insert_step(
     id: &str,
     record: &StepRecord,
 ) -> Result<(), ApiError> {
-    if !record.agents.is_empty() {
-        let present: i64 = t.query_row(
-            "SELECT count(*) FROM agents WHERE simulation_id = ?1",
-            [id],
-            |row| row.get(0),
-        )?;
-        let mut statement = t.prepare_cached(
-            "INSERT INTO agents (id, simulation_id, position, name, age, occupation, location, traits, bio, influence, activity, segment_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-        )?;
-        for (position, agent) in (present..).zip(&record.agents) {
-            statement.execute(params![
-                agent.id,
-                id,
-                position,
-                agent.name,
-                agent.age,
-                agent.occupation,
-                agent.location,
-                json(&agent.traits)?,
-                agent.bio,
-                agent.influence,
-                agent.activity,
-                agent.segment_id,
-            ])?;
-        }
+    insert_agents(t, id, &record.agents)?;
+    insert_follows(t, &record.follows)?;
+    insert_posts(t, id, &record.posts)?;
+    insert_reactions(t, &record.reactions)?;
+    insert_states(t, &record.states)?;
+    insert_open_answers(t, &record.open_answers)?;
+    insert_issues(t, id, &record.issues)
+}
+
+fn insert_agents(t: &Transaction<'_>, id: &str, agents: &[Agent]) -> Result<(), ApiError> {
+    if agents.is_empty() {
+        return Ok(());
     }
+    let present: i64 = t.query_row(
+        "SELECT count(*) FROM agents WHERE simulation_id = ?1",
+        [id],
+        |row| row.get(0),
+    )?;
+    let mut statement = t.prepare_cached(
+        "INSERT INTO agents (id, simulation_id, position, name, age, occupation, location, traits, bio, influence, activity, segment_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+    )?;
+    for (position, agent) in (present..).zip(agents) {
+        statement.execute(params![
+            agent.id,
+            id,
+            position,
+            agent.name,
+            agent.age,
+            agent.occupation,
+            agent.location,
+            json(&agent.traits)?,
+            agent.bio,
+            agent.influence,
+            agent.activity,
+            agent.segment_id,
+        ])?;
+    }
+    Ok(())
+}
+
+fn insert_follows(t: &Transaction<'_>, follows: &[Follow]) -> Result<(), ApiError> {
     let mut follow =
         t.prepare_cached("INSERT INTO follows (follower_id, followee_id) VALUES (?1, ?2)")?;
-    for link in &record.follows {
+    for link in follows {
         follow.execute([&link.follower_id, &link.followee_id])?;
     }
+    Ok(())
+}
+
+fn insert_posts(t: &Transaction<'_>, id: &str, posts: &[Post]) -> Result<(), ApiError> {
     let mut post = t.prepare_cached(
         "INSERT INTO posts (id, simulation_id, seq, round, agent_id, kind, parent_id, content, theme_id)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
     )?;
-    for item in &record.posts {
+    for item in posts {
         post.execute(params![
             item.id,
             id,
@@ -74,12 +93,16 @@ pub(super) fn insert_step(
             item.theme_id,
         ])?;
     }
+    Ok(())
+}
+
+fn insert_reactions(t: &Transaction<'_>, reactions: &[Reaction]) -> Result<(), ApiError> {
     // The first reaction to a post counts. Replacing it would rewrite an earlier round.
     let mut reaction = t.prepare_cached(
         "INSERT INTO reactions (agent_id, post_id, round, kind) VALUES (?1, ?2, ?3, ?4)
          ON CONFLICT DO NOTHING",
     )?;
-    for item in &record.reactions {
+    for item in reactions {
         reaction.execute(params![
             item.agent_id,
             item.post_id,
@@ -87,11 +110,15 @@ pub(super) fn insert_step(
             word(&item.kind)?
         ])?;
     }
+    Ok(())
+}
+
+fn insert_states(t: &Transaction<'_>, states: &[AgentState]) -> Result<(), ApiError> {
     let mut state = t.prepare_cached(
         "INSERT INTO agent_states (agent_id, stage, round, stance, sentiment, emotion, confidence, action, answers, reason, kept_stance, unclear, copied_example)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
     )?;
-    for item in &record.states {
+    for item in states {
         state.execute(params![
             item.agent_id,
             item.stage.as_str(),
@@ -108,10 +135,14 @@ pub(super) fn insert_step(
             item.copied_example,
         ])?;
     }
+    Ok(())
+}
+
+fn insert_open_answers(t: &Transaction<'_>, open_answers: &[OpenAnswer]) -> Result<(), ApiError> {
     let mut answer = t.prepare_cached(
         "INSERT INTO open_answers (agent_id, outcome_id, text, answer_group) VALUES (?1, ?2, ?3, ?4)",
     )?;
-    for item in &record.open_answers {
+    for item in open_answers {
         answer.execute(params![
             item.agent_id,
             item.outcome_id,
@@ -119,10 +150,14 @@ pub(super) fn insert_step(
             item.group
         ])?;
     }
+    Ok(())
+}
+
+fn insert_issues(t: &Transaction<'_>, id: &str, issues: &[Issue]) -> Result<(), ApiError> {
     let mut issue = t.prepare_cached(
         "INSERT INTO issues (simulation_id, phase, round, agent_id, message, remote_text) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
     )?;
-    for item in &record.issues {
+    for item in issues {
         issue.execute(params![
             id,
             word(&item.phase)?,

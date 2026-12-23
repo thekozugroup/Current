@@ -1,5 +1,8 @@
 //! Differences between two simulations.
 
+mod note;
+
+use self::note::Findings;
 use super::{
     stats::{Mean, newcombe},
     to_decimals,
@@ -50,84 +53,20 @@ pub fn compare(a: (&Simulation, &Results), b: (&Simulation, &Results)) -> Compar
         scales,
         not_compared,
     } = questions(a.1, b.1, sides);
-    let (mine, theirs) = (a.1, b.1);
-    let polled = [mine, theirs].map(|results| results.final_source == FinalSource::Poll);
-    let finished = [mine, theirs].map(|results| results.status == SimulationStatus::Completed);
-    let mut note = if !other_differences.is_empty() {
-        "More than the factors differ, so the factors alone do not explain the difference."
-    } else if factors.is_empty() {
-        if polled == [true, true] && finished == [true, true] {
-            if a.0.config.seed.is_some() && a.0.config.seed == b.0.config.seed {
-                "The setups and seeds are the same, so any difference shows how much results vary with the same mix of people. With another seed they can vary more."
-            } else {
-                "The setups are the same, so any difference shows how much results vary between runs."
-            }
-        } else {
-            "The setups are the same, but these are not the final polls of two completed runs, so the difference does not show how much results vary between runs."
-        }
-    } else if factors.len() > 1 {
-        "Several factors differ. Change one at a time to see what each does."
-    } else if mine.final_source != theirs.final_source {
-        "One factor differs, but the two sides were measured at different points, so the difference cannot be put down to it."
-    } else if support.a.total == 0 && support.b.total == 0 {
-        "One factor differs, but no one took a clear position on either side, so support cannot be compared."
-    } else if support.delta.is_none() {
-        "One factor differs, but no one took a clear position on one side, so support cannot be compared."
-    } else if sides.doubted(&support_responses) {
-        "One factor differs, but the difference in support cannot be called clear."
-    } else if support.clear {
-        "One factor differs, and the difference in support is larger than chance among these people would explain."
-    } else {
-        "One factor differs, and the difference in support is small enough to be chance."
-    }
-    .to_owned();
-    let unusable_note = match (unusable.a, unusable.b) {
-        (false, false) => None,
-        (true, true) => Some("Do not use this comparison: neither run’s result is usable."),
-        (true, false) => Some("Do not use this comparison: the first run’s result is not usable."),
-        (false, true) => Some("Do not use this comparison: the second run’s result is not usable."),
-    };
-    if let Some(text) = unusable_note {
-        note.insert_str(0, &format!("{text} "));
-    }
-    if mine.final_source != theirs.final_source {
-        note.push_str(&format!(
-            " The first run’s numbers come from {}, the second run’s from {}.",
-            measured(mine),
-            measured(theirs)
-        ));
-    } else if polled != [true, true] {
-        note.push_str(&format!(
-            " Both runs’ numbers come from {}.",
-            measured(mine)
-        ));
-    }
-    if let Some(doubts) = doubts(&support, &support_responses, &decisions, &scales) {
-        note.push_str(&doubts);
-    }
-    match finished {
-        [true, true] => {}
-        [false, false] => note.push_str(" Neither run was completed."),
-        [first, _] => note.push_str(if first {
-            " The second run was not completed."
-        } else {
-            " The first run was not completed."
-        }),
-    }
-    let changes: Vec<&ShareDelta> = std::iter::once(&support)
-        .chain(
-            decisions
-                .iter()
-                .flat_map(|d| d.options.iter().map(|o| &o.change)),
-        )
-        .collect();
-    let differences = changes.iter().filter(|c| c.delta.is_some()).count()
-        + scales.iter().filter(|scale| scale.delta.is_some()).count();
-    let clear = changes.iter().any(|c| c.clear) || scales.iter().any(|scale| scale.clear);
+    let (differences, clear) = differences(&support, &decisions, &scales);
     let chance_note = clear.then(|| chance_note(differences));
-    if let Some(text) = &chance_note {
-        note.push_str(&format!(" {text}"));
+    let note = Findings {
+        a,
+        b,
+        factors: &factors,
+        same_otherwise: other_differences.is_empty(),
+        unusable,
+        support: &support,
+        doubted: sides.doubted(&support_responses),
+        doubts: doubts(&support, &support_responses, &decisions, &scales),
+        chance_note: chance_note.as_deref(),
     }
+    .note();
     Comparison {
         a: a.0.id.clone(),
         b: b.0.id.clone(),
@@ -148,6 +87,28 @@ pub fn compare(a: (&Simulation, &Results), b: (&Simulation, &Results)) -> Compar
         chance_note,
         note,
     }
+}
+
+/// How many differences are known, and whether one of them is clear.
+fn differences(
+    support: &ShareDelta,
+    decisions: &[DecisionDelta],
+    scales: &[ScaleDelta],
+) -> (usize, bool) {
+    let options = decisions.iter().flat_map(|decision| &decision.options);
+    let shares = std::iter::once(support).chain(options.map(|option| &option.change));
+    let all: Vec<(bool, bool)> = shares
+        .map(|share| (share.delta.is_some(), share.clear))
+        .chain(
+            scales
+                .iter()
+                .map(|scale| (scale.delta.is_some(), scale.clear)),
+        )
+        .collect();
+    (
+        all.iter().filter(|(known, _)| *known).count(),
+        all.iter().any(|(_, clear)| *clear),
+    )
 }
 
 /// What a clear difference leaves open.
@@ -393,15 +354,6 @@ fn scale_delta(prompt: &str, a: &Scale, b: &Scale, sides: Sides) -> ScaleDelta {
     }
 }
 
-/// What the final numbers of a run are.
-fn measured(results: &Results) -> &'static str {
-    match results.final_source {
-        FinalSource::Poll => "its final poll",
-        FinalSource::LastRound => "the last round of discussion",
-        FinalSource::Baseline => "the first answers",
-    }
-}
-
 /// Whether two texts are the same to a reader. Capitals count: the model sees them.
 fn same(a: &str, b: &str) -> bool {
     one_line(a) == one_line(b)
@@ -449,7 +401,7 @@ fn doubts(
         (false, None) => return None,
     };
     Some(format!(
-        " People without a clear answer could explain the difference {place}"
+        "People without a clear answer could explain the difference {place}"
     ))
 }
 

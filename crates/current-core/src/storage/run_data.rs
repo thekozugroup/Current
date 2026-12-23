@@ -6,7 +6,7 @@ use rusqlite::{Connection, OptionalExtension, Row};
 
 use super::{
     Store,
-    rows::{from_json, from_word, parsed, unreadable},
+    rows::{all, from_json, from_word, parsed, unreadable},
 };
 use crate::{
     error::ApiError,
@@ -63,107 +63,115 @@ pub(super) fn load(c: &Connection, id: &str) -> Result<RunData, ApiError> {
         )
         .optional()?
         .ok_or_else(|| ApiError::not_found("simulation"))?;
+    let (report, unread) = written_report(report);
+    let mut issues = issues(c, id)?;
+    issues.extend(unread);
+    Ok(RunData {
+        config,
+        usage,
+        agents: agents(c, id)?,
+        follows: follows(c, id)?,
+        states: states(c, id)?,
+        posts: posts(c, id)?,
+        reactions: reactions(c, id)?,
+        themes: themes(c, id)?,
+        open_answers: open_answers(c, id)?,
+        unsorted_posts: unsorted_posts(c, id)?,
+        unsorted_answers: unsorted_answers(c, id)?,
+        issues,
+        report,
+    })
+}
 
-    let agents = c
-        .prepare_cached("SELECT * FROM agents WHERE simulation_id = ?1 ORDER BY position")?
-        .query_map([id], agent_row)?
-        .collect::<Result<_, _>>()?;
-    let follows = c
-        .prepare_cached(
-            "SELECT f.* FROM follows f JOIN agents a ON a.id = f.follower_id
-             WHERE a.simulation_id = ?1 ORDER BY f.follower_id, f.followee_id",
-        )?
-        .query_map([id], follow_row)?
-        .collect::<Result<_, _>>()?;
-    let mut states: Vec<AgentState> = c
-        .prepare_cached(
-            "SELECT s.* FROM agent_states s JOIN agents a ON a.id = s.agent_id
-             WHERE a.simulation_id = ?1 ORDER BY s.round, a.position",
-        )?
-        .query_map([id], state_row)?
-        .collect::<Result<_, _>>()?;
-    // Stable, so agents keep their order.
-    states.sort_by_key(|state| (state.stage, state.round));
-    let posts = c
-        .prepare_cached("SELECT * FROM posts WHERE simulation_id = ?1 ORDER BY seq")?
-        .query_map([id], post_row)?
-        .collect::<Result<_, _>>()?;
-    let reactions = c
-        .prepare_cached(
-            "SELECT r.* FROM reactions r JOIN agents a ON a.id = r.agent_id
-             WHERE a.simulation_id = ?1 ORDER BY r.round, a.position",
-        )?
-        .query_map([id], reaction_row)?
-        .collect::<Result<_, _>>()?;
-    let themes = c
-        .prepare_cached("SELECT * FROM themes WHERE simulation_id = ?1 ORDER BY position")?
-        .query_map([id], theme_row)?
-        .collect::<Result<_, _>>()?;
-    let open_answers = c
-        .prepare_cached(
-            "SELECT o.* FROM open_answers o JOIN agents a ON a.id = o.agent_id
-             WHERE a.simulation_id = ?1 ORDER BY o.outcome_id, a.position",
-        )?
-        .query_map([id], |row| {
-            Ok(OpenAnswer {
-                outcome_id: row.get("outcome_id")?,
-                agent_id: row.get("agent_id")?,
-                text: row.get("text")?,
-                group: row.get("answer_group")?,
-            })
-        })?
-        .collect::<Result<_, _>>()?;
-    let unsorted_posts = c
-        .prepare_cached("SELECT id FROM posts WHERE simulation_id = ?1 AND unsorted")?
-        .query_map([id], |row| row.get(0))?
-        .collect::<Result<_, _>>()?;
-    let unsorted_answers = c
-        .prepare_cached(
-            "SELECT o.outcome_id, o.agent_id FROM open_answers o JOIN agents a ON a.id = o.agent_id
-             WHERE a.simulation_id = ?1 AND o.unsorted",
-        )?
-        .query_map([id], |row| Ok((row.get(0)?, row.get(1)?)))?
-        .collect::<Result<_, _>>()?;
-    let mut issues: Vec<Issue> = c
-        .prepare_cached("SELECT * FROM issues WHERE simulation_id = ?1 ORDER BY id")?
-        .query_map([id], |row| {
-            Ok(Issue {
-                phase: from_word(row, "phase")?,
-                round: row.get("round")?,
-                agent_id: row.get("agent_id")?,
-                message: row.get("message")?,
-                remote_text: row.get("remote_text")?,
-            })
-        })?
-        .collect::<Result<_, _>>()?;
-    // The numbers do not depend on the report, so they stay. That it is gone is said.
-    let report = match report.map(|text| serde_json::from_str(&text)).transpose() {
-        Ok(report) => report.flatten(),
-        Err(_) => {
-            issues.push(Issue {
+/// The report, and what to say when it cannot be read. The numbers do not depend on it, so
+/// they stay.
+fn written_report(stored: Option<String>) -> (Option<Report>, Option<Issue>) {
+    match stored.map(|text| serde_json::from_str(&text)).transpose() {
+        Ok(report) => (report.flatten(), None),
+        Err(_) => (
+            None,
+            Some(Issue {
                 phase: Phase::Report,
                 round: None,
                 agent_id: None,
                 message: "The written report could not be read, so it is left out.".to_owned(),
                 remote_text: None,
-            });
-            None
-        }
-    };
-    Ok(RunData {
-        config,
-        usage,
-        agents,
-        follows,
-        states,
-        posts,
-        reactions,
-        themes,
-        open_answers,
-        unsorted_posts,
-        unsorted_answers,
-        issues,
-        report,
+            }),
+        ),
+    }
+}
+
+pub(super) fn agents(c: &Connection, id: &str) -> Result<Vec<Agent>, ApiError> {
+    let query = "SELECT * FROM agents WHERE simulation_id = ?1 ORDER BY position";
+    all(c, query, [id], agent_row)
+}
+
+fn follows(c: &Connection, id: &str) -> Result<Vec<Follow>, ApiError> {
+    let query = "SELECT f.* FROM follows f JOIN agents a ON a.id = f.follower_id
+         WHERE a.simulation_id = ?1 ORDER BY f.follower_id, f.followee_id";
+    all(c, query, [id], follow_row)
+}
+
+fn states(c: &Connection, id: &str) -> Result<Vec<AgentState>, ApiError> {
+    let query = "SELECT s.* FROM agent_states s JOIN agents a ON a.id = s.agent_id
+         WHERE a.simulation_id = ?1 ORDER BY s.round, a.position";
+    let mut states: Vec<AgentState> = all(c, query, [id], state_row)?;
+    // Stable, so agents keep their order.
+    states.sort_by_key(|state| (state.stage, state.round));
+    Ok(states)
+}
+
+fn posts(c: &Connection, id: &str) -> Result<Vec<Post>, ApiError> {
+    let query = "SELECT * FROM posts WHERE simulation_id = ?1 ORDER BY seq";
+    all(c, query, [id], post_row)
+}
+
+fn reactions(c: &Connection, id: &str) -> Result<Vec<Reaction>, ApiError> {
+    let query = "SELECT r.* FROM reactions r JOIN agents a ON a.id = r.agent_id
+         WHERE a.simulation_id = ?1 ORDER BY r.round, a.position";
+    all(c, query, [id], reaction_row)
+}
+
+pub(super) fn themes(c: &Connection, id: &str) -> Result<Vec<Theme>, ApiError> {
+    let query = "SELECT * FROM themes WHERE simulation_id = ?1 ORDER BY position";
+    all(c, query, [id], theme_row)
+}
+
+fn open_answers(c: &Connection, id: &str) -> Result<Vec<OpenAnswer>, ApiError> {
+    let query = "SELECT o.* FROM open_answers o JOIN agents a ON a.id = o.agent_id
+         WHERE a.simulation_id = ?1 ORDER BY o.outcome_id, a.position";
+    all(c, query, [id], |row| {
+        Ok(OpenAnswer {
+            outcome_id: row.get("outcome_id")?,
+            agent_id: row.get("agent_id")?,
+            text: row.get("text")?,
+            group: row.get("answer_group")?,
+        })
+    })
+}
+
+fn unsorted_posts(c: &Connection, id: &str) -> Result<HashSet<String>, ApiError> {
+    let query = "SELECT id FROM posts WHERE simulation_id = ?1 AND unsorted";
+    all(c, query, [id], |row| row.get(0))
+}
+
+fn unsorted_answers(c: &Connection, id: &str) -> Result<HashSet<(String, String)>, ApiError> {
+    let query =
+        "SELECT o.outcome_id, o.agent_id FROM open_answers o JOIN agents a ON a.id = o.agent_id
+         WHERE a.simulation_id = ?1 AND o.unsorted";
+    all(c, query, [id], |row| Ok((row.get(0)?, row.get(1)?)))
+}
+
+fn issues(c: &Connection, id: &str) -> Result<Vec<Issue>, ApiError> {
+    let query = "SELECT * FROM issues WHERE simulation_id = ?1 ORDER BY id";
+    all(c, query, [id], |row| {
+        Ok(Issue {
+            phase: from_word(row, "phase")?,
+            round: row.get("round")?,
+            agent_id: row.get("agent_id")?,
+            message: row.get("message")?,
+            remote_text: row.get("remote_text")?,
+        })
     })
 }
 
@@ -182,7 +190,7 @@ pub(super) fn agent_row(row: &Row<'_>) -> rusqlite::Result<Agent> {
     })
 }
 
-pub(super) fn follow_row(row: &Row<'_>) -> rusqlite::Result<Follow> {
+fn follow_row(row: &Row<'_>) -> rusqlite::Result<Follow> {
     Ok(Follow {
         follower_id: row.get("follower_id")?,
         followee_id: row.get("followee_id")?,
@@ -231,7 +239,7 @@ pub(super) fn reaction_row(row: &Row<'_>) -> rusqlite::Result<Reaction> {
     })
 }
 
-pub(super) fn theme_row(row: &Row<'_>) -> rusqlite::Result<Theme> {
+fn theme_row(row: &Row<'_>) -> rusqlite::Result<Theme> {
     Ok(Theme {
         id: row.get("id")?,
         title: row.get("title")?,

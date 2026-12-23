@@ -1,7 +1,7 @@
 //! How values are written to a column and read back. What cannot be read is an error that names
 //! the column, never a guess.
 
-use rusqlite::Row;
+use rusqlite::{Connection, Params, Row};
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::error::{ApiError, Unreadable};
@@ -13,6 +13,18 @@ pub(super) fn json<T: Serialize>(value: &T) -> Result<String, ApiError> {
 /// The bare text of an enum that serialises to a string.
 pub(super) fn word<T: Serialize>(value: &T) -> Result<String, ApiError> {
     Ok(json(value)?.trim_matches('"').to_owned())
+}
+
+/// Every row that a query finds.
+pub(super) fn all<T, R: FromIterator<T>>(
+    c: &Connection,
+    query: &str,
+    values: impl Params,
+    read: impl FnMut(&Row<'_>) -> rusqlite::Result<T>,
+) -> Result<R, ApiError> {
+    Ok(c.prepare_cached(query)?
+        .query_map(values, read)?
+        .collect::<Result<_, _>>()?)
 }
 
 pub(super) fn from_json<T: DeserializeOwned>(row: &Row<'_>, column: &str) -> rusqlite::Result<T> {
