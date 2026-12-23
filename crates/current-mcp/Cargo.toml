@@ -1,0 +1,26 @@
+[package]
+name = "current-mcp"
+description = "MCP server for Current: create and run simulations from agent workflows"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+current-core.workspace = true
+rmcp = { version = "3.17", default-features = false, features = ["server", "transport-io"] }
+schemars = "1"
+serde.workspace = true
+serde_json.workspace = true
+serde_path_to_error = "0.1"
+tokio = { workspace = true, features = ["io-std", "macros", "rt-multi-thread", "signal", "sync", "time"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["ansi", "fmt", "std"] }
+
+[dev-dependencies]
+tempfile = "3"
+wiremock = "0.6"
+
+[lints]
+workspace = true
