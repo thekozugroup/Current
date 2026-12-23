@@ -315,7 +315,7 @@ says so: `space_created` is true.
 
 | Tool | Arguments | What it does |
 |---|---|---|
-| `list_spaces` | none | Lists spaces, which are projects that group simulations |
+| `list_spaces` | `offset?` | Lists spaces, which are projects that group simulations |
 | `create_space` | `name`, `description?` | Creates a space, or says which one has the name |
 | `rename_space` | `space`, `name` | Renames a space |
 | `delete_space` | `space` | Deletes a space without simulations. One with simulations is left alone |
@@ -329,8 +329,8 @@ says so: `space_created` is true.
 | `run_simulation` | `id`, `wait_seconds?`, `discard_previous?` | Runs a draft, or a failed or cancelled simulation again |
 | `simulate` | the arguments of `create_simulation`, `wait_seconds?` | Creates, runs and waits in one call |
 | `get_simulation` | `id`, `wait_seconds?`, `setup?` | Status, progress, setup, estimate and usage. While it is running, the setup only with `setup: true` |
-| `get_results` | `id`, `detail?` (`summary` or `full`) | Results. `full` adds every metric |
-| `get_transcript` | `id`, `round?`, `author?`, `theme?`, `limit?`, `offset?` | What the simulated people wrote, 20 posts at a time and 200 at most. A page of long posts ends sooner, at about 40,000 bytes: go on from `next_offset` |
+| `get_results` | `id`, `detail?` (`summary` or `full`), `offset?` | Results. `full` adds every metric, in pages: `next_offset` is `null` on the last one. Only the first has the summary |
+| `get_transcript` | `id`, `round?`, `author?`, `theme?`, `limit?`, `offset?` | What the simulated people wrote, 20 posts at a time and 200 at most |
 | `compare_simulations` | `a`, `b` | Differing factors and changes (`b` minus `a`) with 95% intervals. Warns when a run stopped early |
 | `cancel_simulation` | `id` | Stops a run for good and keeps what was collected |
 | `delete_simulation` | `id` | Deletes a simulation and its results |
@@ -359,6 +359,10 @@ Each tool returns a short Markdown text and the same facts as structured content
 in results are 0 to 1. Support means a stance above +0.2 on a scale from -1 to 1. The 95%
 intervals cover sample size only. A tool that fails returns a result marked as an error,
 naming the arguments to fix and what to do next.
+
+One answer takes up at most about 50,000 bytes, its text and its structured content
+together. A list that is longer ends sooner than `limit` says, and `next_offset` is where
+to go on. Answers without pages cut long texts of the setup instead.
 
 ## Text you should not trust
 

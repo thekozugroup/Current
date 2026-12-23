@@ -6,13 +6,13 @@ use std::{
 };
 
 use current_core::{
-    ErrorCode, PostsRequest, Simulation, SimulationConfig, SimulationCreate, SimulationDuplicate,
+    ErrorCode, Results, Simulation, SimulationConfig, SimulationCreate, SimulationDuplicate,
     SimulationStatus, SimulationUpdate,
 };
 use serde_json::{Map, Value};
 
 use super::{
-    Reply,
+    Reply, count, fitting, more, next_page,
     providers::find_provider,
     reply,
     setup::{apply, config_from, model_for, problems},
@@ -31,6 +31,29 @@ const PAGE: u32 = 25;
 const LARGEST_PAGE: u32 = 100;
 /// Longest question in a list.
 const QUESTION: usize = 200;
+
+fn simulation_line(s: &output::SimulationRow) -> String {
+    let doubt = match s.support_in_doubt {
+        Some(true) => ", in doubt",
+        _ => "",
+    };
+    let support = s
+        .support
+        .map(|share| format!(", support {}{doubt}", percent(share)))
+        // Every completed run has a poll behind it.
+        .or_else(|| {
+            (s.status == input::Status::Completed).then(|| ", no clear answers on support".into())
+        })
+        .unwrap_or_default();
+    format!(
+        "\n- {} / {} ({}{support}), created {}, id `{}`",
+        line(&s.space.name),
+        line(&s.name),
+        word(s.status),
+        s.created_at,
+        s.id
+    )
+}
 
 pub(super) fn list_simulations(
     server: &Server,
@@ -57,8 +80,8 @@ pub(super) fn list_simulations(
     if let Some(status) = args.status {
         all.retain(|simulation| input::Status::from(simulation.status) == status);
     }
-    let total = u32::try_from(all.len()).unwrap_or(u32::MAX);
-    let simulations: Vec<_> = all
+    let total = count(all.len());
+    let rows = all
         .into_iter()
         .skip(offset as usize)
         .take(limit as usize)
@@ -80,40 +103,16 @@ pub(super) fn list_simulations(
             created_at: s.created_at,
         })
         .collect();
-    let end = offset.saturating_add(u32::try_from(simulations.len()).unwrap_or(u32::MAX));
-    let next_offset = (end < total && !simulations.is_empty()).then_some(end);
+    let (simulations, lines) = fitting(rows, 0, simulation_line);
+    let next_offset = next_page(offset, simulations.len(), total);
     let mut text = match (total, simulations.len()) {
         (0, _) if any => "No simulation has this status.".to_owned(),
         (0, _) => "No simulations yet.".to_owned(),
         (_, 0) => format!("There are {total} simulations, so none from offset {offset} on."),
         (_, shown) => format!("{shown} of {total} simulations, newest first:"),
     };
-    for s in &simulations {
-        let doubt = match s.support_in_doubt {
-            Some(true) => ", in doubt",
-            _ => "",
-        };
-        let support = s
-            .support
-            .map(|share| format!(", support {}{doubt}", percent(share)))
-            // Every completed run has a poll behind it.
-            .or_else(|| {
-                (s.status == input::Status::Completed)
-                    .then(|| ", no clear answers on support".into())
-            })
-            .unwrap_or_default();
-        text.push_str(&format!(
-            "\n- {} / {} ({}{support}), created {}, id `{}`",
-            line(&s.space.name),
-            line(&s.name),
-            word(s.status),
-            s.created_at,
-            s.id
-        ));
-    }
-    if let Some(next) = next_offset {
-        text.push_str(&format!("\n\nMore with offset {next}."));
-    }
+    text.push_str(&lines.concat());
+    text.push_str(&more(next_offset));
     let result = output::Simulations {
         total,
         next_offset,
@@ -352,48 +351,51 @@ pub(super) fn create(
     reply(text, &result)
 }
 
+fn can_leave_something(status: SimulationStatus) -> bool {
+    matches!(
+        status,
+        SimulationStatus::Failed | SimulationStatus::Cancelled
+    )
+}
+
 /// What a failed or cancelled run left behind, in words. `None` when there is nothing.
+/// `results` are those of the run, when they are at hand.
+fn left_behind(status: SimulationStatus, results: Option<&Results>) -> Option<String> {
+    if !can_leave_something(status) {
+        return None;
+    }
+    // Nobody writes before the first answers, so without results there are no posts either.
+    let results = results?;
+    let posts = results.engagement.posts + results.engagement.replies;
+    (results.answered > 0 || posts > 0).then(|| {
+        format!(
+            "{posts} posts and the answers of {} people from the {} run",
+            results.answered,
+            word(status)
+        )
+    })
+}
+
+/// [`left_behind`] for a simulation whose results are not at hand.
 pub(super) fn run_data(
     server: &Server,
     simulation: &Simulation,
 ) -> Result<Option<String>, ToolError> {
-    if !matches!(
-        simulation.status,
-        SimulationStatus::Failed | SimulationStatus::Cancelled
-    ) {
+    // Computing results takes long, so not for a run that cannot have left anything.
+    if !can_leave_something(simulation.status) {
         return Ok(None);
     }
-    let answered = server
-        .core
-        .results(&simulation.id)?
-        .map_or(0, |results| results.answered);
-    let posts = server
-        .core
-        .posts(&PostsRequest {
-            id: simulation.id.clone(),
-            round: None,
-            agent_id: None,
-            theme_id: None,
-            kind: None,
-            offset: None,
-            limit: Some(1),
-        })?
-        .total;
-    Ok((answered > 0 || posts > 0).then(|| {
-        format!(
-            "{posts} posts and the answers of {answered} people from the {} run",
-            word(simulation.status)
-        )
-    }))
+    let results = server.core.results(&simulation.id)?;
+    Ok(left_behind(simulation.status, results.as_ref()))
 }
 
 /// The step that runs a failed or cancelled simulation again, as it has to be called.
-pub(super) fn run_again(server: &Server, simulation: &Simulation) -> Result<String, ToolError> {
-    Ok(match run_data(server, simulation)? {
+pub(super) fn run_again(status: SimulationStatus, results: Option<&Results>) -> String {
+    match left_behind(status, results) {
         Some(_) => "To start again from the beginning, call run_simulation with discard_previous: true. That deletes what was collected.",
         None => "run_simulation starts again from the beginning.",
     }
-    .to_owned())
+    .to_owned()
 }
 
 fn change_lines(changed: &[String]) -> String {
@@ -522,7 +524,9 @@ fn try_update(
         SimulationStatus::Completed => "get_results with this id.".to_owned(),
         SimulationStatus::Running => "get_simulation with this id.".to_owned(),
         SimulationStatus::Draft => "run_simulation with this id.".to_owned(),
-        SimulationStatus::Failed | SimulationStatus::Cancelled => run_again(server, &after)?,
+        SimulationStatus::Failed | SimulationStatus::Cancelled => {
+            run_again(after.status, server.core.results(&after.id)?.as_ref())
+        }
     };
     let text = format!(
         "Changed “{}”, id `{}`, now revision {}.{}{lost}\n{}",

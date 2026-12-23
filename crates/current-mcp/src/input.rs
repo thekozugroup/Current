@@ -74,6 +74,12 @@ pub(crate) struct TestProvider {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct ListSpaces {
+    /// Spaces to skip.
+    pub offset: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct ListSimulations {
     /// Only this space, by id or exact name. All spaces when left out.
     pub space: Option<String>,
@@ -391,6 +397,8 @@ pub(crate) struct GetResults {
     /// `summary` (default) or `full`.
     #[serde(default)]
     pub detail: Detail,
+    /// Parts of `full` to skip.
+    pub offset: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

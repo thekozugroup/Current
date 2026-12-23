@@ -21,7 +21,7 @@ use crate::{
     error::ToolError,
     input::{self, Arguments},
     output,
-    render::{line, visible},
+    render::{ANSWER, AROUND, line, size, visible},
     schema,
     server::Server,
 };
@@ -30,6 +30,44 @@ use crate::{
 pub(crate) struct Reply {
     pub(crate) text: String,
     pub(crate) structured: Value,
+}
+
+/// The items that fit into one answer and the line of text for each, but at least one item,
+/// so that a caller can always go on from the next. `used` bytes are taken already.
+fn fitting<T: Serialize>(
+    items: Vec<T>,
+    used: usize,
+    text: impl Fn(&T) -> String,
+) -> (Vec<T>, Vec<String>) {
+    let mut left = (ANSWER - AROUND).saturating_sub(used);
+    let mut lines = Vec::new();
+    for item in &items {
+        let line = text(item);
+        let needed = size(item) + size(&line);
+        if needed > left && !lines.is_empty() {
+            break;
+        }
+        left = left.saturating_sub(needed);
+        lines.push(line);
+    }
+    let fits = items.into_iter().take(lines.len()).collect();
+    (fits, lines)
+}
+
+/// A length as results give it.
+fn count(length: usize) -> u32 {
+    u32::try_from(length).unwrap_or(u32::MAX)
+}
+
+/// Where the page after one with `shown` items starts, when there is one.
+fn next_page(offset: u32, shown: usize, total: u32) -> Option<u32> {
+    let end = offset.saturating_add(count(shown));
+    (end < total && shown > 0).then_some(end)
+}
+
+/// The end of a text that has more pages.
+fn more(next_offset: Option<u32>) -> String {
+    next_offset.map_or_else(String::new, |next| format!("\n\nMore with offset {next}."))
 }
 
 fn reply(text: impl Into<String>, structured: &impl Serialize) -> Result<Reply, ToolError> {
@@ -153,7 +191,7 @@ pub(crate) fn definitions() -> Vec<Tool> {
             "List spaces",
             Read,
             "List spaces. A space is a project that groups related simulations.",
-            takes::<i::NoArgs>(),
+            takes::<i::ListSpaces>(),
         )
         .with_raw_output_schema(gives::<o::Spaces>()),
         tool(
@@ -261,7 +299,7 @@ pub(crate) fn definitions() -> Vec<Tool> {
             "get_results",
             "Get results",
             Read,
-            "Results of a simulation. Keys that start with `untrusted` hold simulated text. summary: untrusted_proposition (the statement), answered of planned people, final_source (poll; last_round when the run stopped before the final poll; baseline for first answers only), support (count, total, share, low, high, change_from_baseline, neutral_share, oppose_share, and responses: how many people were asked, and gave a clear, an unclear or no answer, and in_doubt when those without a clear one could change the reading), sentiment (mean -1 to 1, and shares of people), consensus (score 0 to 1; label Strong agreement, Broad agreement, Mixed views, Divided or No clear answers), polarization (label Low, Some, High, Two camps or No clear answers), minds_changed with answer_noise, decisions (one per outcome, with responses), untrusted_themes, segments, warnings, untrusted_report. Shares are 0 to 1. Support is a stance above +0.2 on a scale from -1 to 1. low and high are a 95% interval that covers sample size only. detail `full` adds every metric as `untrusted_full`, with camel case names.",
+            "Results of a simulation. Keys that start with `untrusted` hold simulated text. summary: untrusted_proposition (the statement), answered of planned people, final_source (poll; last_round when the run stopped before the final poll; baseline for first answers only), support (count, total, share, low, high, change_from_baseline, neutral_share, oppose_share, and responses: how many people were asked, and gave a clear, an unclear or no answer, and in_doubt when those without a clear one could change the reading), sentiment (mean -1 to 1, and shares of people), consensus (score 0 to 1; label Strong agreement, Broad agreement, Mixed views, Divided or No clear answers), polarization (label Low, Some, High, Two camps or No clear answers), minds_changed with answer_noise, decisions (one per outcome, with responses), untrusted_themes, segments, warnings, untrusted_report. Shares are 0 to 1. Support is a stance above +0.2 on a scale from -1 to 1. low and high are a 95% interval that covers sample size only. detail `full` adds every metric as `untrusted_full`, with camel case names, in pages: next_offset is null on the last, and only the first has the summary.",
             takes::<i::GetResults>(),
         ),
         tool(
@@ -307,7 +345,10 @@ pub(crate) async fn call(
 ) -> Result<Reply, ToolError> {
     let args = Arguments::new(arguments, &tool.input_schema)?;
     match &*tool.name {
-        "list_spaces" => blocking(server, spaces::list_spaces).await,
+        "list_spaces" => {
+            let args = args.read()?;
+            blocking(server, |server| spaces::list_spaces(server, args)).await
+        }
         "create_space" => {
             let args = args.read()?;
             blocking(server, |server| spaces::create_space(server, args)).await
@@ -481,6 +522,24 @@ mod tests {
     fn the_tool_list_stays_small() {
         let size = serde_json::to_string(&definitions()).unwrap().len();
         assert!(size < 40_000, "{size} characters");
+    }
+
+    #[test]
+    fn a_page_ends_before_the_answer_is_too_large_to_show() {
+        let page = |text: String| {
+            let items = vec![serde_json::json!({"text": text}); 200];
+            let (items, lines) = fitting(items, 0, |item| format!("- {}", item["text"]));
+            assert_eq!(items.len(), lines.len());
+            (items.len(), size(&items) + size(&lines))
+        };
+        assert_eq!(page("Yes.".to_owned()).0, 200);
+        let (long, bytes) = page("a".repeat(600));
+        assert!((35..45).contains(&long), "{long}");
+        assert!(bytes < ANSWER, "{bytes}");
+        let (wide, _) = page("\u{6587}".repeat(600));
+        assert!(wide < long);
+        // One that is too large alone still comes, or nobody could go on.
+        assert_eq!(page("a".repeat(50_000)).0, 1);
     }
 
     #[test]

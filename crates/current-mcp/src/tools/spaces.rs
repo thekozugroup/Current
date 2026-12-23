@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use current_core::{ErrorCode, SpaceUpdate, limits};
 
-use super::{Reply, reply};
+use super::{Reply, count, fitting, more, next_page, reply};
 use crate::{
     error::ToolError,
     input, output,
@@ -24,15 +24,13 @@ fn space_out(space: current_core::Space) -> output::Space {
     }
 }
 
-pub(super) fn list_spaces(server: &Server) -> Result<Reply, ToolError> {
-    let spaces: Vec<_> = server.core.spaces()?.into_iter().map(space_out).collect();
-    let mut text = if spaces.is_empty() {
-        "No spaces yet.".to_owned()
-    } else {
-        "Spaces:".to_owned()
-    };
-    for space in &spaces {
-        text.push_str(&format!(
+pub(super) fn list_spaces(server: &Server, args: input::ListSpaces) -> Result<Reply, ToolError> {
+    let all = server.core.spaces()?;
+    let total = count(all.len());
+    let offset = args.offset.unwrap_or(0);
+    let from = all.into_iter().skip(offset as usize).map(space_out);
+    let (spaces, lines) = fitting(from.collect(), 0, |space| {
+        format!(
             "\n- {} ({} simulations), id `{}`{}",
             line(&space.name),
             space.simulations,
@@ -42,9 +40,23 @@ pub(super) fn list_spaces(server: &Server) -> Result<Reply, ToolError> {
             } else {
                 format!(": {}", line(&space.description))
             }
-        ));
-    }
-    reply(text, &output::Spaces { spaces })
+        )
+    });
+    let next_offset = next_page(offset, spaces.len(), total);
+    let mut text = match (total, spaces.len()) {
+        (0, _) => "No spaces yet.".to_owned(),
+        (_, 0) => format!("There are {total} spaces, so none from offset {offset} on."),
+        _ => "Spaces:".to_owned(),
+    };
+    text.push_str(&lines.concat());
+    text.push_str(&more(next_offset));
+    reply(
+        text,
+        &output::Spaces {
+            next_offset,
+            spaces,
+        },
+    )
 }
 
 pub(super) fn create_space(server: &Server, args: input::CreateSpace) -> Result<Reply, ToolError> {

@@ -2,6 +2,7 @@
 
 use current_core::{self as core, Decision, Results, Share, Simulation};
 use serde::Serialize;
+use serde_json::{Map, Value};
 
 use crate::{
     input::{AnswerKind, Status},
@@ -13,6 +14,21 @@ pub(crate) use words::{clip, line, quoted, visible};
 
 /// Said with every result summary.
 pub(crate) const BASIS: &str = "Simulated reactions from model-written personas, not a forecast.";
+
+/// Most bytes of one answer, its text and its structured result together. Claude Code, for
+/// one, shows a result up to 50,000 characters or 25,000 tokens. Bytes, because one
+/// character of some scripts is a token.
+pub(crate) const ANSWER: usize = 50_000;
+/// Bytes of an answer kept for what stands around its list or its longest part.
+pub(crate) const AROUND: usize = 2_000;
+/// Lengths to which the texts of a setup are cut when an answer that has no pages would be
+/// too large, one after the other until it fits. Only a setup near its limits needs this.
+pub(crate) const CUTS: [usize; 3] = [100, 50, 25];
+
+/// How many bytes a value takes up in an answer.
+pub(crate) fn size(value: &impl Serialize) -> usize {
+    serde_json::to_string(value).map_or(0, |json| json.len())
+}
 
 /// Longest quote kept in a summary.
 const QUOTE: usize = 240;
@@ -195,6 +211,26 @@ fn decision(decision: &Decision, polled: bool) -> output::Decision {
 }
 
 pub(crate) fn summary(simulation: &Simulation, results: &Results) -> Summary {
+    let mut summary = whole_summary(simulation, results);
+    for most in CUTS {
+        // The text says the same in fewer bytes.
+        if size(&summary) <= ANSWER / 2 {
+            break;
+        }
+        for decision in &mut summary.decisions {
+            decision.prompt = clip(&decision.prompt, most);
+            for option in &mut decision.options {
+                option.option = clip(&option.option, most);
+            }
+        }
+        for segment in &mut summary.segments {
+            segment.top_decision = segment.top_decision.as_ref().map(|top| clip(top, most));
+        }
+    }
+    summary
+}
+
+fn whole_summary(simulation: &Simulation, results: &Results) -> Summary {
     let latest = &results.support.latest;
     Summary {
         basis: BASIS.to_owned(),
@@ -509,9 +545,124 @@ pub(crate) fn summary_text(name: &str, state: Status, summary: &Summary) -> Stri
     text
 }
 
-/// The parts of the full results that the summary leaves out. Clients that show only the
-/// text get the same facts.
-pub(crate) fn full_text(results: &Results) -> String {
+/// Answers without a group that come with one part of an `open` question. A run can leave
+/// 200 of them for each of its questions.
+const UNGROUPED: usize = 20;
+/// Like [`CUTS`], for one part of the full results. Longer than an id, which stays whole.
+const PART_CUTS: [usize; 2] = [300, 100];
+/// Longest option in the counts by segment, which repeat it for each of them.
+const OPTION: usize = 60;
+
+/// A part of the full results: one field of them, or one or more entries of a field that is
+/// a list. `text` holds what the summary leaves out, so that clients which show only the text
+/// get the same facts.
+#[derive(Serialize)]
+pub(crate) struct Part {
+    key: String,
+    value: Value,
+    #[serde(skip)]
+    pub(crate) text: String,
+}
+
+/// The full results in parts, always the same ones in the same order.
+pub(crate) fn parts(results: &Results) -> serde_json::Result<Vec<Part>> {
+    let Value::Object(mut fields) = serde_json::to_value(results)? else {
+        return Ok(Vec::new());
+    };
+    fields.remove("decisions");
+    // A small one first, because it shares its page with the summary.
+    let texts = [
+        ("mindsChanged", moves_text(results)),
+        ("opinion", opinion_text(results)),
+        ("sentiment", emotions_text(results)),
+        ("engagement", engagement_text(results)),
+        ("voices", voices_text(results)),
+        ("notablePosts", notable_text(results)),
+        ("reliability", reliability_text(results)),
+    ];
+    let mut parts = Vec::new();
+    for (key, text) in texts {
+        parts.extend(fields.remove(key).map(|value| Part {
+            key: key.to_owned(),
+            value,
+            text,
+        }));
+    }
+    for decision in &results.decisions {
+        let mut text = by_segment_text(decision);
+        for piece in pieces(decision) {
+            parts.push(Part {
+                key: "decisions".to_owned(),
+                value: Value::Array(vec![serde_json::to_value(piece)?]),
+                text: std::mem::take(&mut text),
+            });
+        }
+    }
+    parts.extend(fields.into_iter().map(|(key, value)| Part {
+        key,
+        value,
+        text: String::new(),
+    }));
+    for part in &mut parts {
+        for most in PART_CUTS {
+            if size(part) <= ANSWER / 2 {
+                break;
+            }
+            cut_texts(&mut part.value, most);
+        }
+    }
+    Ok(parts)
+}
+
+/// Cuts every text in a value.
+fn cut_texts(value: &mut Value, most: usize) {
+    match value {
+        Value::String(text) => *text = clip(text, most),
+        Value::Array(items) => items.iter_mut().for_each(|item| cut_texts(item, most)),
+        Value::Object(fields) => fields.values_mut().for_each(|field| cut_texts(field, most)),
+        Value::Null | Value::Bool(_) | Value::Number(_) => {}
+    }
+}
+
+/// Parts as the object they were taken from.
+pub(crate) fn joined(parts: Vec<Part>) -> Map<String, Value> {
+    let mut whole = Map::new();
+    for part in parts {
+        match (whole.get_mut(&part.key), part.value) {
+            (Some(Value::Array(there)), Value::Array(mut more)) => there.append(&mut more),
+            (_, value) => {
+                whole.insert(part.key, value);
+            }
+        }
+    }
+    whole
+}
+
+/// A decision, more than once when it has many answers without a group: each time with the
+/// next of them, and with the groups only the first time.
+fn pieces(decision: &Decision) -> Vec<Decision> {
+    let Decision::Open { ungrouped, .. } = decision else {
+        return vec![decision.clone()];
+    };
+    let mut pieces = Vec::new();
+    // At least once, also without such answers.
+    for start in (0..ungrouped.len().max(1)).step_by(UNGROUPED) {
+        let mut piece = decision.clone();
+        if let Decision::Open {
+            groups, ungrouped, ..
+        } = &mut piece
+        {
+            if start > 0 {
+                groups.clear();
+            }
+            *ungrouped = ungrouped.drain(..).skip(start).take(UNGROUPED).collect();
+        }
+        pieces.push(piece);
+    }
+    pieces
+}
+
+fn opinion_text(results: &Results) -> String {
     let mut text = String::from("\n### Opinion over the run\n");
     for point in &results.opinion {
         text.push_str(&format!(
@@ -526,17 +677,24 @@ pub(crate) fn full_text(results: &Results) -> String {
                 .map_or_else(|| "no data".to_owned(), |score| format!("{score:.2}")),
         ));
     }
-    if let Some(minds) = &results.minds_changed {
-        let flows: Vec<_> = minds
-            .flows
-            .iter()
-            .filter(|flow| flow.count > 0)
-            .map(|flow| format!("{} {} to {}", flow.count, word(flow.from), word(flow.to)))
-            .collect();
-        if !flows.is_empty() {
-            text.push_str(&format!("\nMoves between bands: {}.\n", flows.join(", ")));
-        }
+    text
+}
+
+fn moves_text(results: &Results) -> String {
+    let flows: Vec<_> = results
+        .minds_changed
+        .iter()
+        .flat_map(|minds| &minds.flows)
+        .filter(|flow| flow.count > 0)
+        .map(|flow| format!("{} {} to {}", flow.count, word(flow.from), word(flow.to)))
+        .collect();
+    if flows.is_empty() {
+        return String::new();
     }
+    format!("\nMoves between bands: {}.\n", flows.join(", "))
+}
+
+fn emotions_text(results: &Results) -> String {
     let emotions: Vec<_> = results
         .sentiment
         .emotions
@@ -544,48 +702,54 @@ pub(crate) fn full_text(results: &Results) -> String {
         .filter(|item| item.share.count > 0)
         .map(|item| format!("{} {}", item.emotion.as_str(), item.share.count))
         .collect();
-    if !emotions.is_empty() {
-        text.push_str(&format!("\nEmotions: {}.\n", emotions.join(", ")));
+    if emotions.is_empty() {
+        return String::new();
     }
-    for decision in &results.decisions {
-        let (prompt, options, segments) = match decision {
-            Decision::Choice {
-                prompt,
-                options,
-                segments,
-                ..
-            } => (prompt, Some(options), segments),
-            Decision::Scale {
-                prompt, segments, ..
-            } => (prompt, None, segments),
-            Decision::Open { .. } => continue,
+    format!("\nEmotions: {}.\n", emotions.join(", "))
+}
+
+fn by_segment_text(decision: &Decision) -> String {
+    let (prompt, options, segments) = match decision {
+        Decision::Choice {
+            prompt,
+            options,
+            segments,
+            ..
+        } => (prompt, Some(options), segments),
+        Decision::Scale {
+            prompt, segments, ..
+        } => (prompt, None, segments),
+        Decision::Open { .. } => return String::new(),
+    };
+    if segments.is_empty() {
+        return String::new();
+    }
+    let mut text = format!("\n{}, by segment:\n", line(prompt));
+    for segment in segments {
+        let answers = match (options, segment.mean) {
+            (Some(options), _) => options
+                .iter()
+                .zip(&segment.counts)
+                .map(|(option, count)| format!("{} {count}", line(&clip(&option.option, OPTION))))
+                .collect::<Vec<_>>()
+                .join(", "),
+            (None, Some(mean)) => format!("mean {mean:.1}"),
+            (None, None) => "no answers".to_owned(),
         };
-        if segments.is_empty() {
-            continue;
-        }
-        text.push_str(&format!("\n{}, by segment:\n", line(prompt)));
-        for segment in segments {
-            let answers = match (options, segment.mean) {
-                (Some(options), _) => options
-                    .iter()
-                    .zip(&segment.counts)
-                    .map(|(option, count)| format!("{} {count}", line(&option.option)))
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                (None, Some(mean)) => format!("mean {mean:.1}"),
-                (None, None) => "no answers".to_owned(),
-            };
-            text.push_str(&format!(
-                "- {} (n={}): {answers}\n",
-                line(&segment.segment_name),
-                segment.total
-            ));
-        }
+        text.push_str(&format!(
+            "- {} (n={}): {answers}\n",
+            line(&segment.segment_name),
+            segment.total
+        ));
     }
-    text.push_str(&format!(
+    text
+}
+
+fn engagement_text(results: &Results) -> String {
+    let mut text = format!(
         "\nEngagement: {} posts, {} replies, {} reactions.\n",
         results.engagement.posts, results.engagement.replies, results.engagement.reactions
-    ));
+    );
     for round in &results.engagement.rounds {
         text.push_str(&format!(
             "- Round {}: {} of {} active people took part, {} posts, {} replies, {} agree, {} disagree\n",
@@ -598,6 +762,11 @@ pub(crate) fn full_text(results: &Results) -> String {
             round.disagrees
         ));
     }
+    text
+}
+
+fn voices_text(results: &Results) -> String {
+    let mut text = String::new();
     if let Some(gap) = &results.voices.gap {
         text.push_str(&format!(
             "\nSupport among people who posted {}, among everyone {}.\n",
@@ -620,28 +789,36 @@ pub(crate) fn full_text(results: &Results) -> String {
         });
         text.push_str(&format!("\nMost engaged voices. {}\n", quoted(voices)));
     }
-    if !results.notable_posts.is_empty() {
-        let posts = results.notable_posts.iter().map(|post| {
-            let reason = match post.reason {
-                core::NotableReason::MostReplies => "most replies",
-                core::NotableReason::MostAgreement => "most agreement",
-                core::NotableReason::MostDisagreement => "most disagreement",
-                core::NotableReason::NextByScore => "next by weighted responses",
-            };
-            format!(
-                "- {reason}, round {}, {} replies, {} agree, {} disagree: {}: {}",
-                post.round,
-                post.replies,
-                post.agrees,
-                post.disagrees,
-                post.agent_name,
-                clip(&post.text, QUOTE)
-            )
-        });
-        text.push_str(&format!("\nNotable posts. {}\n", quoted(posts)));
+    text
+}
+
+fn notable_text(results: &Results) -> String {
+    if results.notable_posts.is_empty() {
+        return String::new();
     }
+    let posts = results.notable_posts.iter().map(|post| {
+        let reason = match post.reason {
+            core::NotableReason::MostReplies => "most replies",
+            core::NotableReason::MostAgreement => "most agreement",
+            core::NotableReason::MostDisagreement => "most disagreement",
+            core::NotableReason::NextByScore => "next by weighted responses",
+        };
+        format!(
+            "- {reason}, round {}, {} replies, {} agree, {} disagree: {}: {}",
+            post.round,
+            post.replies,
+            post.agrees,
+            post.disagrees,
+            post.agent_name,
+            clip(&post.text, QUOTE)
+        )
+    });
+    format!("\nNotable posts. {}\n", quoted(posts))
+}
+
+fn reliability_text(results: &Results) -> String {
     let r = &results.reliability;
-    text.push_str(&format!(
+    format!(
         "\nReliability: {} of {} people answered, {} of steps failed, mean confidence {}, spread of first answers {}, repeated posts {}, unclear answers {}.\n",
         r.answered,
         r.planned,
@@ -652,8 +829,7 @@ pub(crate) fn full_text(results: &Results) -> String {
             .map_or_else(|| "no data".to_owned(), |spread| format!("{spread:.2}")),
         percent(r.repeated_posts),
         r.unclear_answers
-    ));
-    text
+    )
 }
 
 #[cfg(test)]

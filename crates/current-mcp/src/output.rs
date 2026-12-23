@@ -36,6 +36,8 @@ pub(crate) struct Space {
 
 #[derive(Debug, Serialize, JsonSchema)]
 pub(crate) struct Spaces {
+    /// `offset` for the next page. Null on the last one.
+    pub next_offset: Option<u32>,
     pub spaces: Vec<Space>,
 }
 
@@ -511,13 +513,15 @@ pub(crate) struct Results {
     pub id: String,
     pub name: String,
     pub status: Status,
-    /// Null when there are no answers yet.
+    /// Null when there are no answers yet, and after the first page of the full results.
     pub summary: Option<Summary>,
     pub estimate: Cost,
     pub usage: Usage,
     /// Every metric, only with `detail: "full"`. Its names are camel case, as in the
     /// app’s API.
     pub untrusted_full: Option<Map<String, Value>>,
+    /// `offset` for the next page of the full results. Null on the last one.
+    pub next_offset: Option<u32>,
     pub next: Option<String>,
 }
 

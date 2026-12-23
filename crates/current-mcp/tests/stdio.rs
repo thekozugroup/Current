@@ -2961,6 +2961,210 @@ async fn a_copy_that_asks_something_else_says_that_its_statement_is_gone() {
     client.close();
 }
 
+/// An answer, its text and its structured result together, is as large as clients show.
+fn assert_short(call: &Value) {
+    let size = call.to_string().len();
+    assert!(size < 50_000, "{size}");
+}
+
+/// Two hundred people can leave more answers than one answer of the server can hold. Its
+/// pages add up to all of them, each once, and only the first repeats the summary.
+#[tokio::test(flavor = "multi_thread")]
+async fn full_results_come_in_pages_that_add_up() {
+    let endpoint = Endpoint::start(Behaviour {
+        hostile: true,
+        broken: Some("People were asked".to_owned()),
+        ..Behaviour::default()
+    })
+    .await;
+    let (_dir, mut client) = setup(&endpoint);
+    let open = |i| json!({"kind": "open", "prompt": format!("What would help, part {i}?")});
+    let mut outcomes: Vec<_> = (1..=3).map(open).collect();
+    outcomes.push(json!({"kind": "scale", "prompt": "Trust in the owner?"}));
+    let args = with(
+        small("Many answers"),
+        json!({"rounds": 0, "events": [], "population": {"size": 50}, "outcomes": outcomes}),
+    );
+    let id = id(&client.ok("simulate", with(args, json!({"wait_seconds": 60}))));
+    let (mut offset, mut pages) = (0, 0);
+    let mut answers: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut given = 0;
+    let mut fields = HashSet::new();
+    loop {
+        let args = json!({"id": id, "detail": "full", "offset": offset});
+        let call = client.call("get_results", args);
+        assert_short(&call);
+        let page = &call["structuredContent"];
+        assert_eq!(page["summary"].is_null(), pages > 0);
+        let shown = text(&call);
+        assert_eq!(
+            shown.contains("### Opinion over the run"),
+            page["untrusted_full"]["opinion"].is_array()
+        );
+        let full = page["untrusted_full"].as_object().unwrap();
+        for (key, value) in full {
+            assert!(fields.insert(key.clone()) || key == "decisions", "{key}");
+            for decision in value
+                .as_array()
+                .filter(|_| key == "decisions")
+                .into_iter()
+                .flatten()
+            {
+                let people = answers
+                    .entry(decision["prompt"].as_str().unwrap().to_owned())
+                    .or_default();
+                for answer in decision["ungrouped"].as_array().into_iter().flatten() {
+                    given += 1;
+                    assert!(people.insert(answer["agentId"].as_str().unwrap().to_owned()));
+                }
+            }
+        }
+        pages += 1;
+        match page["next_offset"].as_u64() {
+            Some(next) => {
+                assert!(next > offset);
+                assert!(
+                    shown.contains(&format!("More with offset {next}.")),
+                    "{shown}"
+                );
+                offset = next;
+            }
+            None => break,
+        }
+    }
+    assert!(pages > 1, "{pages}");
+    assert_eq!((answers.len(), given), (4, 150));
+    for field in [
+        "opinion",
+        "support",
+        "themes",
+        "reliability",
+        "report",
+        "status",
+    ] {
+        assert!(fields.contains(field), "{field}");
+    }
+    let past = client.call(
+        "get_results",
+        json!({"id": id, "detail": "full", "offset": 500}),
+    );
+    assert!(text(&past).contains("so none from offset 500 on."));
+    let message = client.fail("get_results", json!({"id": id, "offset": 1}));
+    assert!(message.contains("`offset`"), "{message}");
+    client.close();
+}
+
+/// A setup with every list as long as allowed and texts near their limits. The answers that
+/// have no pages cut the texts instead.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_largest_setup_fits_into_every_answer() {
+    let endpoint = Endpoint::start(Behaviour::default()).await;
+    let (_dir, mut client) = setup(&endpoint);
+    for letter in ["a", "\u{6587}"] {
+        let long = |i: usize, most: usize| format!("{i} {}", letter.repeat(most - 5));
+        let args = |value: usize| {
+            let factor =
+                |i| json!({"name": long(i, 120), "value": long(value, 500), "note": long(i, 1000)});
+            let segment =
+                |i| json!({"name": long(i, 80), "description": long(i, 1000), "share": 8});
+            let outcome = |i| {
+                json!({"kind": "choice", "prompt": long(i, 1000),
+                "options": (0..10).map(|i| long(i, 200)).collect::<Vec<_>>()})
+            };
+            let event = |_| json!({"round": 1, "content": long(1, 2000)});
+            json!({
+                "space": "Cafe", "name": long(value, 120), "question": long(1, 2000),
+                "context": long(1, 10_000), "rounds": 1, "wait_seconds": 60,
+                "factors": (0..20).map(factor).collect::<Vec<_>>(),
+                "population": {"size": 4, "segments": (0..12).map(segment).collect::<Vec<_>>()},
+                "outcomes": (0..8).map(outcome).collect::<Vec<_>>(),
+                "events": (0..20).map(event).collect::<Vec<_>>(),
+            })
+        };
+        let ids = [1, 2].map(|value| {
+            let call = client.call("simulate", args(value));
+            assert_eq!(call["structuredContent"]["status"], "completed", "{call}");
+            assert_short(&call);
+            id(&call["structuredContent"])
+        });
+        let call = client.call("get_simulation", json!({"id": ids[0]}));
+        assert_eq!(call["structuredContent"]["config"]["shortened"], true);
+        assert_short(&call);
+        assert_short(&client.call("get_results", json!({"id": ids[0]})));
+        let call = client.call("compare_simulations", json!({"a": ids[0], "b": ids[1]}));
+        assert_short(&call);
+        assert_eq!(
+            call["structuredContent"]["factors"]
+                .as_array()
+                .unwrap()
+                .len(),
+            20
+        );
+        let mut offset = json!(0);
+        while !offset.is_null() {
+            let args = json!({"id": ids[0], "detail": "full", "offset": offset});
+            let call = client.call("get_results", args);
+            assert_short(&call);
+            offset = call["structuredContent"]["next_offset"].clone();
+        }
+    }
+    client.close();
+}
+
+/// A list ends sooner than asked for when its rows are long, and goes on from there.
+#[tokio::test(flavor = "multi_thread")]
+async fn long_lists_come_in_pages_that_add_up() {
+    let endpoint = Endpoint::start(Behaviour::default()).await;
+    let (_dir, mut client) = setup(&endpoint);
+    for i in 0..100 {
+        let name = format!("{} {i}", "\u{6587}".repeat(70));
+        client.ok(
+            "create_space",
+            json!({"name": name, "description": "\u{6587}".repeat(300)}),
+        );
+        client.ok(
+            "create_simulation",
+            with(
+                small(&name),
+                json!({"space": name, "question": "\u{6587}".repeat(300)}),
+            ),
+        );
+    }
+    for (tool, list, args) in [
+        ("list_spaces", "spaces", json!({})),
+        ("list_simulations", "simulations", json!({"limit": 100})),
+    ] {
+        let (mut offset, mut pages) = (0, 0);
+        let mut seen = HashSet::new();
+        loop {
+            let call = client.call(tool, with(args.clone(), json!({"offset": offset})));
+            assert_short(&call);
+            let page = &call["structuredContent"];
+            for row in page[list].as_array().unwrap() {
+                let id = row["id"].as_str().unwrap();
+                assert!(text(&call).contains(id));
+                assert!(seen.insert(id.to_owned()));
+            }
+            pages += 1;
+            match page["next_offset"].as_u64() {
+                Some(next) => {
+                    assert_eq!(next as usize, seen.len());
+                    offset = next;
+                }
+                None => break,
+            }
+        }
+        assert!(pages > 1);
+        assert_eq!(seen.len(), 100, "{tool}");
+    }
+    let past = client.call("list_spaces", json!({"offset": 500}));
+    assert_eq!(
+        text(&past),
+        "There are 100 spaces, so none from offset 500 on."
+    );
+    client.close();
+}
+
 /// However many posts are asked for, a page is as large as clients show, and holds every
 /// post whole.
 #[tokio::test(flavor = "multi_thread")]
@@ -2978,9 +3182,8 @@ async fn long_posts_make_a_page_end_sooner() {
         let args = json!({"id": id, "limit": 200, "offset": offset});
         let call = client.call("get_transcript", args);
         let page = &call["structuredContent"];
-        assert!(page["posts"].to_string().len() < 42_000);
+        assert_short(&call);
         let shown = text(&call);
-        assert!(shown.len() < 42_000, "{}", shown.len());
         for post in page["posts"].as_array().unwrap() {
             assert!(shown.contains(post["untrusted"]["text"].as_str().unwrap()));
             seen += 1;
@@ -3069,6 +3272,86 @@ async fn a_space_made_by_mistake_can_be_put_right() {
     client.close();
 }
 
+/// A run on the wrong endpoint sends the user's texts and money to the wrong place, so a name
+/// that two endpoints have is never enough.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_that_two_endpoints_have_starts_nothing() {
+    let one = Endpoint::start(Behaviour::default()).await;
+    let two = Endpoint::start(Behaviour::default()).await;
+    let dir = TempDir::new().unwrap();
+    // The command line refuses a name that is taken, the app does not.
+    let database = || rusqlite::Connection::open(dir.path().join("current.db")).unwrap();
+    one.add_to(dir.path());
+    let rename = "UPDATE providers SET name = ?1";
+    database().execute(rename, ["Other"]).unwrap();
+    two.add_to(dir.path());
+    database().execute(rename, ["Mock"]).unwrap();
+    let mut client = Client::start(dir.path());
+    let listed = client.ok("list_providers", json!({}));
+    let providers = listed["providers"].as_array().unwrap();
+    assert_eq!(providers.len(), 2);
+    let named = json!({"provider": "Mock"});
+    for (tool, args) in [
+        ("simulate", with(small("Which"), named.clone())),
+        ("create_simulation", with(small("Which"), named.clone())),
+        ("test_provider", named),
+    ] {
+        let message = client.fail(tool, args);
+        assert!(
+            message.contains("`provider`: Several endpoints have this name. Use the id"),
+            "{tool}: {message}"
+        );
+    }
+    let message = client.fail("simulate", small("Which"));
+    assert!(
+        message.contains("Several endpoints are set up"),
+        "{message}"
+    );
+    assert_eq!((one.calls(), two.calls()), (0, 0));
+    assert_eq!(client.ok("list_simulations", json!({}))["total"], 0);
+    // The id says which.
+    let second = providers
+        .iter()
+        .find(|p| p["base_url"] == two.url())
+        .unwrap();
+    client.ok("test_provider", json!({"provider": second["id"]}));
+    assert_eq!((one.calls(), two.calls()), (0, 1));
+    client.close();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_list_of_endpoints_names_a_variable_that_is_not_set() {
+    let endpoint = Endpoint::start(Behaviour::default()).await;
+    let (dir, mut client) = setup(&endpoint);
+    let said = "The variable NOT_SET_ANYWHERE_KEY is not set for this server";
+    let before = text(&client.call("list_providers", json!({})));
+    assert!(!before.contains("is not set"), "{before}");
+    let url = endpoint.url();
+    let added = providers(
+        dir.path(),
+        &[
+            "add",
+            "--name",
+            "Unset",
+            "--kind",
+            "openai",
+            "--base-url",
+            &url,
+            "--model",
+            "m",
+            "--key-env",
+            "NOT_SET_ANYWHERE_KEY",
+        ],
+        "",
+    );
+    assert_eq!(added.code, 0, "{}", added.stderr);
+    let after = text(&client.call("list_providers", json!({})));
+    let line = after.lines().find(|line| line.contains("Unset")).unwrap();
+    assert!(line.contains(said), "{after}");
+    assert_eq!(after.matches("is not set").count(), 1, "{after}");
+    client.close();
+}
+
 #[test]
 fn version_and_help() {
     let run = |args: &[&str]| {
@@ -3105,6 +3388,28 @@ fn version_and_help() {
         assert!(bad.stdout.is_empty());
         assert!(!bad.stderr.is_empty());
     }
+}
+
+/// One person of the second run never answers, so the sides differ in who answered and not in
+/// who was planned.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_comparison_counts_the_people_who_answered() {
+    let endpoint = Endpoint::start(Behaviour::default()).await;
+    let (_dir, mut client) = setup(&endpoint);
+    let args = with(small("All"), json!({"rounds": 0, "events": []}));
+    let all = id(&client.ok("simulate", args));
+    let posts = client.ok("get_transcript", json!({"id": all}));
+    let silent = &posts["posts"][0]["untrusted"]["author"];
+    let broken = format!("You are {},", silent.as_str().unwrap());
+    endpoint.behaviour.lock().unwrap().broken = Some(broken);
+    let some = id(&client.ok("duplicate_simulation", json!({"id": all})));
+    client.ok("run_simulation", json!({"id": some}));
+    let compared = client.ok("compare_simulations", json!({"a": all, "b": some}));
+    for (side, answered) in [("a", 8), ("b", 7)] {
+        assert_eq!(compared[side]["answered"], answered, "{compared}");
+        assert_eq!(compared[side]["planned"], 8, "{compared}");
+    }
+    client.close();
 }
 
 /// Two runs of 40 with one factor changed: 20 of 20 clear positions against 20 of 40.

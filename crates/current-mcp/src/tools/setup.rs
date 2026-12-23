@@ -11,9 +11,10 @@ use crate::{
     server::Server,
 };
 
-/// Longest texts returned by `get_simulation`.
+/// Longest texts returned by `get_simulation`: the question and the background, and all
+/// others.
 const LONG: usize = 2000;
-const SHORT: usize = 300;
+pub(super) const SHORT: usize = 300;
 
 fn factor_in(factor: &input::Factor) -> current_core::Factor {
     current_core::Factor {
@@ -260,9 +261,11 @@ pub(super) fn apply(
     Ok(changed)
 }
 
-/// The setup as tool arguments, with long texts cut.
-pub(super) fn config_out(simulation: &Simulation) -> output::Config {
+/// The setup as tool arguments, with texts cut to `short` characters, and the
+/// question and the background to as much more as usual.
+pub(super) fn config_out(simulation: &Simulation, short: usize) -> output::Config {
     let config = &simulation.config;
+    let long = LONG * short / SHORT;
     let mut shortened = false;
     let mut cut = |text: &str, max: usize| {
         shortened |= text.chars().count() > max;
@@ -274,9 +277,9 @@ pub(super) fn config_out(simulation: &Simulation) -> output::Config {
         &simulation.proposition
     };
     let mut out = output::Config {
-        question: cut(&config.question, LONG),
-        untrusted_proposition: cut(statement, SHORT),
-        context: cut(&config.context, LONG),
+        question: cut(&config.question, long),
+        untrusted_proposition: cut(statement, short),
+        context: cut(&config.context, long),
         factors: Vec::new(),
         population: output::Population {
             size: config.population.size,
@@ -294,33 +297,33 @@ pub(super) fn config_out(simulation: &Simulation) -> output::Config {
     };
     for factor in &config.factors {
         out.factors.push(input::Factor {
-            name: cut(&factor.name, SHORT),
-            value: cut(&factor.value, SHORT),
-            note: factor.note.as_deref().map(|note| cut(note, SHORT)),
+            name: cut(&factor.name, short),
+            value: cut(&factor.value, short),
+            note: factor.note.as_deref().map(|note| cut(note, short)),
         });
     }
     for segment in &config.population.segments {
         out.population.segments.push(input::Segment {
-            name: cut(&segment.name, SHORT),
-            description: cut(&segment.description, SHORT),
+            name: cut(&segment.name, short),
+            description: cut(&segment.description, short),
             share: segment.share,
         });
     }
     for outcome in &config.outcomes {
         out.outcomes.push(input::Outcome {
             kind: outcome.kind.into(),
-            prompt: cut(&outcome.prompt, SHORT),
-            options: outcome.options.iter().map(|o| cut(o, SHORT)).collect(),
+            prompt: cut(&outcome.prompt, short),
+            options: outcome.options.iter().map(|o| cut(o, short)).collect(),
             scale_min: outcome.scale_min,
             scale_max: outcome.scale_max,
-            min_label: outcome.min_label.as_deref().map(|label| cut(label, SHORT)),
-            max_label: outcome.max_label.as_deref().map(|label| cut(label, SHORT)),
+            min_label: outcome.min_label.as_deref().map(|label| cut(label, short)),
+            max_label: outcome.max_label.as_deref().map(|label| cut(label, short)),
         });
     }
     for event in &config.events {
         out.events.push(input::Event {
             round: event.round,
-            content: cut(&event.content, SHORT),
+            content: cut(&event.content, short),
         });
     }
     out.shortened = shortened;

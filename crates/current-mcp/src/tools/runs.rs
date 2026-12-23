@@ -9,7 +9,7 @@ use super::{
     Context, Reply, blocking,
     providers::find_provider,
     reply,
-    setup::{config_from, config_out, problems},
+    setup::{SHORT, config_from, config_out, problems},
     simulations::{
         KEEP, cost, earlier, make, problem_lines, provider_of, run_again, run_data, undo,
         warning_lines,
@@ -21,7 +21,7 @@ use crate::{
     input::{self, DEFAULT_WAIT, MAX_WAIT},
     ledger::{already_completed, already_running},
     output,
-    render::{self, line, quoted, word},
+    render::{self, ANSWER, AROUND, CUTS, line, quoted, size, word},
     server::Server,
 };
 
@@ -171,14 +171,15 @@ fn run_reply(server: &Server, followed: &Followed) -> Result<Reply, ToolError> {
     let status = simulation.status;
     let running = status == SimulationStatus::Running;
     let estimate = server.core.estimate(simulation.config.clone())?;
-    let summary = if running {
+    let results = if running {
         None
     } else {
-        server
-            .core
-            .results(&state.id)?
-            .map(|results| render::summary(&simulation, &results))
+        server.core.results(&state.id)?
     };
+    let again = || run_again(status, results.as_ref());
+    let summary = results
+        .as_ref()
+        .map(|results| render::summary(&simulation, results));
     let next = match status {
         SimulationStatus::Running => Some(format!(
             "{WAIT_MORE}{}",
@@ -191,9 +192,9 @@ fn run_reply(server: &Server, followed: &Followed) -> Result<Reply, ToolError> {
         SimulationStatus::Draft => Some("Call run_simulation to run it.".to_owned()),
         SimulationStatus::Failed => Some(format!(
             "Check the endpoint with test_provider. {}",
-            run_again(server, &simulation)?
+            again()
         )),
-        SimulationStatus::Cancelled => Some(run_again(server, &simulation)?),
+        SimulationStatus::Cancelled => Some(again()),
         SimulationStatus::Completed => None,
     };
     let result = output::RunResult {
@@ -437,6 +438,23 @@ fn setup_text(config: &output::Config) -> String {
     text
 }
 
+/// The setup and its text, with long texts cut so far that both fit into one answer.
+fn shown_setup(simulation: &current_core::Simulation) -> (output::Config, String) {
+    let shown = |most| {
+        let config = config_out(simulation, most);
+        let text = setup_text(&config);
+        (config, text)
+    };
+    let mut setup = shown(SHORT);
+    for most in CUTS {
+        if size(&setup) <= ANSWER - 2 * AROUND {
+            break;
+        }
+        setup = shown(most);
+    }
+    setup
+}
+
 /// While a run is going on, whoever polls has seen its setup, so that comes on request only.
 fn detail(server: &Server, state: &RunState, with_setup: bool) -> Result<Reply, ToolError> {
     let simulation = server.core.simulation(&state.id)?;
@@ -457,12 +475,12 @@ fn detail(server: &Server, state: &RunState, with_setup: bool) -> Result<Reply, 
         SimulationStatus::Completed => "Call get_results.".to_owned(),
         SimulationStatus::Failed | SimulationStatus::Cancelled => format!(
             "get_results shows what was collected. {}",
-            run_again(server, &simulation)?
+            run_again(status, server.core.results(&simulation.id)?.as_ref())
         ),
     };
     let progress = progress_out(state);
     let config =
-        (with_setup || status != SimulationStatus::Running).then(|| config_out(&simulation));
+        (with_setup || status != SimulationStatus::Running).then(|| shown_setup(&simulation));
     let estimate = cost(&estimate);
     let usage = usage_out(&simulation.usage);
     let mut text = format!(
@@ -483,9 +501,8 @@ fn detail(server: &Server, state: &RunState, with_setup: bool) -> Result<Reply, 
     if let Some(said) = &simulation.remote_text {
         text.push_str(&format!("\n\n{}\n", quoted([said])));
     }
-    if let Some(config) = &config {
-        text.push_str(&setup_text(config));
-    }
+    let (config, setup) = config.unzip();
+    text.push_str(&setup.unwrap_or_default());
     text.push_str(&format!("\n\n{}", cost_text(&estimate, &usage)));
     if !problems.is_empty() {
         text.push_str(&format!(
