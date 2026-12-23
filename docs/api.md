@@ -23,6 +23,7 @@ maps each route name to `{ request, response }`.
 | `app/info` | `Empty` | `AppInfo` | Version, data folder and whether there is any data yet. |
 | `app/sample/load` | `Empty` | `SampleLoaded` | Adds the sample space, or finds it when it is already there. |
 | `app/runs/stop` | `Empty` | `RunsStopped` | Stops every run of this program, as `simulations/cancel` does, and returns once each has stored how it ended, after 5 seconds at most. For an app that is about to quit. |
+| `library/read` | `LibraryRequest` | `Library` | Every space and simulation. With the `version` of an earlier answer, only what changed since. Cheap to poll. |
 | `spaces/list` | `Empty` | `Array<Space>` | Every space, oldest first. |
 | `spaces/create` | `SpaceCreate` | `Space` | Creates a space. |
 | `spaces/update` | `SpaceUpdate` | `Space` | Renames a space or changes its notes. |
@@ -204,6 +205,13 @@ it. Texts have limits too, in characters and for routes and typed methods alike:
 | Endpoint: name / base URL | 80 / 2,000 |
 | Header: name / value | 100 / 8,000, and 32 headers |
 | `apiKey` / `apiKeyEnv` | 8,000 / 64 |
+
+**Keeping the lists up to date.** The MCP server adds and runs simulations too, so an app has
+to ask now and then. `library/read` answers with every space and simulation, and a `version`.
+Send that back as `since` and the answer has only what changed: put `simulations` in by id,
+and replace all spaces when `spaces` is not null. After something was deleted, `whole` is true
+and `simulations` replaces what you had. When nothing changed, the answer has no simulation
+and costs a single row, however long the list is. Keep the newest `version` either way.
 
 **Following a run.** Poll `simulations/progress` about once a second. `status` goes from
 `running` to `completed`, `failed` or `cancelled`. `simulations/results`,

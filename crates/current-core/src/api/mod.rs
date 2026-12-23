@@ -71,6 +71,9 @@ routes! {
         still_running: core.stop_all_runs(QUIT_LIMIT).await?,
     };
 
+    /// Every space and simulation. With the `version` of an earlier answer, only what changed since. Cheap to poll.
+    "library/read": LibraryRequest => Library = |core, body| core.library(&body)?;
+
     /// Every space, oldest first.
     "spaces/list": Empty => Vec<Space> = |core, _body| core.spaces()?;
     /// Creates a space.

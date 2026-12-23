@@ -28,12 +28,15 @@ use tokio_util::sync::CancellationToken;
 use self::{active::ActiveRuns, outcomes::Layout};
 
 use crate::{
-    api::types::{AppInfo, SampleLoaded},
+    api::{
+        types::{AppInfo, Library, LibraryRequest, SampleLoaded},
+        views,
+    },
     error::{ApiError, ErrorCode},
     providers::RetryPolicy,
     sample,
     secrets::{ProviderSecrets, Secret, SecretStore},
-    storage::Store,
+    storage::{Store, Wait},
     trace::Trace,
 };
 
@@ -155,6 +158,25 @@ impl Core {
             data_dir: self.data_dir.to_string_lossy().into_owned(),
             empty: self.store.spaces()?.is_empty() && self.store.providers()?.is_empty(),
             own_runs: self.own_runs(),
+        })
+    }
+
+    /// The lists of spaces and simulations, or what changed in them since the caller read the
+    /// version it names.
+    pub fn library(&self, request: &LibraryRequest) -> Result<Library, ApiError> {
+        self.sweep(Wait::Never)?;
+        // One that nobody handed out is as good as none.
+        let known = (request.since.as_deref()).and_then(|version| version.parse().ok());
+        let changes = self.store.changes(known)?;
+        Ok(Library {
+            version: changes.count.to_string(),
+            whole: changes.whole,
+            spaces: changes.spaces,
+            simulations: changes
+                .simulations
+                .into_iter()
+                .map(views::summary)
+                .collect(),
         })
     }
 

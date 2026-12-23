@@ -2,6 +2,7 @@
 //! write that belongs together is one transaction, and anything a run writes first
 //! checks that the run still owns the simulation.
 
+mod changes;
 mod migrations;
 mod runs;
 
@@ -235,12 +236,7 @@ impl Store {
     // Spaces
 
     pub(crate) fn spaces(&self) -> Result<Vec<Space>, ApiError> {
-        self.read(|c| {
-            let mut statement =
-                c.prepare_cached(&format!("{SPACE} ORDER BY s.created_at, s.rowid"))?;
-            let rows = statement.query_map([], space_row)?;
-            Ok(rows.collect::<Result<_, _>>()?)
-        })
+        self.read(read_spaces)
     }
 
     pub(crate) fn space(&self, id: &str) -> Result<Space, ApiError> {
@@ -681,6 +677,14 @@ fn damaged(data_dir: &Path, path: &Path) -> ApiError {
 }
 
 const SPACE: &str = "SELECT s.*, (SELECT count(*) FROM simulations WHERE space_id = s.id) AS simulation_count FROM spaces s";
+
+/// Every space, oldest first.
+fn read_spaces(connection: &Connection) -> Result<Vec<Space>, ApiError> {
+    let mut statement =
+        connection.prepare_cached(&format!("{SPACE} ORDER BY s.created_at, s.rowid"))?;
+    let rows = statement.query_map([], space_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
 
 /// Every simulation, with the name of its original.
 const SIMULATION: &str = "SELECT s.*, o.name AS original_name FROM simulations s LEFT JOIN simulations o ON o.id = s.copied_from";

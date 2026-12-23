@@ -733,6 +733,30 @@ export type Issue = {
 /** Where a provider's API key comes from. */
 export type KeySource = "stored" | "env" | "none";
 
+/** The lists of spaces and simulations, or what changed in them. */
+export type Library = {
+  /** Names this state of the lists. Send it as `since` next time. */
+  version: string;
+  /**
+   * Whether `simulations` has every simulation. It does without `since`, and after one was
+   * deleted. Otherwise it has the new and changed ones, to put in by id.
+   */
+  whole: boolean;
+  /** Every space, oldest first. Null when nothing changed. */
+  spaces: Array<Space> | null;
+  /**
+   * Simulations without their setup, newest first by `createdAt`. Empty when nothing
+   * changed.
+   */
+  simulations: Array<SimulationSummary>;
+};
+
+/** Asks for the lists of spaces and simulations. */
+export type LibraryRequest = {
+  /** The `version` of the answer the caller has. Without it, everything comes. */
+  since?: string | null;
+};
+
 /** Whether discussion changed views. */
 export type MindsChanged = {
   /** Agents whose final band differs from their first one, among those with both. */
@@ -2142,6 +2166,8 @@ export interface Routes {
   "app/sample/load": { request: Empty; response: SampleLoaded };
   /** Stops every run of this program, as `simulations/cancel` does, and returns once each has stored how it ended, after 5 seconds at most. For an app that is about to quit. */
   "app/runs/stop": { request: Empty; response: RunsStopped };
+  /** Every space and simulation. With the `version` of an earlier answer, only what changed since. Cheap to poll. */
+  "library/read": { request: LibraryRequest; response: Library };
   /** Every space, oldest first. */
   "spaces/list": { request: Empty; response: Array<Space> };
   /** Creates a space. */

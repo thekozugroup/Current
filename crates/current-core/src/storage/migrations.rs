@@ -242,6 +242,54 @@ pub(super) const MIGRATIONS: &[&str] = &[
     ALTER TABLE simulations ADD COLUMN copied_from TEXT REFERENCES simulations(id) ON DELETE SET NULL;
     CREATE INDEX simulations_by_original ON simulations(copied_from);
     ",
+    // 11: how often the lists of spaces and simulations changed, and which simulation when, so
+    // that somebody who has them reads only what is new. Counted here, because every program
+    // that writes would have to do it otherwise. What a run counts by the second is left out:
+    // no list shows it. A deleted simulation leaves nothing to mark, so that moment is kept.
+    r"
+    CREATE TABLE library (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        count INTEGER NOT NULL,
+        deleted_at INTEGER NOT NULL
+    ) STRICT;
+    INSERT INTO library VALUES (1, 1, 1);
+    CREATE TABLE simulation_changes (
+        simulation_id TEXT PRIMARY KEY REFERENCES simulations(id) ON DELETE CASCADE,
+        count INTEGER NOT NULL
+    ) STRICT, WITHOUT ROWID;
+    INSERT INTO simulation_changes SELECT id, 1 FROM simulations;
+    CREATE INDEX simulation_changes_by_count ON simulation_changes(count);
+    CREATE TRIGGER simulation_added AFTER INSERT ON simulations BEGIN
+        UPDATE library SET count = count + 1;
+        INSERT INTO simulation_changes SELECT NEW.id, count FROM library;
+    END;
+    CREATE TRIGGER simulation_changed
+        AFTER UPDATE OF space_id, name, status, config, progress, error, error_reason, remote_text,
+            headline, copied_from, sample, revision, updated_at, started_at, finished_at
+        ON simulations BEGIN
+        UPDATE library SET count = count + 1;
+        UPDATE simulation_changes SET count = (SELECT count FROM library)
+            WHERE simulation_id = NEW.id;
+    END;
+    CREATE TRIGGER original_renamed AFTER UPDATE OF name ON simulations WHEN NEW.name <> OLD.name BEGIN
+        UPDATE library SET count = count + 1;
+        UPDATE simulation_changes SET count = (SELECT count FROM library)
+            WHERE simulation_id IN (SELECT id FROM simulations WHERE copied_from = NEW.id);
+    END;
+    CREATE TRIGGER simulation_deleted AFTER DELETE ON simulations BEGIN
+        UPDATE library SET count = count + 1, deleted_at = count + 1;
+    END;
+    CREATE TRIGGER space_added AFTER INSERT ON spaces BEGIN
+        UPDATE library SET count = count + 1;
+    END;
+    CREATE TRIGGER space_changed AFTER UPDATE ON spaces BEGIN
+        UPDATE library SET count = count + 1;
+    END;
+    CREATE TRIGGER space_deleted AFTER DELETE ON spaces BEGIN
+        UPDATE library SET count = count + 1;
+    END;
+    CREATE INDEX running_simulations ON simulations(heartbeat_at) WHERE status = 'running';
+    ",
 ];
 
 /// The error for a file that this version is too old for.

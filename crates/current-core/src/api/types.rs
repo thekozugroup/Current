@@ -80,6 +80,31 @@ pub struct SampleLoaded {
     pub created: bool,
 }
 
+/// Asks for the lists of spaces and simulations.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
+pub struct LibraryRequest {
+    /// The `version` of the answer the caller has. Without it, everything comes.
+    pub since: Option<String>,
+}
+
+/// The lists of spaces and simulations, or what changed in them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Library {
+    /// Names this state of the lists. Send it as `since` next time.
+    pub version: String,
+    /// Whether `simulations` has every simulation. It does without `since`, and after one was
+    /// deleted. Otherwise it has the new and changed ones, to put in by id.
+    pub whole: bool,
+    /// Every space, oldest first. Null when nothing changed.
+    pub spaces: Option<Vec<Space>>,
+    /// Simulations without their setup, newest first by `createdAt`. Empty when nothing
+    /// changed.
+    pub simulations: Vec<SimulationSummary>,
+}
+
 /// Creates a space.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
