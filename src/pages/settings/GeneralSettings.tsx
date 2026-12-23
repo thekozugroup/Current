@@ -39,7 +39,7 @@ export function GeneralSettings() {
           />
         </View>
       </SettingRow>
-      <SettingRow label="Sample space" hint="A finished simulation, written by hand, to look around in. It needs no key.">
+      <SettingRow label="Sample space" hint="A finished example. It needs no endpoint.">
         <Button label="Load sample space" onPress={() => void openSample()} />
       </SettingRow>
     </View>

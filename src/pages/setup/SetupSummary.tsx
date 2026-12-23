@@ -7,7 +7,7 @@ import { Section } from "./parts";
 function Entry(props: { label: string; children: JSX.Element }) {
   return (
     <View class="flex-row items-start gap-4">
-      <Text class={`w-[132px] pt-0.5 text-muted-foreground ${captionText}`}>{props.label}</Text>
+      <Text class={`w-[160px] pt-0.5 text-muted-foreground ${captionText}`}>{props.label}</Text>
       <View class="min-w-0 flex-1 gap-1">{props.children}</View>
     </View>
   );
@@ -122,8 +122,8 @@ export function SetupSummary(props: { simulation: Simulation }) {
                 <Value text={props.simulation.model || config.model} />
               </Entry>
             </If>
-            <Entry label="Asked twice">
-              <Value text={config.stabilityCheck ? "Yes, to measure answer noise" : "No"} />
+            <Entry label="First answers asked twice">
+              <Value text={config.stabilityCheck ? "Yes" : "No"} />
             </Entry>
             <Entry label="Active per round">
               <Value text={`${percent(config.activeShare)} of the people`} />
@@ -146,8 +146,8 @@ export function SetupSummary(props: { simulation: Simulation }) {
         <Column class="min-h-14 flex-row items-center gap-4 py-3">
           <Text class="min-w-0 flex-1 text-sm text-muted-foreground">
             {running()
-              ? "The setup of a running simulation cannot be changed."
-              : "This simulation has run, so its setup stays as it was. To change something, duplicate it."}
+              ? "This cannot be changed during the run."
+              : "This setup is fixed. To change something, duplicate it."}
           </Text>
           <Button
             size="large"

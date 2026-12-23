@@ -63,13 +63,13 @@ export function DiscussionSection(props: { setup: Setup }) {
   const rounds = () => setup.form().rounds ?? 0;
   const full = () => rows().length >= LIMITS.events;
   return (
-    <Section title="Discussion" help="In each round people read what others wrote, then post, reply, react or stay quiet.">
+    <Section title="Discussion" help="In each round, people read posts and can reply or react.">
       <Anchor at={setup.anchor("rounds")}>
         <NumberField
           label="Rounds"
           testID="setup-rounds"
           {...LIMITS.rounds}
-          hint="From 0 to 20. With 0 rounds everyone answers once and there is no discussion."
+          hint={setup.form().rounds === 0 ? "Everyone answers once, with no discussion." : undefined}
           ref={setup.input("rounds")}
           error={setup.error("rounds")}
           value={setup.form().rounds}
@@ -85,7 +85,7 @@ export function DiscussionSection(props: { setup: Setup }) {
         when={rounds() > 0}
         else={
           <If when={rows().length > 0}>
-            <Text class="text-sm text-subtle-foreground">Events are left out, as there are no rounds for them.</Text>
+            <Text class="text-sm text-subtle-foreground">Events need at least one round.</Text>
           </If>
         }
       >
@@ -118,7 +118,7 @@ export function DiscussionSection(props: { setup: Setup }) {
               label="Add event"
               icon={Plus}
               disabled={full()}
-              tooltip={full() ? `A simulation has at most ${LIMITS.events} events` : undefined}
+              tooltip={full() ? `At most ${LIMITS.events} events` : undefined}
               onPress={() => setup.addRow("events", newEvent(Math.min(rows().at(-1)?.round ?? Math.ceil(rounds() / 2), rounds())))}
             />
           </View>

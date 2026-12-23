@@ -24,7 +24,7 @@ test("from a first run to a run, a failure, and a copy", async () => {
   await app.type("id:endpoint-name", "Nobody home");
   await app.type("id:endpoint-url", "http://127.0.0.1:9/v1");
   await app.press("role:button[Test connection]");
-  await app.waitUntil(() => app.enabled("role:button[Test connection]"), { timeout: 30_000 });
+  await app.waitUntil(() => app.shows("role:button[Test connection]") && app.enabled("role:button[Test connection]"), { timeout: 30_000 });
   await app.type("id:endpoint-model-input", "none");
   await app.press("text:Use “none”");
   await app.press("id:endpoint-save");
@@ -34,12 +34,13 @@ test("from a first run to a run, a failure, and a copy", async () => {
   await app.waitFor("id:sidebar-new-simulation");
   await app.press("id:sidebar-new-simulation");
   await app.waitFor("text:/model calls/");
-  await app.waitFor("text:/^About 164 model calls, 336 at most, and \\d+,000 tokens$/", { timeout: 20_000 });
+  await app.waitFor("text:/^About 164–336 model calls and \\d+,000 tokens$/", { timeout: 20_000 });
   // The core's own check of what a run needs, at the field, with no draft left behind.
   await app.press("id:setup-run");
   await refused(app, "text:Write the question you want answered.");
   expect(app.count("label:Not run yet")).toBe(0);
   await app.type(`label:${QUESTION}`, "Will members renew if the fee goes from $40 to $55?");
+  await app.press("role:button[Add factor]");
   await app.type("label:Name of factor 1", "Annual fee");
   await app.type("label:Value of Annual fee", "$55");
   await app.press("role:button[Add segment]");

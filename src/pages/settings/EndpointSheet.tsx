@@ -39,7 +39,7 @@ function StartFrom(props: { form: EndpointForm }) {
       <Select
         label="Start from"
         testID="endpoint-preset"
-        placeholder="Choose a service or a custom endpoint"
+        placeholder="Choose a service"
         options={form.presets().map((one) => ({ value: one.id, label: one.name }))}
         value={form.picked()?.id ?? null}
         onChange={(id) => {
@@ -47,13 +47,8 @@ function StartFrom(props: { form: EndpointForm }) {
           if (next) form.start(next);
         }}
       />
-      <If when={form.picked()?.url}>
-        {(url) => (
-          <WebLink
-            label={form.picked()?.needsKey ? `Get a key from ${form.picked()?.name}` : `Download ${form.picked()?.name}`}
-            url={url()}
-          />
-        )}
+      <If when={form.asksForKey() ? undefined : form.picked()?.url}>
+        {(url) => <WebLink label={`Download ${form.picked()?.name}`} url={url()} />}
       </If>
     </View>
   );
@@ -62,6 +57,7 @@ function StartFrom(props: { form: EndpointForm }) {
 /** Where the endpoint is and how it is spoken to, which a known service answers by itself. */
 function Address(props: { form: EndpointForm }) {
   const { form } = props;
+  const addressHint = () => `Leave out ${form.kind() === "anthropic" ? "/v1/messages" : "/chat/completions"}.`;
   return (
     <>
       <View class="gap-1.5">
@@ -82,7 +78,8 @@ function Address(props: { form: EndpointForm }) {
         label="Base URL"
         testID="endpoint-url"
         placeholder="https://api.example.com/v1"
-        hint="The address before /chat/completions or /v1/messages."
+        hint={form.service() === null ? addressHint() : undefined}
+        spokenHint={addressHint()}
         error={form.errors().baseUrl}
         value={form.baseUrl()}
         onSubmit={() => void form.save()}
@@ -112,12 +109,31 @@ function ApiKey(props: { form: EndpointForm }) {
         onSubmit={() => void form.save()}
         onChange={edit(form, "apiKey", form.apiKey.set)}
       />
+      <If when={form.asksForKey() ? form.picked()?.url : undefined}>
+        {(url) => <WebLink label={`Get a key from ${form.picked()?.name}`} url={url()} />}
+      </If>
       <If when={form.hasKey() && !form.apiKey()}>
         <View class="flex-row">
           <Button label="Remove saved key" onPress={() => form.removeKey.set(true)} />
         </View>
       </If>
     </View>
+  );
+}
+
+/** What the lists call the endpoint. A known service has a name already. */
+function Name(props: { form: EndpointForm }) {
+  const { form } = props;
+  return (
+    <Input
+      label="Name"
+      testID="endpoint-name"
+      placeholder="OpenAI"
+      error={form.errors().name}
+      value={form.name()}
+      onSubmit={() => void form.save()}
+      onChange={edit(form, "name", form.name.set)}
+    />
   );
 }
 
@@ -168,7 +184,7 @@ function Headers(props: { form: EndpointForm }) {
           );
         }}
       </Each>
-      <FieldMessage error={form.errors().headers} hint="Sent with every request. Values are kept with your keys." />
+      <FieldMessage error={form.errors().headers} hint="Sent with every request. Stored with your keys." />
       <View class="flex-row">
         <Button
           label="Add header"
@@ -182,7 +198,7 @@ function Headers(props: { form: EndpointForm }) {
   );
 }
 
-/** What few people need to look at. For a known service that includes its address. */
+/** What few people need to look at. For a known service that includes its name and address. */
 function Advanced(props: { form: EndpointForm }) {
   const { form } = props;
   return (
@@ -194,6 +210,7 @@ function Advanced(props: { form: EndpointForm }) {
       content={
         <View class="gap-4 pt-3">
           <If when={form.service() !== null}>
+            <Name form={form} />
             <Address form={form} />
           </If>
           <If when={!form.asksForKey()}>
@@ -204,7 +221,7 @@ function Advanced(props: { form: EndpointForm }) {
             label="Read the key from an environment variable"
             testID="endpoint-env"
             placeholder={form.service()?.apiKeyEnv ?? "OPENAI_API_KEY"}
-            hint="The variable’s name, not the key. A saved key is used first."
+            hint={form.hasKey() ? "A saved key is used first." : "The variable’s name, not the key."}
             error={form.errors().apiKeyEnv}
             value={form.apiKeyEnv()}
             onSubmit={() => void form.save()}
@@ -216,7 +233,7 @@ function Advanced(props: { form: EndpointForm }) {
             min={5}
             max={1800}
             step={5}
-            hint="How long to wait for one reply. Raise it for a slow model on your own machine."
+            hint="How long to wait for one reply."
             error={form.errors().timeoutSecs}
             value={form.timeout()}
             onChange={(seconds) => {
@@ -264,7 +281,7 @@ function SheetContent(props: { task: EndpointTask }) {
               label="Default model"
               testID="endpoint-model"
               placeholder="Choose or type a model"
-              hint="New simulations start with it."
+              spokenHint="New simulations start with it."
               suggestions={form.models()}
               empty="No known models. Fetch them or type a name."
               error={form.errors().defaultModel}
@@ -278,15 +295,9 @@ function SheetContent(props: { task: EndpointTask }) {
                 />
               }
             />
-            <Input
-              label="Name"
-              testID="endpoint-name"
-              placeholder="OpenAI"
-              error={form.errors().name}
-              value={form.name()}
-              onSubmit={() => void form.save()}
-              onChange={edit(form, "name", form.name.set)}
-            />
+            <If when={form.service() === null}>
+              <Name form={form} />
+            </If>
             <Advanced form={form} />
           </If>
         </View>
@@ -296,11 +307,13 @@ function SheetContent(props: { task: EndpointTask }) {
         <If when={form.warning()}>{(warning) => <Notice live tone="warning" message={warning()} />}</If>
         <View class="flex-row items-center gap-2">
           <View class="flex-1 flex-row">
-            <Button
-              label={form.busy() === "test" ? "Testing connection…" : "Test connection"}
-              disabled={!ready()}
-              onPress={() => void form.test()}
-            />
+            <If when={form.started()}>
+              <Button
+                label={form.busy() === "test" ? "Testing connection…" : "Test connection"}
+                disabled={!ready()}
+                onPress={() => void form.test()}
+              />
+            </If>
           </View>
           <Button label="Cancel" onPress={closeEndpointSheet} />
           <Button

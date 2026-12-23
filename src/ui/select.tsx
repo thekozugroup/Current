@@ -1,7 +1,7 @@
 import { Text, View, type ViewRef } from "nsh";
 import { Select as BaseSelect } from "nsh/base";
 import { Check, ChevronsUpDown } from "nsh-icon-lucide";
-import { Field, type Focusable } from "./field";
+import { Field, type Focusable, spokenDescription } from "./field";
 import { Icon } from "./icon";
 import { fieldFill, fieldFrame, focusRing, popupHidden, popupRow, popupSurface } from "./styles";
 
@@ -20,6 +20,8 @@ export function Select<K extends string>(props: {
   /** What the field says while nothing is chosen. */
   placeholder: string;
   hint?: string;
+  /** What screen readers say of the field while no hint is shown. */
+  spokenHint?: string;
   error?: string;
   /** Hides the label where a column's heading already says it. Screen readers still hear it. */
   hideLabel?: boolean;
@@ -41,7 +43,7 @@ export function Select<K extends string>(props: {
         placeholder={props.placeholder}
         disabled={props.disabled}
         accessibilityLabel={props.label}
-        accessibilityDescription={props.error ?? props.hint}
+        accessibilityDescription={spokenDescription(props)}
         presentation="popover"
         offset={4}
         margin={8}

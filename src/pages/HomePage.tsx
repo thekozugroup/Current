@@ -6,6 +6,8 @@ import { openNewSimulation, openSample } from "../state/router";
 import { Button, EmptyState } from "../ui";
 import { ENDPOINT_IN_SHORT } from "./settings/endpoints";
 
+const SAMPLE_IS_FREE = "The sample needs no endpoint.";
+
 /** The way in for someone who has never opened the app. */
 function FirstRun() {
   const connected = () => providers().length > 0;
@@ -14,7 +16,7 @@ function FirstRun() {
       <View class="max-w-[420px] items-center gap-5 pb-11">
         <Image src={appIcon} accessibilityLabel="Current’s icon" class="size-16" />
         <Text role="header" class="text-center text-lg font-semibold text-foreground">
-          Ask a simulated population what it would do, and see how opinions move as people talk
+          See how a group of simulated people would react to your question
         </Text>
         <View class="flex-row gap-2">
           <If
@@ -26,9 +28,7 @@ function FirstRun() {
           <Button size="large" label="Load sample space" onPress={() => void openSample()} />
         </View>
         <Text class="text-center text-xs text-subtle-foreground">
-          {connected()
-            ? "The sample was written by hand and needs no key."
-            : `${ENDPOINT_IN_SHORT}\nThe sample was written by hand and needs no key.`}
+          {connected() ? SAMPLE_IS_FREE : `${ENDPOINT_IN_SHORT}\n${SAMPLE_IS_FREE}`}
         </Text>
       </View>
     </View>
@@ -48,7 +48,7 @@ export function HomePage() {
         </EmptyState>
       </If>
       <If when={libraryState() === "ready" && !isEmpty()}>
-        <EmptyState title="Select a simulation, or create one" message="Your simulations are in the sidebar.">
+        <EmptyState title="No simulation selected" message="Select one in the sidebar, or create one.">
           <Button label="New simulation" look="primary" onPress={() => openNewSimulation()} />
         </EmptyState>
       </If>

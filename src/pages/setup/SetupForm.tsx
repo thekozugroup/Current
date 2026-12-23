@@ -24,23 +24,19 @@ export type SetupFormProps = {
   spaceId: string | null;
 };
 
-/** What there is to decide about a change made elsewhere: what each choice loses, and what keeping the form's setup is. */
-const CONFLICTS: Record<Conflict["change"], { happened: string; keep: string }> = {
-  edited: { happened: "Another window or an agent saved a change after you opened it.", keep: "Keep mine" },
-  ran: { happened: "Another window or an agent ran it after you opened it.", keep: "Keep mine" },
-  finished: {
-    happened: "Another window or an agent ran it to the end after you opened it, so its setup is fixed now.",
-    keep: "Save as copy",
-  },
+const RAN_ELSEWHERE = "This simulation was run somewhere else";
+
+/** How the dialog about a change made elsewhere names it, and what keeping the form's setup is. */
+const CONFLICTS: Record<Conflict["change"], { title: string; keep: string }> = {
+  edited: { title: "This setup was changed somewhere else", keep: "Keep mine" },
+  ran: { title: RAN_ELSEWHERE, keep: "Keep mine" },
+  finished: { title: RAN_ELSEWHERE, keep: "Save as copy" },
 };
+/** What each choice loses. */
 function conflictMessage({ change, deletes }: Conflict): string {
-  const keeping =
-    change === "finished"
-      ? "Saving yours as a copy leaves that run as it is."
-      : change === "ran"
-        ? "Keeping yours deletes what that run collected."
-        : `Keeping yours replaces that change${deletes ? " and deletes what the last run collected" : ""}.`;
-  return `${CONFLICTS[change].happened} ${keeping} Loading theirs discards what you entered here.`;
+  if (change === "finished") return "Its setup is fixed now. “Save as copy” keeps yours; “Load theirs” discards it.";
+  if (change === "ran") return "“Keep mine” deletes the results of the new run. “Load theirs” discards your changes.";
+  return `“Keep mine” replaces the other change${deletes ? " and deletes the last results" : ""}. “Load theirs” discards yours.`;
 }
 
 /** A way out of the form that waits for the person to decide about unsaved changes. */
@@ -161,7 +157,7 @@ function Editor(props: { saved: Simulation | null; spaceId: string | null; onRel
         title={setup.id() === null ? "Save this setup as a draft?" : "Save your changes?"}
         message={
           setup.discardsResults()
-            ? "Saving the new setup deletes what the last run collected. Leaving without saving discards what you changed."
+            ? "Saving deletes the results of the last run. Leaving discards your changes."
             : "What you entered is lost if you leave without saving."
         }
         alternative={{ label: "Leave without saving", onPress: () => settle("discard") }}
@@ -175,8 +171,8 @@ function Editor(props: { saved: Simulation | null; spaceId: string | null; onRel
         title="Delete the earlier results?"
         message={
           discarding() === "run"
-            ? "Running again starts over and deletes what the last run collected. To keep it, duplicate the simulation and run the copy."
-            : "The answers of the last run belong to the old setup, so saving the new one deletes them. To keep them, duplicate the simulation and change the copy."
+            ? "Running again deletes the last results. To keep them, run a duplicate instead."
+            : "Saving the new setup deletes the last results. To keep them, change a duplicate instead."
         }
         action={discarding() === "run" ? "Delete and run" : "Delete and save"}
         destructive
@@ -185,7 +181,7 @@ function Editor(props: { saved: Simulation | null; spaceId: string | null; onRel
       <Dialog
         open={setup.conflict() !== null}
         onClose={() => setup.settleConflict("cancel")}
-        title="This setup was changed somewhere else"
+        title={CONFLICTS[conflict()?.change ?? "edited"].title}
         message={conflict() ? conflictMessage(conflict()!) : undefined}
         alternative={{ label: "Load theirs", onPress: () => setup.settleConflict("theirs") }}
         action={CONFLICTS[conflict()?.change ?? "edited"].keep}

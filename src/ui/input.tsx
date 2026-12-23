@@ -1,6 +1,6 @@
 import type { InputRef } from "nsh";
 import { Input as BaseInput } from "nsh/base";
-import { Field } from "./field";
+import { Field, spokenDescription } from "./field";
 import { fieldFill, fieldFrame, fieldState } from "./styles";
 
 /** A labelled text field, on one line or several. `error` replaces `hint` below it. */
@@ -11,6 +11,8 @@ export function Input(props: {
   onSubmit?: () => void;
   placeholder?: string;
   hint?: string;
+  /** What screen readers say of the field while no hint is shown. */
+  spokenHint?: string;
   error?: string;
   /** The number of lines shown. More than one takes line breaks and scrolls past them. */
   lines?: number;
@@ -39,7 +41,7 @@ export function Input(props: {
         ref={(input: InputRef) => props.ref?.(input)}
         testID={props.testID}
         accessibilityLabel={props.spokenLabel ?? props.label}
-        accessibilityDescription={props.error ?? props.hint}
+        accessibilityDescription={spokenDescription(props)}
         value={props.value}
         onChange={({ value }) => props.onChange(value)}
         onSubmit={() => props.onSubmit?.()}

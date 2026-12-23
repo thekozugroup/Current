@@ -9,6 +9,8 @@ import type { Setup } from "./setup";
 
 /** The last choice of the space select. No space has it as its id. */
 const NEW_SPACE = "new-space";
+/** What a space is for, which its name does not say to someone who cannot see the sidebar. */
+const ABOUT_SPACES = "Keeps related simulations together.";
 /** Two inputs side by side. A third takes a row of its own. */
 const half = "min-w-[280px] flex-1";
 
@@ -25,7 +27,7 @@ export function BasicsSection(props: { setup: Setup }) {
               testID="setup-space"
               ref={setup.input("space")}
               placeholder="Choose a space"
-              hint={naming() ? undefined : "Keeps related simulations together."}
+              spokenHint={ABOUT_SPACES}
               error={naming() ? undefined : setup.error("space")}
               options={[
                 ...spaces().map((space) => ({ value: space.id, label: space.name })),
@@ -43,7 +45,7 @@ export function BasicsSection(props: { setup: Setup }) {
               testID="setup-new-space"
               ref={setup.input("space")}
               placeholder="Membership"
-              hint="Keeps related simulations together."
+              spokenHint={ABOUT_SPACES}
               error={setup.error("space")}
               value={setup.newSpace() ?? ""}
               onChange={(newName) => setup.chooseSpace({ newName })}
@@ -70,7 +72,7 @@ export function BasicsSection(props: { setup: Setup }) {
 export function QuestionSection(props: { setup: Setup }) {
   const { setup } = props;
   return (
-    <Section title="Question" help="What you want to know, and the facts everyone starts with.">
+    <Section title="Question">
       <Anchor at={setup.anchor("question")}>
         <Input
           label="What do you want to find out?"
@@ -78,6 +80,7 @@ export function QuestionSection(props: { setup: Setup }) {
           ref={setup.input("question")}
           lines={3}
           placeholder="How will members react if the co-op raises its annual fee from $40 to $55?"
+          hint={setup.suggestHint("question")}
           error={setup.error("question")}
           value={setup.form().question}
           onChange={(question) => setup.patch({ question })}
@@ -90,7 +93,7 @@ export function QuestionSection(props: { setup: Setup }) {
           ref={setup.input("context")}
           lines={5}
           placeholder="The co-op has 2,300 members. The fee has been $40 since 2016. Rent for the shop went up 18% this year."
-          hint="Facts everyone in the simulation knows. You can paste an announcement or an article."
+          hint="Facts everyone in the simulation knows."
           error={setup.error("context")}
           value={setup.form().context}
           onChange={(context) => setup.patch({ context })}
@@ -142,18 +145,20 @@ function Factor(props: { setup: Setup; factor: FactorRow; index: number }) {
           <If
             when={props.factor.note !== null}
             else={
-              <View class="items-start">
-                <Button
-                  look="quiet"
-                  flush="start"
-                  label="Add note"
-                  spokenLabel={`Add note to ${called()}`}
-                  onPress={() => {
-                    noteAdded = true;
-                    setup.editRow("factors", id, { note: "" });
-                  }}
-                />
-              </View>
+              <If when={!!props.factor.value.trim()}>
+                <View class="items-start">
+                  <Button
+                    look="quiet"
+                    flush="start"
+                    label="Add note"
+                    spokenLabel={`Add note to ${called()}`}
+                    onPress={() => {
+                      noteAdded = true;
+                      setup.editRow("factors", id, { note: "" });
+                    }}
+                  />
+                </View>
+              </If>
             }
           >
             <View class="flex-row items-start gap-2 pt-1">
@@ -189,10 +194,7 @@ export function FactorsSection(props: { setup: Setup }) {
   const { setup } = props;
   const rows = () => setup.form().factors;
   return (
-    <Section
-      title="Factors (optional)"
-      help="The details that define this scenario, such as a price or a date. Change one in a copy to compare."
-    >
+    <Section title="Factors (optional)" help="Details you may want to change and compare, such as a price.">
       <If when={rows().length > 0 || setup.removal("factors") !== undefined}>
         <View class="gap-1.5">
           <If when={rows().length > 0}>
@@ -219,7 +221,7 @@ export function FactorsSection(props: { setup: Setup }) {
           label="Add factor"
           icon={Plus}
           disabled={rows().length >= LIMITS.factors}
-          tooltip={rows().length >= LIMITS.factors ? `A simulation has at most ${LIMITS.factors} factors` : undefined}
+          tooltip={rows().length >= LIMITS.factors ? `At most ${LIMITS.factors} factors` : undefined}
           onPress={() => setup.addRow("factors", newFactor())}
         />
       </View>

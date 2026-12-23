@@ -1,7 +1,7 @@
 import { Text, untracked, View } from "nsh";
 import { Plus } from "nsh-icon-lucide";
-import { Button, exactPercent, FieldLabel, FieldMessage, Input, Notice, NumberField, people } from "../../ui";
-import { errorKey, LIMITS, newSegment, shareTotal, splitEvenly, type SegmentRow } from "./form";
+import { Button, exactPercent, FieldLabel, Input, Notice, NumberField, people } from "../../ui";
+import { errorKey, isSplitEvenly, LIMITS, newSegment, shareTotal, splitEvenly, type SegmentRow } from "./form";
 import { Anchor, ColumnLabel, RemoveButton, RemovedNotice, Section } from "./parts";
 import type { Setup } from "./setup";
 
@@ -80,16 +80,17 @@ export function PeopleSection(props: { setup: Setup }) {
   const rows = () => setup.form().segments;
   const total = () => shareTotal(rows());
   const wrongTotal = () => total() !== null && Math.abs(total()! - 100) >= 0.5;
+  const uneven = () => rows().length > 1 && !isSplitEvenly(rows());
   const full = () => rows().length >= LIMITS.segments;
   return (
-    <Section title="People" help="Who takes part. Each person gets a name, a background and habits of their own.">
+    <Section title="People" help="Each person gets a name, a background and habits.">
       <Anchor at={setup.anchor("size")}>
         <NumberField
           label="Number of people"
           testID="setup-size"
           ref={setup.input("size")}
           {...LIMITS.people}
-          hint="From 4 to 200. More people give steadier numbers and take more model calls."
+          hint="More people give steadier numbers and take more model calls."
           error={setup.error("size")}
           value={setup.form().size}
           onChange={(size) => setup.patch({ size })}
@@ -99,7 +100,7 @@ export function PeopleSection(props: { setup: Setup }) {
         <View class="gap-1">
           <FieldLabel label="Segments (optional)" />
           <Text class="text-xs text-subtle-foreground">
-            Groups whose views may differ. Without segments, Current makes up a varied general population.
+            Groups whose views may differ, such as staff and customers.
           </Text>
         </View>
         <If when={rows().length > 0}>
@@ -121,23 +122,17 @@ export function PeopleSection(props: { setup: Setup }) {
           </View>
         </If>
         <RemovedNotice setup={setup} list="segments" at={rows().length} />
-        <If when={rows().length > 0}>
+        <If when={wrongTotal()}>
           <Anchor at={setup.anchor("shares")}>
-            <View class="flex-row items-center gap-3 pr-9">
-              <View class="min-w-0 flex-1">
-                <If
-                  when={wrongTotal()}
-                  else={<Text class="text-sm text-subtle-foreground">Shares add up to 100%</Text>}
-                >
-                  <Notice
-                    live
-                    tone={setup.error("shares") ? "danger" : "warning"}
-                    message={setup.error("shares") ? `${exactPercent((total() ?? 0) / 100)} in total. ${setup.error("shares")}` : `Shares add up to ${exactPercent((total() ?? 0) / 100)}. The number of people is divided in proportion.`}
-                  />
-                </If>
-              </View>
-              <Button label="Split evenly" onPress={() => setup.patch({ segments: splitEvenly(rows()) })} />
-            </View>
+            <Notice
+              live
+              tone={setup.error("shares") ? "danger" : "warning"}
+              message={
+                setup.error("shares")
+                  ? `${exactPercent((total() ?? 0) / 100)} in total. ${setup.error("shares")}`
+                  : `Shares add up to ${exactPercent((total() ?? 0) / 100)}. People are divided in proportion.`
+              }
+            />
           </Anchor>
         </If>
         <View class="gap-1.5">
@@ -146,26 +141,34 @@ export function PeopleSection(props: { setup: Setup }) {
               label="Add segment"
               icon={Plus}
               disabled={full()}
-              tooltip={full() ? `A simulation has at most ${LIMITS.segments} segments` : undefined}
+              tooltip={full() ? `At most ${LIMITS.segments} segments` : undefined}
               onPress={() => setup.addRow("segments", newSegment())}
             />
             <Button
               label={setup.suggesting() ? "Suggesting segments…" : "Suggest segments"}
               busy={setup.suggesting()}
-              disabled={setup.suggestBlocked() !== null}
-              tooltip={setup.suggestBlocked() === null ? "Asks your model for groups that fit the question" : undefined}
+              tooltip="Asks your model for groups that fit the question"
               onPress={() => void setup.suggestSegments()}
             />
+            <If when={uneven()}>
+              <Button label="Split evenly" onPress={() => setup.patch({ segments: splitEvenly(rows()) })} />
+            </If>
           </View>
-          <FieldMessage hint={setup.suggestBlocked() ?? undefined} />
+          <If when={setup.suggestProblem()}>
+            {(problem) => (
+              <Text accessibilityLiveRegion="polite" class="text-xs text-subtle-foreground">
+                {problem()}
+              </Text>
+            )}
+          </If>
         </View>
         <If when={setup.suggestError()}>
           {(failure) => <Notice live tone="danger" message={failure().message} remoteText={failure().remoteText} />}
         </If>
         <If when={setup.replaced() !== null}>
-          <Notice live tone="plain" message="The suggested segments took the place of yours.">
+          <Notice live tone="plain" message="Your segments were replaced.">
             <Button
-              label="Bring mine back"
+              label="Undo"
               onPress={() => {
                 const before = setup.replaced();
                 if (before) setup.patch({ segments: before });

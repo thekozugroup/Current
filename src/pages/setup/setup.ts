@@ -162,19 +162,22 @@ export function createSetup(saved: Simulation | null, spaceId: string | null, sh
   const openAdvancedFor = (problems: FormErrors): void => {
     if (ADVANCED.some((key) => key in problems)) advancedOpen.set(true);
   };
-  /** Scrolls to the first input with a problem and gives it the keyboard focus. */
+  /** Scrolls to an input and gives it the keyboard focus. */
+  const showInput = (key: string): void => {
+    // Once the messages are laid out, as they push the inputs down.
+    setTimeout(() => {
+      // A row's inputs share the anchor of their row, `list.id`.
+      const anchor = anchors.get(key) ?? anchors.get(key.split(".").slice(0, 2).join("."));
+      inputs.get(key)?.focus();
+      anchor?.reveal({ vertical: "center" });
+    }, 0);
+  };
+  /** Shows the first input with a problem. */
   const showFirstProblem = (): void => {
     const problems = allErrors();
     openAdvancedFor(problems);
     const first = inOrder().find((key) => key in problems) ?? Object.keys(problems)[0];
-    if (first === undefined) return;
-    // Once the messages are laid out, as they push the inputs down.
-    setTimeout(() => {
-      // A row's inputs share the anchor of their row, `list.id`.
-      const anchor = anchors.get(first) ?? anchors.get(first.split(".").slice(0, 2).join("."));
-      inputs.get(first)?.focus();
-      anchor?.reveal({ vertical: "center" });
-    }, 0);
+    if (first !== undefined) showInput(first);
   };
   const showErrors = (next: FormErrors): void => {
     errors.set(next);
@@ -348,8 +351,8 @@ export function createSetup(saved: Simulation | null, spaceId: string | null, sh
   };
 
   const spaceProblem = (): FormErrors => {
-    if (newSpace() !== null) return newSpace()!.trim() ? {} : { space: "Name the new space, or choose one you have." };
-    return space() === null ? { space: "Choose a space for this simulation." } : {};
+    if (newSpace() !== null) return newSpace()!.trim() ? {} : { space: "Name the new space." };
+    return space() === null ? { space: "Choose a space." } : {};
   };
 
   /**
@@ -478,16 +481,26 @@ export function createSetup(saved: Simulation | null, spaceId: string | null, sh
   const suggestError = signal<ApiError | null>(null);
   /** The segments a suggestion took the place of, to bring back. */
   const replaced = signal<SegmentRow[] | null>(null);
-  /** Why segments cannot be suggested yet, or `null`. */
-  const suggestBlocked = (): string | null => {
-    if (!form().question.trim()) return "To get suggestions, write the question first.";
-    if (!provider()) return providers().length > 0 ? "To get suggestions, choose an endpoint under Model." : "To get suggestions, add an endpoint.";
-    if (!form().model.trim() && !provider()!.defaultModel) return "To get suggestions, choose a model under Model.";
+  /** What is missing to suggest segments, and the input it belongs in. */
+  const missing = computed<{ input: string; message: string } | null>(() => {
+    if (!form().question.trim()) return { input: "question", message: "Write the question first." };
+    if (!provider()) {
+      const message = providers().length > 0 ? "Choose an endpoint under Model." : "Add an endpoint first.";
+      return { input: "providerId", message };
+    }
+    if (!form().model.trim() && !provider()!.defaultModel) return { input: "model", message: "Choose a model under Model." };
     return null;
-  };
+  });
+  /** What a press on Suggest segments found missing. */
+  const foundMissing = signal<string | null>(null);
+  /** What is still missing to suggest segments, once that was asked for. */
+  const neededToSuggest = () => (foundMissing() === missing()?.message ? missing() : null);
   const suggestSegments = async (): Promise<void> => {
     const { question, context, providerId, model, segments: before } = form();
-    if (suggestBlocked() !== null || !providerId) return;
+    const gap = missing();
+    foundMissing.set(gap?.message ?? null);
+    if (gap !== null) showInput(gap.input);
+    if (gap !== null || !providerId) return;
     batch(() => {
       suggesting.set(true);
       suggestError.set(null);
@@ -585,7 +598,10 @@ export function createSetup(saved: Simulation | null, spaceId: string | null, sh
     settleConflict,
     suggesting,
     suggestError,
-    suggestBlocked,
+    suggestProblem: (): string | null => neededToSuggest()?.message ?? null,
+    /** Says at the input that has the focus now why it has it, as the button that sent it there may be out of view. */
+    suggestHint: (key: string): string | undefined =>
+      neededToSuggest()?.input === key ? "Needed to suggest segments." : undefined,
     suggestSegments,
     replaced,
     fetching,

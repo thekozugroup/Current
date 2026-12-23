@@ -1,7 +1,8 @@
-import { Text, type JSX } from "nsh";
+import { signal, Text, type JSX } from "nsh";
 import { NumberInput, type NumberInputRef } from "nsh/base";
 import { Minus, Plus } from "nsh-icon-lucide";
-import { Field, type Focusable } from "./field";
+import { Field, type Focusable, spokenDescription } from "./field";
+import { exact } from "./numbers";
 import { Icon } from "./icon";
 import { fieldFill, fieldFrame, fieldStateWithin } from "./styles";
 
@@ -20,6 +21,8 @@ export function NumberField(props: {
   unit?: string;
   placeholder?: string;
   hint?: string;
+  /** What screen readers say of the field while no hint is shown. */
+  spokenHint?: string;
   error?: string;
   /** Draws the box as wrong without a message, where one message below stands for several fields. */
   marked?: boolean;
@@ -36,15 +39,31 @@ export function NumberField(props: {
   const plain = props.plain === true;
   const { trailing } = props;
   const fill = fieldFill();
+  const outside = (value: number | null): boolean =>
+    value !== null && (value < (props.min ?? -Infinity) || value > (props.max ?? Infinity));
+  /** The number as it was reported last. */
+  let last: number | null = null;
+  /** Whether a number out of range was taken to the nearest one in it, as happens when the field is left. */
+  const held = signal(false);
+  const change = (value: number | null): void => {
+    held.set(outside(last) && (value === props.min || value === props.max));
+    last = value;
+    props.onChange(value);
+  };
+  /** The range, right after the field changed a number to fit it, so that the change does not go unexplained. */
+  const hint = (): string | undefined =>
+    held() && props.min !== undefined && props.max !== undefined
+      ? `${exact(props.min)} to ${exact(props.max)}${props.unit ?? ""}`
+      : props.hint;
   return (
-    <Field label={props.label} hint={props.hint} error={props.error} hideLabel={props.hideLabel} trailing={trailing}>
+    <Field label={props.label} hint={hint()} error={props.error} hideLabel={props.hideLabel} trailing={trailing}>
       <NumberInput
         ref={(field: NumberInputRef) => props.ref?.(field)}
         testID={props.testID}
         accessibilityLabel={props.label}
-        accessibilityDescription={props.error ?? props.hint}
+        accessibilityDescription={spokenDescription({ error: props.error, hint: hint(), spokenHint: props.spokenHint })}
         value={props.value}
-        onChange={({ value }) => props.onChange(value)}
+        onChange={({ value }) => change(value)}
         min={props.min}
         max={props.max}
         step={props.step}

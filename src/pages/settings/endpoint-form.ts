@@ -3,7 +3,7 @@ import { normalizeError, request } from "../../api/client";
 import type { Provider, ProviderDraft, ProviderKind, ProviderPreset } from "../../api/types";
 import { refreshProviders } from "../../state/providers";
 import { counted } from "../../ui";
-import { type EndpointResult, testMessage } from "./endpoints";
+import { type EndpointResult, serviceAt, testMessage } from "./endpoints";
 
 /** What the core shows for a header value it keeps secret, and takes to mean "as it was". */
 const HIDDEN = "[hidden]";
@@ -16,9 +16,6 @@ export interface HeaderRow {
   /** The core has a value it does not show. */
   kept: boolean;
 }
-
-/** Whether two addresses are the same, whatever slash they end in. */
-const sameUrl = (a: string, b: string): boolean => a.trim().replace(/\/+$/, "") === b.trim().replace(/\/+$/, "");
 
 /** Starts from nothing. */
 const CUSTOM: ProviderPreset = {
@@ -58,8 +55,7 @@ export function createEndpointForm(provider: Provider | null, onSaved: (saved: P
   /** The known service this is an endpoint of, or `null` for one of the person's own. */
   const service = computed<ProviderPreset | null>(() => {
     if (provider === null) return picked()?.id === "custom" ? null : picked();
-    const known = presets()?.find((one) => one.id !== "custom" && sameUrl(one.baseUrl, provider.baseUrl));
-    return known ?? null;
+    return serviceAt(presets() ?? [], provider.baseUrl);
   });
   const name = signal(provider?.name ?? "");
   const kind = signal<ProviderKind>(provider?.kind ?? "openai");
@@ -101,7 +97,7 @@ export function createEndpointForm(provider: Provider | null, onSaved: (saved: P
   const inAdvanced = (field: string): boolean =>
     ALWAYS_ADVANCED.includes(field) ||
     (field === "apiKey" && !asksForKey()) ||
-    (["kind", "baseUrl"].includes(field) && service() !== null);
+    (["name", "kind", "baseUrl"].includes(field) && service() !== null);
 
   /** The core sends the person to Settings for the key or the timeout. The sheet has both, so it says where. */
   const inSheet = (result: EndpointResult): EndpointResult => ({
@@ -202,11 +198,11 @@ export function createEndpointForm(provider: Provider | null, onSaved: (saved: P
     fetch: () =>
       during("models", async () => {
         const found = await listModels();
-        const text = `${counted(found.length, "model", "models")} found. Choose one, or type a name.`;
+        const text = `${counted(found.length, "model", "models")} found.`;
         result.set(
           found.length > 0
             ? { tone: "success", message: text }
-            : { tone: "warning", message: "The endpoint lists no models. Type the model name." },
+            : { tone: "warning", message: "The endpoint lists no models. Type a name." },
         );
       }),
     save: () =>

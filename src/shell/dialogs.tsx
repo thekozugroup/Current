@@ -99,8 +99,8 @@ function removalTitle(task: Removal | null): string {
 function removalMessage(task: Removal | null): string {
   if (task?.kind === "simulation") {
     return task.simulation.status === "running"
-      ? "The run stops. Its setup and what it collected are deleted. This cannot be undone."
-      : "Its setup and results are deleted with it. This cannot be undone.";
+      ? "The run stops, and its setup and results are deleted. This cannot be undone."
+      : "Its setup and results are deleted. This cannot be undone.";
   }
   return task && simulationsIn(task.space.id).length > 0
     ? "Their setups and results are deleted too. This cannot be undone."
@@ -144,7 +144,7 @@ export function ShellDialogs() {
         open={rerun() !== null}
         onClose={() => rerun.set(null)}
         title={`Run “${rerun()?.name ?? ""}” again?`}
-        message="It starts over and deletes what the last run collected. To keep that, duplicate the simulation and run the copy."
+        message="Running again deletes the last results. To keep them, run a duplicate instead."
         action="Delete and run"
         destructive
         onAction={() => {

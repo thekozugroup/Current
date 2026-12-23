@@ -1,4 +1,4 @@
-import type { Provider, ProviderTestResult } from "../../api/types";
+import type { Provider, ProviderPreset, ProviderTestResult } from "../../api/types";
 import { decimal, type NoticeTone, whole } from "../../ui";
 
 /** What a request to an endpoint came to, to show in a `Notice`. */
@@ -9,11 +9,11 @@ export interface EndpointResult {
   remoteText?: string | null;
 }
 
-/** The one explanation of an endpoint, wherever there is none yet to show. */
+/** What an endpoint is, with examples, for the settings. */
 export const WHAT_AN_ENDPOINT_IS =
-  "An endpoint is the address of a model that plays the people in a simulation: a service such as OpenAI or Anthropic, or a server on your own machine such as Ollama.";
-/** The same in one line, for the first page. */
-export const ENDPOINT_IN_SHORT = "An endpoint is the address of a model that plays the people.";
+  "An endpoint connects Current to the AI that plays the people: a service such as OpenAI, or a server on this computer such as Ollama.";
+/** The same in one line, wherever there is no endpoint yet. */
+export const ENDPOINT_IN_SHORT = "An endpoint connects Current to the AI that plays the people.";
 
 /** The outcome of a connection test. */
 export function testMessage({ ok, latencyMs, model, error, remoteText }: ProviderTestResult): EndpointResult {
@@ -34,3 +34,14 @@ export const hostOf = (baseUrl: string): string => /^[a-z]+:\/\/([^/]+)/i.exec(b
 
 export const kindName = (provider: Pick<Provider, "kind">): string =>
   provider.kind === "anthropic" ? "Anthropic" : "OpenAI-compatible";
+
+/** Whether the endpoint runs on this computer, so that nobody charges for its answers. */
+export const isLocal = (baseUrl: string): boolean =>
+  /^(localhost|127(\.\d{1,3}){3}|\[::1\])$/i.test(hostOf(baseUrl).replace(/:\d+$/, ""));
+
+/** Whether two addresses are the same, whatever slash they end in. */
+const sameUrl = (a: string, b: string): boolean => a.trim().replace(/\/+$/, "") === b.trim().replace(/\/+$/, "");
+
+/** The known service at an address, or `null` for an endpoint of the person's own. */
+export const serviceAt = (presets: ProviderPreset[], baseUrl: string): ProviderPreset | null =>
+  presets.find((one) => one.id !== "custom" && sameUrl(one.baseUrl, baseUrl)) ?? null;

@@ -16,6 +16,7 @@ export async function fillScenario(app: App): Promise<void> {
     "Background (optional)",
     "The library is open Monday to Saturday from 10 am to 6 pm. About 400 people visit on a Monday. The budget and the number of staff stay the same.",
   );
+  await app.press("role:button[Add factor]");
   await typeInto(app, "Name of factor 1", "Closed day");
   await typeInto(app, "Value of Closed day", "Monday");
   await app.press("role:button[Add factor]");

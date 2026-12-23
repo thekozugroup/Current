@@ -160,17 +160,14 @@ export function OutcomesSection(props: { setup: Setup }) {
   const rows = () => setup.form().outcomes;
   const full = () => rows().length >= LIMITS.outcomes;
   return (
-    <Section
-      title="Outcomes"
-      help="Every simulation measures how many people support a statement. Add your own questions to measure more."
-    >
+    <Section title="Outcomes" help="The questions that everyone in the simulation answers.">
       <Anchor at={setup.anchor("proposition")}>
         <Input
           label="Statement (optional)"
           testID="setup-statement"
           lines={2}
           placeholder="The new membership fee is acceptable."
-          hint="Left empty, Current writes one from your question. Avoid exact values, so it still fits when a factor changes."
+          hint="People support or oppose this. If empty, Current writes it."
           ref={setup.input("proposition")}
           error={setup.error("proposition")}
           value={setup.form().proposition}
@@ -191,7 +188,7 @@ export function OutcomesSection(props: { setup: Setup }) {
           label="Add outcome"
           icon={Plus}
           disabled={full()}
-          tooltip={full() ? `A simulation has at most ${LIMITS.outcomes} outcomes` : undefined}
+          tooltip={full() ? `At most ${LIMITS.outcomes} outcomes` : undefined}
           onPress={() => setup.addRow("outcomes", newOutcome())}
         />
       </View>

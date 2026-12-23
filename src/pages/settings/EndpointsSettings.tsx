@@ -1,13 +1,13 @@
-import { signal, Text, View } from "nsh";
+import { resource, signal, Text, View } from "nsh";
 import { Plus, Trash2 } from "nsh-icon-lucide";
 import { normalizeError, request } from "../../api/client";
-import type { Provider } from "../../api/types";
+import type { Provider, ProviderPreset } from "../../api/types";
 import { reportError } from "../../state/library";
 import { addEndpoint, editEndpoint, providers, providersError, providersState, refreshProviders } from "../../state/providers";
 import { Button, captionText, Dialog, IconButton, Notice } from "../../ui";
-import { type EndpointResult, hostOf, keyState, kindName, testMessage, WHAT_AN_ENDPOINT_IS } from "./endpoints";
+import { type EndpointResult, hostOf, keyState, kindName, serviceAt, testMessage, WHAT_AN_ENDPOINT_IS } from "./endpoints";
 
-function EndpointRow(props: { provider: Provider; first: boolean; onDelete: () => void }) {
+function EndpointRow(props: { provider: Provider; presets: ProviderPreset[] | undefined; first: boolean; onDelete: () => void }) {
   const testing = signal(false);
   const result = signal<EndpointResult | null>(null);
   const test = async (): Promise<void> => {
@@ -22,8 +22,13 @@ function EndpointRow(props: { provider: Provider; first: boolean; onDelete: () =
       testing.set(false);
     }
   };
+  /** A known service's address says how it is spoken to. Any other endpoint's does not. */
   const facts = () =>
-    [kindName(props.provider), hostOf(props.provider.baseUrl), props.provider.defaultModel || "No default model"].join(" · ");
+    [
+      ...(props.presets && serviceAt(props.presets, props.provider.baseUrl) === null ? [kindName(props.provider)] : []),
+      hostOf(props.provider.baseUrl),
+      props.provider.defaultModel || "No default model",
+    ].join(" · ");
   return (
     <View
       role="group"
@@ -55,6 +60,9 @@ function EndpointRow(props: { provider: Provider; first: boolean; onDelete: () =
 /** The endpoints simulations can run on. */
 export function EndpointsSettings() {
   void refreshProviders();
+  const answer = resource(() => request("providers/presets"));
+  /** The known services, or `undefined` while they are read. */
+  const presets = () => (answer.error() ? [] : answer());
   const removing = signal<Provider | null>(null);
   const remove = async (): Promise<void> => {
     const provider = removing();
@@ -82,7 +90,7 @@ export function EndpointsSettings() {
         <View role="list" accessibilityLabel="Endpoints" class="border-y border-border">
           <Each of={providers()} key={(provider) => provider.id}>
             {(provider, index) => (
-              <EndpointRow provider={provider()} first={index() === 0} onDelete={() => removing.set(provider())} />
+              <EndpointRow provider={provider()} presets={presets()} first={index() === 0} onDelete={() => removing.set(provider())} />
             )}
           </Each>
         </View>
@@ -99,7 +107,7 @@ export function EndpointsSettings() {
         open={removing() !== null}
         onClose={() => removing.set(null)}
         title={`Delete “${removing()?.name ?? ""}”?`}
-        message="Its saved key is deleted too. Results of past runs stay. Drafts that use it need another endpoint."
+        message="Its saved key is deleted too. Drafts that use it need another endpoint."
         action="Delete endpoint"
         destructive
         onAction={() => void remove()}

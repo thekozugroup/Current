@@ -81,7 +81,7 @@ function SearchPanel() {
         when={results().length > 0}
         else={
           <Text class="px-4 py-6 text-center text-sm text-muted-foreground">
-            {searchText().trim() ? `Nothing matches “${searchText().trim()}”` : "There is nothing to search yet"}
+            {searchText().trim() ? `Nothing matches “${searchText().trim()}”` : "Nothing to search yet"}
           </Text>
         }
       >

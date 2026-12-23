@@ -175,7 +175,7 @@ function smallSegments(segments: Estimate["segments"]): string[] {
   }
   const name = only.name ? `“${only.name}”` : `Segment ${segments.indexOf(only) + 1}`;
   const people = only.size === 1 ? "person" : "people";
-  return [`${name} gets ${only.size} ${people}. Results for fewer than 3 people say very little. Raise its share or the number of people.`];
+  return [`${name} gets ${only.size} ${people}, which says very little. Raise its share or add people.`];
 }
 
 export function fakeCore({ endpoints = 0, library = false }: Scenario = {}): Transport {
@@ -248,16 +248,16 @@ export function fakeCore({ endpoints = 0, library = false }: Scenario = {}): Tra
     if (!(draft.baseUrl ?? before?.baseUrl)?.startsWith("http")) invalid("baseUrl", "Enter a full URL, for example https://api.example.com/v1.");
     const baseUrl = draft.baseUrl ?? before?.baseUrl ?? "";
     const model = draft.defaultModel ?? before?.defaultModel ?? "";
-    if (isKey(draft.name)) invalid("name", "This looks like a key, not a name. Enter it in the API key field instead, where it is kept out of the database.");
+    if (isKey(draft.name)) invalid("name", "This looks like a key, not a name. Enter it in the API key field instead.");
     if (isKey(draft.apiKeyEnv)) {
-      invalid("apiKeyEnv", "This looks like a key, not the name of a variable. Enter it in the API key field instead, where it is kept out of the database.");
+      invalid("apiKeyEnv", "This looks like a key, not the name of a variable. Enter it in the API key field instead.");
     }
     if (Object.keys(draft.headers ?? {}).some(isKey)) {
-      invalid("headers", "The name of a header looks like a key. Enter the key in the API key field instead, or as the header’s value, where it is kept out of the database.");
+      invalid("headers", "The name of a header looks like a key. Enter the key in the API key field instead, or as the header’s value.");
     }
     const listed = (draft.models ?? []).findIndex(isKey);
     if (listed >= 0) {
-      invalid(`models[${listed}]`, "This looks like a key, not a model name. Enter it in the API key field instead, where it is kept out of the database.");
+      invalid(`models[${listed}]`, "This looks like a key, not a model name. Enter it in the API key field instead.");
     }
     const stored = draft.apiKey === undefined || draft.apiKey === null ? before?.keySource === "stored" : draft.apiKey !== "";
     const warnings = [
@@ -364,7 +364,7 @@ export function fakeCore({ endpoints = 0, library = false }: Scenario = {}): Tra
         ...smallSegments(sizes),
         ...outdated.map(
           ({ name, value }) =>
-            `Your statement mentions “${value}” while “${name}” has another value now. Change the statement, or clear it to have a new one written.`,
+            `Your statement mentions “${value}” while “${name}” has changed. Change it, or clear it to get a new one.`,
         ),
       ],
       secondQuestionCalls: size * 2,

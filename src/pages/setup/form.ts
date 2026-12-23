@@ -84,11 +84,11 @@ export const newOutcome = (): OutcomeRow => ({
   maxLabel: "",
 });
 
-/** An empty form. It starts with one factor to fill in, as that is what a scenario is made of. */
+/** An empty form. */
 export const blankForm = (): FormValues => ({
   question: "",
   context: "",
-  factors: [newFactor()],
+  factors: [],
   size: DEFAULTS.size,
   segments: [],
   outcomes: [],
@@ -108,7 +108,7 @@ export function formFrom(config: SimulationConfig): FormValues {
   return {
     question: config.question,
     context: config.context,
-    factors: config.factors.length > 0 ? config.factors.map((factor) => ({ ...factor })) : [newFactor()],
+    factors: config.factors.map((factor) => ({ ...factor })),
     size: config.population.size,
     segments: config.population.segments.map((segment) => ({ ...segment })),
     outcomes: config.outcomes.map((outcome) => {
@@ -142,7 +142,7 @@ const isBlankFactor = (factor: FactorRow): boolean =>
   !factor.name.trim() && !factor.value.trim() && !factor.note?.trim();
 
 /**
- * The setup to send. Rows that hold nothing are left out: the factor row the form starts with, options not
+ * The setup to send. Rows that hold nothing are left out: factors and options not
  * written yet, and events while there are no rounds for them.
  */
 export function configFrom(form: FormValues): SimulationConfig {
@@ -206,7 +206,8 @@ export function splitEvenly(segments: SegmentRow[]): SegmentRow[] {
   return segments.map((segment, index) => ({ ...segment, share: base + (index < extra ? 1 : 0) }));
 }
 
-const isSplitEvenly = (segments: SegmentRow[]): boolean =>
+/** Whether splitting the shares evenly would change nothing. */
+export const isSplitEvenly = (segments: SegmentRow[]): boolean =>
   segments.length === 0 || splitEvenly(segments).every(({ share }, index) => share === segments[index]!.share);
 
 /** Adds a segment. Even shares stay even. Other shares stay, and the new segment gets what is left of 100. */

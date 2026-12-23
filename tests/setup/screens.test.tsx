@@ -19,7 +19,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     const app = await openFake("../FakeApp.tsx", setting, { colorScheme });
     await app.waitFor("role:treeitem[Pricing changes]");
     await app.press("id:sidebar-new-simulation");
-    await app.waitFor(setting.endpoints ? "text:/^About .* model calls/" : "text:Add an endpoint to run this.");
+    await app.waitFor(setting.endpoints ? "text:/^About .* model calls/" : "id:setup-footer >> role:button[Add endpoint…]");
     return app;
   };
 
@@ -50,6 +50,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await app.press("role:button[Add segment]");
     await app.press("role:button[Add outcome]");
     await app.press("role:button[Add event]");
+    await app.press("role:button[Add factor]");
     await typeInto(app, "Name of factor 1", "Closed day");
     await app.press("id:setup-run");
     await refused(app, "text:/fields need your attention/");
@@ -106,6 +107,9 @@ for (const colorScheme of ["light", "dark"] as const) {
     await app.wait(200);
     await take(app, "form-removed");
     const usual = await newForm({ endpoints: 1, library: true });
+    await usual.press("role:button[Suggest segments]");
+    await refused(usual, "text:Write the question first.");
+    await take(usual, "form-suggest-missing");
     await typeInto(usual, "What do you want to find out?", "Will members renew if the fee goes from $40 to $55?");
     await usual.wait(200);
     await take(usual, "form-focus");

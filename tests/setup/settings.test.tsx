@@ -27,12 +27,15 @@ describe("endpoints", () => {
     const app = await settings("Endpoints");
     expect(app.shows("text:No endpoints yet. Add one to run a simulation.")).toBe(true);
     await app.press("role:button[Add endpoint…]");
+    // There is nothing to test before a service is chosen.
+    expect(app.shows("role:button[Test connection]")).toBe(false);
     await app.press("id:endpoint-preset");
     await choose(app, "role:option[Anthropic]");
     // What the preset knows waits in Advanced.
     expect(app.shows("id:endpoint-url")).toBe(false);
-    expect(app.value("id:endpoint-name")).toBe("Anthropic");
+    expect(app.shows("id:endpoint-name")).toBe(false);
     await app.press("role:dialog >> role:button[Advanced]");
+    expect(app.value("id:endpoint-name")).toBe("Anthropic");
     expect(app.value("id:endpoint-url")).toBe("https://api.anthropic.com");
     expect(app.accessibility("role:dialog >> role:button[Anthropic]")?.pressed).toBe("true");
     await app.press("role:link[Get a key from Anthropic]");
@@ -42,7 +45,7 @@ describe("endpoints", () => {
     await app.waitFor("text:gpt-5-mini replied in 640 ms.");
     await app.press("id:endpoint-save");
     await app.waitFor("text:Key saved");
-    expect(app.shows("text:Anthropic · api.anthropic.com · gpt-5-mini")).toBe(true);
+    expect(app.shows("text:api.anthropic.com · gpt-5-mini")).toBe(true);
     // The key is in no text and no field once it is saved.
     await app.press("role:button[Edit]");
     expect(app.value("id:endpoint-key")).toBe("");
@@ -84,6 +87,7 @@ describe("endpoints", () => {
   test("keeps a saved key unless told to remove it", async () => {
     const app = await settings("Endpoints", { endpoints: 1 });
     await app.press("role:button[Edit]");
+    await app.press("role:dialog >> role:button[Advanced]");
     await app.type("id:endpoint-name", " work");
     await app.press("id:endpoint-save");
     await app.waitFor("text:OpenAI work");
@@ -101,7 +105,7 @@ describe("endpoints", () => {
     expect(app.shows(`role:group[Office server] >> text:The endpoint answered: “${REMOTE}”`)).toBe(true);
     expect(app.shows("text:No key, $OFFICE_KEY is not set")).toBe(true);
     await app.press("role:button[Delete Office server]");
-    expect(app.shows("text:/Results of past runs stay/")).toBe(true);
+    expect(app.shows("text:Its saved key is deleted too. Drafts that use it need another endpoint.")).toBe(true);
     await app.press("role:button[Delete endpoint]");
     await app.waitFor("role:group[Office server]", { state: "gone" });
   });
@@ -172,11 +176,36 @@ describe("endpoints", () => {
     await app.waitFor("text:Enter a full URL, for example https://api.example.com/v1.");
   });
 
+  test("opens Advanced for a problem with the name of a known service", async () => {
+    const app = await settings("Endpoints");
+    await app.press("role:button[Add endpoint…]");
+    await app.press("id:endpoint-preset");
+    await choose(app, "role:option[OpenAI]");
+    await app.press("role:dialog >> role:button[Advanced]");
+    await app.clear("id:endpoint-name");
+    await app.press("role:dialog >> role:button[Advanced]");
+    await app.waitFor("id:endpoint-name", { state: "gone" });
+    await app.press("id:endpoint-save");
+    await app.waitFor("text:Enter a name.");
+    expect(app.accessibility("id:endpoint-name")?.description).toBe("Enter a name.");
+  });
+
+  test("says what to leave out of an address by its format, and the format only of an endpoint of one's own", async () => {
+    const app = await settings("Endpoints", { endpoints: 3 });
+    expect(app.shows("role:group[OpenAI] >> text:/OpenAI-compatible/")).toBe(false);
+    await app.waitFor("role:group[Office server] >> text:/^OpenAI-compatible · /");
+    await addCustom(app);
+    expect(app.shows("text:Leave out /chat/completions.")).toBe(true);
+    await app.press("role:dialog >> role:button[Anthropic]");
+    expect(app.shows("text:Leave out /v1/messages.")).toBe(true);
+  });
+
   test("shows an endpoint with an address of its own in full, and a known service in short", async () => {
     const app = await settings("Endpoints", { endpoints: 3 });
     await app.press("role:group[OpenAI] >> role:button[Edit]");
-    await app.waitFor("id:endpoint-name");
+    await app.waitFor("id:endpoint-key");
     expect(app.shows("id:endpoint-url")).toBe(false);
+    expect(app.shows("id:endpoint-name")).toBe(false);
     await app.press("role:button[Cancel]");
     await app.press("role:group[Office server] >> role:button[Edit]");
     await app.waitFor("id:endpoint-url");
@@ -208,11 +237,12 @@ describe("the other sections", () => {
     const app = await settings("MCP server", { mcpServer: path });
     await app.waitFor("text:Program");
     await app.waitUntil(() => app.texts().includes(path));
-    await app.press("role:button[Copy] >> nth=1");
+    await app.press("role:button[Copy] >> nth=0");
     expect(app.clipboard()).toBe(`claude mcp add --transport stdio current -- "${path}"`);
-    await app.press("role:button[Copy] >> nth=1");
+    // The copied button says "Copied" for a moment.
+    await app.press("role:button[Copy] >> nth=0");
     expect(JSON.parse(app.clipboard() ?? "")).toEqual({ mcpServers: { current: { command: path } } });
-    expect(app.shows("text:/cannot add or change one/")).toBe(true);
+    expect(app.shows("text:/but not add or change them\\.$/")).toBe(true);
   });
 
   test("start the MCP server through Flatpak when the app is one", async () => {
@@ -220,14 +250,14 @@ describe("the other sections", () => {
     const app = await settings("MCP server", { flatpak: true, mcpServer: "/app/bin/current-mcp" });
     const args = ["run", "--command=current-mcp", "io.github.thekozugroup.Current"];
     const command = `flatpak ${args.join(" ")}`;
-    await app.waitFor("text:/sees the same spaces and endpoints as the app/");
-    await app.press("role:button[Copy] >> nth=0");
-    expect(app.clipboard()).toBe(command);
+    await app.waitFor("text:Command");
     // Each copied button says "Copied" for a moment.
     await app.press("role:button[Copy] >> nth=0");
     expect(app.clipboard()).toBe(`claude mcp add --transport stdio current -- ${command}`);
     await app.press("role:button[Copy] >> nth=0");
     expect(JSON.parse(app.clipboard() ?? "")).toEqual({ mcpServers: { current: { command: "flatpak", args } } });
+    await app.press("role:button[Copy] >> nth=0");
+    expect(app.clipboard()).toBe(command);
     expect(app.texts().some((text) => text.includes("/app/bin"))).toBe(false);
   });
 

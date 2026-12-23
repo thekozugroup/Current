@@ -1,7 +1,7 @@
 import { computed, signal, Text, View, type JSX } from "nsh";
 import { Combobox, type ComboboxRef } from "nsh/base";
 import { Check, ChevronsUpDown } from "nsh-icon-lucide";
-import { Field, type Focusable } from "./field";
+import { Field, type Focusable, spokenDescription } from "./field";
 import { Icon } from "./icon";
 import { fieldFill, fieldFrame, fieldStateWithin, popupHidden, popupRow, popupSurface } from "./styles";
 
@@ -19,6 +19,8 @@ export function SuggestField(props: {
   suggestions: string[];
   placeholder?: string;
   hint?: string;
+  /** What screen readers say of the field while no hint is shown. */
+  spokenHint?: string;
   error?: string;
   /** What the list says while there is nothing to suggest. */
   empty: string;
@@ -50,7 +52,7 @@ export function SuggestField(props: {
         testID={props.testID}
         inputTestID={props.testID ? `${props.testID}-input` : undefined}
         accessibilityLabel={props.label}
-        accessibilityDescription={props.error ?? props.hint}
+        accessibilityDescription={spokenDescription(props)}
         items={items()}
         filterable={false}
         value={props.value ? [props.value] : []}

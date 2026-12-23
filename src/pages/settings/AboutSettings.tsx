@@ -16,15 +16,14 @@ export function AboutSettings() {
         </View>
       </View>
       <Text class="text-sm leading-5 text-muted-foreground">
-        Current runs a simulated population through a scenario and reports what they decided, how they felt and what they
-        talked about. Its results describe simulated people. They are not a forecast of what real people will do.
+        Current shows how a group of simulated people reacts to a question. It is not a forecast of what real people will
+        do.
       </Text>
-      <Text class="text-sm leading-5 text-muted-foreground">Free and open source under the MIT License.</Text>
       <View class="gap-1">
         <WebLink label="Source code" url={REPOSITORY} />
         <WebLink label="How the numbers are calculated" url={METRICS_GUIDE} />
         <WebLink label="Report a problem" url={REPORT_A_PROBLEM} />
-        <WebLink label="License" url={`${REPOSITORY}/blob/main/LICENSE`} />
+        <WebLink label="MIT License" url={`${REPOSITORY}/blob/main/LICENSE`} />
       </View>
     </View>
   );

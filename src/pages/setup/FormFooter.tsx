@@ -4,6 +4,7 @@ import { CircleAlert, CircleCheck } from "nsh-icon-lucide";
 import type { Estimate } from "../../api/types";
 import { addEndpoint, providers, providersState } from "../../state/providers";
 import { Button, Column, focusRing, Icon, Notice, whole } from "../../ui";
+import { isLocal } from "../settings/endpoints";
 import type { Setup } from "./setup";
 
 /** Token counts are rough, so they are shown to two digits: 310,000 rather than 308,412. */
@@ -15,8 +16,8 @@ function rough(tokens: number): string {
 
 /** What a run takes, and how far unclear answers, which are asked for again, can push it. */
 function cost({ calls, maxCalls, promptTokens, completionTokens }: Estimate): string {
-  const most = maxCalls > calls ? `, ${whole(maxCalls)} at most,` : "";
-  return `About ${whole(calls)} model calls${most} and ${rough(promptTokens + completionTokens)} tokens`;
+  const most = maxCalls > calls ? `–${whole(maxCalls)}` : "";
+  return `About ${whole(calls)}${most} model calls and ${rough(promptTokens + completionTokens)} tokens`;
 }
 
 /** The most warnings at once. The rest are counted, and take a place as these are dealt with. */
@@ -66,12 +67,17 @@ export function FormFooter(props: { setup: Setup; onSave: () => void; onRun: () 
   const warnings = () => setup.estimate()?.warnings ?? [];
   const problems = () => setup.errorCount();
   const unconnected = () => providersState() === "ready" && providers().length === 0;
+  /** Whether someone else runs the endpoint, who may ask money for its answers. */
+  const charged = () => {
+    const provider = setup.provider();
+    return provider !== null && !isLocal(provider.baseUrl);
+  };
   const line = () => {
     const estimate = setup.estimate();
     if (estimate) return cost(estimate);
     return setup.estimateFailed()
-      ? "The estimate is not available. You can still run."
-      : "Working out what a run will take…";
+      ? "No estimate available. You can still run."
+      : "Estimating…";
   };
   return (
     <View
@@ -90,10 +96,7 @@ export function FormFooter(props: { setup: Setup; onSave: () => void; onRun: () 
               <Problems count={problems()} onPress={setup.showFirstProblem} />
             </If>
             <If when={problems() === 0 && unconnected()}>
-              <View class="flex-row items-center gap-3">
-                <Text testID="setup-estimate" class="shrink text-sm text-muted-foreground">
-                  Add an endpoint to run this.
-                </Text>
+              <View class="flex-row">
                 <Button
                   size="large"
                   label="Add endpoint…"
@@ -105,6 +108,9 @@ export function FormFooter(props: { setup: Setup; onSave: () => void; onRun: () 
               <Text testID="setup-estimate" class="text-sm tabular-nums text-muted-foreground">
                 {line()}
               </Text>
+              <If when={charged()}>
+                <Text class="text-xs text-subtle-foreground">Your service may charge for these.</Text>
+              </If>
             </If>
           </View>
           <If when={setup.justSaved() && !setup.dirty()}>

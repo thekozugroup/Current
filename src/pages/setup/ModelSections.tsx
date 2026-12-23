@@ -2,7 +2,7 @@ import { Text, View } from "nsh";
 import { Plus } from "nsh-icon-lucide";
 import { addEndpoint, providers, providersError, providersState, refreshProviders } from "../../state/providers";
 import { Button, Checkbox, Disclosure, Notice, NumberField, RemoteText, Select, SuggestField } from "../../ui";
-import { WHAT_AN_ENDPOINT_IS } from "../settings/endpoints";
+import { ENDPOINT_IN_SHORT } from "../settings/endpoints";
 import { Anchor, Section } from "./parts";
 import type { Setup } from "./setup";
 
@@ -15,7 +15,7 @@ export function ModelSection(props: { setup: Setup }) {
   const deleted = () => setup.form().providerId !== null && setup.provider() === null;
   const defaultModel = () => setup.provider()?.defaultModel ?? "";
   return (
-    <Section title="Model" help="Which model plays the people. Only endpoints you added in Settings are listed.">
+    <Section title="Model" help="The AI model that plays the people.">
       <Anchor at={setup.anchor("providerId")}>
         <If
           when={providers().length > 0}
@@ -24,12 +24,9 @@ export function ModelSection(props: { setup: Setup }) {
               when={providersState() === "failed"}
               else={
                 <View class="gap-3">
-                  <View class="gap-1">
-                    <Text class="text-sm text-foreground">No endpoints yet. Add one to run a simulation.</Text>
-                    <Text class="text-sm leading-5 text-muted-foreground">{WHAT_AN_ENDPOINT_IS}</Text>
-                  </View>
+                  <Text class="text-sm leading-5 text-muted-foreground">{ENDPOINT_IN_SHORT}</Text>
                   <If when={!!setup.error("providerId")}>
-                    <Notice live tone="danger" message="Add an endpoint to run this simulation. You can save it as a draft first." />
+                    <Notice live tone="danger" message="Add an endpoint, or save this as a draft." />
                   </If>
                   <View class="flex-row">
                     <Button ref={setup.input("providerId")} label="Add endpoint…" icon={Plus} onPress={add} />
@@ -53,7 +50,8 @@ export function ModelSection(props: { setup: Setup }) {
             ]}
             value={setup.provider()?.id ?? null}
             ref={setup.input("providerId")}
-            error={setup.error("providerId") ?? (deleted() ? "The endpoint of this simulation was deleted. Choose another one." : undefined)}
+            hint={setup.suggestHint("providerId")}
+            error={setup.error("providerId") ?? (deleted() ? "This endpoint was deleted. Choose another one." : undefined)}
             onChange={(value) => (value === ADD_ENDPOINT ? add() : setup.chooseProvider(value))}
           />
         </If>
@@ -64,13 +62,11 @@ export function ModelSection(props: { setup: Setup }) {
             <SuggestField
               label="Model"
               testID="setup-model"
-              placeholder={defaultModel() || "Choose or type a model"}
+              placeholder={defaultModel() ? `${defaultModel()} (default)` : "Choose or type a model"}
               suggestions={setup.provider()?.models ?? []}
               empty="No known models. Fetch them or type a name."
-              hint={
-                setup.modelsNote()?.text ??
-                (setup.form().model === "" && defaultModel() ? `Left empty, ${defaultModel()} is used.` : undefined)
-              }
+              hint={setup.modelsNote()?.text ?? setup.suggestHint("model")}
+              spokenHint={setup.form().model === "" && defaultModel() ? `Left empty, ${defaultModel()} is used.` : undefined}
               ref={setup.input("model")}
               error={setup.error("model") ?? (setup.modelsNote()?.error ? setup.modelsNote()!.text : undefined)}
               value={setup.form().model}
@@ -98,17 +94,11 @@ export function AdvancedSection(props: { setup: Setup }) {
   return (
     <Disclosure
       title="Advanced"
-      summary="Randomness, speed and repeat checks. The defaults suit most simulations."
+      summary="The defaults suit most simulations."
       open={setup.advancedOpen()}
       onChange={setup.advancedOpen.set}
       content={
         <View class="gap-4 pt-4">
-          <Checkbox
-            label="Ask for first answers twice"
-            hint="Shows how much answers vary by themselves, so that you can tell a real change of mind from noise."
-            checked={form().stabilityCheck}
-            onChange={(stabilityCheck) => setup.patch({ stabilityCheck })}
-          />
           <Anchor at={setup.anchor("activeShare")}>
             <NumberField
               label="People active in each round"
@@ -123,13 +113,19 @@ export function AdvancedSection(props: { setup: Setup }) {
               onChange={(activeShare) => setup.patch({ activeShare })}
             />
           </Anchor>
+          <Checkbox
+            label="Ask for first answers twice"
+            hint="Shows how much answers vary without any discussion."
+            checked={form().stabilityCheck}
+            onChange={(stabilityCheck) => setup.patch({ stabilityCheck })}
+          />
           <Anchor at={setup.anchor("temperature")}>
             <NumberField
               label="Temperature"
               min={0}
               max={2}
               step={0.1}
-              hint="From 0 to 2. Higher values make people answer less alike."
+              hint="Higher values make people answer less alike."
               ref={setup.input("temperature")}
               error={setup.error("temperature")}
               value={form().temperature}
@@ -141,7 +137,7 @@ export function AdvancedSection(props: { setup: Setup }) {
               label="Requests at once"
               min={1}
               max={32}
-              hint="Lower this when the endpoint limits requests or runs on your own machine."
+              hint="Lower this if the endpoint limits requests."
               ref={setup.input("concurrency")}
               error={setup.error("concurrency")}
               value={form().concurrency}
@@ -156,7 +152,7 @@ export function AdvancedSection(props: { setup: Setup }) {
               min={0}
               max={4_294_967_295}
               placeholder="Picked at the start"
-              hint="The same seed draws the same mix of people and the same network."
+              hint="The same seed gives the same mix of people."
               ref={setup.input("seed")}
               error={setup.error("seed")}
               value={form().seed}

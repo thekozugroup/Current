@@ -16,6 +16,18 @@ export function FieldMessage(props: { error?: string; hint?: string }) {
   );
 }
 
+/** What a control says of itself on screen and to a screen reader. */
+export interface FieldTexts {
+  hint?: string;
+  error?: string;
+  /** Said by screen readers while there is no hint to see, for what the label alone does not tell someone who cannot see the form. */
+  spokenHint?: string;
+}
+
+/** The description of a control for a screen reader: what the line under it says, else its spoken hint. */
+export const spokenDescription = (texts: FieldTexts): string | undefined =>
+  texts.error ?? texts.hint ?? texts.spokenHint;
+
 /** What a form moves the keyboard focus to, such as the first field with a problem. */
 export interface Focusable {
   focus: () => void;

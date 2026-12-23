@@ -34,34 +34,20 @@ export function McpSettings() {
   });
   return (
     <View class="gap-6">
-      <View class="gap-2">
-        <Text class="text-sm leading-5 text-muted-foreground">
-          The MCP server lets an agent such as Claude create simulations, run them and read the results. It uses the same
-          data as this app, so what an agent makes appears in the sidebar.
-        </Text>
-        <Text class="text-sm leading-5 text-muted-foreground">
-          Agents can use the endpoints you added, but cannot add or change one. That happens only here in Settings.
-        </Text>
-        <If when={found()?.flatpak}>
-          <Text class="text-sm leading-5 text-muted-foreground">
-            This copy of Current is a Flatpak, so other programs start the server through Flatpak. It then uses the
-            Flatpak’s own data folder and sees the same spaces and endpoints as the app.
-          </Text>
-        </If>
-      </View>
+      <Text class="text-sm leading-5 text-muted-foreground">
+        MCP lets an AI agent such as Claude create, run and read simulations in this app. Agents can use your endpoints,
+        but not add or change them.
+      </Text>
       <If when={found()?.missing}>
         <Snippet
           title="Build the server"
-          help="This copy of Current came without it. Run this in a copy of the source code, then put the path of target/release/current-mcp below."
+          help="Not included in this copy. Run this in the source code, then use the path of target/release/current-mcp below."
           text="cargo build --release -p current-mcp"
         />
       </If>
       <If when={found()}>
         {(answer) => (
           <>
-            <If when={!answer().missing}>
-              <Snippet title={answer().flatpak ? "Command" : "Program"} text={[answer().server.command, ...(answer().server.args ?? [])].join(" ")} />
-            </If>
             <Snippet
               title="Claude Code"
               help="Run this once in a terminal."
@@ -69,9 +55,12 @@ export function McpSettings() {
             />
             <Snippet
               title="Other clients"
-              help="Add this to the client’s configuration file. Claude Desktop calls it claude_desktop_config.json."
+              help="Add this to its configuration file, such as claude_desktop_config.json."
               text={clientConfig(answer().server)}
             />
+            <If when={!answer().missing}>
+              <Snippet title={answer().flatpak ? "Command" : "Program"} text={[answer().server.command, ...(answer().server.args ?? [])].join(" ")} />
+            </If>
           </>
         )}
       </If>

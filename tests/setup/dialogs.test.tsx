@@ -203,7 +203,7 @@ describe("the app's dialogs", () => {
     await form.type("id:setup-question", " Every day?");
     for (const key of ["enter", "escape"]) {
       await form.press("role:button[Settings]");
-      await form.waitFor("role:alertdialog >> text:/^Saving the new setup deletes/");
+      await form.waitFor("role:alertdialog >> text:/^Saving deletes the results of the last run/");
       await form.keyboard.press(key);
       await closed(form);
       expect(form.value("id:setup-question")).toContain("Every day?");
