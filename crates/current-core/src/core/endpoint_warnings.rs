@@ -37,7 +37,7 @@ pub(super) fn warnings(provider: &Provider, secrets: &ProviderSecrets) -> Vec<Pr
 }
 
 /// A warning when a part of a setup that is stored and shown as it is could be a key.
-/// What surely is one is refused, see [`apply`]. The rest can also be an id.
+/// What surely is one is refused, see `endpoint_draft`. The rest can also be an id.
 fn in_the_open(provider: &Provider) -> Option<String> {
     let models = std::iter::once(&provider.default_model).chain(&provider.models);
     // Ids of organizations and projects look like keys and are none.

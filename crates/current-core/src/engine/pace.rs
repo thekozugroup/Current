@@ -113,7 +113,7 @@ impl Pace {
     }
 
     /// Whether the endpoint refused so often in a row that the run stopped asking.
-    pub(crate) fn is_closed(&self) -> bool {
+    pub(super) fn is_closed(&self) -> bool {
         self.state().closed.is_some()
     }
 

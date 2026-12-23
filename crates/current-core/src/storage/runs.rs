@@ -5,7 +5,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use super::{
     Store, Wait,
-    rows::{from_json, json},
+    rows::{from_json, json, word},
     run_data::load,
     simulations::{clear_run, same_revision},
 };
@@ -173,7 +173,7 @@ impl Store {
                         now(),
                         limit,
                         INTERRUPTED,
-                        ErrorReason::Interrupted.as_str(),
+                        word(&ErrorReason::Interrupted)?,
                         ended
                     ],
                 )?;

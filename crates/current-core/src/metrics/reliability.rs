@@ -2,10 +2,10 @@
 
 use super::{
     stats::{count, ratio},
-    types::{Decision, FinalSource, Reliability, Responses, Results, Warning, WarningKind},
+    types::{Decision, FinalSource, Responses, Results, Warning, WarningKind},
 };
 use crate::{
-    model::{Action, OutcomeKind, Phase, SimulationStatus, Stage},
+    model::{Action, OutcomeKind, Phase, SimulationStatus, Stage, Usage},
     storage::RunData,
     util::{clip, quoted_last},
 };
@@ -234,9 +234,8 @@ fn unsorted_text(results: &Results) -> Vec<Warning> {
     found
 }
 
-/// Fills in the rates and the warnings, which need the other results.
-pub(super) fn finish_reliability(results: &mut Results, asked: &Asked) {
-    set_rates(&mut results.reliability);
+/// What to know before the results are used.
+pub(super) fn warnings(results: &Results, asked: &Asked) -> Vec<Warning> {
     // What makes the whole result doubtful goes first, then the single questions.
     let whole = [
         ended_early(results, asked),
@@ -253,7 +252,7 @@ pub(super) fn finish_reliability(results: &mut Results, asked: &Asked) {
     warnings.extend(within_noise(results));
     warnings.extend(missing_analysis(results));
     warnings.extend(unsorted_text(results));
-    results.reliability.warnings = warnings;
+    warnings
 }
 
 /// A warning about the run as a whole.
@@ -266,14 +265,17 @@ fn warning(kind: WarningKind, message: String) -> Warning {
     }
 }
 
-fn set_rates(r: &mut Reliability) {
-    r.coverage = ratio(r.answered, r.planned).min(1.0);
+pub(super) fn coverage(answered: u32, planned: u32) -> f64 {
+    ratio(answered, planned).min(1.0)
+}
+
+pub(super) fn failed_call_rate(usage: &Usage) -> f64 {
     // Runs from before steps were counted have only the replies to go by.
-    let tried = match r.usage.steps {
-        0 => r.usage.calls + r.usage.failed_calls,
+    let tried = match usage.steps {
+        0 => usage.calls + usage.failed_calls,
         steps => steps,
     };
-    r.failed_call_rate = ratio(r.usage.failed_calls, tried);
+    ratio(usage.failed_calls, tried)
 }
 
 fn ended_early(results: &Results, asked: &Asked) -> Option<Warning> {

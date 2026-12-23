@@ -17,7 +17,7 @@ const MODELS: &str = "/v1/models?limit=1000";
 const KEY: &str = "x-api-key";
 
 /// Client for `POST /v1/messages`.
-pub(crate) struct AnthropicClient(Http);
+pub(super) struct AnthropicClient(Http);
 
 impl AnthropicClient {
     /// Prepares a client. Does not contact the endpoint.

@@ -27,7 +27,7 @@ use crate::{
 };
 
 /// Longest background passed to the model that writes the brief.
-pub(crate) const MAX_CONTEXT: usize = 12_000;
+pub(super) const MAX_CONTEXT: usize = 12_000;
 /// Longest post in a feed.
 const MAX_FEED_POST: usize = 280;
 

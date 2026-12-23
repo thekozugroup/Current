@@ -15,6 +15,7 @@ mod stats;
 mod themes;
 mod types;
 
+pub(crate) use change::may_be_noise;
 pub use compare::compare;
 pub(crate) use conversation::{Received, received};
 pub(crate) use decisions::{decimals, to_decimals};
@@ -29,7 +30,7 @@ use self::{
     index::{Index, View, moment_of},
     mood::sentiment,
     position::{bands, consensus, opinion, polarization, supports},
-    reliability::{Asked, failed_poll_rate, finish_reliability},
+    reliability::{Asked, coverage, failed_call_rate, failed_poll_rate, warnings},
     segments::segments,
     stats::{average, count, repeated_share, stdev},
     themes::themes,
@@ -41,6 +42,7 @@ use crate::{
 };
 
 const CAVEAT: &str = "These people are simulated. Their reactions can surface arguments and weak spots worth checking. They do not forecast what real people will do, and the intervals reflect sample size only.";
+
 /// Computes every metric. `None` until the first answers are in.
 pub(crate) fn compute(
     simulation_id: &str,
@@ -108,8 +110,8 @@ pub(crate) fn compute(
         reliability: Reliability {
             planned: data.config.population.size,
             answered,
-            coverage: 0.0,
-            failed_call_rate: 0.0,
+            coverage: coverage(answered, data.config.population.size),
+            failed_call_rate: failed_call_rate(&data.usage),
             failed_poll_rate: failed_poll_rate(data),
             mean_confidence: average(polled.iter().filter_map(|v| v.state.confidence), 4),
             confidence_responses,
@@ -123,13 +125,14 @@ pub(crate) fn compute(
             unclear_answers: count(data.states.iter().map(|s| s.unclear.len()).sum()),
             copied_examples: count(data.states.iter().filter(|s| s.copied_example).count()),
             usage: data.usage.clone(),
+            // They look at the other results as well.
             warnings: Vec::new(),
             issues: data.issues.iter().take(20).cloned().collect(),
             caveat: CAVEAT.to_owned(),
         },
         report: data.report.clone(),
     };
-    finish_reliability(&mut results, &Asked::count(data));
+    results.reliability.warnings = warnings(&results, &Asked::count(data));
     Some(results)
 }
 

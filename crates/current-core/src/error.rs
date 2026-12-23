@@ -71,24 +71,7 @@ pub enum HeldBack {
 }
 
 impl ErrorReason {
-    /// The word that stands for it in the API and in the database.
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::NewerData => "newer_data",
-            Self::DiskFull => "disk_full",
-            Self::DatabaseBusy => "database_busy",
-            Self::LooksLikeKey => "looks_like_key",
-            Self::PartsInUrl => "parts_in_url",
-            Self::StoredKeyNewHost => "stored_key_new_host",
-            Self::KeyRejected => "key_rejected",
-            Self::Timeout => "timeout",
-            Self::Interrupted => "interrupted",
-            Self::RevisionChanged => "revision_changed",
-            Self::AlreadyRunning => "already_running",
-            Self::AlreadyCompleted => "already_completed",
-        }
-    }
-
+    /// Reads the word that stands for it in the API and in the database.
     pub(crate) fn parse(text: &str) -> Option<Self> {
         serde_json::from_value(text.into()).ok()
     }
@@ -403,8 +386,8 @@ mod tests {
             ErrorReason::AlreadyCompleted,
         ];
         for reason in all {
-            assert_eq!(serde_json::to_value(reason).unwrap(), reason.as_str());
-            assert_eq!(ErrorReason::parse(reason.as_str()), Some(reason));
+            let word = serde_json::to_value(reason).unwrap();
+            assert_eq!(ErrorReason::parse(word.as_str().unwrap()), Some(reason));
         }
         assert_eq!(ErrorReason::parse("something else"), None);
     }

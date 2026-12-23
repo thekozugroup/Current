@@ -15,7 +15,7 @@ use super::{
 const MODELS: &str = "/models";
 
 /// Client for any endpoint with `/chat/completions` and, ideally, `/models`.
-pub(crate) struct OpenAiClient(Http);
+pub(super) struct OpenAiClient(Http);
 
 impl OpenAiClient {
     /// Prepares a client. Does not contact the endpoint.

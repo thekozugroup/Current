@@ -5,11 +5,11 @@ use rusqlite::{OptionalExtension, Transaction, params};
 
 use super::{
     Store,
-    rows::json,
+    rows::{json, word},
     steps::{StepRecord, insert_step, insert_themes},
 };
 use crate::{
-    error::{ApiError, ErrorReason, Failure},
+    error::{ApiError, Failure},
     metrics::Headline,
     model::{Progress, SimulationStatus, Theme, Usage},
     report::Report,
@@ -231,7 +231,7 @@ impl Writer<'_> {
                     error.map(|error| &error.message),
                     now(),
                     error.and_then(|error| error.remote.as_ref()),
-                    error.and_then(|error| error.reason).map(ErrorReason::as_str)
+                    error.and_then(|error| error.reason).map(|reason| word(&reason)).transpose()?
                 ],
             )?;
             Ok(())

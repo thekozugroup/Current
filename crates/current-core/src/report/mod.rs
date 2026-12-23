@@ -48,7 +48,7 @@ pub struct Report {
 
 impl Report {
     /// Says that sentences are missing, if there are any.
-    pub(crate) fn left_out_note(&self) -> Option<String> {
+    fn left_out_note(&self) -> Option<String> {
         left_out(self.left_out)
     }
 }

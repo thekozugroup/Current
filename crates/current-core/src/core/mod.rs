@@ -214,8 +214,8 @@ impl Core {
         sample::load(&self.store)
     }
 
-    /// How often a whole run was loaded, which takes longest of all. For tests.
-    #[doc(hidden)]
+    /// How often a whole run was loaded, which takes longest of all.
+    #[cfg(feature = "testing")]
     pub fn loads(&self) -> usize {
         self.store.loads.load(std::sync::atomic::Ordering::Relaxed)
     }

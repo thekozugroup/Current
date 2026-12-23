@@ -17,6 +17,11 @@ pub(super) fn change(now: &Share, before: &Share) -> Option<f64> {
     Some(round_to(now.known()? - before.known()?, 4))
 }
 
+/// Whether answers that only vary could explain a change, to say so beside it.
+pub(crate) fn may_be_noise(change: Option<f64>, beyond_noise: Option<bool>) -> bool {
+    change.is_some_and(|change| change != 0.0) && beyond_noise == Some(false)
+}
+
 /// Whether a change since the first answers is more than answers that vary. `value` reads
 /// what changed from a state, from 0 to 1. Everyone is compared with themselves, once with
 /// the first answer and once with the repeated one: a change that depends on which of the

@@ -21,6 +21,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["ansi", "fmt", "std"] }
 
 [dev-dependencies]
+current-core = { workspace = true, features = ["testing"] }
 rusqlite.workspace = true
 tempfile = "3"
 wiremock = "0.6"

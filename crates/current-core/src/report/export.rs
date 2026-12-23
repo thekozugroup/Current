@@ -4,7 +4,9 @@ use std::fmt::Write as _;
 
 use super::escape::{paragraphs, text};
 use crate::{
-    metrics::{Decision, FinalSource, NotableReason, Quote, Responses, Results, Share},
+    metrics::{
+        Decision, FinalSource, NotableReason, Quote, Responses, Results, Share, may_be_noise,
+    },
     model::{Simulation, Stage},
     storage::RunData,
 };
@@ -36,16 +38,19 @@ fn points(change: Option<f64>, beyond_noise: Option<bool>, source: FinalSource) 
     }
 }
 
-fn of(share: &Share) -> String {
-    if share.total == 0 {
-        return "no clear answers".to_owned();
+/// How many of how many.
+pub(super) fn count_of(share: &Share) -> String {
+    match share.total {
+        0 => "no clear answers".to_owned(),
+        total => format!("{} of {total}", share.count),
     }
-    format!(
-        "{} of {} ({})",
-        share.count,
-        share.total,
-        percent(share.share)
-    )
+}
+
+fn of(share: &Share) -> String {
+    match share.total {
+        0 => count_of(share),
+        _ => format!("{} ({})", count_of(share), percent(share.share)),
+    }
 }
 
 fn interval(share: &Share) -> String {
@@ -539,11 +544,10 @@ fn decision(out: &mut String, decision: &Decision, source: FinalSource) {
             baseline_responses,
             ..
         } => {
-            let noise = match change {
-                Some(change) if *change != 0.0 && *change_beyond_noise == Some(false) => {
-                    " The change may be noise."
-                }
-                _ => "",
+            let noise = if may_be_noise(*change, *change_beyond_noise) {
+                " The change may be noise."
+            } else {
+                ""
             };
             let show = |value: &Option<f64>| {
                 value.map_or_else(|| "no answers".to_owned(), |value| value.to_string())

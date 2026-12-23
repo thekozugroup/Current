@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use super::export::{counts, share};
+use super::export::{count_of as of, counts, share};
 use crate::{
     metrics::{self, Decision, FinalSource, Results, WarningKind},
     model::Stage,
@@ -11,9 +11,10 @@ use crate::{
 
 /// Said after a change that answers which only vary could explain.
 fn may_be_noise(change: Option<f64>, beyond_noise: Option<bool>) -> &'static str {
-    match (change, beyond_noise) {
-        (Some(change), Some(false)) if change != 0.0 => ", may be noise",
-        _ => "",
+    if metrics::may_be_noise(change, beyond_noise) {
+        ", may be noise"
+    } else {
+        ""
     }
 }
 
@@ -28,13 +29,6 @@ pub(super) fn digest(proposition: &str, r: &Results) -> String {
     parts(&mut text, r);
     warnings(&mut text, r);
     text
-}
-
-fn of(share: &metrics::Share) -> String {
-    match share.total {
-        0 => "no clear answers".to_owned(),
-        total => format!("{} of {total}", share.count),
-    }
 }
 
 fn positions(bands: &metrics::Bands, verbs: [&str; 3]) -> String {
@@ -78,7 +72,7 @@ fn support(text: &mut String, proposition: &str, r: &Results) {
         );
         rounds(text, r);
     }
-    if !may_be_noise(r.support.change, r.support.change_beyond_noise).is_empty() {
+    if metrics::may_be_noise(r.support.change, r.support.change_beyond_noise) {
         let _ = writeln!(text, "The change in support since the start may be noise.");
     }
 }

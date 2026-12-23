@@ -124,7 +124,7 @@ impl Edit {
             ErrorReason::LooksLikeKey,
             keys::find(&self.provider.name).is_none(),
             "name",
-            "This looks like a key, not a name. Enter it in the API key field instead.",
+            format!("This looks like a key, not a name. {USE_KEY_FIELD}"),
         );
     }
 
@@ -326,7 +326,7 @@ impl Edit {
                 ErrorReason::LooksLikeKey,
                 false,
                 "apiKeyEnv",
-                "This looks like a key, not the name of a variable. Enter it in the API key field instead.",
+                format!("This looks like a key, not the name of a variable. {USE_KEY_FIELD}"),
             );
         } else {
             check.require(

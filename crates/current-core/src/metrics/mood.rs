@@ -13,7 +13,7 @@ use crate::{
 };
 
 /// Sentiment in words.
-pub(crate) fn sentiment_label(value: f64) -> &'static str {
+pub(super) fn sentiment_label(value: f64) -> &'static str {
     match value {
         v if v <= -0.6 => "Very negative",
         v if v <= -0.2 => "Negative",

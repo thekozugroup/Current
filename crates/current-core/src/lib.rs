@@ -20,6 +20,7 @@ pub mod limits;
 mod matching;
 mod metrics;
 mod model;
+mod parts;
 pub mod providers;
 mod report;
 mod sample;

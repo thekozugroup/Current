@@ -11,11 +11,9 @@ use super::{
     run_data::{agent_row, agents, post_row, reaction_row, state_row, themes},
 };
 use crate::{
-    api::types::{
-        AgentDetail, AgentOpenAnswer, AgentRef, ParentPost, PostList, PostView, PostsRequest,
-    },
     error::ApiError,
     model::{Agent, AgentState, SimulationConfig, Theme},
+    parts::{AgentDetail, AgentOpenAnswer, AgentRef, ParentPost, PostList, PostView, PostsRequest},
     util::clip,
 };
 

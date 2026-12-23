@@ -13,7 +13,7 @@ use crate::{error::ApiError, model::Provider, util::off_worker};
 
 /// Provider row as stored: key source and warning are not known here, and secret header
 /// values are placeholders.
-pub(crate) type ProviderRow = Provider;
+type ProviderRow = Provider;
 
 impl Store {
     pub(crate) fn providers(&self) -> Result<Vec<ProviderRow>, ApiError> {
