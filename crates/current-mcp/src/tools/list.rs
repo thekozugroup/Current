@@ -22,16 +22,25 @@ fn simulation_line(s: &output::SimulationRow) -> String {
         Some(false) => "",
         None => ", missing answers not counted",
     };
+    let unknown = match s.unusable {
+        None => ", not checked whether it can be used: see get_results",
+        Some(_) => "",
+    };
     let of = (s.support_total)
         .map(|total| format!(" of {total} people"))
         .unwrap_or_default();
     let support = s
         .support
-        .map(|share| format!(", support {}{of}{doubt}", percent(share)))
+        .map(|share| format!(", support {}{of}{doubt}{unknown}", percent(share)))
         .or_else(|| (s.support_total == Some(0)).then(|| ", no clear answers on support".into()))
         .unwrap_or_default();
+    let first = if s.unusable == Some(true) {
+        "Not to be used: "
+    } else {
+        ""
+    };
     format!(
-        "\n- {} / {} ({}{support}), created {}, id `{}`{}{}",
+        "\n- {first}{} / {} ({}{support}), created {}, id `{}`{}{}",
         line(&s.space.name),
         line(&s.name),
         word(s.status),
@@ -73,6 +82,7 @@ pub(super) fn list_simulations(
         .skip(offset as usize)
         .take(limit as usize)
         .map(|s| output::SimulationRow {
+            unusable: s.headline.as_ref().and_then(|h| h.unusable),
             support: s.headline.as_ref().and_then(|h| h.support.known()),
             support_total: s.headline.as_ref().map(|h| h.support.total),
             support_in_doubt: (s.headline.as_ref())

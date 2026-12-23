@@ -1,11 +1,14 @@
 //! The tools: their definitions and what each one does.
 
 mod collected;
+mod compare;
 mod cost;
 mod create;
+mod detail;
 mod draft;
 mod duplicate;
 mod estimate;
+mod follow;
 mod list;
 mod once;
 mod problems;
@@ -247,7 +250,7 @@ pub(crate) fn definitions() -> Vec<Tool> {
             "list_simulations",
             "List simulations",
             Read,
-            "List simulations, newest first, with status and support. Warnings about support are only in get_results. Finds a run whose id was lost.",
+            "List simulations, newest first, with status and support. `_unusable` true: do not use or compare that result. Other warnings about support are only in get_results. Finds a run whose id was lost.",
             takes::<i::ListSimulations>(),
         )
         .with_raw_output_schema(gives::<o::Simulations>()),
@@ -399,7 +402,9 @@ pub(crate) async fn call(
         "simulate" => {
             runs::simulate(server, args.read()?, args.read()?, args.read()?, context).await
         }
-        "get_simulation" => runs::get_simulation(server, args.read()?, args.read()?, context).await,
+        "get_simulation" => {
+            detail::get_simulation(server, args.read()?, args.read()?, context).await
+        }
         "get_results" => {
             let args = args.read()?;
             blocking(server, |server| results::get_results(server, args)).await
@@ -410,7 +415,7 @@ pub(crate) async fn call(
         }
         "compare_simulations" => {
             let args = args.read()?;
-            blocking(server, |server| results::compare(server, args)).await
+            blocking(server, |server| compare::compare(server, args)).await
         }
         "cancel_simulation" => runs::cancel(server, args.read()?, context).await,
         "delete_simulation" => {

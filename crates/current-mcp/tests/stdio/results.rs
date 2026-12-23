@@ -600,7 +600,7 @@ async fn a_result_that_must_not_be_used_says_so_first() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_run_too_few_answered_is_unusable_from_the_start() {
     let endpoint = Endpoint::start(Behaviour::default()).await;
-    let (_dir, mut client) = setup(&endpoint);
+    let (dir, mut client) = setup(&endpoint);
     let few = json!({"population": {"size": 4}, "rounds": 0, "events": []});
     let all = id(&client.ok("simulate", with(small("All"), few)));
     let posts = client.ok("get_transcript", json!({"id": all}));
@@ -614,6 +614,36 @@ async fn a_run_too_few_answered_is_unusable_from_the_start() {
         .unwrap()
         .to_owned();
     assert_unusable_first(&call, &[&message]);
+
+    // Whoever only lists is told as well, before every number of the row.
+    let draft = id(&client.ok("duplicate_simulation", json!({"id": all})));
+    let row = |client: &mut Client, wanted: &str| {
+        let list = client.call("list_simulations", json!({}));
+        let rows = list["structuredContent"]["simulations"].as_array().unwrap();
+        let row = rows.iter().find(|row| row["id"] == wanted).unwrap().clone();
+        assert!(row.to_string().starts_with("{\"_unusable\":"), "{row}");
+        let said = text(&list);
+        let said = said.lines().find(|line| line.contains(wanted)).unwrap();
+        (row["_unusable"].clone(), said.to_owned())
+    };
+    let first = "- Not to be used: ";
+    let (unusable, said) = row(&mut client, &some);
+    assert_eq!(unusable, true);
+    assert!(said.starts_with(first), "{said}");
+    let (unusable, said) = row(&mut client, &all);
+    assert_eq!(unusable, false);
+    assert!(!said.contains("be used"), "{said}");
+    let (unusable, said) = row(&mut client, &draft);
+    assert_eq!(unusable, Value::Null);
+    assert!(!said.contains("be used"), "{said}");
+    // A run from before this was stored.
+    let db = rusqlite::Connection::open(dir.path().join("current.db")).unwrap();
+    let forget = "UPDATE simulations SET headline = json_remove(headline, '$.unusable')";
+    assert!(db.execute(forget, []).unwrap() > 0);
+    let (unusable, said) = row(&mut client, &some);
+    assert_eq!(unusable, Value::Null);
+    let unknown = "not checked whether it can be used: see get_results";
+    assert!(!said.starts_with(first) && said.contains(unknown), "{said}");
     client.close();
 }
 

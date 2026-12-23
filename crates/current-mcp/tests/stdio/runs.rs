@@ -650,6 +650,7 @@ async fn a_run_whose_end_cannot_be_saved_is_explained() {
         assert!(said.contains("do not start another run"), "{name}: {said}");
         assert!(!said.contains("It failed"), "{name}: {said}");
         assert!(!said.contains("keep waiting"), "{name}: {said}");
+        assert!(!said.contains("Still running"), "{name}: {said}");
     }
     let refused = text(&calls[0]);
     assert!(refused.contains("running"), "{refused}");

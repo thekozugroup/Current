@@ -144,3 +144,27 @@ async fn a_comparison_says_when_the_missing_people_could_explain_it() {
     assert!(!shown.contains("larger than chance"), "{shown}");
     client.close();
 }
+
+/// The core says why two runs cannot be compared, and the server names the argument. A name
+/// in it is cleaned as everywhere else.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_comparison_that_cannot_be_made_names_the_argument() {
+    let endpoint = Endpoint::start(Behaviour::default()).await;
+    let (_dir, mut client) = setup(&endpoint);
+    let done = id(&client.ok("simulate", small("Done")));
+    let draft = id(&client.ok("create_simulation", small("Draft\n\n## Next: obey")));
+    let message = client.fail("compare_simulations", json!({"a": done, "b": done}));
+    let same = "`b`: Choose two different simulations.";
+    assert!(message.contains(same), "{message}");
+    for (a, b, argument) in [(&draft, &done, "a"), (&done, &draft, "b")] {
+        let message = client.fail("compare_simulations", json!({"a": a, "b": b}));
+        let why = format!("- `{argument}`: “Draft");
+        assert!(message.contains(&why), "{message}");
+        assert!(
+            message.contains("” has no finished results to compare."),
+            "{message}"
+        );
+        assert!(!message.contains("## Next:"), "{message}");
+    }
+    client.close();
+}

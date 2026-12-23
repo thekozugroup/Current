@@ -8,7 +8,7 @@ use super::{
     problems::{problem_lines, problems, warning_lines},
     providers::{provider_of, untested},
     setup::model_for,
-    spaces::space_names,
+    spaces::space_of,
 };
 use crate::{
     error::ToolError,
@@ -31,12 +31,7 @@ pub(super) fn draft(server: &Server, simulation: &Simulation) -> Result<output::
     Ok(output::Draft {
         id: simulation.id.clone(),
         name: simulation.name.clone(),
-        space: output::Ref {
-            name: space_names(server)?
-                .remove(&simulation.space_id)
-                .unwrap_or_default(),
-            id: simulation.space_id.clone(),
-        },
+        space: space_of(server, simulation)?,
         status: simulation.status.into(),
         revision: simulation.revision,
         ready: problems.is_empty(),

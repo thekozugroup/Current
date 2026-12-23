@@ -445,3 +445,26 @@ async fn a_run_on_an_endpoint_that_limits_requests_ends_well() {
     assert_eq!(people["clear"], 24, "{people}");
     till.client.close();
 }
+
+/// A run that is over and could not be saved still has its requests set aside. Whoever is
+/// refused because of that hears why the wait can be long.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_is_over_but_not_saved_is_named_as_that() {
+    let mut till = Till::open(150, Behaviour::default()).await;
+    let db = rusqlite::Connection::open(till.dir.path().join("current.db")).unwrap();
+    db.busy_timeout(Duration::from_secs(10)).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER no_end BEFORE UPDATE OF status ON simulations
+         WHEN NEW.status IN ('completed', 'cancelled', 'failed')
+         BEGIN SELECT RAISE(ABORT, 'disk trouble'); END",
+    )
+    .unwrap();
+    let args = with(small("Over"), json!({"wait_seconds": 600}));
+    let over = id(&till.client.ok("simulate", args));
+    let next = id(&till.client.ok("create_simulation", small("Second")));
+    let refused = till.client.fail("run_simulation", json!({"id": next}));
+    let named = format!("“Over” (`{over}`, over but not saved yet)");
+    assert!(refused.contains(&named), "{refused}");
+    db.execute_batch("DROP TRIGGER no_end").unwrap();
+    till.client.close();
+}

@@ -111,11 +111,13 @@ impl Page {
                 .filter(|now| !run.starting && now.started_at == run.at)
                 .map_or(0, |now| now.usage.calls);
             back = back.saturating_add(run.reserved.saturating_sub(sent));
-            let over = (now.as_ref())
-                .filter(|now| now.status == SimulationStatus::Running && now.error.is_some())
-                .map_or("", |_| ", over but not saved yet");
-            let name = now.map(|now| now.name).unwrap_or_default();
-            names.push(format!("“{}” (`{id}`{over})", line(&name)));
+            names.push(match now {
+                Some(now) if now.end_unsaved => {
+                    format!("“{}” (`{id}`, over but not saved yet)", line(&now.name))
+                }
+                Some(now) => format!("“{}” (`{id}`)", line(&now.name)),
+                None => format!("one that cannot be read now (`{id}`)"),
+            });
         }
         (names.join(", "), back)
     }
@@ -517,6 +519,19 @@ mod tests {
         let first = Ledger::new(limits());
         first.start(&core, &copy).unwrap();
         assert_eq!(refused(&copy), already_running().text());
+        core.close();
+    }
+
+    /// A run whose name cannot be read is said to be that, and not shown without a name.
+    #[test]
+    fn a_run_that_cannot_be_read_is_named_by_its_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open(dir.path(), current_core::CoreOptions::default()).unwrap();
+        let mut book = Book::default();
+        book.going.insert("gone".to_owned(), run(1, 40));
+        let going_on = book.page(100).going_on(&core);
+        let said = "one that cannot be read now (`gone`)".to_owned();
+        assert_eq!(going_on, (said, 40));
         core.close();
     }
 

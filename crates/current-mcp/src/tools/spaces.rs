@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use current_core::{ErrorCode, SpaceUpdate, limits};
+use current_core::{ErrorCode, Simulation, SpaceUpdate, limits};
 
 use super::{Reply, count, fitting, more, next_page, reply};
 use crate::{
@@ -247,4 +247,14 @@ pub(super) fn space_names(server: &Server) -> Result<HashMap<String, String>, To
         .into_iter()
         .map(|space| (space.id, space.name))
         .collect())
+}
+
+/// The space that a simulation is in.
+pub(super) fn space_of(server: &Server, simulation: &Simulation) -> Result<output::Ref, ToolError> {
+    Ok(output::Ref {
+        name: space_names(server)?
+            .remove(&simulation.space_id)
+            .unwrap_or_default(),
+        id: simulation.space_id.clone(),
+    })
 }

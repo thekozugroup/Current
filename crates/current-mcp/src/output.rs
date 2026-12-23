@@ -99,6 +99,10 @@ pub(crate) struct TestedProvider {
 
 #[derive(Debug, Serialize, JsonSchema)]
 pub(crate) struct SimulationRow {
+    /// true: no number of this run may be used or compared, and get_results says why. Null: not
+    /// known, so read get_results first, or no results yet.
+    #[serde(rename = "_unusable")]
+    pub unusable: Option<bool>,
     pub id: String,
     pub name: String,
     pub space: Ref,
