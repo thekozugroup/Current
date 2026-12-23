@@ -113,27 +113,33 @@ impl Core {
 
     /// Differences between two simulations, `b - a`.
     pub fn compare(&self, a: &str, b: &str) -> Result<Comparison, ApiError> {
-        let load = |id: &str, field: &str| {
-            let simulation = self.simulation(id)?;
-            let results = self
-                .results(id)?
-                .filter(|_| simulation.status != SimulationStatus::Running)
-                .ok_or_else(|| {
-                    ApiError::invalid_field(
-                        field,
-                        format!("“{}” has no finished results to compare.", simulation.name),
-                    )
-                })?;
-            Ok::<_, ApiError>((simulation, results))
-        };
+        let [a, b] = self.comparable(a, b)?;
+        Ok(metrics::compare((&a.0, &a.1), (&b.0, &b.1)))
+    }
+
+    /// Two simulations with their results, if they can be compared: two different ones, each
+    /// over and with answers. The error names the one that cannot as the field `a` or `b`.
+    pub fn comparable(&self, a: &str, b: &str) -> Result<[(Simulation, Results); 2], ApiError> {
         if a == b {
             return Err(ApiError::invalid_field(
                 "b",
                 "Choose two different simulations.",
             ));
         }
-        let (a, b) = (load(a, "a")?, load(b, "b")?);
-        Ok(metrics::compare((&a.0, &a.1), (&b.0, &b.1)))
+        Ok([self.finished(a, "a")?, self.finished(b, "b")?])
+    }
+
+    fn finished(&self, id: &str, field: &str) -> Result<(Simulation, Results), ApiError> {
+        let simulation = self.simulation(id)?;
+        let results = match simulation.status {
+            SimulationStatus::Running => None,
+            _ => self.results(id)?,
+        };
+        let results = results.ok_or_else(|| {
+            let message = format!("“{}” has no finished results to compare.", simulation.name);
+            ApiError::invalid_field(field, message)
+        })?;
+        Ok((simulation, results))
     }
 
     /// A Markdown report or a JSON file.

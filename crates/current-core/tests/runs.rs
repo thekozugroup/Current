@@ -618,5 +618,10 @@ async fn a_run_that_is_going_on_is_not_compared() {
             .await;
         assert_eq!(error.fields[0].field, field);
         assert!(error.message.contains("no finished results"), "{error}");
+        // The same words for a program that compares them itself.
+        assert_eq!(lab.core.comparable(a, b).unwrap_err(), error);
     }
+    let twice = lab.core.comparable(done, done).unwrap_err();
+    assert_eq!(twice.fields[0].field, "b");
+    assert_eq!(twice.message, "Choose two different simulations.");
 }
