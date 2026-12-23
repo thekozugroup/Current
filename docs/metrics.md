@@ -23,7 +23,7 @@ This page defines each metric, gives its formula and says why it is there.
 | Point | Who is asked | What is recorded |
 |---|---|---|
 | Baseline | Every person, alone, before any discussion | First reaction, stance, sentiment, emotion, confidence, an answer to each choice and scale outcome |
-| Stability check (optional, on by default) | Every person, alone, a second time | The whole baseline poll again, with nothing changed. The stance is what is compared |
+| First answers asked twice (optional, on by default) | Every person, alone, a second time | The whole baseline poll again, with nothing changed. The stance is what is compared |
 | Discussion rounds | The people active in that round | One action (post, reply, agree, disagree or pass) with stance, sentiment and emotion |
 | Final poll | Every person, alone, after the last round | Stance, sentiment, emotion, confidence and every outcome, open ones included |
 
@@ -111,7 +111,7 @@ how many calls they can add.
 | Consensus | 1 − standard deviation of stance, limited to 0–1. Computed for the final answers, and in the same way for the first answers and after each round | Whether the population holds one view |
 | Polarization | 2 · p₊ · p₋ · (μ₊ − μ₋), where p₊ and p₋ are the support and oppose shares and μ₊ and μ₋ their mean stances. 0 when either side is empty, and no value when no one took a clear position | Tells "everyone is lukewarm" apart from "two camps" |
 | Minds changed | People whose band in the final poll differs from their baseline band, divided by people with a clear stance both times. Not reported without any | How far discussion moved people |
-| Answer noise | People whose band differs between the baseline and the stability check | The change you get with no discussion at all. Minds changed means little unless it exceeds this |
+| Answer noise | People whose band differs between the baseline and the same questions asked again | The change you get with no discussion at all. Minds changed means little unless it exceeds this |
 | Core themes | Four to seven themes. Share is the number of distinct people who wrote about the theme divided by the number who wrote anything. Lean is the mean stance of those people | The reasons behind the numbers |
 | Segments | Size, support, sentiment and most chosen option for each segment. Segments under 10 people show counts, not percentages | Who differs |
 | Leading voices | Up to eight people ranked by 2 × replies received + agreements + 0.5 × disagreements, without what they did to their own posts. A person's share is that score divided by the scores of all people, listed or not | Who the conversation formed around. It measures attention, not persuasion |

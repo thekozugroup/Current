@@ -84,7 +84,7 @@ pub fn compare(a: (&Simulation, &Results), b: (&Simulation, &Results)) -> Compar
     let polled = [mine, theirs].map(|results| results.final_source == FinalSource::Poll);
     let finished = [mine, theirs].map(|results| results.status == SimulationStatus::Completed);
     let mut note = if !other_differences.is_empty() {
-        "The setups differ in more than their factors, so the difference cannot be put down to the factors alone."
+        "More than the factors differ, so the factors alone do not explain the difference."
     } else if factors.is_empty() {
         if polled == [true, true] && finished == [true, true] {
             "The setups are the same, so any difference shows how much results vary between runs."
@@ -315,14 +315,20 @@ fn other_differences(a: &Simulation, b: &Simulation) -> Vec<String> {
         ("Question", same(&x.question, &y.question)),
         ("Statement", statement(a) == statement(b)),
         ("Background", same(&x.context, &y.context)),
-        ("Population size", x.population.size == y.population.size),
+        ("Number of people", x.population.size == y.population.size),
         ("Segments", segments(a) == segments(b)),
         ("Outcomes", outcomes(a) == outcomes(b)),
         ("Events", events(a) == events(b)),
         ("Rounds", x.rounds == y.rounds),
-        ("Active share", x.active_share == y.active_share),
+        (
+            "People active in each round",
+            x.active_share == y.active_share,
+        ),
         ("Temperature", x.temperature == y.temperature),
-        ("Stability check", x.stability_check == y.stability_check),
+        (
+            "First answers asked twice",
+            x.stability_check == y.stability_check,
+        ),
         (
             "Endpoint",
             x.provider_id == y.provider_id && a.provider_name == b.provider_name,
@@ -483,7 +489,7 @@ mod tests {
             ("Question", |s| s.config.question = "SHOULD we?".into()),
             ("Statement", |s| s.proposition = "We should not.".into()),
             ("Background", |s| s.config.context.clear()),
-            ("Population size", |s| s.config.population.size += 1),
+            ("Number of people", |s| s.config.population.size += 1),
             ("Segments", |s| {
                 s.config.population.segments[0].name = "Older".into()
             }),
@@ -510,9 +516,11 @@ mod tests {
             ("Events", |s| s.config.events[0].content = "Other".into()),
             ("Events", |s| s.config.events.clear()),
             ("Rounds", |s| s.config.rounds += 1),
-            ("Active share", |s| s.config.active_share -= 0.1),
+            ("People active in each round", |s| {
+                s.config.active_share -= 0.1
+            }),
             ("Temperature", |s| s.config.temperature -= 0.1),
-            ("Stability check", |s| {
+            ("First answers asked twice", |s| {
                 s.config.stability_check = !s.config.stability_check
             }),
             ("Endpoint", |s| s.config.provider_id = Some("other".into())),

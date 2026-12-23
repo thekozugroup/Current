@@ -556,7 +556,7 @@ pub struct AgentDetail {
     pub agent: Agent,
     /// Name of their segment, if any.
     pub segment_name: Option<String>,
-    /// Baseline, each round, then the final poll. Leaves out the stability check.
+    /// Baseline, each round, then the final poll. Leaves out the first answers asked a second time.
     pub trajectory: Vec<AgentState>,
     /// What they wrote.
     pub posts: Vec<PostView>,

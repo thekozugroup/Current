@@ -142,5 +142,5 @@ Current says what went wrong in its own words and shows what the endpoint said a
 | Did not find the URL or the model | The base URL and the model name |
 | Could not reach the endpoint | That the server is running and the address is right |
 | Did not reply in time | Raise the timeout or pick a faster model |
-| Limiting requests | Lower **Concurrency** under Advanced, or try later |
+| Limiting requests | Lower **Requests at once** under Advanced, or try later |
 | No credit left | Add credit to the account behind the key |

@@ -539,7 +539,8 @@ async fn a_model_that_sends_the_example_back_is_called_out() {
         .unwrap();
     let text = warning["message"].as_str().unwrap();
     assert!(
-        text.contains("copying") && text.contains("Do not use this result"),
+        text.contains("copy the example from the prompt.")
+            && text.contains("Do not use this result"),
         "{text}"
     );
 

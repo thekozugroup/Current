@@ -943,13 +943,13 @@ impl Core {
         let origin = statement::carry_over(&before, &origin, &mut config);
         if !config.proposition.is_empty() && origin.asks_something_else(&config.question) {
             estimate.warnings.push(
-                "Your statement was written for another question. Check that it still fits, or clear it to have a new one written."
+                "Your statement was written for another question. Check it, or clear it to get a new one."
                     .to_owned(),
             );
         }
         for factor in origin.outdated(&config.proposition, &config.factors) {
             estimate.warnings.push(format!(
-                "Your statement mentions “{}” while “{}” has another value now. Change the statement, or clear it to have a new one written.",
+                "Your statement mentions “{}” while “{}” has changed. Change it, or clear it to get a new one.",
                 clip(&one_line(&factor.value), 80),
                 clip(&one_line(&factor.name), 80)
             ));
@@ -1318,7 +1318,7 @@ fn apply(
         check.require(
             keys::find(&provider.name).is_none(),
             "name",
-            "This looks like a key, not a name. Enter it in the API key field instead, where it is kept out of the database.",
+            "This looks like a key, not a name. Enter it in the API key field instead.",
         );
     }
     if let Some(kind) = draft.kind {
@@ -1381,7 +1381,8 @@ fn apply(
         "defaultModel",
         "the model name",
     );
-    const MODEL_IS_KEY: &str = "This looks like a key, not a model name. Enter it in the API key field instead, where it is kept out of the database.";
+    const MODEL_IS_KEY: &str =
+        "This looks like a key, not a model name. Enter it in the API key field instead.";
     check.require(
         !surely(&provider.default_model),
         "defaultModel",
@@ -1416,7 +1417,7 @@ fn apply(
                 check.require(
                     false,
                     "headers",
-                    "The name of a header looks like a key. Enter the key in the API key field instead, or as the header’s value, where it is kept out of the database.",
+                    "The name of a header looks like a key. Enter the key in the API key field instead, or as the header’s value.",
                 );
                 continue;
             }
@@ -1489,7 +1490,7 @@ fn apply(
             check.require(
                 false,
                 "apiKeyEnv",
-                "This looks like a key, not the name of a variable. Enter it in the API key field instead, where it is kept out of the database.",
+                "This looks like a key, not the name of a variable. Enter it in the API key field instead.",
             );
         } else {
             check.require(

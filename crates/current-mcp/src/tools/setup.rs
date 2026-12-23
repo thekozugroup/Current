@@ -222,7 +222,7 @@ pub(super) fn apply(
     let seed = |seed: Option<u32>| seed.map_or("none".to_owned(), |seed| seed.to_string());
     for (name, old, new) in [
         (
-            "Population size",
+            "Number of people",
             before.population.size.to_string(),
             config.population.size.to_string(),
         ),
@@ -237,17 +237,17 @@ pub(super) fn apply(
             config.temperature.to_string(),
         ),
         (
-            "Concurrency",
+            "Requests at once",
             before.concurrency.to_string(),
             config.concurrency.to_string(),
         ),
         (
-            "Active share",
+            "People active in each round",
             before.active_share.to_string(),
             config.active_share.to_string(),
         ),
         (
-            "Stability check",
+            "First answers asked twice",
             before.stability_check.to_string(),
             config.stability_check.to_string(),
         ),

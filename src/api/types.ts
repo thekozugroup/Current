@@ -34,7 +34,7 @@ export type AgentDetail = {
   agent: Agent;
   /** Name of their segment, if any. */
   segmentName: string | null;
-  /** Baseline, each round, then the final poll. Leaves out the stability check. */
+  /** Baseline, each round, then the final poll. Leaves out the first answers asked a second time. */
   trajectory: Array<AgentState>;
   /** What they wrote. */
   posts: Array<PostView>;
@@ -179,11 +179,11 @@ export type Bin = {
 export type CallBreakdown = {
   /** Brief and proposition. */
   prepare: number;
-  /** Personas, eight per call. */
+  /** Creating people, eight per call. */
   population: number;
   /** First answers. */
   baseline: number;
-  /** First answers again. 0 when the stability check is off. */
+  /** First answers again. 0 when first answers are not asked twice. */
   stability: number;
   /** Discussion. */
   rounds: number;
@@ -385,7 +385,7 @@ export type Estimate = {
   secondQuestionCalls: number;
   /**
    * Requests the run cannot pass without retries, whatever the model replies: every step
-   * asked twice, all personas written twice and everyone online posting in every round.
+   * asked twice, all people created twice and everyone online posting in every round.
    * This is the figure `maxCalls` of `simulations/run` is compared with. Requests that
    * fail and are sent again come on top.
    */
@@ -650,7 +650,7 @@ export type MindsChanged = {
   changed: Share;
   /**
    * Agents whose band differed when the first question was simply asked twice.
-   * Null when the stability check was off.
+   * Null when first answers were not asked twice.
    */
   noise: Share | null;
   /** Whether the change is larger than the noise. Null when noise is unknown. */
@@ -1088,7 +1088,7 @@ export type Reliability = {
   coverage: number;
   /**
    * Steps that failed after every retry, among all steps tried. A step is one answer of
-   * one person, one batch of personas and so on, however many calls it took.
+   * one person, one batch of new people and so on, however many calls it took.
    */
   failedCallRate: number;
   /**
@@ -1514,7 +1514,7 @@ export type SimulationConfig = {
   /** Ask the first question twice, to measure how much answers vary on their own. */
   stabilityCheck: boolean;
   /**
-   * Makes personas, the follow network and scheduling repeatable. Picked at run time
+   * Makes the people, the follow network and scheduling repeatable. Picked at run time
    * when null.
    */
   seed: number | null;
@@ -1737,7 +1737,7 @@ export type Usage = {
    */
   calls: number;
   /**
-   * Steps that were tried: one answer of one person, one batch of personas and so on.
+   * Steps that were tried: one answer of one person, one batch of new people and so on.
    * 0 for runs from before this was counted.
    */
   steps: number;

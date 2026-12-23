@@ -370,7 +370,7 @@ pub struct MindsChanged {
     /// Agents whose final band differs from their first one, among those with both.
     pub changed: Share,
     /// Agents whose band differed when the first question was simply asked twice.
-    /// Null when the stability check was off.
+    /// Null when first answers were not asked twice.
     pub noise: Option<Share>,
     /// Whether the change is larger than the noise. Null when noise is unknown.
     pub detectable: Option<bool>,
@@ -630,7 +630,7 @@ pub struct Reliability {
     /// `answered / planned`.
     pub coverage: f64,
     /// Steps that failed after every retry, among all steps tried. A step is one answer of
-    /// one person, one batch of personas and so on, however many calls it took.
+    /// one person, one batch of new people and so on, however many calls it took.
     pub failed_call_rate: f64,
     /// People whose answer failed in the poll that gives the result, among those asked: the
     /// final poll, or the first answers without a discussion. Null when that poll was not

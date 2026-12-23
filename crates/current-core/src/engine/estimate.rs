@@ -23,11 +23,11 @@ const WRITE_RATE: f64 = 0.6;
 pub struct CallBreakdown {
     /// Brief and proposition.
     pub prepare: u32,
-    /// Personas, eight per call.
+    /// Creating people, eight per call.
     pub population: u32,
     /// First answers.
     pub baseline: u32,
-    /// First answers again. 0 when the stability check is off.
+    /// First answers again. 0 when first answers are not asked twice.
     pub stability: u32,
     /// Discussion.
     pub rounds: u32,
@@ -63,7 +63,7 @@ pub struct Estimate {
     /// for each person online in a round and one for the brief. 0 in the best case.
     pub second_question_calls: u32,
     /// Requests the run cannot pass without retries, whatever the model replies: every step
-    /// asked twice, all personas written twice and everyone online posting in every round.
+    /// asked twice, all people created twice and everyone online posting in every round.
     /// This is the figure `maxCalls` of `simulations/run` is compared with. Requests that
     /// fail and are sent again come on top.
     pub max_calls: u32,
@@ -208,7 +208,7 @@ fn small_segments(segments: &[SegmentSize]) -> Option<String> {
             };
             let people = if only.size == 1 { "person" } else { "people" };
             Some(format!(
-                "{name} gets {} {people}. Results for fewer than 3 people say very little. Raise its share or the number of people.",
+                "{name} gets {} {people}, which says very little. Raise its share or add people.",
                 only.size
             ))
         }
@@ -272,17 +272,17 @@ mod tests {
             .to_vec();
         let estimate = estimate(&config);
         assert_eq!(estimate.segments[1].size, 1);
-        let says_little = "Results for fewer than 3 people say very little. Raise its share or the number of people.";
+        let says_little = "which says very little. Raise its share or add people.";
         assert_eq!(
             estimate.warnings,
-            [format!("“Small” gets 1 person. {says_little}")]
+            [format!("“Small” gets 1 person, {says_little}")]
         );
 
         config.population.segments[1].name.clear();
         config.population.segments[1].share = 10.0;
         assert_eq!(
             super::estimate(&config, Vec::new()).warnings,
-            [format!("Segment 2 gets 2 people. {says_little}")]
+            [format!("Segment 2 gets 2 people, {says_little}")]
         );
 
         config.population.segments.clear();

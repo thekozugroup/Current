@@ -107,7 +107,7 @@ async fn compare_never_calls_different_setups_the_same() {
     );
     assert_eq!(
         other["otherDifferences"],
-        json!(["Outcomes", "Stability check"])
+        json!(["Outcomes", "First answers asked twice"])
     );
     assert_eq!(other["seeds"], json!({"a": 7, "b": 8}));
     assert!(!other["note"].as_str().unwrap().contains("the same"));

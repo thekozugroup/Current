@@ -219,7 +219,7 @@ pub(crate) fn problems(config: &SimulationConfig, complete: bool) -> Vec<FieldEr
         (limits::MIN_ACTIVE_SHARE..=1.0).contains(&c.active_share),
         "config.activeShare",
         format!(
-            "Choose an active share between {:.0}% and 100%.",
+            "Choose a share between {:.0}% and 100%.",
             limits::MIN_ACTIVE_SHARE * 100.0
         ),
     );

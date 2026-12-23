@@ -536,9 +536,9 @@ impl Run {
                 break;
             }
             let message = if pass == 0 {
-                "Writing personas"
+                "Creating the people"
             } else {
-                "Writing the remaining personas"
+                "Creating the remaining people"
             };
             self.begin(Phase::Population, batches.len(), message)?;
             let results = self
@@ -573,7 +573,7 @@ impl Run {
         }
         if done.len() < 2 {
             return Err(Stop::Failed(
-                last_error.after("The model could not write the personas."),
+                last_error.after("The model could not create the people."),
             ));
         }
         done.sort_by_key(|((index, _), _)| *index);

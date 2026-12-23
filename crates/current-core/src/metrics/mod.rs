@@ -913,7 +913,7 @@ fn minds_changed(index: &Index<'_>, views: &[View<'_>]) -> Option<MindsChanged> 
             "Asking the same question twice changed {} of {} views, so part of this change is noise.",
             noise.count, noise.total
         ),
-        _ => "The stability check was off or incomplete, so some of this change may be noise.".to_owned(),
+        _ => "First answers were not all asked twice, so some of this change may be noise.".to_owned(),
     };
     Some(MindsChanged {
         changed,
@@ -1431,7 +1431,7 @@ fn finish_reliability(results: &mut Results, asked: &Asked) {
         warn(
             WarningKind::CopiedExample,
             format!(
-                "{} of {} answers repeat the example from the prompt, so the model appears to be copying it instead of answering. Do not use this result. Try a larger model.",
+                "{} of {} answers copy the example from the prompt. Do not use this result. Try a larger model.",
                 r.copied_examples, asked.replies
             ),
         );
@@ -1482,7 +1482,7 @@ fn finish_reliability(results: &mut Results, asked: &Asked) {
         warn(
             WarningKind::FailedCalls,
             format!(
-                "{:.0}% of steps got no usable reply from the model{poll}. A larger model or lower concurrency may help.",
+                "{:.0}% of steps got no usable reply from the model{poll}. A larger model or fewer requests at once may help.",
                 r.failed_call_rate * 100.0
             ),
         );

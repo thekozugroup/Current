@@ -52,7 +52,7 @@ pub enum ProviderError {
     },
     /// A 3xx. Following it could hand the credentials to another host.
     #[error(
-        "The endpoint redirects to another address. Current does not follow redirects, because they can send your key to another server. If you trust that address, enter it as the base URL."
+        "The endpoint redirects to another address, which could receive your key. If you trust that address, enter it as the base URL."
     )]
     Redirected {
         /// Scheme, host and port of the new address. The endpoint chose it.
@@ -65,7 +65,7 @@ pub enum ProviderError {
         remote: String,
     },
     /// 429 after every retry.
-    #[error("The endpoint is limiting requests. Lower the concurrency or try again later.")]
+    #[error("The endpoint is limiting requests. Send fewer at once, or try again later.")]
     RateLimited {
         /// The endpoint's own words.
         remote: String,
@@ -112,7 +112,7 @@ pub enum ProviderError {
     },
     /// 403 with a web page: something between Current and the endpoint answered.
     #[error(
-        "Something answered with a web page instead of an API reply ({status}). A firewall, a proxy or a sign-in page may be in the way."
+        "A web page answered instead of the endpoint ({status}). A firewall, a proxy or a sign-in page may be in the way."
     )]
     Blocked {
         /// HTTP status.

@@ -1427,7 +1427,10 @@ fn a_locked_database_does_not_hold_up_other_requests() {
         asked.elapsed()
     );
     let message = text(&client.next()["result"]);
-    assert!(message.contains("database is busy"), "{message}");
+    assert!(
+        message.contains("Another program is using Current’s data"),
+        "{message}"
+    );
     assert!(!message.contains("folder"), "{message}");
     lock.execute_batch("ROLLBACK").unwrap();
     drop(waiting);

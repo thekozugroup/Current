@@ -163,7 +163,7 @@ impl From<rusqlite::Error> for ApiError {
         ) {
             return Self::new(
                 ErrorCode::Busy,
-                "The database is busy: another program has been writing to it for more than 10 seconds. Try again in a moment.",
+                "Another program is using Current’s data. Try again in a moment.",
             );
         }
         Self::new(

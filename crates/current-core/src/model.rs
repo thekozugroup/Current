@@ -263,7 +263,7 @@ pub struct SimulationConfig {
     pub active_share: f64,
     /// Ask the first question twice, to measure how much answers vary on their own.
     pub stability_check: bool,
-    /// Makes personas, the follow network and scheduling repeatable. Picked at run time
+    /// Makes the people, the follow network and scheduling repeatable. Picked at run time
     /// when null.
     pub seed: Option<u32>,
 }
@@ -299,7 +299,7 @@ pub enum Phase {
     Idle,
     /// Turning the question into a neutral brief and a proposition.
     Preparing,
-    /// Writing personas.
+    /// Creating the people.
     Population,
     /// Every agent answers alone.
     Baseline,
@@ -349,7 +349,7 @@ pub struct Usage {
     /// one when something in the reply was unclear, and one more for each retry. Runs
     /// from before retries were counted have only the requests that got a reply.
     pub calls: u32,
-    /// Steps that were tried: one answer of one person, one batch of personas and so on.
+    /// Steps that were tried: one answer of one person, one batch of new people and so on.
     /// 0 for runs from before this was counted.
     pub steps: u32,
     /// Steps that failed after every retry.
