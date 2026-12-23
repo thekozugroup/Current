@@ -1,7 +1,8 @@
-import { Text, type ViewRef } from "nsh";
+import { platform, Text, type ViewRef } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Icon } from "./icon";
 import { buttonFill, focusRing, quick } from "./styles";
+import { grown } from "./text-size";
 import { Tooltip } from "./tooltip";
 
 export type ButtonLook = "primary" | "secondary" | "quiet" | "destructive";
@@ -14,14 +15,17 @@ const frames: Record<Exclude<ButtonLook, "secondary">, string> = {
 const inks: Record<ButtonLook, string> = {
   primary: "text-primary-foreground",
   secondary: "text-foreground",
-  quiet: "text-foreground",
+  quiet: "text-control",
   destructive: "text-destructive-foreground",
 };
+
+/** macOS lists every shortcut in its menu bar. Windows and Linux show none for this app, so a control tells its own there. */
+export const menuBar = platform.os === "macos";
 
 /** Takes back the padding of a button at one edge. */
 const flushed = { start: "-ml-3", end: "-mr-3" };
 
-/** A labelled action. One `primary` at most on a page. */
+/** A labelled action. One `primary` at most on a page. A `quiet` one is its words alone, in the accent as links are. */
 export function Button(props: {
   label: string;
   onPress: () => void;
@@ -40,6 +44,8 @@ export function Button(props: {
   spokenLabel?: string;
   /** Shown on hover and keyboard focus, such as why the button is disabled. */
   tooltip?: string;
+  /** Its shortcut, as `keymap` writes it. Told on hover and keyboard focus where no menu bar tells it. */
+  shortcut?: string;
   testID?: string;
   ref?: (button: ViewRef) => void;
 }) {
@@ -49,6 +55,8 @@ export function Button(props: {
     const now = look();
     return now === "secondary" ? secondary : frames[now];
   };
+  const keys = () => (menuBar ? undefined : props.shortcut);
+  const hint = () => props.tooltip ?? (keys() ? props.label : undefined);
   return (
     <BaseButton
       ref={(button: ViewRef) => props.ref?.(button)}
@@ -57,8 +65,9 @@ export function Button(props: {
       onPress={() => props.onPress()}
       disabled={props.disabled || props.busy}
       busy={props.busy}
-      tooltip={props.tooltip ? <Tooltip label={props.tooltip} placement="top" /> : undefined}
-      class={`${props.size === "large" ? "h-8" : "h-7"} shrink-0 flex-row items-center justify-center gap-1.5 rounded-(--radius-control) px-3 transition-[background-color,transform,opacity] ${quick} active:scale-[0.97] disabled:opacity-40 motion-reduce:active:scale-100 ${props.flush ? flushed[props.flush] : ""} ${focusRing} ${frame()}`}
+      tooltip={hint() ? <Tooltip label={hint() ?? ""} shortcut={keys()} placement={props.tooltip ? "top" : "bottom"} /> : undefined}
+      class={`shrink-0 flex-row items-center justify-center gap-1.5 rounded-(--radius-control) px-3 transition-[background-color,transform,opacity] ${quick} active:scale-[0.97] disabled:opacity-40 motion-reduce:active:scale-100 ${props.flush ? flushed[props.flush] : ""} ${focusRing} ${frame()}`}
+      style={{ height: grown(props.size === "large" ? 32 : 28) }}
     >
       <If when={props.icon}>{(icon) => <Icon icon={icon()} class={inks[look()]} />}</If>
       <Text class={`text-sm font-medium ${inks[look()]}`} style={{ numberOfLines: 1 }}>

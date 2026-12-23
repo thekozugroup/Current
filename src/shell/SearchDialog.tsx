@@ -1,10 +1,10 @@
-import { computed, keymap, Scroll, signal, Text, View } from "nsh";
+import { computed, keymap, Scroll, signal, Text, View, type ScrollRef, type ViewRef } from "nsh";
 import { Dialog, Input } from "nsh/base";
 import { Search } from "nsh-icon-lucide";
 import type { SimulationSummary } from "../api/types";
 import { simulations, spaces } from "../state/library";
 import { openSimulation, openSpace } from "../state/router";
-import { Icon, Row } from "../ui";
+import { counted, grown, Icon, Row } from "../ui";
 import { closeSearch, searchOpen, searchText, setSearchText } from "./commands";
 
 interface Result {
@@ -49,47 +49,71 @@ function choose(result: Result | undefined): void {
   result.open();
 }
 
+/** What a screen reader says of a result: where it is, and the question that was found. */
+const spoken = ({ name, detail, question }: Result): string => [name, detail, question].filter(Boolean).join(", ");
+
+const nothingFound = (): string =>
+  searchText().trim() ? `Nothing matches “${searchText().trim()}”` : "Nothing to search yet";
+
 function SearchPanel() {
   const active = signal(0);
+  let scroll: ScrollRef | undefined;
+  const list = signal<ViewRef | null>(null);
+  /** The rows on screen by the id of their result. */
+  const rows = signal<ReadonlyMap<string, ViewRef>>(new Map());
+  const activeRow = (): ViewRef | null => rows().get(results()[active()]?.id ?? "") ?? null;
   const step = (by: number): void => {
     const count = results().length;
-    if (count > 0) active.set((active() + by + count) % count);
+    if (count === 0) return;
+    active.set((active() + by + count) % count);
+    activeRow()?.reveal({ vertical: "nearest", animated: false });
   };
   keymap.bind({ down: () => step(1), up: () => step(-1) }, { when: "always", repeat: true });
   return (
     <>
-      <View class="h-11 flex-row items-center gap-2 border-b border-border px-4">
+      <View class="flex-row items-center gap-2 border-b border-border px-4" style={{ height: grown(44) }}>
         <Icon icon={Search} />
         <Input
           testID="search-field"
+          role="combobox"
           accessibilityLabel="Search spaces and simulations"
+          accessibilityState={{ expanded: results().length > 0 }}
+          accessibilityControls={list()}
+          accessibilityActiveDescendant={activeRow()}
           placeholder="Search spaces and simulations"
           value={searchText()}
           onChange={({ value }) => {
             setSearchText(value);
             active.set(0);
+            scroll?.scrollTo({ y: 0, animated: false });
           }}
           onSubmit={() => choose(results()[active()])}
           autoFocus
           autoCorrect={false}
           autoCapitalize="none"
           submitBehavior="submit"
-          class="h-10 flex-1 text-sm text-foreground placeholder:text-subtle-foreground"
+          class="self-stretch flex-1 text-sm text-foreground placeholder:text-subtle-foreground"
         />
       </View>
+      <Text role="status" accessibilityLiveRegion="polite" class="absolute size-px overflow-hidden opacity-0">
+        {results().length > 0 ? counted(results().length, "result", "results") : nothingFound()}
+      </Text>
       <If
         when={results().length > 0}
         else={
           <Text class="px-4 py-6 text-center text-sm text-muted-foreground">
-            {searchText().trim() ? `Nothing matches “${searchText().trim()}”` : "Nothing to search yet"}
+            {nothingFound()}
           </Text>
         }
       >
-        <Scroll class="max-h-[330px]">
-          <View class="gap-0.5 p-2">
+        <Scroll ref={(shown: ScrollRef) => (scroll = shown)} style={{ maxHeight: grown(330) }}>
+          <View ref={(shown: ViewRef) => list.set(shown)} role="listbox" accessibilityLabel="Results" class="gap-0.5 p-2">
             <Each of={results()} key={(result) => result.id}>
               {(result, index) => (
                 <Row
+                  option
+                  ref={(row) => rows.set(new Map(rows()).set(result().id, row))}
+                  spokenLabel={spoken(result())}
                   label={result().name}
                   detail={result().detail}
                   below={result().question}

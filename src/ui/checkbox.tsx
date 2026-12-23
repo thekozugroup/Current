@@ -2,7 +2,7 @@ import { Text, View } from "nsh";
 import { Checkbox as BaseCheckbox } from "nsh/base";
 import { Check } from "nsh-icon-lucide";
 import { Icon } from "./icon";
-import { fieldFill, focusRing, washTransition } from "./styles";
+import { captionText, fieldFill, focusRing, washTransition } from "./styles";
 
 /** One thing that is on or off among a form's fields. The box leads, its title follows, the hint is below the title. */
 export function Checkbox(props: {
@@ -32,7 +32,7 @@ export function Checkbox(props: {
         <Text class="text-sm font-medium text-foreground">{props.label}</Text>
       </BaseCheckbox>
       <If when={!!props.hint}>
-        <Text class="pl-6 text-xs text-subtle-foreground">{props.hint}</Text>
+        <Text class={`pl-6 ${captionText} text-subtle-foreground`}>{props.hint}</Text>
       </If>
     </View>
   );

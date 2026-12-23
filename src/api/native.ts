@@ -1,5 +1,6 @@
 import { Current } from "current-native";
 import { writeFile } from "fs/promises";
+import { Notifications } from "nsh";
 import { pickSavePath, revealPath } from "nsh/desktop";
 
 /** What the interface asks of the system. Tests put a stand-in in its place with `useNative`. */
@@ -15,6 +16,19 @@ export interface Native {
   mcpServerPath: () => Promise<string | null>;
   /** Whether the app runs as its Flatpak, whose paths other programs cannot use. */
   inFlatpak: () => Promise<boolean>;
+  /** Asks the person to allow notifications, the first time. */
+  allowNotifications: () => Promise<void>;
+  /** Tells something with the system's notifications, if the person allows them. */
+  notify: (news: News) => Promise<void>;
+  /** Calls `act` with a notification's `id` when it is pressed, which also brings the app to the front. */
+  onNotificationPress: (act: (id: string) => void) => void;
+}
+
+/** A notification. Another one with the same `id` takes its place. */
+export interface News {
+  id: string;
+  title: string;
+  body: string;
 }
 
 /** The part of a file name after its last dot. */
@@ -32,6 +46,11 @@ let native: Native = {
   showInFileManager: (path) => revealPath(path),
   mcpServerPath: async () => (await Current.mcpServerPath()) ?? null,
   inFlatpak: () => Current.inFlatpak(),
+  allowNotifications: async () => {
+    if ((await Notifications.permission()) === "default") await Notifications.requestPermission();
+  },
+  notify: async (news) => void (await Notifications.show(news)),
+  onNotificationPress: (act) => void Notifications.on("press", ({ id }) => act(id)),
 };
 
 /** Puts `next` in the system's place, for tests of the interface. */
@@ -45,3 +64,9 @@ export const saveTextFile = (file: { fileName: string; text: string; kind: strin
 export const showInFileManager = (path: string): Promise<void> => native.showInFileManager(path);
 export const mcpServerPath = (): Promise<string | null> => native.mcpServerPath();
 export const inFlatpak = (): Promise<boolean> => native.inFlatpak();
+/** What a system without notifications answers is no failure of the app: the sidebar's marks tell the same. */
+const quietly = (sent: Promise<void>): Promise<void> =>
+  sent.catch((reason: unknown) => console.warn("Notifications:", String(reason)));
+export const allowNotifications = (): Promise<void> => quietly(native.allowNotifications());
+export const notify = (news: News): Promise<void> => quietly(native.notify(news));
+export const onNotificationPress = (act: (id: string) => void): void => native.onNotificationPress(act);

@@ -31,21 +31,26 @@ export const popupSurface =
  * out of reach for the time it would take.
  */
 export const popupHidden = "opacity-0";
-/** A row inside a popup. Its corners sit concentric with the popup's. */
+/** A row inside a popup, `grown(28)` high. Its corners sit concentric with the popup's. */
 export const popupRow =
-  "group h-7 flex-row items-center gap-2 rounded-(--radius-control) px-2 hover:bg-accent focus:bg-accent active:bg-accent-active disabled:opacity-40";
+  "group flex-row items-center gap-2 rounded-(--radius-control) px-2 hover:bg-accent focus:bg-accent active:bg-accent-active disabled:opacity-40";
 /** The frame of a text field or a select, without its fill, which depends on the surface under it. */
 export const fieldFrame =
   `rounded-(--radius-control) border border-input ${washTransition} disabled:opacity-40`;
 /** The ring around a text field while it is edited, however the focus got there. */
-const fieldFocus = "focus:outline-[3px] focus:outline-offset-1 focus:outline-ring/50";
-const fieldFocusWithin = "focus-within:outline-[3px] focus-within:outline-offset-1 focus-within:outline-ring/50";
+const fieldFocus = "focus:outline-2 focus:outline-offset-1 focus:outline-ring";
+const fieldFocusWithin = "focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-ring";
 /** How a text field shows its focus and that something is wrong with it. A wrong one keeps its red line while it is edited. */
 export const fieldState = (wrong: boolean): string =>
   `${fieldFocus} ${wrong ? "border-destructive" : "focus:border-ring"}`;
 /** The same for a field made of several parts. */
 export const fieldStateWithin = (wrong: boolean): string =>
   `${fieldFocusWithin} ${wrong ? "border-destructive" : "focus-within:border-ring"}`;
+
+/** The widest a text to read through gets, as longer lines are hard to follow. */
+export const readingWidth = "max-w-[640px]";
+/** How a bar moves to its next length. */
+export const slideTransition = `transition-transform ${steady}`;
 
 /** What a control lies on: the page, or a sheet or dialog above it, whose fill leaves less room in the dark. */
 export const Surface = context<"page" | "popover">("page");

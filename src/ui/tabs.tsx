@@ -1,17 +1,30 @@
 import { Text } from "nsh";
 import { Tab, Tabs as BaseTabs, Toggle, ToggleGroup } from "nsh/base";
+import { menuBar } from "./button";
 import type { Option } from "./select";
 import { focusRing, Surface, washTransition } from "./styles";
+import { grown } from "./text-size";
+import { Tooltip } from "./tooltip";
 
 /** The groove the choices lie in. On a sheet in the dark it is cut into it, as the sheet is as light as the groove. */
 const track = (): string =>
   `flex-row self-start rounded-(--radius) bg-secondary p-0.5 ${Surface() === "popover" ? "dark:bg-background" : ""}`;
-const segment = `group h-6 items-center justify-center rounded-(--radius-control) px-3 disabled:opacity-40 ${focusRing}`;
+const segment = `group items-center justify-center rounded-(--radius-control) px-3 disabled:opacity-40 ${focusRing}`;
+
+/** The name of a choice, heavier while it is the chosen one. */
+function Name(props: { label: string; chosen: boolean }) {
+  return (
+    <Text class={`text-sm ${props.chosen ? "font-semibold text-foreground" : "text-muted-foreground group-hover:text-foreground"}`}>
+      {props.label}
+    </Text>
+  );
+}
 
 /** Switches between the sections of the page below it. */
 export function Tabs<K extends string>(props: {
   label: string;
-  tabs: Option<K>[];
+  /** `shortcut` is told on hover and keyboard focus where no menu bar tells it. */
+  tabs: (Option<K> & { shortcut?: string })[];
   value: K;
   onChange: (value: K) => void;
 }) {
@@ -26,13 +39,13 @@ export function Tabs<K extends string>(props: {
         {(tab) => (
           <Tab
             selected={props.value === tab().value}
+            tooltip={tab().shortcut && !menuBar ? <Tooltip label={tab().label} shortcut={tab().shortcut} /> : undefined}
             disabled={tab().disabled}
             onPress={() => props.onChange(tab().value)}
             class={segment}
+            style={{ height: grown(24) }}
           >
-            <Text class="text-sm font-medium text-muted-foreground group-hover:text-foreground group-selected:text-foreground">
-              {tab().label}
-            </Text>
+            <Name label={tab().label} chosen={props.value === tab().value} />
           </Tab>
         )}
       </Each>
@@ -58,10 +71,9 @@ export function SegmentedControl<K extends string>(props: {
             accessibilityLabel={option().label}
             onChange={() => props.onChange(option().value)}
             class={`${segment} ${washTransition} aria-pressed:bg-segment aria-pressed:shadow-sm`}
+            style={{ height: grown(24) }}
           >
-            <Text class="text-sm font-medium text-muted-foreground group-hover:text-foreground group-aria-pressed:text-foreground">
-              {option().label}
-            </Text>
+            <Name label={option().label} chosen={props.value === option().value} />
           </Toggle>
         )}
       </Each>

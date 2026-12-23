@@ -3,7 +3,7 @@ import { moveSimulation, spaces } from "../state/library";
 import { openNewSimulation, openSetup, openSimulation } from "../state/router";
 import { canRun, duplicateAndOpen } from "../state/simulation-actions";
 import type { MenuEntry } from "../ui";
-import { askToDeleteSimulation, askToDeleteSpace, askToRenameSimulation, askToRenameSpace } from "./dialogs";
+import { askForSpaceFor, askToDeleteSimulation, askToDeleteSpace, askToRenameSimulation, askToRenameSpace } from "./dialogs";
 import { startRenaming } from "./renaming";
 
 // Menus use title case, as the platform guidelines ask. Everything else in the window is in sentence case.
@@ -46,11 +46,14 @@ export function simulationMenu(simulation: SimulationSummary, place: Place = "pa
     { label: "Duplicate", onSelect: () => void duplicateAndOpen(simulation.id) },
     {
       label: "Move to Space",
-      disabled: others.length === 0,
-      submenu: others.map((space) => ({
-        label: space.name,
-        onSelect: () => void moveSimulation(simulation.id, space.id),
-      })),
+      submenu: [
+        ...others.map((space) => ({
+          label: space.name,
+          onSelect: () => void moveSimulation(simulation.id, space.id),
+        })),
+        ...(others.length > 0 ? (["separator"] as const) : []),
+        { label: "New Space…", onSelect: () => askForSpaceFor(simulation) },
+      ],
     },
     "separator",
     { label: "Delete…", destructive: true, onSelect: () => askToDeleteSimulation(simulation) },

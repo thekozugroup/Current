@@ -4,6 +4,7 @@ import {
   createSpace,
   deleteSimulation,
   deleteSpace,
+  moveSimulation,
   renameSimulation,
   renameSpace,
   simulationsIn,
@@ -15,6 +16,7 @@ import { RunCost } from "./RunCost";
 
 type Naming =
   | { kind: "create-space" }
+  | { kind: "move-to-new-space"; simulation: SimulationSummary }
   | { kind: "rename-space"; space: Space }
   | { kind: "rename-simulation"; simulation: SimulationSummary };
 type Removal = { kind: "space"; space: Space } | { kind: "simulation"; simulation: SimulationSummary };
@@ -27,6 +29,12 @@ const draft = signal("");
 export function askForNewSpace(): void {
   draft.set("");
   naming.set({ kind: "create-space" });
+}
+
+/** Names a new space, and moves a simulation there. */
+export function askForSpaceFor(simulation: SimulationSummary): void {
+  draft.set("");
+  naming.set({ kind: "move-to-new-space", simulation });
 }
 
 export function askToRenameSpace(space: Space): void {
@@ -55,6 +63,7 @@ export function askToRun(simulation: SimulationSummary): void {
 
 const namingCopy: Record<Naming["kind"], { title: string; label: string; action: string }> = {
   "create-space": { title: "New space", label: "Space name", action: "Create space" },
+  "move-to-new-space": { title: "Move to a new space", label: "Space name", action: "Create and move" },
   "rename-space": { title: "Rename space", label: "Space name", action: "Rename space" },
   "rename-simulation": { title: "Rename simulation", label: "Simulation name", action: "Rename simulation" },
 };
@@ -67,6 +76,9 @@ async function finishNaming(): Promise<void> {
   if (task.kind === "create-space") {
     const space = await createSpace(name);
     if (space) openSpace(space.id);
+  } else if (task.kind === "move-to-new-space") {
+    const space = await createSpace(name);
+    if (space) await moveSimulation(task.simulation.id, space.id);
   } else if (task.kind === "rename-space") {
     await renameSpace(task.space.id, name);
   } else {

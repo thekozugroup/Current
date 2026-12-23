@@ -1,6 +1,6 @@
 import { Text, View } from "nsh";
 import { Switch as BaseSwitch } from "nsh/base";
-import { focusRing, turning } from "./styles";
+import { captionText, focusRing, turning } from "./styles";
 
 /** A setting that takes effect at once. The label and its hint lead, the switch ends the row. */
 export function Switch(props: {
@@ -15,7 +15,7 @@ export function Switch(props: {
       <View class="flex-1 gap-0.5">
         <Text class="text-sm text-foreground">{props.label}</Text>
         <If when={!!props.hint}>
-          <Text class="text-xs text-subtle-foreground">{props.hint}</Text>
+          <Text class={`${captionText} text-subtle-foreground`}>{props.hint}</Text>
         </If>
       </View>
       <BaseSwitch

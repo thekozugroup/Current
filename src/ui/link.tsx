@@ -13,8 +13,8 @@ export function WebLink(props: { label: string; url: string }) {
       onPress={() => void openUrl(props.url)}
       class={`group min-h-6 flex-row items-center gap-0.5 self-start rounded-(--radius-tick) ${focusRing}`}
     >
-      <Text class="text-sm text-primary group-hover:underline">{props.label}</Text>
-      <Icon icon={ArrowUpRight} size={14} class="text-primary" />
+      <Text class="text-sm font-medium text-control group-hover:underline">{props.label}</Text>
+      <Icon icon={ArrowUpRight} size={14} class="text-control" />
     </BaseButton>
   );
 }

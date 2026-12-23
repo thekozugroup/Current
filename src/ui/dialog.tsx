@@ -14,7 +14,7 @@ interface DialogProps {
   actionDisabled?: boolean;
   /** Set when the action removes something: it is drawn as destructive, and Return cancels. */
   destructive?: boolean;
-  /** Set when every way on loses something, if less than `destructive` says: no button is filled, and Return cancels. */
+  /** Set when every way on loses something, if less than `destructive` says: the button that changes nothing is the filled one, and Return presses it. */
   cautious?: boolean;
   /** What the button that changes nothing says, or `null` for a sheet with only its action, such as "Done". */
   cancel?: string | null;
@@ -26,6 +26,15 @@ interface DialogProps {
   hasField?: boolean;
   testID?: string;
   children?: JSX.Element;
+}
+
+/** The title of a sheet or a dialog: one size for all of them, above every heading inside. */
+export function DialogTitle(props: { children: string }) {
+  return (
+    <Text role="header" class="text-lg font-semibold text-foreground">
+      {props.children}
+    </Text>
+  );
 }
 
 /** Whether Return and the focus belong to Cancel, as whatever else the dialog offers cannot be undone. */
@@ -54,9 +63,7 @@ function Content(props: DialogProps) {
       style={wide ? { maxHeight: Math.min(720, windowSize().height - 64) } : undefined}
     >
       <View class={`gap-1.5 ${wide ? "px-5 pb-3 pt-5" : ""}`}>
-        <Text role="header" class="text-sm font-semibold text-foreground">
-          {props.title}
-        </Text>
+        <DialogTitle>{props.title}</DialogTitle>
         <If when={!!props.message}>
           <Text class="text-sm text-muted-foreground">{props.message}</Text>
         </If>
@@ -77,7 +84,7 @@ function Content(props: DialogProps) {
           )}
         </If>
         <If when={props.cancel !== null}>
-          <Button ref={focusFirst("cancel")} label={props.cancel ?? "Cancel"} onPress={() => props.onClose()} />
+          <Button ref={focusFirst("cancel")} label={props.cancel ?? "Cancel"} look={props.cautious && !props.destructive ? "primary" : "secondary"} onPress={() => props.onClose()} />
         </If>
         <Button
           ref={focusFirst("action")}

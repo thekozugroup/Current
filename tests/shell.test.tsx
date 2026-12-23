@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, open, test, type App, type OpenOptions } from "nsh/test";
 import { NOT_WRITTEN, UNSAVABLE, USUAL_FOLDER } from "./fake-core";
-import { choose } from "./open-fake";
+import { choose, openFake } from "./open-fake";
 
 const desktop: OpenOptions = { platform: "linux", width: 1180, height: 780 };
 
@@ -35,6 +35,26 @@ describe("a first run", () => {
     await app.waitFor(row("Harbour study"));
     expect(app.shows("role:header[Harbour study]")).toBe(true);
     expect(app.shows("text:No simulations yet")).toBe(true);
+  });
+});
+
+describe("the home page", () => {
+  test("says when the spaces cannot be read, and reads them again", async () => {
+    const app = await openFake("./FakeApp.tsx", { library: true, failing: { "spaces/list": Array<string>(4).fill("The data could not be read") } });
+    await app.waitFor("text:Your spaces could not be read");
+    expect(app.shows("role:button[Load sample space]")).toBe(false);
+    // Coming to the front reads them as well, so how many tries are left is not the same everywhere.
+    for (let tries = 0; tries < 4 && app.shows("text:Your spaces could not be read"); tries += 1) {
+      await app.press("role:region >> role:button[Reload spaces]");
+    }
+    await app.waitFor("text:No simulation selected");
+    expect(app.shows("role:alert")).toBe(false);
+  });
+
+  test("offers nothing until it knows what there is", async () => {
+    const app = await openFake("./FakeApp.tsx", { library: true, delays: { "spaces/list": 1_000 } });
+    expect(app.count("role:button[Load sample space]") + app.count("text:No simulation selected")).toBe(0);
+    await app.waitFor("text:No simulation selected");
   });
 });
 

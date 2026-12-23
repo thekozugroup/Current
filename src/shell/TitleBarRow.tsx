@@ -4,17 +4,19 @@ import { titleBar } from "nsh/desktop";
 import { PanelLeft, Plus } from "nsh-icon-lucide";
 import { sidebarVisible } from "../state/preferences";
 import { openNewSimulation } from "../state/router";
-import { IconButton } from "../ui";
+import { grown, IconButton } from "../ui";
 import { shortcuts, toggleSidebar } from "./commands";
+import { TITLE_BAR_HEIGHT } from "./window";
 
 /**
  * A pane's part of the title bar. `TitleBar` keeps clear of the window buttons where the pane is under
  * them, and drags the window. The padding of the app goes inside it.
  */
 export function TitleBarRow(props: { children: JSX.Element; class?: string }) {
+  const height = () => Math.max(TITLE_BAR_HEIGHT, grown(28) + 8);
   return (
-    <TitleBar class="h-11 self-stretch">
-      <View class={`h-11 flex-1 flex-row items-center ${props.class ?? ""}`}>{props.children}</View>
+    <TitleBar class="self-stretch" style={{ height: height() }}>
+      <View class={`flex-1 flex-row items-center ${props.class ?? ""}`}>{props.children}</View>
     </TitleBar>
   );
 }

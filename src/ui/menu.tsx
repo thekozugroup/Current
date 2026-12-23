@@ -4,6 +4,7 @@ import { Check, ChevronRight } from "nsh-icon-lucide";
 import { Icon } from "./icon";
 import { Keycap } from "./keycap";
 import { popupHidden, popupRow, popupSurface } from "./styles";
+import { grown } from "./text-size";
 
 /** An action of a menu, or a line between groups of them. */
 export type MenuEntry =
@@ -50,7 +51,7 @@ function Entries(props: { entries: MenuEntry[]; closing: boolean }) {
                 disabled={item.disabled}
                 onOpenChange={({ open }) => closing.set(!open)}
                 trigger={
-                  <MenuItem disabled={item.disabled} class={popupRow}>
+                  <MenuItem disabled={item.disabled} class={popupRow} style={{ height: grown(28) }}>
                     {column()}
                     <Text class="flex-1 text-sm text-popover-foreground">{item.label}</Text>
                     <Icon icon={ChevronRight} size={14} />
@@ -76,6 +77,7 @@ function Entries(props: { entries: MenuEntry[]; closing: boolean }) {
                 )
               }
               class={popupRow}
+              style={{ height: grown(28) }}
             >
               <If when={item.checked === undefined}>{column()}</If>
               <Text
@@ -127,6 +129,8 @@ export function ContextMenu(props: { trigger: JSX.Element; entries: MenuEntry[] 
   return (
     <BaseContextMenu
       presentation="popover"
+      // A right click on another row opens that row's menu. In this mode the runtime's own component
+      // writes a signal in an effect as the menu opens, and says so in the log of a debug build.
       closeOnPressOutside={false}
       margin={8}
       popupClass={popupSurface}

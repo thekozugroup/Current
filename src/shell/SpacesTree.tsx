@@ -4,10 +4,10 @@ import { ChevronRight, Ellipsis, Plus } from "nsh-icon-lucide";
 import { LIMITS } from "../api/limits";
 import type { SimulationSummary, Space } from "../api/types";
 import { renameSimulation, renameSpace, simulations, simulationsIn, spaces } from "../state/library";
+import { unseenNote } from "../state/finished-runs";
 import { openSpaces } from "../state/preferences";
 import { currentSimulation, openNewSimulation, openSimulation, openSpace, route } from "../state/router";
-import { ContextMenu, Icon, IconButton, markSize, Menu, rowSurface, RoundTicks, StatusDot, turning } from "../ui";
-import { Cut } from "../viz/Cut";
+import { ContextMenu, Cut, grown, Icon, IconButton, markSize, Menu, rowSurface, RoundTicks, StatusDot, Tooltip, turning } from "../ui";
 import { simulationMenu, spaceMenu } from "./entry-menus";
 import { renamingId, startRenaming, stopRenaming } from "./renaming";
 
@@ -40,23 +40,34 @@ function RenameField(props: { name: string; maxLength: number; onFinish: (name: 
       autoFocus
       selectTextOnFocus
       maxLength={props.maxLength}
-      class="-ml-1.5 mr-1 h-6 min-w-0 flex-1 rounded-(--radius-tick) border border-ring bg-background px-[5px] text-sm text-foreground"
+      class="-ml-1.5 mr-1 min-w-0 flex-1 rounded-(--radius-tick) border border-ring bg-background px-[5px] text-sm text-foreground"
+      style={{ height: grown(24) }}
     />
   );
 }
+
+/** About as many characters as a narrow sidebar shows of a name. */
+const ALWAYS_SHOWN = 14;
+/** Whether another simulation of the space starts with the same words, as a copy or a variant does: only their ends tell them apart. */
+const startsAsAnother = ({ id, name, spaceId }: SimulationSummary): boolean =>
+  simulationsIn(spaceId).some((other) => other.id !== id && other.name.slice(0, ALWAYS_SHOWN) === name.slice(0, ALWAYS_SHOWN));
 
 /** A row's name, or the field that changes it. */
 function RowName(props: {
   id: string;
   name: string;
   maxLength: number;
+  /** Cuts the middle of a long name, not its end. */
+  middle?: boolean;
   rename: (id: string, name: string) => Promise<unknown>;
 }) {
   return (
     <If
       when={renamingId() === props.id}
       else={
-        <Cut class="mr-1.5 min-w-0 flex-1 text-sm text-foreground group-selected:font-medium">{props.name}</Cut>
+        <Cut middle={props.middle} class="mr-1.5 min-w-0 flex-1 text-sm text-foreground group-selected:font-medium">
+          {props.name}
+        </Cut>
       }
     >
       <RenameField
@@ -79,7 +90,7 @@ function SpaceRow(props: { space: Space }) {
     <ContextMenu
       entries={spaceMenu(props.space, "row")}
       trigger={
-        <View class="h-7 flex-row items-center pl-2 pr-0.5">
+        <View class="flex-row items-center pl-2 pr-0.5" style={{ height: grown(28) }}>
           <BaseButton
             accessibilityLabel={`${openSpaces.get().includes(props.space.id) ? "Collapse" : "Expand"} ${props.space.name}`}
             onPress={() => toggleSpace(props.space.id)}
@@ -119,17 +130,29 @@ function SimulationRow(props: { simulation: SimulationSummary }) {
     <ContextMenu
       entries={simulationMenu(props.simulation, "row")}
       trigger={
-        <View class="h-7 flex-row items-center pl-8 pr-0.5">
+        <View class="flex-row items-center pl-8 pr-0.5" style={{ height: grown(28) }}>
           <View class="mr-[7px]">
             <If when={!ticking()} else={<View class={markSize} />}>
               <StatusDot status={props.simulation.status} detail={props.simulation.error} remoteText={props.simulation.remoteText} />
             </If>
           </View>
-          <RowName id={props.simulation.id} name={props.simulation.name} maxLength={LIMITS.simulationName} rename={renameSimulation} />
+          <RowName middle={startsAsAnother(props.simulation)} id={props.simulation.id} name={props.simulation.name} maxLength={LIMITS.simulationName} rename={renameSimulation} />
           <If when={ticking()}>
             <View class="pl-0.5 pr-1.5">
               <RoundTicks progress={props.simulation.progress} />
             </View>
+          </If>
+          <If when={unseenNote(props.simulation)}>
+            {(note) => (
+              <View
+                role="image"
+                accessibilityLabel={note()}
+                tooltip={<Tooltip label={note()} placement="top" />}
+                class={`p-1.5 ${menuOpen() ? "hidden" : "group-hover:hidden group-focus-visible:hidden"}`}
+              >
+                <View class="size-1.5 rounded-full bg-control" />
+              </View>
+            )}
           </If>
           <View class={actions(menuOpen())}>
             <Menu
@@ -210,7 +233,8 @@ export function SpacesTree() {
         accessibilityLabel="Spaces"
         class="flex-1 self-stretch"
         listClass="px-2 pb-2"
-        itemClass={`mb-0.5 h-7 ${rowSurface}`}
+        itemClass={`mb-0.5 ${rowSurface}`}
+        itemStyle={{ height: grown(28) }}
         renderItem={(entry) => {
           const space = () => spaces().find((s) => s.id === entry.id);
           const simulation = () => simulations().find((s) => s.id === entry.id);

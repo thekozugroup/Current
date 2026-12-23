@@ -5,10 +5,12 @@ import { Ellipsis, Plus, Search } from "nsh-icon-lucide";
 import type { SimulationStatus } from "../src/api/types";
 import {
   Button,
+  grown,
   IconButton,
   Input,
   Keycap,
   Menu,
+  NumberField,
   RoundTicks,
   Row,
   SectionHeader,
@@ -40,15 +42,15 @@ function Controls() {
   const on = signal(true);
   const off = signal(false);
   return (
-    <View class="flex-1 flex-row gap-10 bg-background p-6">
-      <View class="w-[340px] gap-5">
+    <View class="flex-1 flex-row gap-8 bg-background p-6">
+      <View testID="column-0" class="gap-5" style={{ width: grown(340) }}>
         <Group title="Buttons">
-          <View class="flex-row gap-2">
+          <View class="flex-row flex-wrap gap-2">
             <Button label="Run simulation" look="primary" onPress={nothing} />
-            <Button label="Test provider" onPress={nothing} />
+            <Button label="Test connection" shortcut="mod+t" onPress={nothing} />
             <Button label="Hovered" look="quiet" onPress={nothing} />
           </View>
-          <View class="flex-row gap-2">
+          <View class="flex-row flex-wrap gap-2">
             <Button label="Run simulation" look="primary" disabled onPress={nothing} />
             <Button label="Add factor" icon={Plus} disabled onPress={nothing} />
             <Button label="Delete space" look="destructive" onPress={nothing} />
@@ -65,12 +67,13 @@ function Controls() {
         </Group>
         <Group title="Fields">
           <Input label="Name" value={text()} onChange={text.set} hint="Shown in the sidebar." />
-          <Input label="Base URL" value="localhost" onChange={nothing} error="Start the address with http:// or https://." />
+          <Input label="Base URL" value="localhost" onChange={nothing} error="Enter a full URL, for example https://api.example.com/v1." />
           <Input label="Background" value="" onChange={nothing} placeholder="Paste the announcement" lines={4} />
           <Input label="Endpoint" value="Cannot be changed" onChange={nothing} disabled />
+          <NumberField label="Lowest" hideLabel value={9} onChange={nothing} marked spokenHint="The lowest value is above the highest" />
         </Group>
       </View>
-      <View class="w-[340px] gap-5">
+      <View testID="column-1" class="gap-5" style={{ width: grown(340) }}>
         <Group title="Choices">
           <Select
             label="Model"
@@ -97,7 +100,7 @@ function Controls() {
             label="Views"
             tabs={[
               { value: "overview", label: "Overview" },
-              { value: "simulation", label: "Simulation" },
+              { value: "simulation", label: "Simulation", shortcut: "mod+2" },
             ]}
             value={tab()}
             onChange={tab.set}
@@ -107,7 +110,7 @@ function Controls() {
           <Switch label="Not available" checked disabled onChange={nothing} />
         </Group>
       </View>
-      <View class="w-[300px] gap-5">
+      <View testID="column-2" class="gap-5" style={{ width: grown(300) }}>
         <Group title="Status">
           <Each of={statuses}>
             {(status) => (
@@ -126,7 +129,7 @@ function Controls() {
         <Group title="Rows">
           <Row icon={Search} label="Search" onPress={nothing} />
           <Row icon={Plus} label="Selected" selected onPress={nothing} />
-          <Row label="Raise the monthly plan to $49" detail="Pricing changes" onPress={nothing} />
+          <Row label="Raise the monthly plan to $49 for everyone" detail="Pricing changes" onPress={nothing} />
         </Group>
       </View>
     </View>

@@ -2,7 +2,7 @@ import { platform, Text, View } from "nsh";
 import { Plus, Search, Settings } from "nsh-icon-lucide";
 import { isEmpty } from "../state/library";
 import { openNewSimulation, route } from "../state/router";
-import { IconButton, Row, SectionHeader } from "../ui";
+import { grown, IconButton, Row, SectionHeader } from "../ui";
 import { openSearch, openSettings, shortcuts } from "./commands";
 import { askForNewSpace } from "./dialogs";
 import { SpacesTree } from "./SpacesTree";
@@ -43,7 +43,7 @@ export function Sidebar() {
           <Text class="px-4 pt-1 text-sm text-subtle-foreground">No spaces yet</Text>
         </If>
       </View>
-      <View class="h-11 justify-center border-t border-sidebar-border px-2">
+      <View class="justify-center border-t border-sidebar-border px-2" style={{ height: grown(28) + 16 }}>
         <Row
           icon={Settings}
           label="Settings"

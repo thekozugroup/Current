@@ -1,10 +1,10 @@
 import { cleanup, computed, effect, resource, signal, untracked, View, type ScrollRef } from "nsh";
-import { Application, currentWindow } from "nsh/desktop";
 import { type ApiError, normalizeError, request } from "../../api/client";
 import type { Simulation } from "../../api/types";
 import { offerForm } from "../../state/open-form";
 import { providersState, refreshProviders } from "../../state/providers";
 import { simulations } from "../../state/library";
+import { guardQuit } from "../../state/quitting";
 import { guardNavigation, openSimulation, route } from "../../state/router";
 import { Button, Column, Dialog, EmptyState, PageScroll } from "../../ui";
 import { DiscussionSection } from "./DiscussionSection";
@@ -90,20 +90,7 @@ function Editor(props: { saved: Simulation | null; spaceId: string | null; onRel
       return false;
     }),
   );
-  // Closing the window or quitting asks the same question.
-  const window = currentWindow();
-  window.on("closePress", () => {
-    if (unsaved()) leaving.set({ go: () => window.close() });
-  });
-  effect(() => {
-    const ask = unsaved();
-    window.set({ closeOnPress: !ask });
-    if (!ask) return;
-    return Application.on("quitRequest", () =>
-      leaving.set({ go: () => Application.quit(), stay: () => Application.cancelQuitRequest() }),
-    );
-  });
-  cleanup(() => window.set({ closeOnPress: true }));
+  cleanup(guardQuit({ holds: unsaved, ask: (way) => leaving.set(way) }));
 
   const save = async (): Promise<void> => {
     if (!(await setup.saving.save()) || setup.draft.id() === props.saved?.id) return;

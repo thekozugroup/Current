@@ -80,10 +80,24 @@ const section = signal<SettingsSection>("endpoints");
 export const settingsSection = (): SettingsSection => section();
 export const setSettingsSection = (next: SettingsSection): void => section.set(next);
 
+/** The page the settings were opened from. */
+let beforeSettings: Route = { page: "home" };
+
 /** Shows the settings, at `at` or where they were last. */
 export function openSettings(at?: SettingsSection): void {
   if (at) section.set(at);
+  if (current().page !== "settings") beforeSettings = current();
   navigate({ page: "settings" });
+}
+
+/** Goes back from the settings to the page they were opened from, or home when that is gone. */
+export function closeSettings(): void {
+  const back = beforeSettings;
+  const gone =
+    back.page === "simulation" || back.page === "new-simulation"
+      ? back.simulationId !== undefined && !simulations().some((one) => one.id === back.simulationId)
+      : back.page === "space" && !spaces().some((one) => one.id === back.spaceId);
+  navigate(gone ? { page: "home" } : back);
 }
 
 export function setTab(tab: SimulationTab): void {

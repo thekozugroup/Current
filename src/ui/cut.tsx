@@ -1,0 +1,93 @@
+import { cleanup, context, signal, Text, type TextLayoutLine } from "nsh";
+import { focusRing } from "./styles";
+import { Tooltip } from "./tooltip";
+
+/** About how wide a character is, in ems. */
+function widthOf(character: string): number {
+  if (" .,:;'|!iljI’·".includes(character)) return 0.28;
+  if ("ftr()-1“”−/".includes(character)) return 0.41;
+  if ("mwMW%@…".includes(character)) return 0.88;
+  return /[A-Z0-9+]/.test(character) ? 0.67 : 0.58;
+}
+
+/** About how wide a text is at a type size. The runtime measures only what is drawn. */
+export const textWidth = (text: string, size: number): number =>
+  [...text.trim()].reduce((sum, character) => sum + widthOf(character) * size, 0);
+
+/** How wide a text gets at most. The estimate is a little short for some texts and system fonts. */
+export const safeWidth = (text: string, size: number): number => textWidth(text, size) * 1.08;
+
+/**
+ * Whether a line was cut. Its `text` is all there was left to show, also when only a part of it was drawn, so
+ * a line that is drawn much narrower than its text would be was cut.
+ */
+export function isCut({ text, bounds, capHeight }: TextLayoutLine): boolean {
+  const { width, height } = bounds.size;
+  // Capitals of the system fonts are 0.73 em high.
+  const size = capHeight > 0 ? capHeight / 0.73 : height / 1.3;
+  return textWidth(text, size) > width * 1.06;
+}
+
+/** What a control does with the texts inside it that were cut. `null` says that this one no longer is. */
+type Report = (key: object, text: string | null) => void;
+const Holder = context<Report | null>(null);
+
+/**
+ * For a control with `Cut` inside: the keyboard rests on the control, not on a text in it, so the control tells what
+ * was cut. Put `Provider` around its content and `<Tooltip label={texts()} />` on it while `texts()` is not empty.
+ */
+export function createCuts() {
+  const cuts = signal<ReadonlyMap<object, string>>(new Map());
+  const report: Report = (key, text) => {
+    if ((cuts().get(key) ?? null) === text) return;
+    const next = new Map(cuts());
+    if (text === null) next.delete(key);
+    else next.set(key, text);
+    cuts.set(next);
+  };
+  return { Provider: Holder.Provider, report, texts: (): string => [...cuts().values()].join("\n") };
+}
+
+/**
+ * Text of at most `lines` lines, which takes `grow` parts of a row when given. When that cuts it, resting the pointer
+ * on it shows all of it, and so does the keyboard: on the control around it that has `createCuts`, or on the text
+ * itself with `stop`.
+ */
+export function Cut(props: {
+  children: string;
+  class?: string;
+  lines?: number;
+  grow?: number;
+  /** Makes the text a stop of the Tab key while it is cut. For one that no control holds. */
+  stop?: boolean;
+  /** Leaves out the middle, for names that differ at their ends. */
+  middle?: boolean;
+  role?: "header";
+  testID?: string;
+}) {
+  const cut = signal(false);
+  const report = Holder();
+  const key = {};
+  cleanup(() => report?.(key, null));
+  return (
+    <Text
+      role={props.role}
+      testID={props.testID}
+      class={`${props.class ?? ""} ${props.stop ? `rounded-(--radius-tick) ${focusRing}` : ""}`}
+      focusable={props.stop ? cut() : undefined}
+      style={{
+        numberOfLines: props.lines ?? 1,
+        ...(props.middle ? { textOverflow: "ellipsis-middle" as const } : {}),
+        ...(props.grow ? { flexGrow: props.grow, flexBasis: 0 } : {}),
+      }}
+      tooltip={cut() && !report ? <Tooltip label={props.children} placement="top" /> : undefined}
+      onTextLayout={({ lines }) => {
+        const last = lines.at(-1);
+        cut.set(last !== undefined && isCut(last));
+        report?.(key, cut() ? props.children : null);
+      }}
+    >
+      {props.children}
+    </Text>
+  );
+}

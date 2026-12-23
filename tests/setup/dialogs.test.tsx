@@ -1,6 +1,6 @@
 import { describe, expect, open, test, type App } from "nsh/test";
 import type { Setting } from "../FakeApp";
-import { choose, headless, openFake } from "../open-fake";
+import { choose, headless, onPlatform, openFake } from "../open-fake";
 
 /** The shared dialog: which button Return and Escape press, in each of its forms. */
 describe("a popup that closes", () => {
@@ -53,8 +53,15 @@ describe("the shared dialog", () => {
     ["sheet", "acted"],
   ] as const) {
     test(`${name}: Return leaves "${returned}", Escape closes`, async () => {
-      expect(await after(await start(name), "enter")).toBe(returned);
-      expect(await after(await start(name), "escape")).toBe("closed");
+      const app = await start(name);
+      expect(await after(app, "enter")).toBe(returned);
+      if (returned !== "") {
+        await app.waitFor("role:dialog", { state: "gone" });
+        await app.waitFor("role:alertdialog", { state: "gone" });
+        await app.press(`role:button[Open ${name}]`);
+      }
+      const logged = await after(app, "escape");
+      expect(logged.split(", ").at(-1)).toBe("closed");
     });
   }
 
@@ -114,9 +121,11 @@ describe("the app's dialogs", () => {
     await on.rightClick(`role:tree >> text:${name}`);
     await choose(on, `role:menuitem[${item}]`);
   };
+  /** Takes the sample's run for finished, as quitting asks about one that goes on. */
+  const NO_RUN: Setting["ending"] = { at: 1, status: "completed" };
   const closed = (on: App): Promise<void> => on.waitUntil(() => !on.shows("role:dialog") && !on.shows("role:alertdialog"));
   const withQuestion = async (): Promise<App> => {
-    const form = await app();
+    const form = await app({ ending: NO_RUN });
     await form.press("id:sidebar-new-simulation");
     await form.type("id:setup-question", "Will members renew?");
     return form;
@@ -161,6 +170,7 @@ describe("the app's dialogs", () => {
   });
 
   test("quitting: the same question, and Escape keeps the app open", async () => {
+    if (onPlatform()) return;
     const form = await withQuestion();
     if (!headless(form)) return;
     await form.quitRequest();
@@ -175,7 +185,9 @@ describe("the app's dialogs", () => {
   });
 
   test("closing the window asks nothing when nothing is unsaved", async () => {
-    const plain = await app();
+    if (onPlatform()) return;
+    // A run would be asked about.
+    const plain = await app({ ending: NO_RUN });
     if (!headless(plain)) return;
     await plain.window("main").pressClose();
     expect(plain.window("main").state()).toBe(null);

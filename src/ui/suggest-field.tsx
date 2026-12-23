@@ -1,9 +1,10 @@
 import { computed, signal, Text, View, type JSX } from "nsh";
 import { Combobox, type ComboboxRef } from "nsh/base";
 import { Check, ChevronsUpDown } from "nsh-icon-lucide";
-import { Field, type Focusable, spokenDescription } from "./field";
+import { Field, type Focusable, spokenDescription, spokenState } from "./field";
 import { Icon } from "./icon";
 import { fieldFill, fieldFrame, fieldStateWithin, popupHidden, popupRow, popupSurface } from "./styles";
+import { grown } from "./text-size";
 
 /** The most suggestions in the list at once. Typing narrows them down. */
 const MOST_SHOWN = 100;
@@ -53,6 +54,7 @@ export function SuggestField(props: {
         inputTestID={props.testID ? `${props.testID}-input` : undefined}
         accessibilityLabel={props.label}
         accessibilityDescription={spokenDescription(props)}
+        accessibilityState={spokenState(props.error)}
         items={items()}
         filterable={false}
         value={props.value ? [props.value] : []}
@@ -70,7 +72,9 @@ export function SuggestField(props: {
         popupStartingClass={popupHidden}
         listClass="max-h-[260px]"
         itemClass={popupRow}
-        class={`h-7 flex-row items-center pr-1.5 ${trailing ? "min-w-0 flex-1" : "self-stretch"} ${fieldFrame} ${fill} ${fieldStateWithin(!!props.error)}`}
+        itemStyle={{ height: grown(28) }}
+        class={`flex-row items-center pr-1.5 ${trailing ? "min-w-0 flex-1" : "self-stretch"} ${fieldFrame} ${fill} ${fieldStateWithin(!!props.error)}`}
+        style={{ height: grown(28) }}
         inputClass="h-full min-w-0 flex-1 px-2.5 text-sm text-foreground placeholder:text-subtle-foreground"
         triggerButton={<Icon icon={ChevronsUpDown} size={14} />}
         empty={<Text class="px-2 py-1.5 text-sm text-subtle-foreground">{props.empty}</Text>}

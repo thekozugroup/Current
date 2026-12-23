@@ -2,6 +2,7 @@ import { batch, computed, effect, lifecycle, signal, untracked } from "nsh";
 import { type ApiError, normalizeError, request } from "../api/client";
 import type { Deleted, SampleLoaded, Simulation, SimulationSummary, Space } from "../api/types";
 import { createInOrder } from "./answers";
+import { openSpaces } from "./preferences";
 
 const spaceList = signal<Space[]>([]);
 const simulationList = signal<SimulationSummary[]>([]);
@@ -39,14 +40,14 @@ let nextRead: number | undefined;
 let lastRead = "";
 const inOrder = createInOrder();
 
-/** Whether any of the app can be seen. What nobody sees is not read again until somebody does. */
+/** Whether any of the app can be seen. What nobody sees is not read again until somebody does, unless a run may end. */
 const inView = (): boolean => untracked(lifecycle) !== "background";
 
 function scheduleRead(running: boolean): void {
   clearTimeout(nextRead);
-  if (!inView()) return;
+  if (!inView() && !running) return;
   nextRead = setTimeout(() => {
-    if (inView()) void refreshLibrary();
+    if (inView() || running) void refreshLibrary();
   }, running ? RUNNING_INTERVAL : IDLE_INTERVAL);
 }
 
@@ -72,7 +73,8 @@ export const refreshLibrary = (): Promise<void> =>
         readError.set(error);
         if (loadState() === "loading") loadState.set("failed");
       });
-      scheduleRead(false);
+      // A run goes on also while the lists cannot be read.
+      scheduleRead(simulationList().some((s) => s.status === "running"));
     },
   );
 
@@ -108,8 +110,12 @@ export const renameSpace = (id: string, name: string): Promise<Space | null> => 
 export const deleteSpace = (id: string): Promise<Deleted | null> => change(request("spaces/delete", { id }));
 export const renameSimulation = (id: string, name: string): Promise<Simulation | null> =>
   change(request("simulations/update", { id, name }));
-export const moveSimulation = (id: string, spaceId: string): Promise<Simulation | null> =>
-  change(request("simulations/update", { id, spaceId }));
+/** Moves a simulation and opens the space it goes to in the sidebar, so that it does not go out of sight. */
+export async function moveSimulation(id: string, spaceId: string): Promise<Simulation | null> {
+  const moved = await change(request("simulations/update", { id, spaceId }));
+  if (moved && !openSpaces.get().includes(spaceId)) openSpaces.set([...openSpaces.get(), spaceId]);
+  return moved;
+}
 export const duplicateSimulation = (id: string): Promise<Simulation | null> =>
   change(request("simulations/duplicate", { id }));
 export const deleteSimulation = (id: string): Promise<Deleted | null> => change(request("simulations/delete", { id }));

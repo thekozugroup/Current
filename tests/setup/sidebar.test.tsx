@@ -1,6 +1,6 @@
 import { describe, expect, test, type App } from "nsh/test";
 import { REMOTE } from "../fake-core";
-import { choose, headless, openFake } from "../open-fake";
+import { choose, headless, onPlatform, openFake } from "../open-fake";
 
 const row = (name: string): string => `role:treeitem[${name}]`;
 
@@ -77,6 +77,77 @@ describe("a row", () => {
   });
 });
 
+describe("moving a simulation", () => {
+  const start = async (app: App, name: string): Promise<void> => {
+    await app.rightClick(`role:tree >> text:${name}`);
+    await app.press("role:menuitem[Move to Space]");
+  };
+
+  test("opens the space it goes to", async () => {
+    const app = await library();
+    await app.press("label:Collapse City transit");
+    await start(app, "Annual billing by default");
+    await choose(app, "role:menuitem[City transit]");
+    await app.waitFor(row("Contactless fares only"));
+    expect(app.shows(row("Annual billing by default"))).toBe(true);
+  });
+
+  test("makes a new space for it", async () => {
+    const app = await library();
+    await start(app, "Annual billing by default");
+    await choose(app, "role:menuitem[New Space…]");
+    await app.type("id:name-field", "Billing");
+    await app.press("role:button[Create and move]");
+    await app.waitFor(row("Billing"));
+    await app.press("label:Collapse Pricing changes");
+    await app.waitUntil(() => app.shows(row("Annual billing by default")));
+  });
+});
+
+test("Escape leaves the settings for the page before them", async () => {
+  const app = await library();
+  await app.press(row("City transit"));
+  await app.keyboard.press("mod+,");
+  await app.waitFor("role:header[Settings]");
+  await app.keyboard.press("escape");
+  await app.waitFor("role:header[City transit]");
+});
+
+describe("the search", () => {
+  test("tells screen readers what is found and which result Return opens", async () => {
+    const app = await library();
+    await app.keyboard.press("mod+k");
+    await app.type("id:search-field", "harbour");
+    await app.waitFor("text:1 result");
+    expect(app.accessibility("role:option")?.name).toBe("Close Harbour Street to cars, City transit");
+    expect(app.accessibility("id:search-field")?.role).toBe("combobox");
+    await app.type("id:search-field", " zzz");
+    await app.waitUntil(() => app.count("role:option") === 0);
+    expect(app.accessibility("role:status")?.name).toBe("Nothing matches “harbour zzz”");
+  });
+
+  test("keeps the chosen result in view", async () => {
+    const app = await library();
+    await app.keyboard.press("shift+mod+n");
+    await app.keyboard.press("escape");
+    for (let nth = 0; nth < 8; nth += 1) {
+      await app.press(row("Close Harbour Street to cars"));
+      await app.keyboard.press("mod+d");
+      await app.waitUntil(() => app.count("role:treeitem[/copy$/]") === nth + 1);
+    }
+    await app.keyboard.press("mod+k");
+    await app.waitFor("role:option");
+    // Up from the first result goes around to the last one.
+    await app.keyboard.press("up");
+    const last = () => app.layout(`role:option >> nth=${app.count("role:option") - 1}`);
+    const field = app.layout("id:search-field")!;
+    await app.waitUntil(() => {
+      const shown = last();
+      return shown !== null && shown.y + shown.height <= field.y + field.height + 345;
+    });
+  });
+});
+
 test("search finds a simulation by its question and shows it", async () => {
   const app = await library();
   await app.keyboard.press("mod+k");
@@ -143,7 +214,9 @@ test("the app opens the simulation that was open last", async () => {
 });
 
 test("the lists are read while the app is in view, and not in the background", async () => {
-  const app = await openFake("../FakeApp.tsx", { library: true }, { clock: {} });
+  if (onPlatform()) return;
+  // Without a run: one that goes on is followed in the background too, to tell when it ends.
+  const app = await openFake("../FakeApp.tsx", { library: true, ending: { at: 1, status: "completed" } }, { clock: {} });
   // A platform's own app is in view or not as its window is.
   if (!headless(app) || !app.clock) return;
   const reads = (): number => JSON.parse(app.storage()["test.asked"] ?? "{}")["simulations/list"] ?? 0;

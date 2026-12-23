@@ -25,6 +25,16 @@ export async function still(app: App): Promise<void> {
   }
 }
 
+/**
+ * The texts that reach past the left or right edge of a window that is `width` wide. Headless only: a platform takes
+ * seconds to say where every text is.
+ */
+export const outside = (app: App, width: number): string[] =>
+  app.texts().filter((_, nth) => {
+    const place = app.layout(`text:/./ >> nth=${nth}`);
+    return place !== null && (place.x < 0 || place.x + place.width > width + 0.5);
+  });
+
 /** Keeps a picture of the window once it stands still. */
 export async function shootStill(app: App, name: string): Promise<void> {
   await still(app);

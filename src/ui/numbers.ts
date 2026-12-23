@@ -51,3 +51,5 @@ const upTo = (value: number, digits: number): string =>
 export const plain = (value: number): string => upTo(value, 1);
 /** A number someone typed, as exact as they typed it: "0.75". */
 export const exact = (value: number): string => upTo(value, 3);
+/** A share with its count, for where the total stands elsewhere: "54% · 15". */
+export const shareAndCount = ({ share, count }: { share: number; count: number }): string => `${percent(share)} · ${whole(count)}`;

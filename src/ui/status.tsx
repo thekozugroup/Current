@@ -18,15 +18,17 @@ export const statusNames: Record<SimulationStatus, string> = {
 /** The size of the mark, for a place that keeps its room without one. */
 export const markSize = "size-[7px]";
 
-const marks: Record<Exclude<SimulationStatus, "completed" | "failed">, string> = {
+/** A filled triangle, as on a play button. No other mark of a status or a view points to the side. */
+const Going = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9" fill="currentColor"><path d="M1.8 1.1v6.8a.6.6 0 0 0 .9.5l5.6-3.4a.6.6 0 0 0 0-1L2.7.6a.6.6 0 0 0-.9.5z"/></svg>')}`;
+
+const drawn: Partial<Record<SimulationStatus, string>> = {
   draft: `${markSize} rounded-full border border-subtle-foreground`,
-  running: `${markSize} rounded-full bg-primary`,
   cancelled: "h-0.5 w-[7px] rounded-full bg-subtle-foreground",
 };
 
 /**
- * A simulation's status as a small mark, each with a shape of its own: hollow before a run, filled during one, a
- * dash for one that was stopped and a cross for one that failed. A completed simulation is the usual case and has
+ * A simulation's status as a small mark, each with a shape of its own: hollow before a run, a triangle during one,
+ * a dash for one that was stopped and a cross for one that failed. A completed simulation is the usual case and has
  * none. Resting the pointer on a mark says what it means.
  */
 export function StatusDot(props: {
@@ -36,7 +38,6 @@ export function StatusDot(props: {
   /** What the endpoint said about it, in its own words. */
   remoteText?: string | null;
 }) {
-  const look = () => (props.status === "completed" || props.status === "failed" ? "" : marks[props.status]);
   const says = () => (props.detail ? `${statusNames[props.status]}: ${props.detail}` : statusNames[props.status]);
   const note = () => (props.remoteText ? remoteSays(props.remoteText) : undefined);
   return (
@@ -49,8 +50,12 @@ export function StatusDot(props: {
           tooltip={<Tooltip label={says()} note={note()} placement="top" />}
           class="-m-1 items-center justify-center p-1"
         >
-          <If when={props.status !== "failed"} else={<Icon icon={X} size={9} class="-m-px text-destructive" />}>
-            <View class={look()} />
+          <If when={drawn[props.status]}>{(look) => <View class={look()} />}</If>
+          <If when={props.status === "running"}>
+            <Icon icon={Going} size={9} class="-m-px text-control" />
+          </If>
+          <If when={props.status === "failed"}>
+            <Icon icon={X} size={9} class="-m-px text-destructive" />
           </If>
         </View>
       </If>
@@ -59,8 +64,8 @@ export function StatusDot(props: {
 }
 
 /**
- * The app's signature: one mark per round, filled up to the round the run is on. Only for a simulation's
- * progress or length.
+ * The app's signature: one mark per round, tall and in the accent up to the round the run is on, short and grey
+ * after it. Only for a simulation's progress or length.
  */
 export function RoundTicks(props: { progress: Pick<Progress, "round" | "totalRounds">; size?: "row" | "page" }) {
   const marks = () => Array.from({ length: props.progress.totalRounds }, (_, index) => index);
@@ -69,12 +74,13 @@ export function RoundTicks(props: { progress: Pick<Progress, "round" | "totalRou
     <View
       role="progressbar"
       accessibilityLabel={`Round ${props.progress.round} of ${props.progress.totalRounds}`}
-      class={`shrink-0 flex-row items-center ${large() ? "gap-1" : "gap-0.5"}`}
+      accessibilityValue={{ min: 0, max: props.progress.totalRounds, now: props.progress.round, text: `${props.progress.round} of ${props.progress.totalRounds}` }}
+      class={`shrink-0 flex-row items-end ${large() ? "gap-1" : "gap-0.5"}`}
     >
       <Each of={marks()} key={(mark) => mark}>
         {(mark) => (
           <View
-            class={`rounded-[1px] transition-colors ${steady} ${large() ? "h-3 w-[3px]" : "h-2 w-0.5"} ${mark() < props.progress.round ? "bg-primary" : "bg-tick"}`}
+            class={`rounded-[1px] transition-colors ${steady} ${large() ? "w-[3px]" : "w-0.5"} ${mark() < props.progress.round ? `${large() ? "h-3" : "h-2"} bg-control` : `${large() ? "h-[7px]" : "h-[5px]"} bg-mark`}`}
           />
         )}
       </Each>

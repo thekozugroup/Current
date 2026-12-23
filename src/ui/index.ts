@@ -1,6 +1,9 @@
+export { followAccent } from "./accent";
 export { Button, IconButton, type ButtonLook } from "./button";
 export { Checkbox } from "./checkbox";
-export { Dialog } from "./dialog";
+export { CornerButton } from "./corner-button";
+export { createCuts, Cut, isCut, safeWidth, textWidth } from "./cut";
+export { Dialog, DialogTitle } from "./dialog";
 export { Disclosure } from "./disclosure";
 export { EmptyState } from "./empty-state";
 export { Field, FieldLabel, FieldMessage, type Focusable } from "./field";
@@ -20,18 +23,22 @@ export {
   people,
   percent,
   plain,
+  shareAndCount,
   signed,
   signedPoints,
   whole,
 } from "./numbers";
 export { Column, PageScroll } from "./page-scroll";
+export { Part } from "./part";
 export { RemoteText } from "./remote-text";
+export { createResting } from "./resting";
 export { Row, rowSurface } from "./row";
 export { SectionHeader } from "./section-header";
 export { Select, type Option } from "./select";
 export { markSize, RoundTicks, StatusDot, statusNames } from "./status";
-export { captionText, focusRing, quick, steady, Surface, turning } from "./styles";
+export { captionText, focusRing, quick, readingWidth, slideTransition, steady, Surface, turning } from "./styles";
 export { SuggestField } from "./suggest-field";
 export { Switch } from "./switch";
 export { SegmentedControl, Tabs } from "./tabs";
+export { grown } from "./text-size";
 export { Tooltip } from "./tooltip";

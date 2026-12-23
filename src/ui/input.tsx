@@ -1,7 +1,8 @@
 import type { InputRef } from "nsh";
 import { Input as BaseInput } from "nsh/base";
-import { Field, spokenDescription } from "./field";
+import { Field, spokenDescription, spokenState } from "./field";
 import { fieldFill, fieldFrame, fieldState } from "./styles";
+import { grown } from "./text-size";
 
 /** A labelled text field, on one line or several. `error` replaces `hint` below it. */
 export function Input(props: {
@@ -42,6 +43,7 @@ export function Input(props: {
         testID={props.testID}
         accessibilityLabel={props.spokenLabel ?? props.label}
         accessibilityDescription={spokenDescription(props)}
+        accessibilityState={spokenState(props.error)}
         value={props.value}
         onChange={({ value }) => props.onChange(value)}
         onSubmit={() => props.onSubmit?.()}
@@ -54,8 +56,8 @@ export function Input(props: {
         masked={props.masked}
         autoFocus={props.autoFocus}
         selectTextOnFocus={props.selectOnFocus}
-        class={`px-2.5 text-sm text-foreground placeholder:text-subtle-foreground ${fieldFrame} ${fill} ${multiline ? "py-1.5" : "h-7"} ${fieldState(!!props.error)}`}
-        style={multiline ? { height: lines() * 16 + 14 } : undefined}
+        class={`px-2.5 text-sm text-foreground placeholder:text-subtle-foreground ${fieldFrame} ${fill} ${multiline ? "py-1.5" : ""} ${fieldState(!!props.error)}`}
+        style={{ height: multiline ? grown(lines() * 16) + 14 : grown(28) }}
       />
     </Field>
   );

@@ -1,4 +1,5 @@
 import { Text, View, type JSX } from "nsh";
+import { captionText } from "./styles";
 
 /** The name above a control. */
 export function FieldLabel(props: { label: string }) {
@@ -9,7 +10,7 @@ export function FieldLabel(props: { label: string }) {
 export function FieldMessage(props: { error?: string; hint?: string }) {
   return (
     <If when={!!(props.error ?? props.hint)}>
-      <Text class={`text-xs ${props.error ? "text-destructive" : "text-subtle-foreground"}`}>
+      <Text class={`${captionText} ${props.error ? "text-destructive" : "text-subtle-foreground"}`}>
         {props.error ?? props.hint}
       </Text>
     </If>
@@ -27,6 +28,9 @@ export interface FieldTexts {
 /** The description of a control for a screen reader: what the line under it says, else its spoken hint. */
 export const spokenDescription = (texts: FieldTexts): string | undefined =>
   texts.error ?? texts.hint ?? texts.spokenHint;
+
+/** Tells a screen reader that a control does not pass the form's checks. */
+export const spokenState = (error: string | boolean | undefined): { invalid: boolean } => ({ invalid: !!error });
 
 /** What a form moves the keyboard focus to, such as the first field with a problem. */
 export interface Focusable {

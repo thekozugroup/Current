@@ -58,12 +58,18 @@ export const sidebarVisible = preference(
   true,
   (stored): stored is boolean => typeof stored === "boolean",
 );
+function isIds(stored: unknown): stored is string[] {
+  return Array.isArray(stored) && stored.every((id) => typeof id === "string");
+}
 /** The ids of the spaces open in the sidebar's tree. */
 export const openSpaces = preference<string[]>(
   "spaces.open",
   [],
-  (stored): stored is string[] => Array.isArray(stored) && stored.every((id) => typeof id === "string"),
+  isIds,
 );
+
+/** The ids of the simulations whose run ended while their page was not open. */
+export const unseenRuns = preference<string[]>("runs.unseen", [], isIds);
 
 const isIdOrNull = (stored: unknown): stored is string | null => stored === null || typeof stored === "string";
 /** The simulation that was open last, which the next launch opens. */
