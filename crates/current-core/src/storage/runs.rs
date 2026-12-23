@@ -136,7 +136,7 @@ impl Store {
             };
             t.execute(
                 "UPDATE simulations SET status = 'running', config = json_set(config, '$.seed', ?2),
-                    revision = revision + ?10, progress = ?3, usage = ?4,
+                    revision = revision + 1, progress = ?3, usage = ?4,
                     error = NULL, remote_text = NULL, headline = NULL, report = NULL, proposition = '', brief = '',
                     provider_name = ?5, model = ?6, run_token = ?7, heartbeat_at = ?8,
                     cancel_requested = 0, started_at = ?9, finished_at = NULL, updated_at = ?9
@@ -151,7 +151,6 @@ impl Store {
                     start.token,
                     Utc::now().timestamp(),
                     now(),
-                    config.seed != Some(start.seed),
                 ],
             )?;
             Ok(())

@@ -14,7 +14,7 @@ use crate::{
     api::{types::*, validate, views},
     engine::{self, Estimate, Live, Run, prompts},
     error::{ApiError, ErrorCode, FieldError},
-    layout,
+    layout, limits,
     metrics::{self, Comparison, Results},
     model::{
         KeySource, Provider, ProviderKind, Segment, Simulation, SimulationConfig, SimulationStatus,
@@ -201,7 +201,7 @@ impl Core {
 
     /// Creates a space.
     pub fn create_space(&self, request: SpaceCreate) -> Result<Space, ApiError> {
-        let name = validate::name(&request.name, "name", 80)?;
+        let name = validate::name(&request.name, "name", limits::SPACE_NAME)?;
         let id = new_id();
         let description = request.description.unwrap_or_default();
         check_description(&description)?;
@@ -213,7 +213,7 @@ impl Core {
     /// time, also in two processes, get the same space. Names are not unique: when several
     /// spaces have this one, the call fails with `conflict`.
     pub fn find_or_create_space(&self, name: &str) -> Result<SpaceFound, ApiError> {
-        let name = validate::name(name, "name", 80)?;
+        let name = validate::name(name, "name", limits::SPACE_NAME)?;
         let (id, created) = self.store.find_or_insert_space(&new_id(), &name)?;
         Ok(SpaceFound {
             space: self.store.space(&id)?,
@@ -225,7 +225,7 @@ impl Core {
     pub fn update_space(&self, request: SpaceUpdate) -> Result<Space, ApiError> {
         let name = request
             .name
-            .map(|name| validate::name(&name, "name", 80))
+            .map(|name| validate::name(&name, "name", limits::SPACE_NAME))
             .transpose()?;
         check_description(request.description.as_deref().unwrap_or_default())?;
         self.store.update_space(
@@ -247,6 +247,13 @@ impl Core {
             }
         }
         Ok(Deleted { id: id.to_owned() })
+    }
+
+    /// Deletes a space that has no simulation in it, in one step. Returns whether it did. For
+    /// a caller that made the space and does not need it after all: somebody else may have
+    /// put something in it by now.
+    pub fn delete_empty_space(&self, id: &str) -> Result<bool, ApiError> {
+        self.store.delete_empty_space(id)
     }
 
     // Providers
@@ -492,7 +499,7 @@ impl Core {
         &self,
         request: SimulationCreate,
     ) -> Result<SimulationMade, ApiError> {
-        let name = validate::name(&request.name, "name", 120)?;
+        let name = validate::name(&request.name, "name", limits::SIMULATION_NAME)?;
         let key = request.external_key.as_deref().map(str::trim);
         if let Some(key) = key {
             let mut check = validate::Checker::default();
@@ -502,9 +509,12 @@ impl Core {
                 "Enter a key, or leave this field out.",
             );
             check.require(
-                key.chars().count() <= 128,
+                key.chars().count() <= limits::EXTERNAL_KEY,
                 "externalKey",
-                "Use at most 128 characters for the key.",
+                format!(
+                    "Use at most {} characters for the key.",
+                    limits::EXTERNAL_KEY
+                ),
             );
             check.finish()?;
         }
@@ -538,7 +548,7 @@ impl Core {
         self.sweep()?;
         let name = request
             .name
-            .map(|name| validate::name(&name, "name", 120))
+            .map(|name| validate::name(&name, "name", limits::SIMULATION_NAME))
             .transpose()?;
         let config = match request.config {
             None => None,
@@ -575,7 +585,7 @@ impl Core {
             origin = Origin::of(&config, true);
         }
         let name = match request.name {
-            Some(name) => validate::name(&name, "name", 120)?,
+            Some(name) => validate::name(&name, "name", limits::SIMULATION_NAME)?,
             None => {
                 let base: String = original.name.chars().take(110).collect();
                 format!("{base} copy")
@@ -595,6 +605,12 @@ impl Core {
             run.stop.cancel();
         }
         Ok(Deleted { id: id.to_owned() })
+    }
+
+    /// Deletes a draft that nobody has touched since the given revision, in one step. Returns
+    /// whether it did.
+    pub fn delete_unused_draft(&self, id: &str, revision: u32) -> Result<bool, ApiError> {
+        self.store.delete_unused_draft(id, revision)
     }
 
     /// Everything `simulations/run` would refuse this setup for, by field. Empty when it
@@ -751,6 +767,15 @@ impl Core {
             run.stop.cancel();
         }
         self.run_state(id)
+    }
+
+    /// Stops every run of this process at once. Does not wait for the database, so the runs
+    /// end even while it is busy. Each records by itself that it was cancelled. Returns how
+    /// many are still going.
+    pub fn stop_runs(&self) -> usize {
+        let runs = self.runs();
+        runs.values().for_each(|run| run.stop.cancel());
+        runs.len()
     }
 
     /// Status, progress and cost of a run.

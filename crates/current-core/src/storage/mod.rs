@@ -193,6 +193,14 @@ impl Store {
         found(changed, "space")
     }
 
+    pub(crate) fn delete_empty_space(&self, id: &str) -> Result<bool, ApiError> {
+        let changed = self.lock().execute(
+            "DELETE FROM spaces WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM simulations WHERE space_id = ?1)",
+            [id],
+        )?;
+        Ok(changed > 0)
+    }
+
     // Providers
 
     pub(crate) fn providers(&self) -> Result<Vec<ProviderRow>, ApiError> {
@@ -406,6 +414,14 @@ impl Store {
             .lock()
             .execute("DELETE FROM simulations WHERE id = ?1", [id])?;
         found(changed, "simulation")
+    }
+
+    pub(crate) fn delete_unused_draft(&self, id: &str, revision: u32) -> Result<bool, ApiError> {
+        let changed = self.lock().execute(
+            "DELETE FROM simulations WHERE id = ?1 AND status = 'draft' AND revision = ?2",
+            params![id, revision],
+        )?;
+        Ok(changed > 0)
     }
 }
 

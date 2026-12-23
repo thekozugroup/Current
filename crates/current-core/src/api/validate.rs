@@ -4,17 +4,14 @@ use std::collections::HashSet;
 
 use crate::{
     error::{ApiError, FieldError},
-    matching,
+    limits, matching,
     model::{OutcomeKind, SimulationConfig},
     util::new_id,
 };
 
 /// Longest texts that callers may send, in characters. `docs/api.md` lists them.
-pub(crate) const QUESTION: usize = 2_000;
-pub(crate) const BACKGROUND: usize = 200_000;
-pub(crate) const DESCRIPTION: usize = 2_000;
+pub(crate) use crate::limits::{BACKGROUND, DESCRIPTION, MODEL, QUESTION};
 pub(crate) const AUDIENCE: usize = 1_000;
-pub(crate) const MODEL: usize = 200;
 pub(crate) const MODELS: usize = 2_000;
 pub(crate) const URL: usize = 2_000;
 pub(crate) const HEADERS: usize = 32;
@@ -181,93 +178,146 @@ pub(crate) fn problems(config: &SimulationConfig, complete: bool) -> Vec<FieldEr
     let mut check = Checker::default();
 
     check.limit(&c.question, QUESTION, "config.question", "the question");
-    check.limit(&c.proposition, 240, "config.proposition", "the statement");
+    check.limit(
+        &c.proposition,
+        limits::STATEMENT,
+        "config.proposition",
+        "the statement",
+    );
     check.limit(&c.context, BACKGROUND, "config.context", "the background");
     check.require(
-        (4..=200).contains(&c.population.size),
+        (limits::MIN_PEOPLE..=limits::MAX_PEOPLE).contains(&c.population.size),
         "config.population.size",
-        "Choose between 4 and 200 people.",
+        format!(
+            "Choose between {} and {} people.",
+            limits::MIN_PEOPLE,
+            limits::MAX_PEOPLE
+        ),
     );
     check.require(
-        c.rounds <= 20,
+        c.rounds <= limits::ROUNDS,
         "config.rounds",
-        "Choose between 0 and 20 rounds.",
+        format!("Choose between 0 and {} rounds.", limits::ROUNDS),
     );
     check.require(
-        (0.0..=2.0).contains(&c.temperature),
+        (0.0..=limits::TEMPERATURE).contains(&c.temperature),
         "config.temperature",
-        "Choose a temperature between 0 and 2.",
+        format!(
+            "Choose a temperature between 0 and {}.",
+            limits::TEMPERATURE
+        ),
     );
     check.require(
-        (1..=32).contains(&c.concurrency),
+        (1..=limits::CONCURRENCY).contains(&c.concurrency),
         "config.concurrency",
-        "Choose between 1 and 32 requests at once.",
+        format!(
+            "Choose between 1 and {} requests at once.",
+            limits::CONCURRENCY
+        ),
     );
     check.require(
-        (0.1..=1.0).contains(&c.active_share),
+        (limits::MIN_ACTIVE_SHARE..=1.0).contains(&c.active_share),
         "config.activeShare",
-        "Choose an active share between 10% and 100%.",
+        format!(
+            "Choose an active share between {:.0}% and 100%.",
+            limits::MIN_ACTIVE_SHARE * 100.0
+        ),
     );
     check.require(
-        c.factors.len() <= 20,
+        c.factors.len() <= limits::FACTORS,
         "config.factors",
-        "Use at most 20 factors.",
+        format!("Use at most {} factors.", limits::FACTORS),
     );
     check.require(
-        c.population.segments.len() <= 12,
+        c.population.segments.len() <= limits::SEGMENTS,
         "config.population.segments",
-        "Use at most 12 segments.",
+        format!("Use at most {} segments.", limits::SEGMENTS),
     );
     check.require(
-        c.outcomes.len() <= 8,
+        c.outcomes.len() <= limits::OUTCOMES,
         "config.outcomes",
-        "Use at most 8 outcomes.",
+        format!("Use at most {} outcomes.", limits::OUTCOMES),
     );
     check.require(
-        c.events.len() <= 20,
+        c.events.len() <= limits::EVENTS,
         "config.events",
-        "Use at most 20 events.",
+        format!("Use at most {} events.", limits::EVENTS),
     );
     // These go into every prompt, so a pasted document would cost more than the run.
     let mut limit =
         |text: &str, max: usize, field: String, what: &str| check.limit(text, max, field, what);
     for (i, factor) in c.factors.iter().enumerate() {
         let field = |name: &str| format!("config.factors[{i}].{name}");
-        limit(&factor.name, 120, field("name"), "the factor's name");
-        limit(&factor.value, 500, field("value"), "the factor's value");
+        limit(
+            &factor.name,
+            limits::FACTOR_NAME,
+            field("name"),
+            "the factor's name",
+        );
+        limit(
+            &factor.value,
+            limits::FACTOR_VALUE,
+            field("value"),
+            "the factor's value",
+        );
         let note = factor.note.as_deref().unwrap_or_default();
-        limit(note, 1000, field("note"), "the factor's note");
+        limit(
+            note,
+            limits::FACTOR_NOTE,
+            field("note"),
+            "the factor's note",
+        );
     }
     for (i, segment) in c.population.segments.iter().enumerate() {
         let field = |name: &str| format!("config.population.segments[{i}].{name}");
-        limit(&segment.name, 80, field("name"), "the segment's name");
+        limit(
+            &segment.name,
+            limits::SEGMENT_NAME,
+            field("name"),
+            "the segment's name",
+        );
         let text = &segment.description;
-        limit(text, 1000, field("description"), "the description");
+        limit(
+            text,
+            limits::SEGMENT_DESCRIPTION,
+            field("description"),
+            "the description",
+        );
     }
     for (i, outcome) in c.outcomes.iter().enumerate() {
         let field = |name: &str| format!("config.outcomes[{i}].{name}");
-        limit(&outcome.prompt, 1000, field("prompt"), "the question");
+        limit(
+            &outcome.prompt,
+            limits::OUTCOME_PROMPT,
+            field("prompt"),
+            "the question",
+        );
         for (j, option) in outcome.options.iter().enumerate() {
-            limit(option, 200, field(&format!("options[{j}]")), "the option");
+            limit(
+                option,
+                limits::OPTION,
+                field(&format!("options[{j}]")),
+                "the option",
+            );
         }
         for (name, label) in [
             ("minLabel", &outcome.min_label),
             ("maxLabel", &outcome.max_label),
         ] {
             let label = label.as_deref().unwrap_or_default();
-            limit(label, 100, field(name), "the label");
+            limit(label, limits::LABEL, field(name), "the label");
         }
     }
     for (i, event) in c.events.iter().enumerate() {
         let field = format!("config.events[{i}].content");
-        limit(&event.content, 2000, field, "the event");
+        limit(&event.content, limits::EVENT, field, "the event");
     }
     limit(&c.model, MODEL, "config.model".to_owned(), "the model name");
     for (i, segment) in c.population.segments.iter().enumerate() {
         check.require(
-            segment.share.is_finite() && (0.0..=100.0).contains(&segment.share),
+            segment.share.is_finite() && (0.0..=limits::SHARE).contains(&segment.share),
             format!("config.population.segments[{i}].share"),
-            "Enter a share between 0 and 100.",
+            format!("Enter a share between 0 and {}.", limits::SHARE),
         );
     }
 
@@ -324,9 +374,9 @@ pub(crate) fn problems(config: &SimulationConfig, complete: bool) -> Vec<FieldEr
             match outcome.kind {
                 OutcomeKind::Choice => {
                     check.require(
-                        (2..=10).contains(&outcome.options.len()),
+                        (2..=limits::OPTIONS).contains(&outcome.options.len()),
                         field("options"),
-                        "Add between 2 and 10 options.",
+                        format!("Add between 2 and {} options.", limits::OPTIONS),
                     );
                     if outcome.options.iter().any(String::is_empty) {
                         check.require(false, field("options"), "Give every option its own text.");

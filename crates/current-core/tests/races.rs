@@ -402,6 +402,83 @@ async fn a_keyed_simulation_says_whether_it_is_new() {
     }
 }
 
+/// A run that starts deletes what an earlier one collected, so whoever read that is told.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_start_is_a_new_revision() {
+    let lab = Lab::new("openai", Fault::None, 300).await;
+    let id = lab.create(lab.config()).await;
+    let revision = || lab.core.simulation(&id).unwrap().revision;
+    let start = |expected_revision| {
+        lab.core.start_run(&RunRequest {
+            id: id.clone(),
+            expected_revision,
+            ..RunRequest::default()
+        })
+    };
+    for _ in 0..2 {
+        let before = revision();
+        start(Some(before)).unwrap();
+        assert_eq!(revision(), before + 1);
+        lab.core.cancel_simulation(&id).unwrap();
+        lab.wait(&id).await;
+        assert_eq!(revision(), before + 1);
+        let error = start(Some(before)).unwrap_err();
+        assert_eq!(error.code, ErrorCode::Conflict);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn undoing_leaves_alone_what_somebody_uses() {
+    let lab = Lab::new("openai", Fault::None, 300).await;
+    let space = lab.core.find_or_create_space("New").unwrap().space.id;
+    let id = lab.create(lab.config()).await;
+    let revision = lab.core.simulation(&id).unwrap().revision;
+    lab.core
+        .update_simulation(current_core::SimulationUpdate {
+            id: id.clone(),
+            name: Some("Renamed".into()),
+            space_id: Some(space.clone()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(!lab.core.delete_unused_draft(&id, revision).unwrap());
+    assert!(!lab.core.delete_empty_space(&space).unwrap());
+    lab.core.run_simulation(&id).unwrap();
+    let now = lab.core.simulation(&id).unwrap().revision;
+    assert!(!lab.core.delete_unused_draft(&id, now).unwrap());
+    lab.core.delete_simulation(&id).unwrap();
+    assert!(lab.core.delete_empty_space(&space).unwrap());
+    assert!(!lab.core.delete_empty_space(&space).unwrap());
+    let id = lab.create(lab.config()).await;
+    assert!(lab.core.delete_unused_draft(&id, 1).unwrap());
+    assert!(lab.core.simulation(&id).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn runs_stop_at_once_even_while_the_database_is_locked() {
+    let lab = Lab::new("openai", Fault::None, 200).await;
+    let id = lab.create(lab.config()).await;
+    lab.core.run_simulation(&id).unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let lock = rusqlite::Connection::open(lab.dir.path().join("current.db")).unwrap();
+    lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let asked = std::time::Instant::now();
+    assert_eq!(lab.core.stop_runs(), 1);
+    assert!(asked.elapsed() < Duration::from_millis(100));
+    let calls = async || lab.server.received_requests().await.unwrap().len();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let before = calls().await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(calls().await, before);
+    lock.execute_batch("ROLLBACK").unwrap();
+    assert_eq!(lab.wait(&id).await["status"], "cancelled");
+    let gone = std::time::Instant::now();
+    while lab.core.stop_runs() > 0 {
+        assert!(gone.elapsed() < Duration::from_secs(5));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 /// Another program holds the lock of the data folder and does not let go.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stuck_neighbour_does_not_stop_everything() {

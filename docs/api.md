@@ -100,8 +100,8 @@ that run collected and makes it a draft again, because old answers do not belong
 question. A new name or another space changes nothing else.
 
 **Changes at the same time.** The app and the MCP server can open the same simulation.
-`revision` goes up with every change to its name or setup, and by one more when a run fills
-in the seed. Send the revision you read as `expectedRevision` with `simulations/update` or
+`revision` goes up with every change to its name or setup, and each time a run starts, which
+deletes what an earlier run collected. Send the revision you read as `expectedRevision` with `simulations/update` or
 `simulations/run`. If the simulation changed since, the reply is `conflict` and nothing is
 written or started: load it again and repeat your change. Without `expectedRevision` the
 last change wins. A run never starts on a setup other than the one that was checked: when
