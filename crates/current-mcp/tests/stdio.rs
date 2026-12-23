@@ -2202,7 +2202,11 @@ fn race_for_the_limit(one: &mut Client, mut other: Option<&mut Client>, attempts
         )
     };
     let (mut started, mut refused) = (0, 0);
-    for i in 0..attempts {
+    // Which one wins depends on the machine, so go on until both have won once.
+    for i in 0..10 * attempts {
+        if i >= attempts && refused > 0 && (started > 0 || other.is_none()) {
+            break;
+        }
         let id = id(&one.ok("create_simulation", draft(format!("Race {i}"))));
         let run = ("run_simulation", json!({"id": id, "wait": false}));
         let grow = (
