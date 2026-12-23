@@ -410,10 +410,9 @@ async fn quitting_waits_only_so_long() {
     let id = started(&lab).await;
     let db = database(&lab);
     db.execute_batch("BEGIN IMMEDIATE").unwrap();
-    let begun = std::time::Instant::now();
-    let left = lab.core.stop_all_runs(Duration::from_millis(300)).await;
-    assert_eq!(left.unwrap(), std::slice::from_ref(&id));
-    assert!(begun.elapsed() < Duration::from_secs(3));
+    let stopping = lab.core.stop_all_runs(Duration::from_millis(300));
+    let left = tokio::time::timeout(Duration::from_secs(3), stopping).await;
+    assert_eq!(left.unwrap().unwrap(), std::slice::from_ref(&id));
     db.execute_batch("ROLLBACK").unwrap();
     assert_eq!(lab.wait(&id).await["status"], "cancelled");
 }
