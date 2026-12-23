@@ -31,7 +31,7 @@ mod trace;
 mod util;
 
 pub use api::{dispatch, types::*};
-pub use core::{Core, CoreOptions};
+pub use core::{Core, CoreOptions, SimulationPage};
 pub use engine::{CallBreakdown, Estimate, SegmentSize};
 pub use error::{ApiError, ErrorCode, ErrorReason, FieldError, HeldBack};
 pub use metrics::*;
@@ -50,4 +50,4 @@ pub mod words {
     };
 }
 
-pub use storage::{INTERRUPTED, NEWER_DATA};
+pub use storage::{INTERRUPTED, NEWER_DATA, SimulationPageRequest};

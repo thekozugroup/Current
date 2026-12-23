@@ -18,6 +18,7 @@ mod simulations;
 mod spaces;
 
 pub(crate) use runtime::runtime;
+pub use simulations::SimulationPage;
 
 use std::{
     collections::BTreeMap,

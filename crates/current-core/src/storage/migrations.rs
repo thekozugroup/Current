@@ -305,6 +305,10 @@ pub(super) const MIGRATIONS: &[&str] = &[
         WHERE status = 'completed' AND json_extract(config, '$.providerId') = providers.id
             AND started_at > providers.updated_at);
     ",
+    // 14: a page of the list is found and counted without reading the simulations.
+    r"
+    CREATE INDEX simulations_by_time ON simulations(created_at, space_id, status);
+    ",
 ];
 
 /// The error for a file that this version is too old for.

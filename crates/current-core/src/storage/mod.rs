@@ -37,6 +37,7 @@ use crate::{
 
 pub use migrations::NEWER_DATA;
 pub use runs::INTERRUPTED;
+pub use simulations::SimulationPageRequest;
 #[cfg(test)]
 pub(crate) use spaces::TEST_SPACE;
 pub(crate) use {

@@ -1,7 +1,9 @@
 //! `list_simulations`: the rows, their text and the pages.
 
+use current_core::{SimulationPageRequest, SimulationStatus};
+
 use super::{
-    Reply, count, fitting, more, next_page, reply,
+    Reply, fitting, more, next_page, reply,
     spaces::{known_space, space_names},
 };
 use crate::{
@@ -51,6 +53,16 @@ fn simulation_line(s: &output::SimulationRow) -> String {
     )
 }
 
+fn stored(status: input::Status) -> SimulationStatus {
+    match status {
+        input::Status::Draft => SimulationStatus::Draft,
+        input::Status::Running => SimulationStatus::Running,
+        input::Status::Completed => SimulationStatus::Completed,
+        input::Status::Failed => SimulationStatus::Failed,
+        input::Status::Cancelled => SimulationStatus::Cancelled,
+    }
+}
+
 pub(super) fn list_simulations(
     server: &Server,
     args: input::ListSimulations,
@@ -69,18 +81,16 @@ pub(super) fn list_simulations(
         .map(|wanted| known_space(server, wanted))
         .transpose()?;
     let names = space_names(server)?;
-    let mut all = server
-        .core
-        .simulations(space.as_ref().map(|s| s.id.as_str()))?;
-    let any = !all.is_empty();
-    if let Some(status) = args.status {
-        all.retain(|simulation| input::Status::from(simulation.status) == status);
-    }
-    let total = count(all.len());
-    let rows = all
+    let page = server.core.simulation_page(&SimulationPageRequest {
+        space_id: space.as_ref().map(|s| s.id.as_str()),
+        status: args.status.map(stored),
+        offset,
+        limit,
+    })?;
+    let total = page.total;
+    let rows = page
+        .simulations
         .into_iter()
-        .skip(offset as usize)
-        .take(limit as usize)
         .map(|s| output::SimulationRow {
             unusable: s.headline.as_ref().and_then(|h| h.unusable),
             support: s.headline.as_ref().and_then(|h| h.support.known()),
@@ -106,7 +116,7 @@ pub(super) fn list_simulations(
     let (simulations, lines) = fitting(rows, 0, simulation_line);
     let next_offset = next_page(offset, simulations.len(), total);
     let mut text = match (total, simulations.len()) {
-        (0, _) if any => "No simulation has this status.".to_owned(),
+        (0, _) if page.any_status > 0 => "No simulation has this status.".to_owned(),
         (0, _) => "No simulations yet.".to_owned(),
         (_, 0) => format!("There are {total} simulations, so none from offset {offset} on."),
         (_, shown) => format!("{shown} of {total} simulations, newest first:"),

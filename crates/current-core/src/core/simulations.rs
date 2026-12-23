@@ -15,11 +15,40 @@ use crate::{
     limits,
     model::Simulation,
     statement::Origin,
-    storage::{NewSimulation, Wait},
+    storage::{NewSimulation, SimulationPageRequest, Wait},
     util::new_id,
 };
 
+/// A part of the list of simulations.
+#[derive(Debug, Clone)]
+pub struct SimulationPage {
+    /// Newest first.
+    pub simulations: Vec<SimulationSummary>,
+    /// How many match, over all pages.
+    pub total: u32,
+    /// How many there are of any status.
+    pub any_status: u32,
+}
+
 impl Core {
+    /// One page of what [`Core::simulations`] returns. Takes as long as the page is, not as
+    /// the list is.
+    pub fn simulation_page(
+        &self,
+        request: &SimulationPageRequest<'_>,
+    ) -> Result<SimulationPage, ApiError> {
+        self.sweep(Wait::Never)?;
+        if let Some(id) = request.space_id {
+            self.store.space(id)?;
+        }
+        let page = self.store.simulation_page(request)?;
+        Ok(SimulationPage {
+            simulations: page.simulations.into_iter().map(views::summary).collect(),
+            total: page.total,
+            any_status: page.any_status,
+        })
+    }
+
     /// Simulations of one space or of all, newest first.
     pub fn simulations(&self, space_id: Option<&str>) -> Result<Vec<SimulationSummary>, ApiError> {
         self.sweep(Wait::Never)?;

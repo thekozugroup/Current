@@ -7,7 +7,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::{
     Store, found,
-    rows::{from_json, json},
+    rows::{all, from_json, json, word},
 };
 use crate::{
     error::{ApiError, ErrorReason},
@@ -30,7 +30,52 @@ pub(crate) struct NewSimulation<'a> {
     pub copied_from: Option<&'a str>,
 }
 
+/// Which part of the list of simulations to read.
+#[derive(Debug, Clone, Copy)]
+pub struct SimulationPageRequest<'a> {
+    /// Only this space.
+    pub space_id: Option<&'a str>,
+    /// Only this status.
+    pub status: Option<SimulationStatus>,
+    /// Skip this many.
+    pub offset: u32,
+    /// Return at most this many.
+    pub limit: u32,
+}
+
+/// One page, newest first.
+#[derive(Debug)]
+pub(crate) struct Page {
+    pub simulations: Vec<Simulation>,
+    /// How many match, over all pages.
+    pub total: u32,
+    /// How many there are of any status.
+    pub any_status: u32,
+}
+
 impl Store {
+    /// Finds and counts in an index, and reads only the simulations on the page.
+    pub(crate) fn simulation_page(
+        &self,
+        request: &SimulationPageRequest<'_>,
+    ) -> Result<Page, ApiError> {
+        let status = request.status.as_ref().map(word).transpose()?;
+        self.read(|c| {
+            let (total, any_status) = c
+                .prepare_cached(&count_query())?
+                .query_row(params![request.space_id, status], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })?;
+            let values = params![request.space_id, status, request.limit, request.offset];
+            let found: Vec<Simulation> = all(c, &page_query(), values, simulation_row)?;
+            Ok(Page {
+                simulations: found.into_iter().map(|s| self.ends.show(s)).collect(),
+                total,
+                any_status,
+            })
+        })
+    }
+
     pub(crate) fn simulations(&self, space_id: Option<&str>) -> Result<Vec<Simulation>, ApiError> {
         self.read(|c| {
             let mut statement = c.prepare_cached(
@@ -234,6 +279,25 @@ impl Store {
 /// Every simulation, with the name of its original.
 pub(super) const SIMULATION: &str = "SELECT s.*, o.name AS original_name FROM simulations s LEFT JOIN simulations o ON o.id = s.copied_from";
 
+/// What the list is found and counted by. A status that is not known counts as failed, like in
+/// [`simulation_row`].
+const LISTED: &str = "SELECT rowid AS row, created_at,
+        CASE WHEN status IN ('draft', 'running', 'completed', 'cancelled') THEN status ELSE 'failed' END AS known
+    FROM simulations WHERE ?1 IS NULL OR space_id = ?1";
+
+fn count_query() -> String {
+    format!("SELECT count(*) FILTER (WHERE ?2 IS NULL OR known = ?2), count(*) FROM ({LISTED})")
+}
+
+fn page_query() -> String {
+    format!(
+        "{SIMULATION} WHERE s.rowid IN (
+            SELECT row FROM ({LISTED}) WHERE ?2 IS NULL OR known = ?2
+            ORDER BY created_at DESC, row DESC LIMIT ?3 OFFSET ?4)
+         ORDER BY s.created_at DESC, s.rowid DESC"
+    )
+}
+
 fn read_simulation(connection: &Connection, id: &str) -> Result<Simulation, ApiError> {
     connection
         .query_row(
@@ -372,4 +436,123 @@ pub(super) fn simulation_row(row: &Row<'_>) -> rusqlite::Result<Simulation> {
         started_at: row.get("started_at")?,
         finished_at: row.get("finished_at")?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::{NewSpace, TEST_SPACE, lock};
+
+    /// The first half in space `s`, the second in `t`. All were made in the same moment, except
+    /// the last one.
+    fn library() -> (tempfile::TempDir, Store) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        store.insert_space(&TEST_SPACE).unwrap();
+        let other = NewSpace {
+            id: "t",
+            ..TEST_SPACE
+        };
+        store.insert_space(&other).unwrap();
+        let states = [
+            "draft",
+            "running",
+            "completed",
+            "failed",
+            "cancelled",
+            "something new",
+        ];
+        for i in 0..24 {
+            let space = if i < 12 { "s" } else { "t" };
+            let id = format!("{i}");
+            let config = SimulationConfig::default();
+            store
+                .insert_simulation(&id, space, &id, &config, &Origin::default())
+                .unwrap();
+            let at = if i == 23 { "2026-01-02" } else { "2026-01-01" };
+            lock(&store.writer)
+                .execute(
+                    "UPDATE simulations SET status = ?2, created_at = ?3 WHERE id = ?1",
+                    [&id, states[i % states.len()], at],
+                )
+                .unwrap();
+        }
+        (dir, store)
+    }
+
+    /// The page is what somebody would cut out of the whole list.
+    #[test]
+    fn a_page_is_a_part_of_the_whole_list() {
+        let (_dir, store) = library();
+        let states = [
+            SimulationStatus::Draft,
+            SimulationStatus::Running,
+            SimulationStatus::Completed,
+            SimulationStatus::Failed,
+            SimulationStatus::Cancelled,
+        ];
+        for space_id in [None, Some("s"), Some("t"), Some("none")] {
+            let inside = store.simulations(space_id).unwrap();
+            for status in states.map(Some).into_iter().chain([None]) {
+                let mut matching = inside.clone();
+                matching.retain(|one| status.is_none_or(|status| one.status == status));
+                for (offset, limit) in [(0, 5), (2, 3), (5, 100), (100, 5)] {
+                    let page = store
+                        .simulation_page(&SimulationPageRequest {
+                            space_id,
+                            status,
+                            offset,
+                            limit,
+                        })
+                        .unwrap();
+                    let cut = matching.iter().skip(offset as usize).take(limit as usize);
+                    assert!(page.simulations.iter().eq(cut), "{space_id:?} {status:?}");
+                    assert_eq!(page.total as usize, matching.len());
+                    assert_eq!(page.any_status as usize, inside.len());
+                }
+            }
+        }
+    }
+
+    /// What is not on the page is found and counted in an index alone. Reading a setup would
+    /// take longer the more simulations there are.
+    #[test]
+    fn a_page_reads_no_simulation_beside_it() {
+        let (_dir, store) = library();
+        lock(&store.writer)
+            .execute(
+                "UPDATE simulations SET config = 'damaged' WHERE id NOT IN ('23', '22')",
+                [],
+            )
+            .unwrap();
+        let mut request = SimulationPageRequest {
+            space_id: None,
+            status: None,
+            offset: 0,
+            limit: 2,
+        };
+        let page = store.simulation_page(&request).unwrap();
+        assert_eq!((page.simulations.len(), page.total), (2, 24));
+        request.limit = 3;
+        assert!(store.simulation_page(&request).is_err());
+
+        let plan = |query: &str| -> Vec<String> {
+            let c = lock(&store.reader);
+            let mut plan = c.prepare(&format!("EXPLAIN QUERY PLAN {query}")).unwrap();
+            for at in 1..=plan.parameter_count() {
+                plan.raw_bind_parameter(at, None::<i64>).unwrap();
+            }
+            let steps = plan.raw_query().mapped(|row| row.get("detail"));
+            steps.collect::<Result<_, _>>().unwrap()
+        };
+        for query in [count_query(), page_query()] {
+            let plan = plan(&query);
+            let scans: Vec<&String> = plan.iter().filter(|s| s.starts_with("SCAN")).collect();
+            assert_eq!(
+                scans,
+                ["SCAN simulations USING COVERING INDEX simulations_by_time"],
+                "{plan:?}"
+            );
+        }
+    }
 }
