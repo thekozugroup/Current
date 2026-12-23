@@ -5,7 +5,7 @@ pub mod types;
 pub(crate) mod validate;
 pub(crate) mod views;
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -23,6 +23,10 @@ use crate::{
     providers::{ProviderPreset, presets},
     util::{clip, quoted_last},
 };
+
+/// How long an app that quits waits for its runs. A stopped run ends within moments, so only a
+/// database that cannot be written takes this long.
+const QUIT_LIMIT: Duration = Duration::from_secs(5);
 
 /// Receives every route. Used to write the contract.
 #[cfg(feature = "contract")]
@@ -62,6 +66,10 @@ routes! {
     "app/info": Empty => AppInfo = |core, _body| core.info()?;
     /// Adds the sample space, or finds it when it is already there.
     "app/sample/load": Empty => SampleLoaded = |core, _body| core.load_sample()?;
+    /// Stops every run of this program, as `simulations/cancel` does, and returns once each has stored how it ended, after 5 seconds at most. For an app that is about to quit.
+    "app/runs/stop": Empty => RunsStopped = |core, _body| RunsStopped {
+        still_running: core.stop_all_runs(QUIT_LIMIT).await?,
+    };
 
     /// Every space, oldest first.
     "spaces/list": Empty => Vec<Space> = |core, _body| core.spaces()?;

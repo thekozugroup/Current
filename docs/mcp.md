@@ -312,7 +312,7 @@ endpoint takes for one reply and on how many requests go at once (`concurrency`)
 - **A run lives in the server process.** When the client closes the server, runs that the
   server started are stopped at once and saved as cancelled, with what they had collected.
   If the process is killed outright, the run is shown as running for up to 90 seconds and
-  then as failed with "Interrupted".
+  then as failed, with a sentence that says Current stopped before the run was finished.
 - Running a failed or cancelled simulation again deletes what it had collected. So does a new
   setup. Both `run_simulation` and `update_simulation` ask for `discard_previous: true`
   first. Another name or space deletes nothing.

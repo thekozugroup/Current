@@ -22,6 +22,7 @@ maps each route name to `{ request, response }`.
 |---|---|---|---|
 | `app/info` | `Empty` | `AppInfo` | Version, data folder and whether there is any data yet. |
 | `app/sample/load` | `Empty` | `SampleLoaded` | Adds the sample space, or finds it when it is already there. |
+| `app/runs/stop` | `Empty` | `RunsStopped` | Stops every run of this program, as `simulations/cancel` does, and returns once each has stored how it ended, after 5 seconds at most. For an app that is about to quit. |
 | `spaces/list` | `Empty` | `Array<Space>` | Every space, oldest first. |
 | `spaces/create` | `SpaceCreate` | `Space` | Creates a space. |
 | `spaces/update` | `SpaceUpdate` | `Space` | Renames a space or changes its notes. |
@@ -90,7 +91,7 @@ maps each route name to `{ request, response }`.
 | `stored_key_new_host` | A stored key would go to another host, named in `host` |
 | `key_rejected` | The endpoint rejected the key |
 | `timeout` | The endpoint did not reply in time |
-| `interrupted` | The run lost its process |
+| `interrupted` | The program stopped before its run was finished, for example in a crash |
 | `revision_changed` | The simulation is not as it was when you read it |
 | `already_running`, `already_completed` | The simulation is running, or finished |
 
@@ -117,6 +118,13 @@ No endpoint is asked, so a wrong key only shows when the run starts. In Rust,
 `Core::check_setup` returns the same list. A completed simulation keeps its setup: use `simulations/duplicate` to change
 something and run again. The copy keeps the statement and the seed, so
 `simulations/compare` shows the effect of what you changed.
+
+**Quitting during a run.** A run lives in the program that started it. `ownRuns` of `app/info`
+has the simulations that this program runs right now, so an app can ask first. Then
+`app/runs/stop` ends them as `simulations/cancel` does and returns once each has stored how it
+ended, after 5 seconds at most. Runs of the MCP server go on. A run that was cut off anyway
+is shown as running for up to 90 seconds, then as `failed` with the reason `interrupted`, and
+keeps what it had collected.
 
 **Changing a stopped run.** New setup for a failed or cancelled simulation deletes what
 that run collected and makes it a draft again, because old answers do not belong to a new

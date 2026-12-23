@@ -2,7 +2,7 @@
 
 use std::{
     sync::{Arc, Mutex, OnceLock, TryLockError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use super::{
@@ -131,6 +131,32 @@ impl Core {
         self.closing.cancel();
     }
 
+    /// Stops every run of this process as [`Core::cancel_simulation`] does, and waits until
+    /// each has stored how it ended, for a program that is about to quit. After `limit` it
+    /// returns the simulations whose runs have not: something keeps the database from being
+    /// written. Those are found later, like any run that was cut off. Runs that start
+    /// afterwards go on, in case the program does not quit after all.
+    pub async fn stop_all_runs(&self, limit: Duration) -> Result<Vec<String>, ApiError> {
+        let end = Instant::now() + limit;
+        loop {
+            let left = self.own_runs();
+            for id in &left {
+                self.stop_runs(id);
+            }
+            if left.is_empty() || Instant::now() >= end {
+                return Ok(left);
+            }
+            pause(Duration::from_millis(50)).await?;
+        }
+    }
+
+    /// Simulations with a run of this process, which ends when the process does.
+    pub(super) fn own_runs(&self) -> Vec<String> {
+        (locked(&self.runs).values())
+            .map(|run| run.simulation_id.clone())
+            .collect()
+    }
+
     /// Whether this process has no run going on or starting. Does not wait either.
     pub fn is_idle(&self) -> bool {
         match self.runs.try_lock() {
@@ -162,9 +188,7 @@ impl Core {
                 on_change(&state);
                 last = Some(state.progress);
             }
-            // On our own runtime, so callers do not need one with a timer.
-            let pause = runtime()?.spawn(tokio::time::sleep(Duration::from_millis(400)));
-            let _ = pause.await;
+            pause(Duration::from_millis(400)).await?;
         }
     }
 
@@ -180,9 +204,12 @@ impl Core {
 
     /// Marks runs that lost their process, so no list shows them as running forever.
     pub(super) fn sweep(&self, wait: Wait) -> Result<(), ApiError> {
-        let mine: Vec<String> = (locked(&self.runs).values())
-            .map(|run| run.simulation_id.clone())
-            .collect();
-        self.store.sweep_stale(&mine, wait)
+        self.store.sweep_stale(&self.own_runs(), wait)
     }
+}
+
+/// Waits on our own runtime, so callers do not need one with a timer.
+async fn pause(time: Duration) -> Result<(), ApiError> {
+    let _ = runtime()?.spawn(tokio::time::sleep(time)).await;
+    Ok(())
 }

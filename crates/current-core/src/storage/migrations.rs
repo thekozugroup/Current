@@ -231,6 +231,12 @@ pub(super) const MIGRATIONS: &[&str] = &[
     ALTER TABLE simulations ADD COLUMN error_reason TEXT;
     UPDATE simulations SET error_reason = 'interrupted' WHERE error = 'Interrupted';
     ",
+    // 9: a run that was cut off says what happened and what to do.
+    r"
+    UPDATE simulations
+        SET error = 'Current stopped before this run was finished. Run it again to get the full result.'
+        WHERE error_reason = 'interrupted';
+    ",
 ];
 
 /// The error for a file that this version is too old for.

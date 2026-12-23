@@ -361,3 +361,59 @@ async fn a_stopped_run_waits_for_nothing() {
         assert!(took < Duration::from_secs(2), "{what}: {took:?}");
     }
 }
+
+/// Starts a run and waits until people are being asked.
+async fn started(lab: &Lab) -> String {
+    let id = lab.create(lab.config()).await;
+    lab.call("simulations/run", json!({"id": id})).await;
+    asked_for(lab, "Would guests accept").await;
+    id
+}
+
+/// An app that quits does so between two rounds as well as during a long reply. Its runs end
+/// like stopped ones, not like ones that were cut off.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_that_quits_stops_its_runs_first() {
+    let lab = Lab::new("openai", Fault::None, 400).await;
+    let (first, second) = (started(&lab).await, started(&lab).await);
+    let mut own = lab.call("app/info", json!({})).await["ownRuns"].clone();
+    own.as_array_mut()
+        .unwrap()
+        .sort_by_key(|id| *id != first.as_str());
+    assert_eq!(own, json!([first, second]));
+
+    let stopped = lab.call("app/runs/stop", json!({})).await;
+    assert_eq!(stopped, json!({"stillRunning": []}));
+    // Read as they are, without waiting: the ends are stored.
+    let db = database(&lab);
+    for id in [&first, &second] {
+        let end: (String, Option<String>, bool) = db
+            .query_row(
+                "SELECT status, error, finished_at IS NOT NULL FROM simulations WHERE id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(end, ("cancelled".to_owned(), None, true));
+    }
+    assert_eq!(lab.call("app/info", json!({})).await["ownRuns"], json!([]));
+
+    // Somebody who stays after all can go on.
+    let again = started(&lab).await;
+    assert_eq!(lab.wait(&again).await["status"], "completed");
+}
+
+/// Nothing keeps an app from quitting for long, not even a database that is held.
+#[tokio::test(flavor = "multi_thread")]
+async fn quitting_waits_only_so_long() {
+    let lab = Lab::new("openai", Fault::None, 100).await;
+    let id = started(&lab).await;
+    let db = database(&lab);
+    db.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let begun = std::time::Instant::now();
+    let left = lab.core.stop_all_runs(Duration::from_millis(300)).await;
+    assert_eq!(left.unwrap(), std::slice::from_ref(&id));
+    assert!(begun.elapsed() < Duration::from_secs(3));
+    db.execute_batch("ROLLBACK").unwrap();
+    assert_eq!(lab.wait(&id).await["status"], "cancelled");
+}

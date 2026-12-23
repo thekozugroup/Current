@@ -154,6 +154,7 @@ impl Core {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             data_dir: self.data_dir.to_string_lossy().into_owned(),
             empty: self.store.spaces()?.is_empty() && self.store.providers()?.is_empty(),
+            own_runs: self.own_runs(),
         })
     }
 

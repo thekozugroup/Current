@@ -451,7 +451,10 @@ async fn a_run_without_its_process_is_marked_as_failed() {
         .unwrap();
     let list = lab.call("simulations/list", json!({})).await;
     assert_eq!(list[0]["status"], "failed");
-    assert!(!list[0]["error"].as_str().unwrap().is_empty());
+    assert_eq!(
+        list[0]["error"],
+        "Current stopped before this run was finished. Run it again to get the full result."
+    );
     assert_eq!(list[0]["errorReason"], "interrupted");
     // It ended with its last sign of life, not when somebody looked.
     assert_eq!(list[0]["finishedAt"], "2001-09-09T01:46:40.000Z");

@@ -158,6 +158,11 @@ export type AppInfo = {
   dataDir: string;
   /** Whether there is no space and no endpoint yet, and so no simulation either. */
   empty: boolean;
+  /**
+   * Simulations that this program runs right now. Quitting it ends them. Runs of the MCP
+   * server are not among them and go on.
+   */
+  ownRuns?: Array<string>;
 };
 
 /** Stance bands. Support is above +0.2, oppose is below -0.2. */
@@ -1448,6 +1453,15 @@ export type RunState = {
   remoteText: string | null;
 };
 
+/** What came of stopping every run. */
+export type RunsStopped = {
+  /**
+   * Simulations whose runs have not stored their end within the time. Empty when all are
+   * over.
+   */
+  stillRunning: Array<string>;
+};
+
 /** Where the sample is. */
 export type SampleLoaded = {
   /** Sample space. */
@@ -2105,6 +2119,8 @@ export interface Routes {
   "app/info": { request: Empty; response: AppInfo };
   /** Adds the sample space, or finds it when it is already there. */
   "app/sample/load": { request: Empty; response: SampleLoaded };
+  /** Stops every run of this program, as `simulations/cancel` does, and returns once each has stored how it ended, after 5 seconds at most. For an app that is about to quit. */
+  "app/runs/stop": { request: Empty; response: RunsStopped };
   /** Every space, oldest first. */
   "spaces/list": { request: Empty; response: Array<Space> };
   /** Creates a space. */

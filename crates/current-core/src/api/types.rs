@@ -52,6 +52,20 @@ pub struct AppInfo {
     pub data_dir: String,
     /// Whether there is no space and no endpoint yet, and so no simulation either.
     pub empty: bool,
+    /// Simulations that this program runs right now. Quitting it ends them. Runs of the MCP
+    /// server are not among them and go on.
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub own_runs: Vec<String>,
+}
+
+/// What came of stopping every run.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RunsStopped {
+    /// Simulations whose runs have not stored their end within the time. Empty when all are
+    /// over.
+    pub still_running: Vec<String>,
 }
 
 /// Where the sample is.

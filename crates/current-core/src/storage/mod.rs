@@ -1008,6 +1008,21 @@ mod tests {
         }
     }
 
+    /// Runs that were cut off under an earlier version say the same as those of today.
+    #[test]
+    fn an_old_word_for_a_run_that_was_cut_off_becomes_a_sentence() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("current.db");
+        database_of_version(&path, 7);
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch("UPDATE simulations SET status = 'failed', error = 'Interrupted'")
+            .unwrap();
+        drop(old);
+        let simulation = Store::open(dir.path()).unwrap().simulation("sim1").unwrap();
+        assert_eq!(simulation.error.as_deref(), Some(INTERRUPTED));
+        assert_eq!(simulation.error_reason, Some(ErrorReason::Interrupted));
+    }
+
     #[test]
     fn a_database_in_use_is_busy_and_not_broken() {
         let dir = tempfile::tempdir().unwrap();

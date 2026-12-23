@@ -117,7 +117,8 @@ pub(crate) enum Wait {
 }
 
 /// The error of a run whose process was gone, or looked gone to another one.
-pub const INTERRUPTED: &str = "Interrupted";
+pub const INTERRUPTED: &str =
+    "Current stopped before this run was finished. Run it again to get the full result.";
 
 impl Store {
     /// Moves a simulation to `running` and clears whatever an earlier run left. The setup
