@@ -59,6 +59,7 @@ function StartFrom(props: { form: EndpointForm }) {
 function Address(props: { form: EndpointForm }) {
   const { form } = props;
   const addressHint = () => `Leave out ${form.kind() === "anthropic" ? "/v1/messages" : "/chat/completions"}.`;
+  const savedThing = () => (form.hasKey() && !form.apiKey() ? "key" : "headers");
   return (
     <>
       <View class="gap-1.5">
@@ -74,18 +75,32 @@ function Address(props: { form: EndpointForm }) {
         />
         <FieldMessage error={form.errors().kind} />
       </View>
-      <Input
-        literal
-        label="Base URL"
-        testID="endpoint-url"
-        placeholder="https://api.example.com/v1"
-        hint={form.service() === null ? addressHint() : undefined}
-        spokenHint={addressHint()}
-        error={form.errors().baseUrl}
-        value={form.baseUrl()}
-        onSubmit={() => void form.save()}
-        onChange={edit(form, "baseUrl", form.baseUrl.set)}
-      />
+      <View class="gap-2">
+        <Input
+          literal
+          label="Base URL"
+          testID="endpoint-url"
+          placeholder="https://api.example.com/v1"
+          hint={form.service() === null ? addressHint() : undefined}
+          spokenHint={addressHint()}
+          error={form.errors().baseUrl}
+          value={form.baseUrl()}
+          onSubmit={() => void form.save()}
+          onChange={edit(form, "baseUrl", form.baseUrl.set)}
+        />
+        <If when={form.heldBackFrom()}>
+          {(host) => (
+            <View class="flex-row">
+              <Button
+                label={`Send saved ${savedThing()} there`}
+                spokenLabel={`Send saved ${savedThing()} to ${host()}`}
+                testID="endpoint-send-saved"
+                onPress={form.sendSaved}
+              />
+            </View>
+          )}
+        </If>
+      </View>
     </>
   );
 }

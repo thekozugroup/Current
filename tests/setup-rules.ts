@@ -4,7 +4,7 @@
  * `crates/current-core/src`. `.live/rules.test.tsx` holds the fake against the engine.
  */
 import { LIMITS } from "../src/api/limits";
-import type { Estimate, FieldError, Provider, SimulationConfig } from "../src/api/types";
+import type { ErrorReason, Estimate, FieldError, Provider, SimulationConfig } from "../src/api/types";
 import { fill, setup as words, warnings as say } from "./engine-sentences";
 
 /** Most of the background that a run reads, in characters. */
@@ -45,8 +45,8 @@ export function tidy(config: SimulationConfig): SimulationConfig {
 /** Collects what is wrong, by input. */
 function checker() {
   const found: FieldError[] = [];
-  const need = (ok: boolean, field: string, message: string): void => {
-    if (!ok) found.push({ field: `config.${field}`, message });
+  const need = (ok: boolean, field: string, message: string, reason: ErrorReason | null = null): void => {
+    if (!ok) found.push({ field: `config.${field}`, message, reason });
   };
   return { found, need };
 }
@@ -90,11 +90,15 @@ export function outOfRange(config: SimulationConfig, maxTemperature: number = LI
   });
   events.forEach((event, i) => short(event.content, 2_000, `events[${i}].content`, "the event"));
   short(config.model, 200, "model", "the model name");
+  need(!isKey(config.model), "model", words.keyAsModel, "looks_like_key");
   population.segments.forEach((segment, i) =>
     need(within(segment.share, share.min, share.max), `population.segments[${i}].share`, fill(words.share, share.max)),
   );
   return found;
 }
+
+/** What the fake takes for a pasted key. */
+export const isKey = (text: string | null | undefined): boolean => /^sk-/.test(text ?? "");
 
 /** What a setup still lacks to run on `provider`, which is `undefined` when it was deleted. */
 export function missing(config: SimulationConfig, provider: Provider | undefined): FieldError[] {
@@ -208,7 +212,7 @@ export function estimateOf(config: SimulationConfig, problems: FieldError[]): Es
   const segments = population.segments.map(({ id, name }, at) => ({ segmentId: id, name, size: sizes[at] ?? 0 }));
   return {
     calls,
-    secondQuestionCalls: prepare + baseline + stability + rounds + finalPoll,
+    secondQuestionCalls: prepare + baseline + stability + rounds + finalPoll + report,
     maxCalls: 2 * most,
     promptTokens: steps.reduce((sum, [count, sent]) => sum + count * sent, 0),
     completionTokens: steps.reduce((sum, [count, , got]) => sum + count * got, 0),

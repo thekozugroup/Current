@@ -1,5 +1,5 @@
 import { Current } from "current-native";
-import type { ApiError as ApiErrorBody, ErrorCode, FieldError, RouteName, Routes } from "./types";
+import type { ApiError as ApiErrorBody, ErrorCode, ErrorReason, FieldError, RouteName, Routes } from "./types";
 
 /**
  * Why a request failed: a `code` to branch on, a `message` written for the person using the app, and the
@@ -8,15 +8,21 @@ import type { ApiError as ApiErrorBody, ErrorCode, FieldError, RouteName, Routes
 export class ApiError extends Error implements ApiErrorBody {
   readonly code: ErrorCode;
   readonly fields: FieldError[];
+  /** What exactly went wrong, where `code` does not say it all. */
+  readonly reason: ErrorReason | null;
+  /** The new host that would get a saved key, when `reason` is `stored_key_new_host`. */
+  readonly host: string | null;
   /** What the endpoint itself answered, when the failure came from one. Never part of `message`. */
   readonly remoteText: string | null;
 
-  constructor({ code, message, fields, remoteText }: ApiErrorBody) {
+  constructor({ code, message, fields, remoteText, reason = null, host = null }: ApiErrorBody) {
     super(message);
     this.name = "ApiError";
     this.code = code;
     this.fields = fields;
     this.remoteText = remoteText;
+    this.reason = reason;
+    this.host = host;
   }
 }
 
@@ -32,6 +38,8 @@ export function normalizeError(reason: unknown): ApiError {
         message: parsed.message,
         fields: parsed.fields ?? [],
         remoteText: typeof parsed.remoteText === "string" ? parsed.remoteText : null,
+        reason: parsed.reason,
+        host: parsed.host,
       });
     }
   } catch {

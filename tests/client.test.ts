@@ -18,6 +18,14 @@ test("an error of the core comes back whole", () => {
   expect(error.remoteText).toBe(null);
 });
 
+test("an error says what exactly went wrong and which host it is about, or null", () => {
+  const known = { code: "invalid", message: "Enter the key.", fields: [], remoteText: null };
+  const { reason, host } = normalizeError(rejection({ ...known, reason: "stored_key_new_host", host: "new.example:8080" }));
+  expect({ reason, host }).toEqual({ reason: "stored_key_new_host", host: "new.example:8080" });
+  const without = normalizeError(rejection(known));
+  expect([without.reason, without.host]).toEqual([null, null]);
+});
+
 test("an endpoint's own words stay apart from the message, and as they are", () => {
   const error = normalizeError(
     rejection({ code: "provider", message: "The endpoint reported an error.", fields: [], remoteText: "No provider left" }),

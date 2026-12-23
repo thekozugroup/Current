@@ -1,6 +1,6 @@
 /** The rules of the setup form and the settings that need no window. */
 import { describe, expect, test } from "nsh/test";
-import type { SimulationConfig, SimulationStatus } from "../../src/api/types";
+import type { ErrorReason, SimulationConfig, SimulationStatus } from "../../src/api/types";
 import { fromHere } from "../../src/pages/settings/endpoints";
 import { clientConfig, serverCommand, shellCommand } from "../../src/pages/settings/mcp";
 import { conflictBetween } from "../../src/pages/setup/conflicts";
@@ -86,10 +86,10 @@ describe("the MCP server's command", () => {
 
 test("a failure that leads to Settings says there what to do, and any other stays as it is", () => {
   const steps = { key: "Check the key above", timeout: "Raise the timeout under Advanced" };
-  const say = (message: string): string => fromHere({ tone: "danger", message }, steps).message;
-  expect(say(fill(failures.key, 401))).toBe("The endpoint rejected the API key (401). Check the key above.");
-  expect(say(fill(failures.timeout, 120))).toBe("The endpoint did not reply within 120 seconds. Raise the timeout under Advanced or pick a faster model.");
-  expect(say("The endpoint reported an error.")).toBe("The endpoint reported an error.");
+  const say = (message: string, reason: ErrorReason | null): string => fromHere({ tone: "danger", message, reason }, steps).message;
+  expect(say(fill(failures.key, 401), "key_rejected")).toBe("The endpoint rejected the API key (401). Check the key above.");
+  expect(say(fill(failures.timeout, 120), "timeout")).toBe("The endpoint did not reply within 120 seconds. Raise the timeout under Advanced or pick a faster model.");
+  expect(say("The endpoint reported an error.", null)).toBe("The endpoint reported an error.");
 });
 
 test("only an endpoint that someone else runs may charge", () => {

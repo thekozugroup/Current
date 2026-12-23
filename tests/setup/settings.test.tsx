@@ -2,6 +2,7 @@ import { describe, expect, test, type App } from "nsh/test";
 import { PLAIN, REFUSED, REMOTE, USUAL_FOLDER } from "../fake-core";
 import type { Setting } from "../FakeApp";
 import { choose, headless, openFake } from "../open-fake";
+import { still } from "../shoot";
 
 async function settings(section: string, setting: Setting = {}): Promise<App> {
   const app = await openFake("../FakeApp.tsx", { library: true, ...setting });
@@ -126,6 +127,49 @@ describe("endpoints", () => {
     await app.press("role:dialog >> role:button[Advanced]");
     expect(app.shows("id:endpoint-key")).toBe(true);
     expect(app.shows("id:endpoint-env")).toBe(true);
+  });
+
+  const moveTo = async (address: string): Promise<App> => {
+    const app = await settings("Endpoints", { endpoints: 1 });
+    await app.press("role:button[Edit]");
+    await app.press("role:dialog >> role:button[Advanced]");
+    await setAddress(app, address);
+    return app;
+  };
+
+  test("holds a saved key back from a new host until the key is entered again", async () => {
+    const app = await moveTo("https://new.example.com:8080/v1");
+    await app.press("id:endpoint-save");
+    await app.waitFor("text:/^The saved key belongs to api.openai.com. Enter the key for new.example.com:8080/");
+    expect(app.accessibility("id:endpoint-url")?.description).toContain("The saved key belongs to");
+    await app.type("id:endpoint-key", KEY);
+    expect(app.shows("text:/^The saved key belongs to/")).toBe(false);
+    expect(app.shows("id:endpoint-send-saved")).toBe(false);
+    await app.press("id:endpoint-save");
+    await app.waitFor("text:/new.example.com:8080/");
+    await app.waitFor("role:dialog", { state: "gone" });
+  });
+
+  test("sends a saved key to a new host once that is confirmed, and to no other", async () => {
+    const app = await moveTo("https://new.example.com/v1");
+    await app.press("role:button[Test connection]");
+    await app.waitFor("id:endpoint-send-saved");
+    expect(app.accessibility("id:endpoint-send-saved")?.label).toBe("Send saved key to new.example.com");
+    await still(app);
+    await app.press("id:endpoint-send-saved");
+    // It goes on with the test that was refused.
+    await app.waitFor("text:gpt-5-mini replied in 640 ms.");
+    expect(app.shows("id:endpoint-send-saved")).toBe(false);
+    await setAddress(app, "https://other.example.com/v1");
+    await app.press("id:endpoint-save");
+    await app.waitFor("text:/Enter the key for other.example.com/");
+    await setAddress(app, "https://new.example.com/v1");
+    expect(app.shows("id:endpoint-send-saved")).toBe(false);
+    // The test was confirmed for this host, so saving does not ask again.
+    await app.press("id:endpoint-save");
+    await app.waitFor("role:dialog", { state: "gone" });
+    await app.waitFor("text:/new.example.com/");
+    expect(app.shows("text:Key saved")).toBe(true);
   });
 
   test("refuses a pasted key where it was typed, without repeating it", async () => {

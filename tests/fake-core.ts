@@ -9,12 +9,15 @@ import type { Transport } from "../src/api/client";
 import type {
   ApiError,
   ConfigDraft,
+  ErrorReason,
   Estimate,
   FieldError,
   Progress,
   Provider,
   ProviderDraft,
   ProviderPreset,
+  ProviderProbe,
+  ProviderWarning,
   RouteName,
   Routes,
   RunState,
@@ -26,29 +29,30 @@ import type {
   Usage,
 } from "../src/api/types";
 import { endpoint as endpointWords, failures, fill, refusals } from "./engine-sentences";
-import { carryOver, estimateOf, missing, type Origin, originOf, outOfRange, statementWarnings, tidy } from "./setup-rules";
+import { carryOver, estimateOf, isKey, missing, type Origin, originOf, outOfRange, statementWarnings, tidy } from "./setup-rules";
 
 type Answers = { [R in RouteName]?: (body: Routes[R]["request"]) => unknown };
 
 const now = "2026-01-05T09:00:00Z";
 
 /** What the bridge rejects with. */
-const fail = (error: Omit<ApiError, "fields" | "remoteText"> & { fields?: FieldError[]; remoteText?: string }): never => {
-  throw new Error(JSON.stringify({ fields: [], remoteText: null, ...error }));
+const fail = (error: Pick<ApiError, "code" | "message"> & Partial<ApiError>): never => {
+  throw new Error(JSON.stringify({ fields: [], remoteText: null, reason: null, host: null, ...error }));
 };
-const conflict = (message: string): never => fail({ code: "conflict", message });
+const conflict = (message: string, reason?: ErrorReason): never => fail({ code: "conflict", message, reason });
 /** Refuses what was sent when something is wrong with it, with every problem at its input. */
-const refuse = (fields: FieldError[]): void => {
+const refuse = (fields: FieldError[], host?: string): void => {
   const [first, ...rest] = fields;
   if (!first) return;
   const more = fill(refusals.moreFields, first.message, rest.length, rest.length === 1 ? "field needs" : "fields need");
-  fail({ code: "invalid", message: rest.length > 0 ? more : first.message, fields });
+  const reason = fields.find((field) => field.reason)?.reason;
+  fail({ code: "invalid", message: rest.length > 0 ? more : first.message, fields, reason, host });
 };
 /** A name without spaces around it, which has to be there and to be short enough. */
 const named = (name: string, max: number): string => {
   const kept = name.trim();
-  if (!kept) refuse([{ field: "name", message: refusals.name }]);
-  if ([...kept].length > max) refuse([{ field: "name", message: fill(refusals.nameTooLong, max) }]);
+  if (!kept) refuse([{ field: "name", message: refusals.name, reason: null }]);
+  if ([...kept].length > max) refuse([{ field: "name", message: fill(refusals.nameTooLong, max), reason: null }]);
   return kept;
 };
 /** The quoted text ends the sentence, whose full stop a mark of its own replaces. */
@@ -96,8 +100,7 @@ const RUNS_ELSEWHERE: Record<string, SimulationStatus | undefined> = {
 /** What the agent makes of such a question. */
 export const AGENT_QUESTION = "What does the agent want to know?";
 
-/** What the fake takes for a pasted key, and for something that may be one. */
-const isKey = (text: string | null | undefined): boolean => /^sk-/.test(text ?? "");
+/** What the fake takes for something that may be a key. */
 const MAYBE_KEY = /[0-9a-f]{32}/;
 
 /** What an endpoint at `REFUSED` says itself. */
@@ -106,7 +109,7 @@ export const REMOTE = "Incorrect API key provided. You can find your key in the 
 /** What the core makes of that. */
 export const KEY_REFUSED = fill(failures.key, 401);
 /** What it says when it cannot write. */
-export const NOT_WRITTEN = fill(refusals.database, "database or disk is full");
+export const NOT_WRITTEN = refusals.diskFull;
 /** Where the core keeps its data unless told otherwise. */
 export const USUAL_FOLDER = "/home/me/.local/share/current";
 
@@ -126,8 +129,11 @@ export interface Scenario {
   delays?: { [R in RouteName]?: number };
 }
 
-/** The host of an address, with its port. */
-const hostOf = (url: string): string => /^https?:\/\/([^/]+)/.exec(url)?.[1] ?? "";
+/** The host of an address, with its port unless that is the usual one. */
+const hostOf = (url: string): string => {
+  const [, scheme, host = ""] = /^(https?):\/\/([^/]+)/i.exec(url) ?? [];
+  return host.toLowerCase().replace(scheme?.toLowerCase() === "https" ? /:443$/ : /:80$/, "");
+};
 const isLoopback = (host: string): boolean => /^(localhost|127\.[\d.]+|\[::1\])(:\d+)?$/.test(host);
 /** Headers that never carry a secret. */
 const PUBLIC_HEADERS = ["anthropic-beta", "anthropic-version", "http-referer", "openai-organization", "openai-project", "user-agent", "x-title"];
@@ -173,6 +179,7 @@ const defaults: SimulationConfig = {
 const NO_RUN = {
   status: "draft",
   error: null,
+  errorReason: null,
   remoteText: null,
   usage: noUsage,
   headline: null,
@@ -230,6 +237,7 @@ export function fakeCore({
       config: whole,
       progress: progress(status, round, whole.rounds),
       error: status === "failed" ? KEY_REFUSED : null,
+      errorReason: status === "failed" ? "key_rejected" : null,
       usage: noUsage,
       headline: null,
       // A run writes a statement when the person did not.
@@ -260,6 +268,7 @@ export function fakeCore({
     rounds: config.rounds,
     populationSize: config.population.size,
     error: rest.error,
+    errorReason: rest.errorReason,
     headline: rest.headline,
     sample: rest.sample,
     revision: rest.revision,
@@ -269,10 +278,11 @@ export function fakeCore({
     startedAt: rest.startedAt,
     finishedAt: rest.finishedAt,
   });
-  const provider = (draft: ProviderDraft, before?: Provider): Provider => {
+  /** An endpoint with a draft put on top. What was saved for one host goes to another only when `sendKeyTo` names it. */
+  const provider = (draft: ProviderDraft, before?: Provider, sendKeyTo?: string | null): Provider => {
     const problems: FieldError[] = [];
-    const need = (ok: boolean, field: string, message: string): void => {
-      if (!ok) problems.push({ field, message });
+    const need = (ok: boolean, field: string, message: string, reason: ErrorReason | null = null): void => {
+      if (!ok) problems.push({ field, message, reason });
     };
     const name = (draft.name ?? before?.name ?? "").trim();
     const baseUrl = (draft.baseUrl ?? before?.baseUrl ?? "").trim().replace(/\/+$/, "");
@@ -281,12 +291,12 @@ export function fakeCore({
     const timeoutSecs = draft.timeoutSecs ?? before?.timeoutSecs ?? 120;
     const apiKeyEnv = (draft.apiKeyEnv ?? before?.apiKeyEnv ?? "").trim() || null;
     const headers = Object.entries(draft.headers ?? before?.headers ?? {});
-    need(!isKey(name), "name", endpointWords.keyAsName);
+    need(!isKey(name), "name", endpointWords.keyAsName, "looks_like_key");
     need(hostOf(baseUrl) !== "", "baseUrl", endpointWords.url);
-    need(!isKey(defaultModel), "defaultModel", endpointWords.keyAsModel);
-    models.forEach((model, i) => need(!isKey(model), `models[${i}]`, endpointWords.keyAsModel));
-    need(!headers.some(([header]) => isKey(header)), "headers", endpointWords.keyAsHeader);
-    need(!isKey(apiKeyEnv), "apiKeyEnv", endpointWords.keyAsVariable);
+    need(!isKey(defaultModel), "defaultModel", endpointWords.keyAsModel, "looks_like_key");
+    models.forEach((model, i) => need(!isKey(model), `models[${i}]`, endpointWords.keyAsModel, "looks_like_key"));
+    need(!headers.some(([header]) => isKey(header)), "headers", endpointWords.keyAsHeader, "looks_like_key");
+    need(!isKey(apiKeyEnv), "apiKeyEnv", endpointWords.keyAsVariable, "looks_like_key");
     need(timeoutSecs >= LIMITS.timeout.min && timeoutSecs <= LIMITS.timeout.max, "timeoutSecs", endpointWords.timeout);
     refuse(problems);
 
@@ -297,14 +307,18 @@ export function fakeCore({
     const { sent } = endpointWords;
     const secretHeaders = headers.some(([header]) => !isPublic(header));
     const what = stored ? (secretHeaders ? sent.both : sent.key) : secretHeaders ? sent.headers : sent.prompts;
-    const moved = before !== undefined && stored && keepsKey && hostOf(before.baseUrl) !== host;
-    const warnings = [
-      ...(moved ? [fill(endpointWords.moved, host, hostOf(before.baseUrl))] : []),
+    const keptHeaders = headers.some(([header, value]) => !isPublic(header) && (!draft.headers || value.trim() === "[hidden]"));
+    const heldBack = stored && keepsKey ? endpointWords.keyHeldBack : keptHeaders ? endpointWords.headersHeldBack : null;
+    if (before && heldBack && hostOf(before.baseUrl) !== host && sendKeyTo?.trim().toLowerCase() !== host) {
+      const message = fill(heldBack, hostOf(before.baseUrl), host);
+      refuse([{ field: "baseUrl", message, reason: "stored_key_new_host" }], host);
+    }
+    const warnings: ProviderWarning[] = [
       ...(baseUrl.startsWith("http:") && !isLoopback(host)
-        ? [fill(endpointWords.unencrypted, what, host.replace(/:\d+$/, ""))]
+        ? [{ reason: "unencrypted" as const, message: fill(endpointWords.unencrypted, what, host.replace(/:\d+$/, "")) }]
         : []),
       ...([defaultModel, ...models].some((model) => MAYBE_KEY.test(model))
-        ? [fill(endpointWords.inTheOpen, endpointWords.modelInTheOpen, endpointWords.harmless)]
+        ? [{ reason: "looks_like_key" as const, message: fill(endpointWords.inTheOpen, endpointWords.modelInTheOpen, endpointWords.harmless) }]
         : []),
     ];
     return {
@@ -317,7 +331,8 @@ export function fakeCore({
       headers: Object.fromEntries(headers.map(([header, value]) => [header, isPublic(header) ? value : "[hidden]"])),
       apiKeyEnv,
       keySource: stored ? "stored" : "none",
-      warning: warnings.join(" ") || null,
+      warning: warnings.map(({ message }) => message).join(" ") || null,
+      warnings,
       timeoutSecs,
       createdAt: before?.createdAt ?? now,
       updatedAt: now,
@@ -329,14 +344,15 @@ export function fakeCore({
   const spaceThere = (id: string): void => {
     if (!otherSpaces.includes(id)) found(spaces, id, "space");
   };
-  const probed = ({ id, draft }: { id?: string | null; draft?: ProviderDraft | null }): Provider => {
+  const probed = ({ id, draft, model, sendKeyTo }: ProviderProbe): Provider => {
+    if (isKey(model)) refuse([{ field: "model", message: endpointWords.keyAsModel, reason: "looks_like_key" }]);
     const saved = id ? found(providers, id, "endpoint") : undefined;
-    return saved && !draft ? saved : provider(draft ?? {}, saved);
+    return saved && !draft ? saved : provider(draft ?? {}, saved, sendKeyTo);
   };
   /** Asks an endpoint for something, which one of them refuses. */
   const asked = <T>({ baseUrl }: Provider, answer: T): T =>
-    baseUrl === REFUSED ? fail({ code: "provider", message: KEY_REFUSED, remoteText: REMOTE }) : answer;
-  const runState = ({ id, status, progress: at, usage, headline, error, remoteText, revision }: Simulation): RunState => ({
+    baseUrl === REFUSED ? fail({ code: "provider", message: KEY_REFUSED, reason: "key_rejected", remoteText: REMOTE }) : answer;
+  const runState = ({ id, status, progress: at, usage, headline, error, errorReason, remoteText, revision }: Simulation): RunState => ({
     id,
     revision,
     status,
@@ -344,6 +360,7 @@ export function fakeCore({
     usage,
     headline,
     error,
+    errorReason,
     remoteText,
   });
   const put = (changed: Simulation): Simulation => {
@@ -365,7 +382,7 @@ export function fakeCore({
     else put({ ...before, config: { ...before.config, question: AGENT_QUESTION }, revision });
   };
   const sameRevision = (expected: number | null | undefined, stored: number): void => {
-    if (typeof expected === "number" && expected !== stored) conflict(refusals.changed);
+    if (typeof expected === "number" && expected !== stored) conflict(refusals.changed, "revision_changed");
   };
   /** What a caller sends of a setup, with the engine's own values for the rest. */
   const checked = (draft: ConfigDraft): SimulationConfig => {
@@ -449,7 +466,7 @@ export function fakeCore({
     "spaces/list": () => spaces.map(counted),
     "spaces/create": ({ name }) => {
       const kept = named(name, LIMITS.spaceName);
-      return kept === UNSAVABLE ? fail({ code: "storage", message: NOT_WRITTEN }) : space(kept);
+      return kept === UNSAVABLE ? fail({ code: "storage", message: NOT_WRITTEN, reason: "disk_full" }) : space(kept);
     },
     "spaces/update": ({ id, name, description }) => {
       const kept = typeof name === "string" ? named(name, LIMITS.spaceName) : undefined;
@@ -465,19 +482,18 @@ export function fakeCore({
       return { id };
     },
     "providers/presets": () => presets,
-    // What a change warns of once, such as a key that moved, is not kept.
     "providers/list": () => providers,
     "providers/create": (draft) => {
-      if (!draft.kind) refuse([{ field: "kind", message: endpointWords.kind }]);
+      if (!draft.kind) refuse([{ field: "kind", message: endpointWords.kind, reason: null }]);
       const made = provider(draft);
       named(made.name, 80);
       providers = [...providers, made];
       return made;
     },
-    "providers/update": ({ id, ...draft }) => {
-      const changed = provider(draft, found(providers, id, "endpoint"));
+    "providers/update": ({ id, sendKeyTo, ...draft }) => {
+      const changed = provider(draft, found(providers, id, "endpoint"), sendKeyTo);
       named(changed.name, 80);
-      providers = providers.map((one) => (one.id === id ? provider({}, changed) : one));
+      providers = providers.map((one) => (one.id === id ? changed : one));
       return changed;
     },
     "providers/delete": ({ id }) => {
@@ -493,13 +509,16 @@ export function fakeCore({
         model: probe.model?.trim() || tested.defaultModel || tested.models[0] || models[0],
         latencyMs: 640,
         error: refused ? KEY_REFUSED : null,
+        errorReason: refused ? "key_rejected" : null,
         remoteText: refused ? REMOTE : null,
         warning: tested.warning,
+        warnings: tested.warnings,
       };
     },
     "providers/models": (probe) => {
       const from = probed(probe);
-      return asked(from, { models: from.baseUrl.includes("11434") ? ["llama3.3", "qwen3:14b"] : models });
+      const { warning, warnings } = from;
+      return asked(from, { models: from.baseUrl.includes("11434") ? ["llama3.3", "qwen3:14b"] : models, warning, warnings });
     },
     "population/suggest": ({ providerId }) =>
       asked(found(providers, providerId, "endpoint"), {
@@ -532,8 +551,8 @@ export function fakeCore({
       const moved = next.name !== before.name || next.spaceId !== before.spaceId;
       const revision = before.revision + 1;
       if (!setup) return put(moved ? { ...next, revision } : next);
-      if (before.status === "running") conflict(refusals.setupRunning);
-      if (before.status === "completed") conflict(refusals.setupFinished);
+      if (before.status === "running") conflict(refusals.setupRunning, "already_running");
+      if (before.status === "completed") conflict(refusals.setupFinished, "already_completed");
       const carried = carryOver(before.config, origins.get(id) ?? originOf(before.config, false), setup);
       if (JSON.stringify(carried.config) === JSON.stringify(before.config)) return put(moved ? { ...next, revision } : next);
       origins.set(id, carried.origin);
@@ -561,8 +580,8 @@ export function fakeCore({
       sameRevision(expectedRevision, before.revision);
       const { config } = before;
       refuse(problemsOf(config));
-      if (before.status === "running") conflict(refusals.alreadyRunning);
-      if (before.status === "completed") conflict(refusals.finished);
+      if (before.status === "running") conflict(refusals.alreadyRunning, "already_running");
+      if (before.status === "completed") conflict(refusals.finished, "already_completed");
       const on = providers.find((one) => one.id === config.providerId);
       const run = put({
         ...before,

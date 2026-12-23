@@ -33,7 +33,7 @@ function EndpointRow(props: { provider: Provider; presets: ProviderPreset[] | un
     return newest(
       () => request("providers/test", { id: props.provider.id }),
       (answer) => settle(testMessage(answer)),
-      ({ message, remoteText }) => settle({ tone: "danger", message, remoteText }),
+      ({ message, remoteText, reason }) => settle({ tone: "danger", message, remoteText, reason }),
     );
   };
   /** What was said about the endpoint as it was before a change. */

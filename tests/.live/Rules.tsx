@@ -27,6 +27,8 @@ const segment = (id: string, share: number, name = id) => ({ id, name, descripti
 const many = <T,>(count: number, one: (at: number) => T): T[] => Array.from({ length: count }, (_, at) => one(at));
 
 const { people, rounds, activeShare, temperature, concurrency, share } = LIMITS;
+/** Reads as a key and is none. */
+const FAKE_KEY = `sk-${"a1B2".repeat(8)}`;
 /** Setups to take apart, by what is special about them. */
 const setups: Record<string, ConfigDraft> = {
   "nothing in it": {},
@@ -83,6 +85,7 @@ const setups: Record<string, ConfigDraft> = {
   "less than the least": { population: { size: people.min - 1, segments: [] }, activeShare: 0.09, concurrency: 0 },
   "an option too many": { question: "Q", outcomes: [{ ...outcome, options: many(LIMITS.options + 1, (at) => `Choice ${at}`) }] },
   "small segments": { question: "Q", population: { size: 10, segments: [segment("a", 85), segment("b", 10, ""), segment("c", 5)] } },
+  "a key for its model": { question: "Q", model: FAKE_KEY },
   "one small segment": { question: "Q", population: { size: 10, segments: [segment("a", 90), segment("b", 10, "Staff")] } },
   "texts of several alphabets": {
     question: "Häuser für alle?",
@@ -120,8 +123,8 @@ async function askAll(): Promise<Steps> {
       steps.push([what, JSON.stringify(view(answer), sorted)]);
       return answer;
     } catch (reason) {
-      const { code, message, fields } = reason as ApiError;
-      steps.push([what, JSON.stringify({ code, message, fields })]);
+      const { code, message, fields, reason: why, host } = reason as ApiError;
+      steps.push([what, JSON.stringify({ code, message, fields, reason: why, host }, sorted)]);
       return undefined;
     }
   }
@@ -146,7 +149,20 @@ async function askAll(): Promise<Steps> {
   await step("an endpoint without encryption", Promise.resolve(away), seenProvider);
   const headers = { "X-Team": "one", "x-title": "Current" };
   await step("one with headers", request("providers/update", { id: away.id, headers }), seenProvider);
-  await step("one whose key moves", request("providers/update", { id: away.id, baseUrl: "https://api.example.com/v1" }), seenProvider);
+  // Every request that would send something is refused before it does. None of these reaches a host.
+  const moved = { baseUrl: "https://API.example.com:443/v1" };
+  const moves = (what: string, change: object) => step(what, request("providers/update", { id: away.id, ...change }), seenProvider);
+  await moves("one whose key would move", moved);
+  await moves("one allowed for another host", { ...moved, sendKeyTo: "example.com" });
+  await step("a test with the saved key elsewhere", request("providers/test", { id: away.id, draft: moved }));
+  await step("models with the saved key elsewhere", request("providers/models", { id: away.id, draft: moved }));
+  await step("a test of a model that is a key", request("providers/test", { id: away.id, model: FAKE_KEY }));
+  await moves("another port", { baseUrl: "http://models.example.com:8001/v1" });
+  await moves("one whose key is entered, but not its header", { ...moved, apiKey: "k" });
+  await moves("one whose header is not entered", { ...moved, apiKey: "k", headers: { ...headers, "X-Team": "[hidden]" } });
+  await moves("one with both entered", { ...moved, apiKey: "k", headers });
+  await moves("one that is allowed", { baseUrl: "http://models.example.com:8000/v1", sendKeyTo: "models.example.com:8000" });
+  await moves("one without its key and header", { ...moved, apiKey: "", headers: {} });
   await step("the same later", request("providers/list"), (all) => all.map(seenProvider));
   await step("an endpoint that is gone", request("providers/delete", { id: "gone" }));
 

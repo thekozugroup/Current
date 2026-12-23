@@ -80,6 +80,10 @@ export function createEndpointForm(provider: Provider | null, onSaved: (saved: P
   const errors = signal<Record<string, string>>({});
   const result = signal<EndpointResult | null>(null);
   const warning = signal<string | null>(provider?.warning ?? null);
+  /** A refusal to send what the core has saved to a new host, with the request to ask again once that is allowed. */
+  const heldBack = signal<{ host: string; again: () => void } | null>(null);
+  /** The new host that may get it. The core takes this for that host only. */
+  let sendKeyTo: string | undefined;
   const busy = signal<"test" | "models" | "save" | null>(null);
 
   const draft = computed<ProviderDraft>(() => ({
@@ -112,13 +116,14 @@ export function createEndpointForm(provider: Provider | null, onSaved: (saved: P
       timeout: "Raise the timeout under Advanced",
     });
 
-  /** Shows a failure at the inputs it names, else under the form. */
-  const showFailure = ({ fields, message, remoteText }: ApiError): void => {
+  /** Shows a failure at the inputs it names, else under the form. `again` repeats the request. */
+  const showFailure = ({ fields, message, remoteText, reason, host }: ApiError, again: () => void): void => {
     const problems = Object.fromEntries(fields.map((field) => [inputFor(field.field), field.message]));
     batch(() => {
       errors.set(problems);
+      heldBack.set(reason === "stored_key_new_host" && host !== null ? { host, again } : null);
       if (Object.keys(problems).some(inAdvanced)) advancedOpen.set(true);
-      result.set(fields.length > 0 ? null : inSheet({ tone: "danger", message, remoteText }));
+      result.set(fields.length > 0 ? null : inSheet({ tone: "danger", message, remoteText, reason }));
     });
   };
   const starts = (what: "test" | "models" | "save"): boolean => {
@@ -127,6 +132,7 @@ export function createEndpointForm(provider: Provider | null, onSaved: (saved: P
       busy.set(what);
       result.set(null);
       errors.set({});
+      heldBack.set(null);
     });
     return true;
   };
@@ -142,7 +148,7 @@ export function createEndpointForm(provider: Provider | null, onSaved: (saved: P
     await newest(
       question,
       (answer) => done(() => arrived(answer)),
-      (error) => done(() => showFailure(error)),
+      (error) => done(() => showFailure(error, () => void ask(what, question, arrived))),
     );
   };
   /** Gives up on an answer that is on its way, as it would be about something else than the form holds now. */
@@ -153,6 +159,20 @@ export function createEndpointForm(provider: Provider | null, onSaved: (saved: P
   };
   let closed = false;
   cleanup(() => (closed = true));
+  const save = async (): Promise<void> => {
+    if (!starts("save")) return;
+    try {
+      const saved = await (provider
+        ? request("providers/update", { id: provider.id, ...draft(), sendKeyTo })
+        : request("providers/create", draft()));
+      await refreshProviders();
+      if (!closed) onSaved(saved);
+    } catch (reason) {
+      showFailure(normalizeError(reason), () => void save());
+    } finally {
+      busy.set(null);
+    }
+  };
 
   return {
     isNew: provider === null,
@@ -179,6 +199,15 @@ export function createEndpointForm(provider: Provider | null, onSaved: (saved: P
     warning,
     busy,
     headerRow,
+    /** The host that would get something saved for another one, or `null` when nothing is held back. */
+    heldBackFrom: (): string | null => heldBack()?.host ?? null,
+    /** Allows that, and asks again for what was refused. */
+    sendSaved: (): void => {
+      const held = heldBack();
+      if (held === null) return;
+      sendKeyTo = held.host;
+      held.again();
+    },
     /** Fills the form from a preset. What names no particular service stays. */
     start: (next: ProviderPreset): void => {
       const before = picked();
@@ -199,19 +228,22 @@ export function createEndpointForm(provider: Provider | null, onSaved: (saved: P
     touch: (field: string): void => {
       if (ASKED_WITH.includes(field)) dropAnswer();
       if (result() !== null) result.set(null);
-      if (field in errors()) {
-        errors.set(Object.fromEntries(Object.entries(errors()).filter(([key]) => key !== field)));
+      // A key or header values of its own answer what the refusal says at the base URL.
+      const answered = heldBack() !== null && ASKED_WITH.includes(field) ? [field, "baseUrl"] : [field];
+      if (answered.includes("baseUrl")) heldBack.set(null);
+      if (answered.some((one) => one in errors())) {
+        errors.set(Object.fromEntries(Object.entries(errors()).filter(([key]) => !answered.includes(key))));
       }
     },
     test: () =>
-      ask("test", () => request("providers/test", { id: provider?.id, draft: draft() }), (answer) => {
+      ask("test", () => request("providers/test", { id: provider?.id, draft: draft(), sendKeyTo }), (answer) => {
         warning.set(answer.warning);
         result.set(inSheet(testMessage(answer)));
         // The model that answered is a good one to start with.
         if (answer.ok && !defaultModel()) defaultModel.set(answer.model);
       }),
     fetch: () =>
-      ask("models", () => request("providers/models", { id: provider?.id, draft: draft() }), ({ models: found }) => {
+      ask("models", () => request("providers/models", { id: provider?.id, draft: draft(), sendKeyTo }), ({ models: found }) => {
         if (found.length > 0) models.set(found);
         const text = `${counted(found.length, "model", "models")} found.`;
         result.set(
@@ -220,20 +252,7 @@ export function createEndpointForm(provider: Provider | null, onSaved: (saved: P
             : { tone: "warning", message: "The endpoint lists no models. Type a name." },
         );
       }),
-    save: async (): Promise<void> => {
-      if (!starts("save")) return;
-      try {
-        const saved = await (provider
-          ? request("providers/update", { id: provider.id, ...draft() })
-          : request("providers/create", draft()));
-        await refreshProviders();
-        if (!closed) onSaved(saved);
-      } catch (reason) {
-        showFailure(normalizeError(reason));
-      } finally {
-        busy.set(null);
-      }
-    },
+    save,
   };
 }
 

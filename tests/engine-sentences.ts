@@ -26,6 +26,7 @@ export const setup = {
   endpoint: "Choose an endpoint to run on.",
   endpointDeleted: "The endpoint for this simulation was deleted. Choose another one.",
   model: "Choose a model, or set a default model for the endpoint.",
+  keyAsModel: "This looks like a key, not a model name. Save keys with the endpoint.",
   factorName: "Name this factor or remove it.",
   factorValue: "Enter a value for this factor or remove it.",
   segmentName: "Name this segment or remove it.",
@@ -54,15 +55,15 @@ export const warnings = {
 /** Why a space, a simulation or a run was not changed. */
 export const refusals = {
   changed: "This simulation changed since it was read, so nothing was done. Load it again and repeat your change.",
-  setupRunning: "This simulation is running. Cancel it before changing its setup.",
+  setupRunning: "This simulation is running. Stop it before changing its setup.",
   setupFinished: "This simulation is finished, so its setup is fixed. Duplicate it to change something.",
   alreadyRunning: "This simulation is already running.",
   finished: "This simulation is finished. Duplicate it to run it again.",
   notRunning: "This simulation is not running.",
-  gone: "This {what} no longer exists. It may have been deleted.",
+  gone: "This {what} no longer exists. Choose another one.",
   name: "Enter a name.",
   nameTooLong: "Use at most {max} characters for the name.",
-  database: "Current could not read or write its database: {error}.",
+  diskFull: "The disk is full, so Current could not save. Free some space, then try again.",
   internal: "Something went wrong inside Current. Try again.",
   moreFields: "{} {} more {} attention.",
   route: "There is no route named {}",
@@ -70,7 +71,7 @@ export const refusals = {
 
 /** What is wrong with an endpoint, and what to mind about it. */
 export const endpoint = {
-  kind: "Choose the type of endpoint.",
+  kind: "Choose the API format.",
   url: "Enter a full URL, for example https://api.example.com/v1.",
   timeout: "Choose between 5 and 1,800 seconds.",
   keyAsName: "This looks like a key, not a name. Enter it in the API key field instead.",
@@ -89,7 +90,10 @@ export const endpoint = {
     headers: "The secret headers are",
     prompts: "The prompts are",
   },
-  moved: "The stored key will now be sent to {new}. Enter another key if it belongs to {old}.",
+  keyHeldBack:
+    "The saved key belongs to {old}. Enter the key for {new}, or confirm that the saved one may be sent there.",
+  headersHeldBack:
+    "The saved header values belong to {old}. Enter those for {new}, or confirm that the saved ones may be sent there.",
 };
 
 /** What the engine makes of an endpoint's failures. */

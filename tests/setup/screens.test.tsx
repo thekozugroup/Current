@@ -273,6 +273,20 @@ for (const colorScheme of ["light", "dark"] as const) {
     await take(app, "sheet-plain-http");
   }, 120_000);
 
+  test(`a saved key held back from a new host in ${colorScheme}`, async () => {
+    const app = await openFake("../FakeApp.tsx", { library: true, endpoints: 1 }, { colorScheme });
+    await app.press("role:button[Settings]");
+    await app.press("role:tab[Endpoints]");
+    await app.press("role:button[Edit]");
+    await app.press("role:dialog >> role:button[Advanced]");
+    await still(app);
+    await app.clear("id:endpoint-url");
+    await app.type("id:endpoint-url", "https://models.example.com/v1");
+    await app.press("id:endpoint-save");
+    await app.waitFor("id:endpoint-send-saved");
+    await take(app, "sheet-held-back");
+  }, 120_000);
+
   test(`the other settings in ${colorScheme}`, async () => {
     const setting = { library: true, endpoints: 2, mcpServer: "/Applications/Current.app/Contents/MacOS/current-mcp" };
     const app = await openFake("../FakeApp.tsx", setting, { colorScheme });
