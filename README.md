@@ -24,7 +24,7 @@
 > Current has no release yet. Until the first one, [build it from source](#build-from-source). The install steps below describe the first release.
 
 > [!WARNING]
-> Current's builds are not signed with an Apple or Windows certificate, so macOS and Windows warn you the first time you open the app. The [install steps](#install) show how to open it.
+> Current’s builds are not signed with an Apple or Windows certificate, so macOS and Windows warn you the first time you open the app. The [install steps](#install) show how to open it.
 
 ## What it is
 
@@ -44,7 +44,7 @@ The Overview tab is a grid of widgets. Each widget comes in up to three sizes. Y
 
 | Widget | Why it is there |
 | --- | --- |
-| Support | The share of people who support the statement, with counts, an interval and the change since the first answers. Answers "how does this land" and shows how much the sample size can bear |
+| Support | The share of people who support the statement, with counts, an interval and the change since the first answers. Answers “how does this land” and shows how much the sample size can bear |
 | Opinion over rounds | Shows when opinion moved and which event it moved after |
 | Decisions | The choices, scales and open questions you defined, answered by every person |
 | Sentiment and Tone | How the scenario feels, which can differ from whether people accept it |
@@ -57,7 +57,7 @@ The Overview tab is a grid of widgets. Each widget comes in up to three sizes. Y
 | Checks | What was checked about the run and what was found, such as people who gave no clear answer |
 | Report | A written summary with its findings |
 
-The formulas are in [docs/metrics.md](docs/metrics.md). You can also compare two simulations and export a report as Markdown or JSON.
+The formulas are in [docs/metrics.md](docs/metrics.md).
 
 ## How a simulation works
 
@@ -70,7 +70,25 @@ The formulas are in [docs/metrics.md](docs/metrics.md). You can also compare two
 
 ## Install
 
-Download the file for your system from the [Releases page](https://github.com/thekozugroup/Current/releases).
+Download the file for your system, and `SHA256SUMS`, from the [Releases page](https://github.com/thekozugroup/Current/releases).
+
+### Check the download
+
+The builds are not signed, so check the file against `SHA256SUMS` before you open it. Run the command in the folder that holds both files.
+
+| System | Command |
+| --- | --- |
+| macOS | `shasum -a 256 --check --ignore-missing SHA256SUMS` |
+| Linux | `sha256sum --check --ignore-missing SHA256SUMS` |
+
+Your file should be listed with `OK`. On Windows, run these in PowerShell with the name of your file, and check that the two long values match (capital letters do not matter):
+
+```powershell
+Get-FileHash .\Current-<version>-windows-x64-setup.exe
+Select-String "windows-x64-setup.exe" .\SHA256SUMS
+```
+
+A match means the file is the one in the release. It does not show who built it.
 
 ### macOS
 
@@ -87,21 +105,23 @@ If macOS says the app is damaged, or no **Open Anyway** button appears, open **T
 xattr -dr com.apple.quarantine /Applications/Current.app
 ```
 
-Only do this for a copy you downloaded from this repository's Releases page.
+Only do this for a copy you downloaded from this repository’s Releases page and [checked](#check-the-download).
 
 ### Windows
 
 Current needs Windows 10 (version 1809 or later) or Windows 11.
 
 1. Download `Current-<version>-windows-x64-setup.exe`. If you would rather not install anything, download the `.zip` instead, unpack it and run `Current.exe`.
-2. Run it. If Windows shows "Windows protected your PC", click **More info**, then **Run anyway**.
-3. Start Current from the Start menu.
+2. Run it. If Windows shows “Windows protected your PC”, click **More info**, then **Run anyway**.
+3. After installing, start Current from the Start menu.
 
-### Linux (Flatpak)
+### Linux
 
-1. Install Flatpak with your distribution's package manager. [flatpak.org/setup](https://flatpak.org/setup/) has the steps for each one.
-2. Download `Current-<version>-linux-x86_64.flatpak` (for 64-bit Intel and AMD processors).
-3. Add Flathub, which provides the GNOME runtime the app needs, then install the file. Run these commands in the folder you downloaded it to, and use the file's actual name:
+The Flatpak is for 64-bit Intel and AMD processors and works on any distribution with Flatpak.
+
+1. Install Flatpak with your distribution’s package manager. [flatpak.org/setup](https://flatpak.org/setup/) has the steps for each one.
+2. Download `Current-<version>-linux-x86_64.flatpak`.
+3. Add Flathub, which provides the GNOME runtime the app needs, then install the file. Run these commands in the folder you downloaded it to, and use the file’s actual name:
 
 ```sh
 flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
@@ -110,23 +130,81 @@ flatpak install --user ./Current-<version>-linux-x86_64.flatpak
 
 4. Start Current from your app launcher, or run `flatpak run io.github.thekozugroup.Current`.
 
+Without Flatpak, use `Current-<version>-linux-x86_64.tar.gz`. It needs GTK 4.14, WebKitGTK 6.0 and glibc 2.39 or later:
+
+```sh
+tar -xzf Current-<version>-linux-x86_64.tar.gz
+./Current/Current
+```
+
+## Update
+
+Current does not look for updates. To hear about new versions, watch this repository’s releases on GitHub (**Watch**, **Custom**, **Releases**). Quit Current, download the new version, [check it](#check-the-download) and install it over the old one:
+
+| Installed from | How to update |
+| --- | --- |
+| Disk image | Drag the new **Current** into **Applications** and replace the old one. macOS blocks it once again, as on the first install |
+| Windows installer | Run the new installer |
+| `.zip` or `.tar.gz` | Unpack it and use the new folder in place of the old one |
+| Flatpak | `flatpak install --user --reinstall ./Current-<version>-linux-x86_64.flatpak` |
+
+Your spaces, simulations, endpoints and keys are kept. If you use `current-mcp`, update it too and restart your MCP client.
+
+### Go back to an older version
+
+When a new version changes the format of the database, it first saves a copy named `current.backup-v<n>.db` in the data folder, where `<n>` is the number of the old format. An older version cannot open the changed database. To go back:
+
+1. Quit Current and every MCP client that runs `current-mcp`.
+2. In the data folder (**Settings**, **General**, **Data folder**), move `current.db` to another folder, with `current.db-wal` and `current.db-shm` if they are there.
+3. Rename the backup with the highest number to `current.db`.
+4. Install the older version.
+
+Anything you made after the update is not in the backup. If there is no new backup, the format did not change: install the older version and keep the database as it is.
+
+## Remove Current
+
+Removing the app leaves your data and keys on the computer. To remove them for good, delete the app and then its folders. This cannot be undone.
+
+| System | Remove the app | Then delete |
+| --- | --- | --- |
+| macOS | Move **Current** from **Applications** to the Trash | `~/Library/Application Support/Current` and `~/Library/Application Support/io.github.thekozugroup.Current` |
+| Windows | Uninstall **Current** in **Settings**, **Apps**, or delete the unzipped folder | `%APPDATA%\Current` and `%APPDATA%\io.github.thekozugroup.Current` |
+| Linux, archive | Delete the `Current` folder | `~/.local/share/current` and `~/.local/share/io.github.thekozugroup.Current` |
+| Linux, Flatpak | `flatpak uninstall --user --delete-data io.github.thekozugroup.Current` | Nothing more. The command deletes the data |
+
+The first folder in each row holds the database, its backups and `secrets.json` with your API keys. The second holds window and layout choices and logs. Also:
+
+- If you set `CURRENT_DATA_DIR` or `--data-dir`, delete that data folder too.
+- Delete any separate copy of `current-mcp` and its entry in your MCP client’s settings.
+- To make sure a key can no longer be used, revoke it with the service that issued it.
+
 ## Add an endpoint
 
 Current needs a model to run a simulation. To look around first, choose **Load sample space** on the first screen. The sample is written by hand and needs no key.
 
-1. Open **Settings** and add an endpoint.
-2. Pick a preset (OpenAI, Anthropic, OpenRouter, Ollama, LM Studio and others) or enter your own base URL.
-3. Enter an API key if the endpoint needs one, choose a model and test the connection.
+1. Choose **Add endpoint…** on the first screen, or in **Settings**.
+2. Under **Start from**, choose a service (OpenAI, Anthropic, OpenRouter, Ollama, LM Studio and others) or a custom endpoint with your own base URL.
+3. Enter an API key if the endpoint needs one and choose a default model. Choose **Test connection**, then **Add endpoint**.
 
-A run makes many model calls, and a paid endpoint charges for them. The form for a new simulation shows an estimate before you start. [docs/providers.md](docs/providers.md) covers each endpoint and where keys are stored.
+A run makes many model calls, and a paid endpoint charges for them. [docs/providers.md](docs/providers.md) covers each endpoint and where keys are stored.
+
+## Run your first simulation
+
+1. Choose **New simulation**, on the first screen or in the sidebar.
+2. Under **What do you want to find out?**, write your question, for example “How will members react if the co-op raises its annual fee from $40 to $55?”. **Background** and factors are optional.
+3. Check **Model**. A simulation starts with 24 people and 6 rounds, which you can change under **People** and **Discussion**.
+4. Read the estimate of model calls at the bottom, then choose **Run**. **Overview** shows the progress, and **Stop** ends the run.
+5. When the run finishes, read the results on **Overview**: start with **Support**, then check **Checks** for anything that limits them. Open **Simulation** and select a person to read what they said.
+
+To keep a copy, use **Export** for a Markdown report or the data as JSON. To compare two finished simulations, open their space.
 
 ## Use it from an agent
 
 `current-mcp` is an MCP server that lets an agent create simulations, run them, read the results and compare two runs. It uses the same data folder as the app, so a simulation made in one shows up in the other. Keep the app and the server at the same version when they share that folder.
 
-An agent cannot add or change an endpoint or a key: you add endpoints in the app's Settings or with `/path/to/current-mcp providers add`. The server also caps how many runs an agent has going at once and how many requests it can send to your endpoint, for one run and in total, until you raise the limits.
+An agent cannot add or change an endpoint or a key: you add endpoints in the app’s Settings or with `/path/to/current-mcp providers add`. The server also caps how many runs an agent has going at once and how many requests it can send to your endpoint, for one run and in total, until you raise the limits.
 
-Every release has the server as a download of its own (`current-mcp-<version>-...`), and the app's downloads contain it. Until the first release is out, build it from a copy of this repository:
+Every release has the server as a download of its own (`current-mcp-<version>-...`), and the app’s downloads contain it. Until the first release is out, build it from a copy of this repository:
 
 ```sh
 cargo build --release -p current-mcp
@@ -148,13 +226,25 @@ Then point your MCP client at the binary, which `cargo` puts in `target/release`
 
 ## Build from source
 
-You need Rust, the Native Shell command `nsh` and your platform's build tools. Then, from the repository folder:
+You need Git, Rust 1.97 or later, the Native Shell command `nsh` 0.10.1 and your platform’s build tools. Then, from the repository folder:
 
 ```sh
 nsh run
 ```
 
 [docs/development.md](docs/development.md) lists the prerequisites, tests and packaging commands.
+
+## Repository layout
+
+| Folder | Contents |
+| --- | --- |
+| `App.tsx`, `src/` | The interface, written in TSX for [Native Shell](https://nsh.dev) |
+| `ext/current-native/` | The bridge from the interface to Rust |
+| `crates/current-core/` | The simulation engine, metrics, endpoints and SQLite storage, in Rust |
+| `crates/current-mcp/` | The MCP server |
+| `tests/` | Interface tests |
+| `assets/`, `packaging/`, `vendor/` | Icons, release scripts and two copied icon crates |
+| `docs/`, `.github/` | Guides, and the CI and release workflows |
 
 ## Limits
 
@@ -165,9 +255,9 @@ Current reports the reactions of simulated people. It does not forecast what rea
 - [MiroFish](https://github.com/666ghj/MiroFish) prompted this project. Current is an independent implementation and shares no code with it.
 - [Native Shell](https://nsh.dev) provides the native interface and the Rust runtime.
 - Research the design draws on:
-  - Park et al., "Generative Agent Simulations of 1,000 People", [arXiv:2411.10109](https://arxiv.org/abs/2411.10109)
-  - Park et al., "Generative Agents: Interactive Simulacra of Human Behavior", [arXiv:2304.03442](https://arxiv.org/abs/2304.03442)
-  - Yang et al., "OASIS: Open Agent Social Interaction Simulations with One Million Agents", [arXiv:2411.11581](https://arxiv.org/abs/2411.11581)
+  - Park et al., “Generative Agent Simulations of 1,000 People”, [arXiv:2411.10109](https://arxiv.org/abs/2411.10109)
+  - Park et al., “Generative Agents: Interactive Simulacra of Human Behavior”, [arXiv:2304.03442](https://arxiv.org/abs/2304.03442)
+  - Yang et al., “OASIS: Open Agent Social Interaction Simulations with One Million Agents”, [arXiv:2411.11581](https://arxiv.org/abs/2411.11581)
 
 ## Contributing
 

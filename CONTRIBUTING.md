@@ -12,7 +12,7 @@ For a large change, open an issue before you write the code so we can agree on t
 
 ## Set up
 
-You need Git, Rust 1.89 or later, `nsh` 0.10.1 and:
+You need Git, Rust 1.97 or later, `nsh` 0.10.1 and:
 
 | System | Also install |
 | --- | --- |
@@ -32,6 +32,9 @@ You need Git, Rust 1.89 or later, `nsh` 0.10.1 and:
 | An endpoint type or preset | `crates/current-core/src/providers/` |
 | The MCP server | `crates/current-mcp/` |
 | The bridge between TSX and Rust | `ext/current-native/` |
+| Packaging and release scripts | `packaging/` |
+| The copied icon crates | `vendor/` |
+| CI, release workflows and issue forms | `.github/` |
 
 ## Checks
 
@@ -69,7 +72,7 @@ Use sentence case. Name buttons with a verb and an object. An error says what ha
 ## Commits and pull requests
 
 - Keep each pull request to one change.
-- Write commit subjects that say what changes, such as "Keep the seed when duplicating a simulation".
+- Write commit subjects that say what changes, such as “Keep the seed when duplicating a simulation”.
 - Describe the behaviour before and after, link the issue and list the checks you ran.
 - Add screenshots in light and dark for visible changes.
 - Add a line under **Unreleased** in [CHANGELOG.md](CHANGELOG.md) when users would notice the change.

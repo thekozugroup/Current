@@ -5,7 +5,7 @@
 Every platform needs:
 
 - Git
-- Rust from [rustup](https://rustup.rs), 1.89 or later, with `rustfmt` and `clippy`
+- Rust from [rustup](https://rustup.rs), 1.97 or later, with `rustfmt` and `clippy`
 - Native Shell 0.10.1, the `nsh` command ([installation guide](https://nsh.dev/docs/installation))
 
 Install `nsh` on macOS or Linux:
@@ -22,12 +22,12 @@ $env:NSH_VERSION = "v0.10.1"; irm https://nsh.dev/install.ps1 | iex
 
 Without `NSH_VERSION` both install the latest release, which may be newer than the one this app is built with. Check what you have with `nsh --version`. Do not run `nsh upgrade` or `nsh update` in this repository: [vendor/README.md](../vendor/README.md) lists what has to change together when the app moves to another version.
 
-Then add your platform's tools:
+Then add your platform’s tools:
 
 | Platform | Tools |
 | --- | --- |
 | macOS 14 or later | Xcode command line tools: `xcode-select --install` |
-| Windows 10 1809 or later | Visual Studio Build Tools with the "Desktop development with C++" workload and the Windows SDK. If a build cannot find `libclang`, install LLVM |
+| Windows 10 1809 or later | Visual Studio Build Tools with the “Desktop development with C++” workload and the Windows SDK. If a build cannot find `libclang`, install LLVM |
 | Debian, Ubuntu 24.04 or later | `sudo apt install libgtk-4-dev libwebkitgtk-6.0-dev clang` |
 | Fedora | `sudo dnf install gtk4-devel webkitgtk6.0-devel clang` |
 | Arch | `sudo pacman -S gtk4 webkitgtk-6.0 clang` |
@@ -59,6 +59,9 @@ To keep development data apart from your own, set `CURRENT_DATA_DIR` to an empty
 | `nsh.json`, `theme.json` | App metadata, window settings and colours |
 | `assets/` | Icon sources and generated icons |
 | `docs/` | Documentation |
+| `packaging/` | Scripts that build and check the release files |
+| `vendor/` | Copies of two icon crates, explained in [vendor/README.md](../vendor/README.md) |
+| `.github/` | Workflows, issue forms and the pull request template |
 
 The root `Cargo.toml` is a workspace for `crates/*`. `ext/current-native` is a workspace of its own, built by `nsh`, so Cargo commands at the root do not include it.
 
@@ -69,7 +72,7 @@ The root `Cargo.toml` is a workspace for `crates/*`. `ext/current-native` is a w
 3. The bridge in `ext/current-native` hands the route and the JSON body to `current_core::dispatch`.
 4. The core answers with JSON, or with an error of the form `{ "code", "message" }`.
 
-A simulation run is started on the core's own runtime and the call returns at once. The interface polls `simulations/progress`. The MCP server links the same core and uses the same database. The routes are listed in [api.md](api.md).
+A simulation run is started on the core’s own runtime and the call returns at once. The interface polls `simulations/progress`. The MCP server links the same core and uses the same database. The routes are listed in [api.md](api.md).
 
 ## Checks and tests
 
@@ -100,10 +103,10 @@ nsh test
 
 ### Screenshots
 
-With a target, the tests run in the real app and can take pictures. On Linux, `--headless` draws on a virtual display, which needs Xvfb:
+With a target, the tests run in the real app and keep pictures of the window as `.nsh/shot-<name>.png`. On Linux, `--headless` draws on a virtual display, which needs Xvfb:
 
 ```sh
-CURRENT_SHOTS=/some/folder nsh test tests/screens.test.tsx --target linux --headless
+nsh test tests/screens.test.tsx --target linux --headless
 ```
 
 ### A run against a real endpoint
@@ -140,7 +143,7 @@ cargo install resvg --locked
 node assets/icon/build.mjs
 ```
 
-Set `RESVG` to the renderer's path if it is not on your `PATH`.
+Set `RESVG` to the renderer’s path if it is not on your `PATH`.
 
 ## Package the app
 

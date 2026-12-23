@@ -4,8 +4,6 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
-The first release will contain the following.
-
 ### Added
 
 - Desktop app for macOS, Windows and Linux, with light and dark appearance.
@@ -14,7 +12,7 @@ The first release will contain the following.
 - Endpoints for the OpenAI chat completions API and the Anthropic Messages API, with presets, a connection test and model lists. Keys are saved apart from the database, in a file that only your user account can read on macOS and Linux.
 - A simulation engine with first answers, discussion over a follow network, a private final poll and a check of how much answers change when asked twice.
 - An Overview tab with a dashboard of widgets in three sizes that you can add, remove, resize and reorder: support, opinion over rounds, decisions, sentiment, tone, agreement, minds changed, core themes, segments, leading voices, notable posts, activity, checks, run details and a written report.
-- A Simulation tab with the inputs, the outcomes and the graph of people round by round, with each person's history.
+- A Simulation tab with the inputs, the outcomes and the graph of people round by round, with each person’s history.
 - Counts of unclear answers and missing replies beside every share, and a warning where they could change a result.
 - Comparison of two simulations, and export as Markdown or JSON.
 - An estimate of model calls before a run.

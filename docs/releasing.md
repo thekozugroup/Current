@@ -29,6 +29,12 @@ A version tag starts the [Release workflow](../.github/workflows/release.yml). I
    packaging/release-notes.sh 1.2.3
    ```
 
+   For the first release, also make these changes, which describe a project without one:
+
+   - remove the “no release yet” note at the top of `README.md`;
+   - remove the sentences that begin “Until the first release is out” in `README.md` and [mcp.md](mcp.md), and keep the build command where it still applies;
+   - add `overview-light.png`, `overview-dark.png`, `new-simulation.png` and `simulation-graph.png` to `docs/screenshots/`, and uncomment the two picture blocks in `README.md`.
+
 3. **Do a dry run.** Merge the change into `main`. Open **Actions**, choose **Release** and **Run workflow**, and leave **dry run** selected. When it has passed, download the `release` artifact from the run and try the files for your own system.
 
 4. **Tag it.** The tag is the version with a `v` in front. The workflow stops if it differs from the files.
@@ -60,7 +66,7 @@ A version with a suffix, such as `1.2.3-beta.1`, becomes a pre-release.
 
 To check a download, put it in one folder with `SHA256SUMS` and run `sha256sum --check --ignore-missing SHA256SUMS`. On macOS the command is `shasum -a 256 --check --ignore-missing SHA256SUMS`.
 
-Every download has the licence and `THIRD-PARTY-LICENSES.txt`, which `cargo-about` writes from the crates that were compiled in. On Windows, Native Shell adds Microsoft's shader compiler, `dxcompiler.dll`, with its own licence files beside it. The Windows programs have the C runtime inside and need no Visual C++ Redistributable. The app contains `current-mcp` as well:
+Every download has the licence and `THIRD-PARTY-LICENSES.txt`, which `cargo-about` writes from the crates that were compiled in. On Windows, Native Shell adds Microsoft’s shader compiler, `dxcompiler.dll`, with its own licence files beside it. The Windows programs have the C runtime inside and need no Visual C++ Redistributable. The app contains `current-mcp` as well:
 
 | Download | Path of the server |
 | --- | --- |
@@ -88,7 +94,7 @@ There is no access to the home folder. The app keeps its data in `~/.var/app/io.
 There is no Apple or Windows certificate yet. The checksums show that a file is the one from the release. They do not show who built it.
 
 - **macOS.** The app has an ad hoc signature. Apple silicon needs one to run a program at all, but it names no developer, so Gatekeeper blocks the first start. People have to allow the app in **System Settings**, **Privacy & Security**.
-- **Windows.** The installer and the programs have no signature. SmartScreen shows "Windows protected your PC", and people have to choose **More info** and **Run anyway**.
+- **Windows.** The installer and the programs have no signature. SmartScreen shows “Windows protected your PC”, and people have to choose **More info** and **Run anyway**.
 - **Linux.** The Flatpak bundle is not signed with a GPG key. `flatpak install` accepts it as a local file.
 
 The app does not update itself. `updater` is not set in `nsh.json`, because an update has to be as trustworthy as the first download. Set it up after signing; the [Native Shell guide](https://nsh.dev/docs/app-updates) describes how. The update archives must be made from the finished app, or an update would remove `current-mcp`.
