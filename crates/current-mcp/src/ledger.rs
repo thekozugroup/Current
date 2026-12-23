@@ -353,9 +353,11 @@ impl Ledger {
                 );
                 self.used_up(core, &page, &what, estimate.max_calls)
             }
-            ErrorCode::Conflict => match error.reason {
-                Some(ErrorReason::AlreadyRunning) => already_running(),
-                Some(ErrorReason::AlreadyCompleted) => already_completed(),
+            // A start changes the revision too, so what the simulation is now says more than
+            // the reason of the engine.
+            ErrorCode::Conflict => match core.simulation(id).map(|now| now.status) {
+                Ok(SimulationStatus::Running) => already_running(),
+                Ok(SimulationStatus::Completed) => already_completed(),
                 _ => ToolError::new(
                     "The simulation changed while its run was starting, so nothing was started.",
                 )
@@ -450,6 +452,72 @@ mod tests {
             Some(10)
         });
         assert_eq!((page.used, page.reserved), (10, 50));
+    }
+
+    /// Two servers can start the same simulation at the same moment. The engine lets one of
+    /// them, and the other says what is the case.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_start_that_came_too_late_says_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open(dir.path(), current_core::CoreOptions::default()).unwrap();
+        // Takes connections and never answers, so that the run goes on.
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = silent.local_addr().unwrap().port();
+        let endpoint = core
+            .create_provider(current_core::ProviderDraft {
+                name: Some("Silent".to_owned()),
+                kind: Some(current_core::ProviderKind::Openai),
+                base_url: Some(format!("http://127.0.0.1:{port}/v1")),
+                default_model: Some("m".to_owned()),
+                ..current_core::ProviderDraft::default()
+            })
+            .unwrap();
+        let sample = core.load_sample().unwrap().simulation_id;
+        let copy = core
+            .find_or_duplicate_simulation(current_core::SimulationDuplicate {
+                id: sample.clone(),
+                name: None,
+                space_id: None,
+                external_key: None,
+            })
+            .unwrap()
+            .simulation;
+        let limits = || Limits {
+            total: 100_000,
+            calls: 50_000,
+            ..Limits::default()
+        };
+        let refused = |simulation: &Simulation| {
+            let error = Ledger::new(limits()).start(&core, simulation);
+            error.unwrap_err().text()
+        };
+        let mut copy = copy;
+        copy.config.provider_id = Some(endpoint.id);
+        let copy = core
+            .update_simulation(current_core::SimulationUpdate {
+                id: copy.id,
+                config: Some(copy.config),
+                ..current_core::SimulationUpdate::default()
+            })
+            .unwrap();
+        let mut old = copy.clone();
+        old.revision += 1;
+        assert!(refused(&old).contains("changed while its run was starting"));
+        // The sample comes without an endpoint.
+        rusqlite::Connection::open(dir.path().join("current.db"))
+            .unwrap()
+            .execute(
+                "UPDATE simulations SET config =
+                 (SELECT config FROM simulations WHERE id = ?1) WHERE id = ?2",
+                [&copy.id, &sample],
+            )
+            .unwrap();
+        let done = core.simulation(&sample).unwrap();
+        assert_eq!(refused(&done), already_completed().text());
+        let first = Ledger::new(limits());
+        first.start(&core, &copy).unwrap();
+        assert_eq!(refused(&copy), already_running().text());
+        core.close();
     }
 
     #[test]

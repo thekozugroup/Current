@@ -1850,7 +1850,28 @@ async fn a_person_sets_up_endpoints_on_the_command_line() {
         assert!(!out.stderr.contains(&key), "{}", out.stderr);
     }
 
-    for name in ["My box", "Plain", "Gateway", "Unset"] {
+    // What may be a key and may be an id is saved, with a warning in the command's own words.
+    let id = "0a1b2c3d".repeat(4);
+    let doubtful = [
+        "add",
+        "--name",
+        "Doubtful",
+        "--kind",
+        "openai",
+        "--base-url",
+        "https://example.invalid/v1",
+        "--model",
+        &id,
+    ];
+    let doubtful = run(&doubtful, "");
+    assert_eq!(doubtful.code, 0, "{}", doubtful.stderr);
+    let said = "Something in this endpoint looks like a key";
+    for part in [said, "add it again with --key-stdin"] {
+        assert!(doubtful.stdout.contains(part), "{}", doubtful.stdout);
+    }
+    assert!(!doubtful.stdout.contains("API key field"));
+
+    for name in ["My box", "Plain", "Gateway", "Unset", "Doubtful"] {
         assert_eq!(run(&["remove", name], "").code, 0);
     }
     let list: Value = serde_json::from_str(&run(&["list", "--json"], "").stdout).unwrap();
