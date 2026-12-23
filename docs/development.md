@@ -11,16 +11,16 @@ Every platform needs:
 Install `nsh` on macOS or Linux:
 
 ```sh
-curl -fsSL https://nsh.dev/install.sh | sh
+curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.10.1 sh
 ```
 
 On Windows, in PowerShell:
 
 ```powershell
-irm https://nsh.dev/install.ps1 | iex
+$env:NSH_VERSION = "v0.10.1"; irm https://nsh.dev/install.ps1 | iex
 ```
 
-Both install the latest release. Set `NSH_VERSION` to install a particular one. Check what you have with `nsh --version`.
+Without `NSH_VERSION` both install the latest release, which may be newer than the one this app is built with. Check what you have with `nsh --version`. Do not run `nsh upgrade` or `nsh update` in this repository: [vendor/README.md](../vendor/README.md) lists what has to change together when the app moves to another version.
 
 Then add your platform's tools:
 
@@ -54,7 +54,7 @@ To keep development data apart from your own, set `CURRENT_DATA_DIR` to an empty
 | `src/` | Screens, components, state and the API client |
 | `tests/` | Interface tests (`*.test.tsx`) |
 | `ext/current-native/` | The bridge crate that exposes the Rust core to TSX |
-| `crates/current-core/` | Storage, providers, simulation engine, metrics and sample data |
+| `crates/current-core/` | Storage, endpoints, simulation engine, metrics and sample data |
 | `crates/current-mcp/` | The MCP server |
 | `nsh.json`, `theme.json` | App metadata, window settings and colours |
 | `assets/` | Icon sources and generated icons |

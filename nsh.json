@@ -34,8 +34,12 @@
     "current-native": {
       "path": "ext/current-native"
     },
-    "nsh-icon": "^0.2.5",
-    "nsh-icon-lucide": "^0.2.5"
+    "nsh-icon": {
+      "path": "vendor/nsh-icon"
+    },
+    "nsh-icon-lucide": {
+      "path": "vendor/nsh-icon-lucide"
+    }
   },
   "linux": {
     "flatpak": {

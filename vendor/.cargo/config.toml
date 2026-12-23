@@ -1,0 +1,3 @@
+# One build folder for the crates in this folder when they are checked on their own.
+[build]
+target-dir = "target"

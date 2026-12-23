@@ -1,0 +1,9 @@
+{
+  "nsh": ">=0.7",
+  "exports": {
+    "nsh-icon-lucide": "tsx/index.ts"
+  },
+  "dependencies": {
+    "nsh-icon": "^0.2"
+  }
+}
