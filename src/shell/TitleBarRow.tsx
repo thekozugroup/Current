@@ -9,13 +9,18 @@ import { shortcuts, toggleSidebar } from "./commands";
 import { TITLE_BAR_HEIGHT } from "./window";
 
 /**
+ * The row's height. It stays the title bar's own at every text size macOS has here, as the traffic lights keep their
+ * place: their centre and the icons' stay on one line.
+ */
+const rowHeight = () => Math.max(TITLE_BAR_HEIGHT, grown(28) + 6);
+
+/**
  * A pane's part of the title bar. `TitleBar` keeps clear of the window buttons where the pane is under
  * them, and drags the window. The padding of the app goes inside it.
  */
 export function TitleBarRow(props: { children: JSX.Element; class?: string }) {
-  const height = () => Math.max(TITLE_BAR_HEIGHT, grown(28) + 8);
   return (
-    <TitleBar class="self-stretch" style={{ height: height() }}>
+    <TitleBar class="self-stretch" style={{ height: rowHeight() }}>
       <View class={`flex-1 flex-row items-center ${props.class ?? ""}`}>{props.children}</View>
     </TitleBar>
   );

@@ -3,7 +3,7 @@ import appIcon from "../../assets/icon/hicolor/128x128.png";
 import { isEmpty, libraryState, refreshLibrary } from "../state/library";
 import { addEndpoint, providers } from "../state/providers";
 import { openNewSimulation, openSample } from "../state/router";
-import { Button, EmptyState } from "../ui";
+import { Button, captionText, EmptyState } from "../ui";
 import { ENDPOINT_IN_SHORT } from "./settings/endpoints";
 
 const SAMPLE_IS_FREE = "The sample needs no endpoint.";
@@ -27,7 +27,7 @@ function FirstRun() {
           </If>
           <Button size="large" label="Load sample space" onPress={() => void openSample()} />
         </View>
-        <Text class="text-center text-xs text-subtle-foreground">
+        <Text class={`${captionText} text-center text-subtle-foreground`}>
           {connected() ? SAMPLE_IS_FREE : `${ENDPOINT_IN_SHORT}\n${SAMPLE_IS_FREE}`}
         </Text>
       </View>

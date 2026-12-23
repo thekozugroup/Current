@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, keymap, signal, untracked, View } from "nsh";
+import { cleanup, computed, effect, keymap, signal, Text, untracked, View } from "nsh";
 import { Button as BaseButton, Input, Tree, type TreeItem, type TreeRef } from "nsh/base";
 import { ChevronRight, Ellipsis, Plus } from "nsh-icon-lucide";
 import { LIMITS } from "../api/limits";
@@ -9,6 +9,7 @@ import { openSpaces } from "../state/preferences";
 import { currentSimulation, openNewSimulation, openSimulation, openSpace, route } from "../state/router";
 import { ContextMenu, Cut, grown, Icon, IconButton, markSize, Menu, rowSurface, RoundTicks, StatusDot, Tooltip, turning } from "../ui";
 import { simulationMenu, spaceMenu } from "./entry-menus";
+import { partsOfName } from "./names";
 import { renamingId, startRenaming, stopRenaming } from "./renaming";
 
 function toggleSpace(id: string): void {
@@ -46,28 +47,33 @@ function RenameField(props: { name: string; maxLength: number; onFinish: (name: 
   );
 }
 
-/** About as many characters as a narrow sidebar shows of a name. */
-const ALWAYS_SHOWN = 14;
-/** Whether another simulation of the space starts with the same words, as a variant does: only their ends tell them apart. */
-const startsAsAnother = ({ id, name, spaceId }: SimulationSummary): boolean =>
-  simulationsIn(spaceId).some((other) => other.id !== id && other.name.slice(0, ALWAYS_SHOWN) === name.slice(0, ALWAYS_SHOWN));
+/** The end of the name that is always in view, for a simulation that another one of its space starts like. */
+const partsAmongItsOwn = ({ id, name, spaceId }: SimulationSummary) =>
+  partsOfName(name, simulationsIn(spaceId).filter((other) => other.id !== id).map((other) => other.name));
+
+const nameText = "text-sm text-foreground group-selected:font-medium";
 
 /** A row's name, or the field that changes it. */
 function RowName(props: {
   id: string;
   name: string;
   maxLength: number;
-  /** Cuts the middle of a long name, not its end. */
-  middle?: boolean;
+  /** The name in two parts, of which only the first is cut. */
+  parts?: ReturnType<typeof partsOfName>;
   rename: (id: string, name: string) => Promise<unknown>;
 }) {
   return (
     <If
       when={renamingId() === props.id}
       else={
-        <Cut middle={props.middle} class="mr-1.5 min-w-0 flex-1 text-sm text-foreground group-selected:font-medium">
-          {props.name}
-        </Cut>
+        <If when={props.parts} else={<Cut class={`mr-1.5 min-w-0 flex-1 ${nameText}`}>{props.name}</Cut>}>
+          {(parts) => (
+            <View class="mr-1.5 min-w-0 flex-1 flex-row">
+              <Cut whole={props.name} class={`min-w-0 shrink ${nameText}`}>{parts().start}</Cut>
+              <Text class={`shrink-0 ${nameText}`}>{`\u00a0${parts().end}`}</Text>
+            </View>
+          )}
+        </If>
       }
     >
       <RenameField
@@ -136,7 +142,7 @@ function SimulationRow(props: { simulation: SimulationSummary }) {
               <StatusDot status={props.simulation.status} detail={props.simulation.error} remoteText={props.simulation.remoteText} />
             </If>
           </View>
-          <RowName middle={startsAsAnother(props.simulation)} id={props.simulation.id} name={props.simulation.name} maxLength={LIMITS.simulationName} rename={renameSimulation} />
+          <RowName parts={partsAmongItsOwn(props.simulation)} id={props.simulation.id} name={props.simulation.name} maxLength={LIMITS.simulationName} rename={renameSimulation} />
           <If when={ticking()}>
             <View class="pl-0.5 pr-1.5">
               <RoundTicks progress={props.simulation.progress} />

@@ -80,12 +80,13 @@ export function Cut(props: {
   grow?: number;
   /** Makes the text a stop of the Tab key while it is cut. For one that no control holds. */
   stop?: boolean;
-  /** Leaves out the middle, for names that differ at their ends. */
-  middle?: boolean;
+  /** All of the text, where `children` is only the first part of it and another text shows the rest. */
+  whole?: string;
   role?: "header";
   testID?: string;
 }) {
   const cut = signal(false);
+  const whole = () => props.whole ?? props.children;
   const report = Holder();
   const key = {};
   const { focused, onFocusIn, onFocusOut } = createFocused();
@@ -98,16 +99,15 @@ export function Cut(props: {
       focusable={props.stop ? cut() : undefined}
       style={{
         numberOfLines: props.lines ?? 1,
-        ...(props.middle ? { textOverflow: "ellipsis-middle" as const } : {}),
         ...(props.grow ? { flexGrow: props.grow, flexBasis: 0 } : {}),
       }}
-      tooltip={cut() && !report ? <Tooltip label={props.children} placement="top" focused={focused()} /> : undefined}
+      tooltip={cut() && !report ? <Tooltip label={whole()} placement="top" focused={focused()} /> : undefined}
       onFocusIn={onFocusIn}
       onFocusOut={onFocusOut}
       onTextLayout={({ lines }) => {
         const last = lines.at(-1);
         cut.set(last !== undefined && isCut(last));
-        report?.(key, cut() ? props.children : null);
+        report?.(key, cut() ? whole() : null);
       }}
     >
       {props.children}

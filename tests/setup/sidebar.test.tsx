@@ -46,6 +46,18 @@ describe("a row", () => {
     expect(app.shows(row("Remove the free tier"))).toBe(true);
   });
 
+  test("keeps the end of a name in view when another one starts the same", async () => {
+    const app = await library();
+    expect(app.count("role:tree >> text:Remove the free tier")).toBe(1);
+    await menu(app, "Annual billing by default", "Rename");
+    await app.clear("id:rename-field");
+    await app.type("id:rename-field", "Remove the free seats");
+    await app.submit("id:rename-field");
+    await app.waitFor(row("Remove the free seats"));
+    for (const end of ["seats", "tier"]) expect(app.count(`role:tree >> text:/^\\u00a0${end}$/`)).toBe(1);
+    expect(app.count("role:tree >> text:Remove the free")).toBe(2);
+  });
+
   test("is renamed with Return, and a space stays open", async () => {
     const app = await library();
     await app.press(row("City transit"));

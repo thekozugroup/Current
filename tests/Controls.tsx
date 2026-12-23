@@ -1,11 +1,13 @@
 /** Every shared control in its states, for the pictures of `screens.test.tsx`. */
-import { mount, signal, Text, View, type JSX } from "nsh";
+import { mount, signal, Text, View, type JSX, type ViewRef } from "nsh";
 import { Window } from "nsh/desktop";
-import { Ellipsis, Plus, Search } from "nsh-icon-lucide";
+import { Ellipsis, Plus, Search, X } from "nsh-icon-lucide";
 import type { SimulationStatus } from "../src/api/types";
 import {
   Button,
+  CornerButton,
   grown,
+  Icon,
   IconButton,
   Input,
   Keycap,
@@ -41,6 +43,8 @@ function Controls() {
   const tab = signal("overview");
   const on = signal(true);
   const off = signal(false);
+  const removed = signal(false);
+  let corner: ViewRef | undefined;
   return (
     <View class="flex-1 flex-row gap-8 bg-background p-6">
       <View testID="column-0" class="gap-5" style={{ width: grown(340) }}>
@@ -130,6 +134,17 @@ function Controls() {
           <Row icon={Search} label="Search" onPress={nothing} />
           <Row icon={Plus} label="Selected" selected onPress={nothing} />
           <Row label="Raise the monthly plan to $49 for everyone" detail="Pricing changes" onPress={nothing} />
+        </Group>
+        <Group title="Corner of a card">
+          <View class="flex-row items-center gap-2">
+            <CornerButton ref={(button) => (corner = button)} label="Remove" spokenLabel="Remove Support" class="rounded-full bg-muted" onPress={() => removed.set(true)}>
+              <Icon icon={X} size={12} />
+            </CornerButton>
+            <Button label="Go to the corner" onPress={() => corner?.focus()} />
+            <If when={removed()}>
+              <Text class="text-sm text-foreground">Removed</Text>
+            </If>
+          </View>
         </Group>
       </View>
     </View>

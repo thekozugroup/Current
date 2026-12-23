@@ -56,6 +56,13 @@ describe("the controls", () => {
     expect([spokenState("Too long"), spokenState(undefined)]).toEqual([{ invalid: true }, { invalid: false }]);
   });
 
+  test("let a card move the focus to the button on its corner", async () => {
+    const app = await controls(1);
+    await app.press("role:button[Go to the corner]");
+    await app.keyboard.press("enter");
+    await app.waitFor("text:Removed");
+  });
+
   test("tell their shortcut where no menu bar does", async () => {
     const app = await controls(1);
     for (const [control, keys] of [["role:tab[Simulation]", "Ctrl+2"], ["role:button[Test connection]", "Ctrl+T"]] as const) {
