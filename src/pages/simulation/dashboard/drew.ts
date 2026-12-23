@@ -1,5 +1,5 @@
 import type { NotablePost, NotableReason } from "../../../api/types";
-import { counted } from "../../../viz/format";
+import { counted } from "../../../ui/numbers";
 
 /** What a post drew from others, in words. */
 export const drewText = ({ replies, agrees, disagrees }: Pick<NotablePost, "replies" | "agrees" | "disagrees">): string =>

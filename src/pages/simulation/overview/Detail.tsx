@@ -66,14 +66,3 @@ export function Absent(props: { children: JSX.Element }) {
   return <Text class="max-w-[640px] text-sm leading-5 text-muted-foreground">{props.children}</Text>;
 }
 
-/** What the endpoint itself said about a failure. Whoever runs it decides what is in it, so it is quoted and never mixed with Current's words. */
-export function EndpointWords(props: { text: string | null }) {
-  return (
-    <If when={!!props.text}>
-      <View testID="endpoint-words" class="max-w-[640px] gap-0.5 border-l border-border pl-3">
-        <Text class={`${captionText} text-muted-foreground`}>The endpoint answered:</Text>
-        <Text class={`${captionText} select-text text-muted-foreground`}>{`\u201c${props.text}\u201d`}</Text>
-      </View>
-    </If>
-  );
-}

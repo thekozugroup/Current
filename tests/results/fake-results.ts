@@ -13,6 +13,7 @@ import type {
   Band,
   Bands,
   Comparison,
+  ComparisonCaveat,
   Decision,
   Emotion,
   Follow,
@@ -1009,7 +1010,21 @@ function compare(a: Run, b: Run): Comparison {
   const supportResponses = { a: a.run.uncounted ? null : first.support.responses, b: b.run.uncounted ? null : second.support.responses };
   const support = difference(first.support.latest.support, second.support.latest.support, supportResponses);
   const partial = a.status !== "completed" || b.status !== "completed";
-  const caveatOf = (responses: ResponsesPair) => (inDoubt(responses) ? "missingAnswers" : partial ? "partialRun" : null);
+  const caveatOf = (responses: ResponsesPair): ComparisonCaveat | null => (inDoubt(responses) ? "missingAnswers" : partial ? "partialRun" : null);
+  const decisions = first.decisions.flatMap((decision, index) => {
+    const other = second.decisions[index];
+    if (decision.kind !== "choice" || other?.kind !== "choice") return [];
+    const responses = { a: decision.responses, b: other.responses };
+    const options = decision.options.map(({ option, latest }, at) => ({
+      option,
+      change: difference(latest!, other.options[at].latest!, responses),
+    }));
+    return [{ prompt: decision.prompt, options, responses, caveat: caveatOf(responses) }];
+  });
+  const doubted = [
+    ...(inDoubt(supportResponses) ? ["in support"] : []),
+    ...decisions.filter((decision) => inDoubt(decision.responses)).map((decision) => `in the answers to \u201c${decision.prompt}\u201d`),
+  ];
   return {
     a: a.id,
     b: b.id,
@@ -1019,21 +1034,15 @@ function compare(a: Run, b: Run): Comparison {
     support,
     supportResponses,
     caveat: caveatOf(supportResponses),
-    decisions: first.decisions.flatMap((decision, index) => {
-      const other = second.decisions[index];
-      if (decision.kind !== "choice" || other?.kind !== "choice") return [];
-      const responses = { a: decision.responses, b: other.responses };
-      const options = decision.options.map(({ option, latest }, at) => ({
-        option,
-        change: difference(latest!, other.options[at].latest!, responses),
-      }));
-      return [{ prompt: decision.prompt, options, responses, caveat: caveatOf(responses) }];
-    }),
-    note: inDoubt(supportResponses)
-      ? "One factor differs, but the people without a clear position could change the support on one side or both, so the difference in support cannot be called clear."
-      : support.clear
-        ? "One factor differs, and the difference in support is larger than chance alone would explain."
-        : "One factor differs, and the difference in support is small enough to be chance.",
+    decisions,
+    note: [
+      inDoubt(supportResponses)
+        ? "One factor differs, but the difference in support cannot be called clear."
+        : support.clear
+          ? "One factor differs, and the difference in support is larger than chance alone would explain."
+          : "One factor differs, and the difference in support is small enough to be chance.",
+      ...(doubted.length > 0 ? [`People without a clear answer could explain the difference ${doubted.join(" and ")}.`] : []),
+    ].join(" "),
   };
 }
 

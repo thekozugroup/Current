@@ -204,7 +204,7 @@ function Advanced(props: { form: EndpointForm }) {
             label="Read the key from an environment variable"
             testID="endpoint-env"
             placeholder={form.service()?.apiKeyEnv ?? "OPENAI_API_KEY"}
-            hint="The variable's name, not the key. A saved key is used first."
+            hint="The variable’s name, not the key. A saved key is used first."
             error={form.errors().apiKeyEnv}
             value={form.apiKeyEnv()}
             onSubmit={() => void form.save()}

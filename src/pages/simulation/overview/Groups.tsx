@@ -1,9 +1,9 @@
 import { Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
-import { captionText } from "../../../ui";
+import { captionText, changeText, counted, percent, signed } from "../../../ui";
 import type { Results, SegmentResult, VoiceGap } from "../../../api/types";
 import { ActivityChart } from "../../../viz/ActivityChart";
-import { changeText, counted, ofTotal, percent, shareText, signed } from "../../../viz/format";
+import { ofTotal, shareText } from "../../../viz/format";
 import { Bar, StanceMark } from "../../../viz/marks";
 import { focusRing } from "../../../ui/styles";
 import { Cell, DataTable, HeadCell, TableLine, WideCell } from "../../../viz/DataTable";

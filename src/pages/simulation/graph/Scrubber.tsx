@@ -80,7 +80,7 @@ export function Scrubber(props: { frames: GraphFrame[]; frame: number; onSelect:
               class="group h-7 min-w-0 flex-1 items-center justify-center"
             >
               <View
-                class={`w-[3px] rounded-full transition-all duration-[120ms] group-hover:h-4 motion-reduce:transition-none ${index() === props.frame ? "h-4.5" : "h-3"} ${index() <= props.frame ? "bg-primary" : "bg-tick"}`}
+                class={`w-[3px] rounded-full transition-colors duration-[120ms] group-hover:h-4 motion-reduce:transition-none ${index() === props.frame ? "h-4.5" : "h-3"} ${index() <= props.frame ? "bg-primary" : "bg-tick"}`}
               />
               <If when={frame().events.length > 0}>
                 <View class="absolute bottom-0 size-1 rounded-full bg-foreground" />

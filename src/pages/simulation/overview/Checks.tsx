@@ -1,8 +1,7 @@
 import { Text, View } from "nsh";
 import type { Results, Simulation } from "../../../api/types";
-import { captionText } from "../../../ui";
+import { captionText, counted } from "../../../ui";
 import { DataTable, TableLine } from "../../../viz/DataTable";
-import { counted } from "../../../viz/format";
 import { checksOf, limitOfMethod, sampleUnchecked } from "../dashboard/readings";
 import { Detail } from "./Detail";
 import { Doubt } from "./Responses";

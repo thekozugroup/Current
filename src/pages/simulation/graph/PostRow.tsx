@@ -1,9 +1,9 @@
 import { Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
-import { captionText } from "../../../ui";
+import { captionText, counted } from "../../../ui";
 import type { PostView } from "../../../api/types";
 import { focusRing } from "../../../ui/styles";
-import { counted, roundName } from "../../../viz/format";
+import { roundName } from "../../../viz/format";
 import { StanceMark } from "../../../viz/marks";
 import { Cut } from "../../../viz/Cut";
 

@@ -1,10 +1,7 @@
 /** What each widget says in a few words, from the results. */
 import type { Band, Decision, MindsChanged, Responses, Results, SegmentResult, Share, Simulation, Warning } from "../../../api/types";
-import {
-  bandNames, counted, duration, emotionNames, finalSourceNotes, intervalText, isEmpty, leftOut, leftOutSentence, leftOutText, nobodyAnswered, nobodyFelt, ofTotal, percent,
-  plain, pointName, scaleRange, signed,
-  whole, decimal,
-} from "../../../viz/format";
+import { bandNames, duration, emotionNames, finalSourceNotes, intervalText, isEmpty, leftOut, leftOutSentence, leftOutText, nobodyAnswered, nobodyFelt, ofTotal, pointName, scaleRange } from "../../../viz/format";
+import { counted, percent, plain, signed, whole, decimal } from "../../../ui/numbers";
 import type { Widget, WidgetKind, WidgetSize } from "./layout";
 
 /** Who is not in a widget's figure. `inDoubt` tells whether they could change what it says. */
@@ -172,7 +169,7 @@ function figureOf(decision: Decision, running: boolean): Reading | Missing {
   const [top, second] = answersOf(decision);
   if (!top || top.share.count === 0) {
     if (decision.kind === "open" && decision.answered > 0) {
-      return { figure: String(decision.answered), unit: "answers", meaning: "In people's own words", note: "Not grouped", tooltip: decision.prompt };
+      return { figure: String(decision.answered), unit: "answers", meaning: "In people\u2019s own words", note: "Not grouped", tooltip: decision.prompt };
     }
     return noFigure(decision, running);
   }

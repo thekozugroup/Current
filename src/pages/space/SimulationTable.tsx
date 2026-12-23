@@ -1,9 +1,9 @@
 import { Text, View } from "nsh";
 import type { Responses, SimulationSummary } from "../../api/types";
 import { openSimulation } from "../../state/router";
-import { RoundTicks, StatusDot, statusNames } from "../../ui";
+import { RoundTicks, StatusDot, statusNames, changeText } from "../../ui";
 import { Cell, DataTable, HeadCell, TableLine, TableLink, WideCell } from "../../viz/DataTable";
-import { changeText, dayText, isEmpty, shareText } from "../../viz/format";
+import { dayText, isEmpty, shareText } from "../../viz/format";
 import { Bar } from "../../viz/marks";
 import { Cut } from "../../viz/Cut";
 import { LeftOutLine } from "../../viz/LeftOut";

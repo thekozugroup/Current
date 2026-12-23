@@ -1,8 +1,7 @@
 import { Text, View } from "nsh";
 import { providers } from "../../../../state/providers";
-import { captionText } from "../../../../ui";
+import { captionText, whole } from "../../../../ui";
 import { Cut } from "../../../../viz/Cut";
-import { whole } from "../../../../viz/format";
 import { type FaceProps, SplitFace } from "../parts";
 
 export function RunFace(props: FaceProps) {

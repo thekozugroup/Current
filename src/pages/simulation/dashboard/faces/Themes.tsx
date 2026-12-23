@@ -1,6 +1,7 @@
 import { View } from "nsh";
 import type { Band, ThemeResult } from "../../../../api/types";
-import { bandOf, percent } from "../../../../viz/format";
+import { bandOf } from "../../../../viz/format";
+import { percent } from "../../../../ui";
 import { wantedHeight } from "../../../../viz/share-rows";
 import { type FaceProps, Foot, Nothing, type ShareItem, ShareList } from "../parts";
 import { QuoteLines } from "../QuoteLines";

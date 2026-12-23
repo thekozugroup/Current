@@ -1,8 +1,6 @@
 import type { Band, Emotion, FinalSource, Phase, Responses, Share, Stage } from "../api/types";
 import { decimal, people, percent, plain, whole } from "../ui/numbers";
 
-export { changeText, counted, decimal, people, percent, plain, signed, signedPoints, whole } from "../ui/numbers";
-
 /** "3", "3 and 5", "3, 5 and 7". */
 export const inList = (items: readonly string[]): string =>
   items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;

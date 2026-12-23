@@ -22,7 +22,7 @@ const measures: Record<WidgetKind, string> = {
   sentiment:
     "The mean of how people feel about the scenario, from \u22121 to +1. It can differ from whether they accept it. Up to \u22120.6 reads as very negative, up to \u22120.2 as negative, under 0.2 as mixed, under 0.6 as positive, and above that as very positive. One person counts as positive from +0.2 and as negative from \u22120.2.",
   agreement:
-    "Agreement is 1 minus the standard deviation of people's views, which run from \u22121 to +1. Polarization grows when many people support the statement, many oppose it and they stand far apart, so it tells two camps from many people in the middle.",
+    "Agreement is 1 minus the standard deviation of people\u2019s views, which run from \u22121 to +1. Polarization grows when many people support the statement, many oppose it and they stand far apart, so it tells two camps from many people in the middle.",
   changed:
     "The people whose view in the final poll is another one than in their first answers, out of those who gave both. Answer noise is how many gave another view when they were asked twice with no discussion in between.",
   opinion:

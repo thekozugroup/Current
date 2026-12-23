@@ -1,8 +1,8 @@
 import { Text, View } from "nsh";
 import type { Voice } from "../../../../api/types";
-import { captionText } from "../../../../ui";
+import { captionText, percent, whole } from "../../../../ui";
 import { Cut } from "../../../../viz/Cut";
-import { percent, positionNames, positionOf, whole } from "../../../../viz/format";
+import { positionNames, positionOf } from "../../../../viz/format";
 import { StanceMark } from "../../../../viz/marks";
 import { type FaceProps, Foot, Nothing } from "../parts";
 import { asOf, reasonFor, weightedShare } from "../readings";

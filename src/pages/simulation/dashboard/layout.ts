@@ -28,7 +28,7 @@ interface KindFacts {
 const facts: Record<WidgetKind, KindFacts> = {
   support: { name: "Support", sizes: ["small", "medium"], about: "The share of people who support the statement." },
   sentiment: { name: "Sentiment", sizes: ["small", "medium", "large"], about: "How people feel about it, from negative to positive." },
-  agreement: { name: "Agreement", sizes: ["small", "medium"], about: "How close people's views are to each other." },
+  agreement: { name: "Agreement", sizes: ["small", "medium"], about: "How close people\u2019s views are to each other." },
   changed: { name: "Minds changed", sizes: ["small", "medium", "large"], about: "How many people ended with another view than they began with." },
   opinion: { name: "Opinion over rounds", sizes: ["medium", "large"], about: "When opinion moved, and what it moved after." },
   decisions: { name: "Decisions", sizes: ["small", "medium"], about: "The answers to one of the outcomes you defined." },

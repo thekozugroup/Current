@@ -1,7 +1,7 @@
 import { Text, View } from "nsh";
-import { captionText } from "../../../../ui";
+import { captionText, percent, signed } from "../../../../ui";
 import { Cut } from "../../../../viz/Cut";
-import { intervalText, percent, signed } from "../../../../viz/format";
+import { intervalText } from "../../../../viz/format";
 import { StanceMark } from "../../../../viz/marks";
 import { FlowTable } from "../../overview/Flows";
 import { furthest } from "../furthest";

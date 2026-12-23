@@ -3,12 +3,16 @@ import type { RouteName } from "../../src/api/types";
 import { SPACE } from "./fake-results";
 import type { ResultsSetting } from "./FakeResultsApp";
 
+/** A clock that only the tests move, so how fast the computer is changes nothing. */
+const clock = { time: new Date("2026-01-20T09:00:00Z") };
+
 /** Opens the app on simulations with results, on the page of their space. */
 export async function openResults(setting: ResultsSetting = {}, options: OpenOptions = {}): Promise<App> {
   const size = setting.size ?? { width: 1180, height: 780 };
   const app = await open("./FakeResultsApp.tsx", {
     platform: "linux",
     ...size,
+    clock,
     ...options,
     storage: { "test.setting": JSON.stringify({ size, ...setting }), ...options.storage },
   });

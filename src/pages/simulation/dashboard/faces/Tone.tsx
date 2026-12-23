@@ -1,5 +1,6 @@
 import { View } from "nsh";
-import { emotionNames, percent } from "../../../../viz/format";
+import { emotionNames } from "../../../../viz/format";
+import { percent } from "../../../../ui";
 import { type FaceProps, Foot, ShareList } from "../parts";
 import { asOf, tonesOf } from "../readings";
 

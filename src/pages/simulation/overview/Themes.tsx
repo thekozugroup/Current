@@ -1,7 +1,7 @@
 import { Text, View } from "nsh";
 import type { Results } from "../../../api/types";
-import { Button, captionText } from "../../../ui";
-import { counted, emotionNames, ofTotal, shareText } from "../../../viz/format";
+import { Button, captionText, counted } from "../../../ui";
+import { emotionNames, ofTotal, shareText } from "../../../viz/format";
 import { Bar, LeanTrack } from "../../../viz/marks";
 import { Absent, Entry, QuoteText, Detail } from "./Detail";
 

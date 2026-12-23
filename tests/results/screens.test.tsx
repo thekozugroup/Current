@@ -1,5 +1,5 @@
 /** The pages of a simulation in each of their states, with a picture of each: `nsh test --target linux`. */
-import { test, type App } from "nsh/test";
+import { expect, test, type App } from "nsh/test";
 import { shoot } from "../shoot";
 import type { FakeRun } from "./fake-results";
 import { atPoint, openResults, openRun } from "./open-results";
@@ -174,7 +174,12 @@ for (const colorScheme of schemes) {
       await openRun(app, full.name);
       await app.waitFor("id:widget-grid");
       await app.wait(300);
-      await shootOverview(app, `dash-${shot}`, size.width < 1000 ? 3 : 2, size.height - 140);
+      // The large window holds the whole default, down to the button under it.
+      if (size.width > 1000) {
+        const { y, height } = app.layout("id:edit-widgets")!;
+        expect(y + height <= size.height).toBe(true);
+      }
+      await shootOverview(app, `dash-${shot}`, size.width < 1000 ? 3 : 1, size.height - 140);
       await app.press("role:tab[Simulation]");
       await app.waitFor("id:scrubber");
       await shoot(app, `results-graph-${shot}`);

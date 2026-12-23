@@ -1,8 +1,8 @@
 import { Canvas, Text, View } from "nsh";
-import { captionText } from "../../../../ui";
+import { captionText, percent } from "../../../../ui";
 import { bandCenters, opinionSummary, spreadLabels } from "../../../../viz/chart-geometry";
 import { Cut } from "../../../../viz/Cut";
-import { bandNames, bandOrder, isEmpty, leftOutText, nobodyAnswered, percent, shareText } from "../../../../viz/format";
+import { bandNames, bandOrder, isEmpty, leftOutText, nobodyAnswered, shareText } from "../../../../viz/format";
 import { hasLeftOut, LeftOutLine } from "../../../../viz/LeftOut";
 import { BandMark } from "../../../../viz/marks";
 import { BandBar, drawBands, EventNote, OpinionChart } from "../../../../viz/OpinionChart";

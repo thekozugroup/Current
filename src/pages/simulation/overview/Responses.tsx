@@ -1,10 +1,9 @@
 import { Text, View } from "nsh";
 import { TriangleAlert } from "nsh-icon-lucide";
 import type { Bands, Decision, FinalSource, Responses, Warning } from "../../../api/types";
-import { captionText, Icon } from "../../../ui";
+import { captionText, Icon, percent, whole } from "../../../ui";
 import { Cell, DataTable, HeadCell, TableLine, WideCell } from "../../../viz/DataTable";
 import { Caution } from "../../../viz/LeftOut";
-import { percent, whole } from "../../../viz/format";
 
 /** What the counts of the last answers are called, after what the final numbers come from. */
 const lastNames: Record<FinalSource, string> = { poll: "Final poll", lastRound: "Latest answers", baseline: "First answers" };

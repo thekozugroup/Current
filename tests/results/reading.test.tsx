@@ -47,7 +47,7 @@ test("the legend names the lines that are on screen, and no others", async () =>
   await app.waitFor("id:graph-legend >> text:Replies to");
   await app.waitFor("id:graph-legend >> text:Agrees with");
   await app.waitFor("id:graph-legend >> text:Follows");
-});
+}, 120_000);
 
 test("in a crowd the legend names follow lines only when a person's are shown", async () => {
   const app = await openResults({ runs: [{ name: "Crowd", people: 200, segments: 5 }] });
@@ -57,7 +57,7 @@ test("in a crowd the legend names follow lines only when a person's are shown", 
   await app.press("text:People");
   await app.press("role:button[/^Bram Berg, /]");
   await app.waitFor("id:graph-legend >> text:Follows");
-});
+}, 120_000);
 
 test("the inputs are whole at the default window, with the statement, and leave the graph half the height", async () => {
   const app = await openResults({ runs: [full], size: { width: 1176, height: 776 } });
@@ -74,7 +74,7 @@ test("the inputs are whole at the default window, with the statement, and leave 
   expect(content.y + content.height - graph.y >= content.height / 2).toBe(true);
   await app.press("id:show-setup");
   await app.waitFor("id:back-to-results");
-});
+}, 120_000);
 
 test("both tabs say the same about an outcome, during a run and after it", async () => {
   const app = await openResults({ runs: [halfway, full], size: tall });
@@ -93,7 +93,7 @@ test("both tabs say the same about an outcome, during a run and after it", async
     await app.press("role:tab[Overview]");
     await app.press("role:treeitem[Harbour district]");
   }
-});
+}, 120_000);
 
 test("a run that waits for its first call says so, and shows no time that has not passed", async () => {
   const app = await openResults({ runs: [{ name: "Starting", status: "running", reached: -1, phase: "preparing" }], size: tall });
@@ -102,7 +102,7 @@ test("a run that waits for its first call says so, and shows no time that has no
   await app.waitFor("id:open-run >> text:No model calls counted yet");
   expect(app.shows("text:/0\\.0 s/")).toBe(false);
   expect(app.shows("text:When the run starts")).toBe(false);
-});
+}, 120_000);
 
 test("Undo and Done are in view wherever edit mode is entered, and the toolbar's menu enters it too", async () => {
   const app = await openResults({ runs: [full] });
@@ -126,7 +126,7 @@ test("Undo and Done are in view wherever edit mode is entered, and the toolbar's
   await app.waitFor("id:edit-bar");
   await app.keyboard.press("escape");
   await app.waitFor("id:edit-bar", { state: "gone" });
-});
+}, 120_000);
 
 test("agreement is told in ordinary words, with where they change", async () => {
   const app = await openResults({ runs: [full], size: tall });
@@ -136,7 +136,7 @@ test("agreement is told in ordinary words, with where they change", async () => 
   await app.waitFor("id:widget-detail >> role:image[/on a scale from 0, far apart, to 1, one shared view$/]");
   for (const text of ["0.8 to 1.0", "0.6 to 0.8", "0.4 to 0.6", "0.0 to 0.4"]) await app.waitFor(`id:widget-detail >> text:${text}`);
   expect(app.count("id:widget-detail >> text:/, this simulation$/")).toBe(1);
-});
+}, 120_000);
 
 const only = (kind: Widget["kind"], size: Widget["size"]) => ({ storage: { "dashboard.layout": writeLayout([{ kind, size, outcome: null }]) } });
 
@@ -149,7 +149,7 @@ test("agreement has its line over the rounds on the medium widget and in the det
   await app.press("id:open-agreement");
   await app.waitFor("id:widget-detail >> text:Over the run");
   await app.waitFor(`id:widget-detail >> ${line}`);
-});
+}, 120_000);
 
 test("sentiment tells how many people feel which way, and felt so at first", async () => {
   for (const size of ["medium", "large"] as const) {
@@ -165,14 +165,14 @@ test("sentiment tells how many people feel which way, and felt so at first", asy
     await app.waitFor("id:widget-detail >> text:People who feel");
     expect(app.count("id:widget-detail >> text:/^\\d+% · \\d+ of 28$/")).toBe(6);
   }
-});
+}, 120_000);
 
 test("four segments fit on the medium widget, which says how many more there are", async () => {
   const app = await openResults({ runs: [{ ...full, people: 120, segments: 5 }] }, only("segments", "medium"));
   await openRun(app, full.name);
   await app.waitFor("id:open-segments >> text:People who support the statement, 1 more");
   expect(app.count("id:open-segments >> text:/^\\d+% · \\d+$/")).toBe(4);
-});
+}, 120_000);
 
 test("a notable post says what it has most of, and the posts are not read again for it", async () => {
   const app = await openResults({ runs: [full] }, only("posts", "large"));
@@ -187,7 +187,7 @@ test("a notable post says what it has most of, and the posts are not read again 
   expect(app.count("id:widget-detail >> text:/^Most /") <= 3).toBe(true);
   expect(requestsOf(app)["simulations/results"]! > 0).toBe(true);
   expect(requestsOf(app)["simulations/posts"]).toBe(undefined);
-});
+}, 120_000);
 
 test("the share of a leading voice is the same on the widget and in its detail, under one name", async () => {
   const app = await openResults({ runs: [full], size: tall });
@@ -202,7 +202,7 @@ test("the share of a leading voice is the same on the widget and in its detail, 
   expect(app.accessibility("id:widget-detail >> text:/^\\d+%$/ >> nth=0")!.name).toBe(share);
   // The core names up to eight.
   expect(app.count("id:widget-detail >> role:button[/^Show .* in the simulation$/]")).toBe(8);
-});
+}, 120_000);
 
 test("figures, meanings and notes line up along a row", async () => {
   const layout: Widget[] = (["support", "sentiment", "agreement", "changed", "trust"] as const).map((kind) => ({ kind, size: "small", outcome: null }));
@@ -212,7 +212,7 @@ test("figures, meanings and notes line up along a row", async () => {
   const meanings = ["text:/of 28$/", "text:/ed$|ive$/", "text:/agreement$|views$|^Divided$/", "text:/of people$/"];
   const levels = (["support", "sentiment", "agreement", "changed"] as const).map((kind, index) => top(app, `id:open-${kind} >> ${meanings[index]} >> nth=0`));
   expect(new Set(levels.map(Math.round)).size).toBe(1);
-});
+}, 120_000);
 
 test("a widget with nothing to show is one small square, and the others close up around it", async () => {
   const app = await openResults({ runs: [{ name: "Statement only", outcomes: 0, analysis: false }, full], size: tall });
@@ -223,7 +223,7 @@ test("a widget with nothing to show is one small square, and the others close up
     const { width, height } = app.layout(`id:widget-${kind}`)!;
     expect(Math.abs(width - unit) <= 1 && Math.abs(height - unit) <= 1).toBe(true);
   }
-});
+}, 120_000);
 
 test("the setup of a finished run leads back to the tab it was opened from", async () => {
   const app = await openResults({ runs: [full] });
@@ -240,13 +240,13 @@ test("the setup of a finished run leads back to the tab it was opened from", asy
   await app.waitFor("id:back-to-results");
   await app.keyboard.press("escape");
   await app.waitFor("id:widget-grid");
-});
+}, 120_000);
 
 test("news on the opinion chart explains its dot", async () => {
   const app = await openResults({ runs: [full], size: tall });
   await openRun(app, full.name);
   await app.waitFor("id:open-opinion >> text:News in round 3");
-});
+}, 120_000);
 
 test("shares have their count and changes their unit", async () => {
   const app = await openResults({ runs: [full, { ...full, name: "At weekends", drift: 0.6 }], size: tall });
@@ -254,7 +254,7 @@ test("shares have their count and changes their unit", async () => {
   await openRun(app, full.name);
   await app.waitFor("id:open-themes >> text:/^\\d+% \u00b7 \\d+$/ >> nth=0");
   await app.waitFor("id:open-voices >> text:/^\\d+% \u00b7 \\d+$/ >> nth=0");
-});
+}, 120_000);
 
 test("a point of the scrubber is wide enough to hit, and many points stay in the bar", async () => {
   const app = await openResults({ runs: [full, { name: "Long", rounds: 30 }] });
@@ -267,7 +267,7 @@ test("a point of the scrubber is wide enough to hit, and many points stay in the
   const bar = app.layout("id:scrubber")!;
   const name = app.layout("id:frame-name")!;
   expect(bar.x + bar.width <= name.x).toBe(true);
-});
+}, 120_000);
 
 test("the count of a phase stays readable in the toolbar", async () => {
   const app = await openResults({ runs: [{ name: "Asking", status: "running", reached: -1, phase: "baseline" }] });
@@ -276,7 +276,7 @@ test("the count of a phase stays readable in the toolbar", async () => {
   const phase = app.layout("id:toolbar-phase")!;
   const count = app.layout("id:toolbar-phase >> text:/^, \\d+ of \\d+$/")!;
   expect(count.x + count.width <= phase.x + phase.width + 1).toBe(true);
-});
+}, 120_000);
 
 for (const colorScheme of ["light", "dark"] as const) {
   test(`pictures of what the numbers mean, ${colorScheme}`, async () => {

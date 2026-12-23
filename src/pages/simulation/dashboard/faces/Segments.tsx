@@ -1,8 +1,8 @@
 import { Text, View } from "nsh";
 import type { SegmentResult } from "../../../../api/types";
-import { captionText } from "../../../../ui";
+import { captionText, percent, signedPoints } from "../../../../ui";
 import { Cut } from "../../../../viz/Cut";
-import { isEmpty, nobodyAnswered, ofTotal, percent, signedPoints } from "../../../../viz/format";
+import { isEmpty, nobodyAnswered, ofTotal } from "../../../../viz/format";
 import { type FaceProps, Foot, Nothing, ShareList } from "../parts";
 import { asOf, feeling } from "../readings";
 

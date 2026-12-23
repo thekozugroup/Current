@@ -4,9 +4,8 @@ import { inputLines } from "../../src/pages/simulation/graph/InputsOutputs";
 import { latestPair, verdict } from "../../src/pages/space/Compare";
 import { phaseParts } from "../../src/shell/ContentPane";
 import { axisLabels, bandCenters, nearest, spreadLabels, stretches } from "../../src/viz/chart-geometry";
-import {
-  bandOf, changeText, counted, dayText, duration, intervalText, percent, plain, scaleRange, shareText, signed, signedPoints,
-} from "../../src/viz/format";
+import { bandOf, dayText, duration, intervalText, scaleRange, shareText } from "../../src/viz/format";
+import { changeText, counted, percent, plain, signed, signedPoints } from "../../src/ui/numbers";
 import { arrange, fitted, frameOf, neighbour, nodeAt, onCanvas, placeNames, shortName, zoomAround } from "../../src/viz/graph-geometry";
 import { divide, planRows } from "../../src/viz/share-rows";
 import { fakeSimulation } from "./fake-results";

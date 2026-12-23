@@ -1,9 +1,9 @@
 import { View } from "nsh";
 import { TriangleAlert } from "nsh-icon-lucide";
 import type { Responses } from "../api/types";
-import { captionText, Icon } from "../ui";
+import { captionText, Icon, whole } from "../ui";
 import { Cut } from "./Cut";
-import { leftOut, leftOutOf, leftOutText, whole } from "./format";
+import { leftOut, leftOutOf, leftOutText } from "./format";
 import { BandMark } from "./marks";
 
 /** A line with the mark that says to be careful with a number. */

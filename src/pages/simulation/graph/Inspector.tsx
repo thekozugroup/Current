@@ -1,8 +1,8 @@
 import { computed, List, signal, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import type { Graph, GraphFrame, Results } from "../../../api/types";
-import { rowSurface, SegmentedControl, type Option } from "../../../ui";
-import { counted, pointName, positionNames, positionOf } from "../../../viz/format";
+import { rowSurface, SegmentedControl, type Option, counted } from "../../../ui";
+import { pointName, positionNames, positionOf } from "../../../viz/format";
 import { BandMark } from "../../../viz/marks";
 import type { RunStore } from "../run-store";
 import { PersonDetails } from "./PersonDetails";

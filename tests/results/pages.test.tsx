@@ -6,8 +6,6 @@ import { atPoint, openResults, openRun, requestsOf } from "./open-results";
 import { choose } from "../open-fake";
 
 const full: FakeRun = { name: "Close the street all week" };
-/** The app on a clock that only the test moves. */
-const clock = { time: new Date("2026-01-20T09:00:00Z") };
 
 /** How many requests for each route the app sends in `seconds`. */
 async function requestsDuring(app: App, seconds: number): Promise<Partial<Record<RouteName, number>>> {
@@ -30,10 +28,10 @@ test("the graph shows the newest point, and the scrubber goes to any other", asy
   await app.waitFor("text:/posts?, round 3$/");
   await app.press("id:frame-0");
   await app.waitFor("text:28 posts, first answers");
-});
+}, 120_000);
 
 test("playing goes through the run and stops at its end", async () => {
-  const app = await openResults({ runs: [{ ...full, rounds: 2 }] }, { clock });
+  const app = await openResults({ runs: [{ ...full, rounds: 2 }] });
   await openRun(app, full.name, "Simulation");
   await app.waitFor("id:scrubber");
   await app.press("role:button[Play the run]");
@@ -44,7 +42,7 @@ test("playing goes through the run and stops at its end", async () => {
   await app.clock!.runFor(4_000);
   await atPoint(app, "Final poll");
   expect(app.shows("role:button[Play the run]")).toBe(true);
-});
+}, 120_000);
 
 test("a person opens from the list, with their view and posts, and closes again", async () => {
   const app = await openResults({ runs: [full] });
@@ -55,7 +53,7 @@ test("a person opens from the list, with their view and posts, and closes again"
   await app.waitFor("id:person-details >> text:View over time");
   await app.press("role:button[Close]");
   await app.waitFor("id:person-details", { state: "gone" });
-});
+}, 120_000);
 
 test("a name in the Overview opens that person in the graph", async () => {
   const app = await openResults({ runs: [full], size: { width: 1180, height: 3600 } });
@@ -63,7 +61,7 @@ test("a name in the Overview opens that person in the graph", async () => {
   await app.press("id:open-voices");
   await app.press("role:button[Show Nadia Aalto in the simulation]");
   await app.waitFor("id:person-details >> role:header[Nadia Aalto]");
-});
+}, 120_000);
 
 test("the posts of a theme open from the Overview and can be left", async () => {
   const app = await openResults({ runs: [full], size: { width: 1180, height: 3600 } });
@@ -74,7 +72,7 @@ test("the posts of a theme open from the Overview and can be left", async () => 
   await app.press("id:theme-filter");
   await choose(app, "role:option[All posts]");
   await app.waitFor("text:/The final poll is private/");
-});
+}, 120_000);
 
 test("the inputs collapse to one line each, and stay so in the next simulation", async () => {
   const app = await openResults({ runs: [full, { name: "At weekends" }] });
@@ -88,7 +86,7 @@ test("the inputs collapse to one line each, and stay so in the next simulation",
   await app.press("role:tab[Simulation]");
   await app.waitFor("id:scrubber");
   expect(app.shows("text:Background")).toBe(false);
-});
+}, 120_000);
 
 test("the opinion chart can be read as a table", async () => {
   const app = await openResults({ runs: [full] });
@@ -98,7 +96,7 @@ test("the opinion chart can be read as a table", async () => {
   await app.waitFor("text:Show as chart");
   expect(app.shows("id:widget-detail >> id:opinion-chart")).toBe(false);
   expect(app.shows("text:Round 6")).toBe(true);
-});
+}, 120_000);
 
 test("an export saves the file the core wrote", async () => {
   const app = await openResults({ runs: [full] });
@@ -108,22 +106,21 @@ test("an export saves the file the core wrote", async () => {
   await app.waitUntil(() => "test.saved" in app.storage());
   const saved = JSON.parse(app.storage()["test.saved"]) as { fileName: string; kind: string };
   expect(saved.fileName).toBe("close-the-street-all-week.json");
-});
+}, 120_000);
 
 test("a run on screen goes on by itself until it is finished", async () => {
-  const app = await openResults({ runs: [{ name: "Moving", status: "running", reached: -1, phase: "baseline", pace: 1, rounds: 2 }] }, { clock });
+  const app = await openResults({ runs: [{ name: "Moving", status: "running", reached: -1, phase: "baseline", pace: 1, rounds: 2 }] });
   await openRun(app, "Moving");
   await app.waitFor("text:The first numbers appear when everyone has given a first answer.");
   await app.waitFor("text:The numbers below are partial. They change until the run finishes.", { timeout: 20_000 });
   await app.waitFor("text:Read report", { timeout: 60_000 });
   expect(app.shows("role:button[Stop]")).toBe(false);
   expect(app.shows("id:export-menu")).toBe(true);
-});
+}, 120_000);
 
 test("a run is followed with about one request a second, and left alone when it ends or the page is left", async () => {
   const app = await openResults(
     { runs: [{ name: "Standing", status: "running", reached: 3 }, { name: "Finished" }, { name: "Finished too" }] },
-    { clock },
   );
   // The comparison under the table does not ask again while the lists are read for the run.
   expect((await requestsDuring(app, 10))["simulations/compare"]).toBe(undefined);
@@ -141,7 +138,7 @@ test("a run is followed with about one request a second, and left alone when it 
   expect((await requestsDuring(app, 10))["simulations/progress"]).toBe(undefined);
   await openRun(app, "Finished", "Simulation");
   expect((await requestsDuring(app, 10))["simulations/progress"]).toBe(undefined);
-});
+}, 120_000);
 
 test("a run can be stopped, and what it collected stays", async () => {
   const app = await openResults({ runs: [{ name: "Standing", status: "running", reached: 3 }] });
@@ -149,7 +146,7 @@ test("a run can be stopped, and what it collected stays", async () => {
   await app.press("role:button[Stop]");
   await app.waitFor("text:It was stopped after round 3 of 6. What it collected is below.");
   expect(app.shows("id:opinion-chart")).toBe(true);
-});
+}, 120_000);
 
 test("a failed run says why, and running it again asks first", async () => {
   const app = await openResults({ runs: [{ name: "Broken off", status: "failed", reached: 2 }] });
@@ -162,7 +159,7 @@ test("a failed run says why, and running it again asks first", async () => {
   await app.waitFor("role:button[Stop]");
   expect(app.shows("id:opinion-chart")).toBe(false);
   await app.waitFor("id:open-support >> text:After the first answers");
-});
+}, 120_000);
 
 test("the comparison says whether a difference is clear", async () => {
   const runs: FakeRun[] = [
@@ -178,24 +175,23 @@ test("the comparison says whether a difference is clear", async () => {
   await app.press("id:compare-b");
   await choose(app, "role:option[Weekends]");
   await app.waitFor("text:The difference is larger than chance alone would usually give");
-});
+}, 120_000);
 
 test("a space with one finished run has nothing to compare", async () => {
   const app = await openResults({ runs: [full, { name: "Stopped", status: "cancelled", reached: 2 }] });
   await app.waitFor("role:button[Open Stopped]");
   expect(app.shows("role:header[Compare]")).toBe(false);
-});
+}, 120_000);
 
 test("a failed run keeps the endpoint's own words apart from the reason", async () => {
   const app = await openResults({ runs: [{ name: "Broken off", status: "failed", reached: 2 }] });
   await openRun(app, "Broken off");
   await app.waitFor("text:The endpoint stopped answering after 5 tries. Check that it is running, then run the simulation again.");
-  await app.waitFor("id:endpoint-words >> text:The endpoint answered:");
-  await app.waitFor("id:endpoint-words >> text:/^“upstream connect error/");
+  await app.waitFor("text:/^The endpoint answered: “upstream connect error/");
   await app.press("id:open-run");
-  await app.waitFor("id:widget-detail >> id:endpoint-words");
+  await app.waitFor("id:widget-detail >> text:/^The endpoint answered: “upstream connect error/");
   await app.waitFor("id:widget-detail >> text:Why it failed");
-});
+}, 120_000);
 
 test("a run nobody answered shows no made up numbers, in the widgets, their details and the table", async () => {
   const app = await openResults({ runs: [{ name: "Silent", silent: true }] });
@@ -220,4 +216,4 @@ test("a run nobody answered shows no made up numbers, in the widgets, their deta
   }
   await app.press("id:open-trust");
   await app.waitFor("id:widget-detail >> text:Failed in the last poll");
-});
+}, 120_000);

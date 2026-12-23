@@ -1,8 +1,8 @@
 import { cleanup, computed, effect, signal, Text, View, type JSX } from "nsh";
 import { type ApiError, normalizeError, request } from "../../api/client";
 import type { Comparison, ComparisonCaveat, FactorDifference, Responses, ResponsesPair, ShareDelta, SimulationSummary } from "../../api/types";
-import { captionText, Select } from "../../ui";
-import { changeText, inList, isEmpty, leftOutOf, leftOutText, ofTotal, percent, shareText, signedPoints } from "../../viz/format";
+import { captionText, Select, changeText, percent, signedPoints } from "../../ui";
+import { inList, isEmpty, leftOutOf, leftOutText, ofTotal, shareText } from "../../viz/format";
 import { Cell, DataTable, HeadCell, TableLine } from "../../viz/DataTable";
 import { Caution, hasLeftOut } from "../../viz/LeftOut";
 
@@ -59,7 +59,7 @@ function LeftOutSides(props: { responses: ResponsesPair; from: string; to: strin
     const missing = [...side(a, props.from), ...side(b, props.to)];
     const uncounted = [...(a === null ? [props.from] : []), ...(b === null ? [props.to] : [])].map((name) => `\u201c${name}\u201d`);
     return [
-      missing.length > 0 ? `${missing.join(", ")}. The real difference may be another.` : "",
+      missing.length > 0 ? `${missing.join(", ")}.` : "",
       uncounted.length > 0 ? `Missing answers were not recorded in ${inList(uncounted)}.` : "",
     ].filter(Boolean).join(" ");
   };

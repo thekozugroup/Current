@@ -1,7 +1,7 @@
 import { Text, View } from "nsh";
 import type { OpinionPoint } from "../api/types";
-import { captionText } from "../ui";
-import { decimal, pointName } from "./format";
+import { captionText, decimal } from "../ui";
+import { pointName } from "./format";
 
 /** Where the engine's words for agreement begin, from the lowest: see `docs/metrics.md`. */
 export const agreementSteps = [

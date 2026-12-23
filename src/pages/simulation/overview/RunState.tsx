@@ -1,9 +1,8 @@
 import { Text, View } from "nsh";
 import { CircleAlert } from "nsh-icon-lucide";
 import type { Results, Simulation } from "../../../api/types";
-import { captionText, Icon, Notice, RoundTicks } from "../../../ui";
-import { counted, duration, phaseNames } from "../../../viz/format";
-import { EndpointWords } from "./Detail";
+import { captionText, Icon, Notice, RoundTicks, counted, RemoteText } from "../../../ui";
+import { duration, phaseNames } from "../../../viz/format";
 
 /** How far a run is, over the numbers it has so far. */
 export function Running(props: { simulation: Simulation; plannedCalls: number | null; partial: boolean }) {
@@ -31,8 +30,8 @@ export function Running(props: { simulation: Simulation; plannedCalls: number | 
         class="h-1 overflow-hidden rounded-full bg-muted"
       >
         <View
-          class="h-1 rounded-full bg-primary transition-all duration-[240ms] motion-reduce:transition-none"
-          style={{ width: `${progress().fraction * 100}%` }}
+          class="h-1 w-full rounded-full bg-primary transition-transform duration-[240ms] motion-reduce:transition-none"
+          style={{ transform: `translateX(${(progress().fraction - 1) * 100}%)` }}
         />
       </View>
       <Text class={`${captionText} text-muted-foreground`}>
@@ -87,7 +86,7 @@ export function Ended(props: { simulation: Simulation; partial: boolean }) {
         </Text>
         <Text class="select-text text-sm leading-5 text-muted-foreground">{reason()}</Text>
         <If when={failed() && !!props.simulation.remoteText}>
-          <View class="pt-1.5"><EndpointWords text={props.simulation.remoteText} /></View>
+          <View class="pt-1.5"><RemoteText text={props.simulation.remoteText} /></View>
         </If>
       </View>
     </View>

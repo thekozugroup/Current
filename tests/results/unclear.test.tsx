@@ -104,7 +104,10 @@ test("the table and the comparison name who is missing, and an old run shows not
   await app.waitFor("id:comparison >> text:Too many answers are missing to call this a clear difference");
   expect(app.count("id:comparison >> text:/^The difference (is larger|could be)/")).toBe(1);
   await app.waitFor("id:comparison >> text:/^2 of 24 left out in .Thirteen clear answers. \\(1 unclear, 1 no reply\\)/");
-  await app.waitFor("id:comparison >> text:/^11 of 24 left out in .Thirteen clear answers. \\(11 unclear\\)\\. The real difference may be another\\.$/");
+  await app.waitFor("id:comparison >> text:/^11 of 24 left out in .Thirteen clear answers. \\(11 unclear\\)\\.$/");
+  // What that means for the comparison is the engine's to say, once.
+  expect(app.count("id:comparison >> text:/People without a clear answer could explain the difference in the answers to .What would you do on the first Saturday\\?.\\.$/")).toBe(1);
+  expect(app.count("text:/real difference may/")).toBe(0);
 
   const old = await openResults({ runs: [stored, { ...stored, name: "Another" }] });
   await old.waitFor("id:comparison");

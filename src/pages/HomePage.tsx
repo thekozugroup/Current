@@ -12,7 +12,7 @@ function FirstRun() {
   return (
     <View class="flex-1 items-center justify-center p-8">
       <View class="max-w-[420px] items-center gap-5 pb-11">
-        <Image src={appIcon} accessibilityLabel="Current's icon" class="size-16" />
+        <Image src={appIcon} accessibilityLabel="Current’s icon" class="size-16" />
         <Text role="header" class="text-center text-lg font-semibold text-foreground">
           Ask a simulated population what it would do, and see how opinions move as people talk
         </Text>

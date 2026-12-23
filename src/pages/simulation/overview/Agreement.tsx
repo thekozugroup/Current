@@ -1,9 +1,9 @@
 import { Text, View } from "nsh";
-import { captionText } from "../../../ui";
+import { captionText, decimal } from "../../../ui";
 import type { Results } from "../../../api/types";
 import { AgreementScale, agreementLine, agreementSteps } from "../../../viz/AgreementScale";
 import { Cell, DataTable, HeadCell, TableLine } from "../../../viz/DataTable";
-import { decimal, nobodyAnswered } from "../../../viz/format";
+import { nobodyAnswered } from "../../../viz/format";
 import { ScoreLine } from "../../../viz/ScoreLine";
 import { LineEnds } from "../dashboard/parts";
 import { agreementText } from "../dashboard/readings";

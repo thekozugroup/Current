@@ -1,5 +1,6 @@
 import type { Band, Bands, OpinionPoint } from "../api/types";
-import { bandOrder, changeText, ofTotal, percent, pointName, isEmpty } from "./format";
+import { bandOrder, ofTotal, pointName, isEmpty } from "./format";
+import { changeText, percent } from "../ui/numbers";
 
 /** Moves labels apart that would overlap, keeping their order and staying between `from` and `to`. */
 export function spreadLabels(centers: readonly number[], gap: number, from: number, to: number): number[] {

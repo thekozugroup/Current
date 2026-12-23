@@ -1,7 +1,7 @@
 import { Text, View } from "nsh";
 import type { Share } from "../../../../api/types";
-import { captionText } from "../../../../ui";
-import { percent, pointName } from "../../../../viz/format";
+import { captionText, percent } from "../../../../ui";
+import { pointName } from "../../../../viz/format";
 import { Bar } from "../../../../viz/marks";
 import { ScoreLine } from "../../../../viz/ScoreLine";
 import { type FaceProps, FigureFace, Foot, LineEnds, SplitFace } from "../parts";

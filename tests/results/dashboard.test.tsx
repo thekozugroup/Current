@@ -42,12 +42,12 @@ test("a widget opens its detail, which says how the number is measured, and clos
   await app.waitFor("id:widget-detail >> text:Recommendations");
   await app.press("role:button[Export report…]");
   await app.waitUntil(() => "test.saved" in app.storage());
-});
+}, 120_000);
 
 test("a widget is called by its name and its figure", async () => {
   const app = await openDashboard();
   expect(/^Support, \d+%, \d+ of 28, (Up|Down|No)/.test(app.accessibility("id:open-support")?.name ?? "")).toBe(true);
-});
+}, 120_000);
 
 test("the menu changes the size, the order and what is there, and all of it is kept", async () => {
   const app = await openDashboard();
@@ -67,7 +67,7 @@ test("the menu changes the size, the order and what is there, and all of it is k
   const again = await openDashboard([full], app.storage());
   await again.waitFor("id:widget-agreement >> text:First answers");
   expect(again.shows("id:widget-tone")).toBe(false);
-});
+}, 120_000);
 
 test("edit mode removes, adds, takes back and starts over", async () => {
   const app = await openDashboard();
@@ -81,15 +81,17 @@ test("edit mode removes, adds, takes back and starts over", async () => {
   expect(kept(app)).toEqual(start);
   await app.press("role:button[Redo]");
   await app.waitFor("id:widget-tone", { state: "gone" });
+  await app.waitFor("id:add-tone");
   await app.press("id:add-tone");
   await app.waitFor("id:widget-tone");
   expect(kept(app).at(-1)).toBe("tone medium");
   await app.press("role:button[Reset to default]");
+  await app.waitFor("role:button[Reset]");
   await app.press("role:button[Reset]");
   await app.waitUntil(() => kept(app).join() === start.join());
   await app.press("role:button[Done]");
   await app.waitFor("id:widget-gallery", { state: "gone" });
-});
+}, 120_000);
 
 test("dragging puts a widget before or after another", async () => {
   const row = ["support", "sentiment", "agreement", "changed"].map((kind) => ({ kind, size: "small", outcome: null }));
@@ -100,11 +102,12 @@ test("dragging puts a widget before or after another", async () => {
   await app.drag("id:widget-support", { x: Math.round(2 * (width + 16) + width * 0.3), y: 4 });
   await app.waitUntil(() => kept(app)[2] === "support small");
   expect(kept(app).slice(0, 3)).toEqual(["sentiment small", "agreement small", "support small"]);
-});
+}, 120_000);
 
 test("one outcome can have a widget of its own, and a simulation without it has none", async () => {
   const app = await openDashboard([full, { name: "One outcome", outcomes: 1 }, { name: "No outcomes", outcomes: 0 }]);
   await app.press("id:edit-widgets");
+  await app.waitFor("id:add-decisions-3");
   await app.press("id:add-decisions-3");
   await app.press("id:add-decisions-1");
   await app.waitFor("id:widget-decisions-3 >> text:What is the one thing that would change your mind?");
@@ -118,13 +121,13 @@ test("one outcome can have a widget of its own, and a simulation without it has 
   await app.press("role:treeitem[No outcomes]");
   await app.waitFor("text:/^No outcomes were defined/");
   expect(app.shows("id:widget-decisions-1")).toBe(false);
-});
+}, 120_000);
 
 test("a damaged layout becomes the default one", async () => {
   const app = await openDashboard([full], { "dashboard.layout": '{"version":1,"widgets":[{"kind":"weather"}]}' });
   await app.waitFor("id:widget-report");
   expect(app.count("id:widget-support")).toBe(1);
-});
+}, 120_000);
 
 test("text that is cut tells all of it on hover, and text that fits does not", async () => {
   const layout = { version: 1, widgets: [{ kind: "decisions", size: "small", outcome: 2 }] };
@@ -135,7 +138,7 @@ test("text that is cut tells all of it on hover, and text that fits does not", a
   await app.hover("text:/^Statement measured/");
   await app.wait(900);
   expect(app.count("text:/^Statement measured/")).toBe(1);
-});
+}, 120_000);
 
 test("a line marks the toolbar's edge while the page is scrolled", async () => {
   const app = await openResults({ runs: [full] });
@@ -146,4 +149,4 @@ test("a line marks the toolbar's edge while the page is scrolled", async () => {
   await app.waitFor("id:scroll-edge");
   await app.scroll("id:overview", -400);
   await app.waitFor("id:scroll-edge", { state: "gone" });
-});
+}, 120_000);

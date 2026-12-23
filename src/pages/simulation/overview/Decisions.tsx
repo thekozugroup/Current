@@ -1,6 +1,7 @@
 import { Text, View } from "nsh";
 import type { Decision, Results } from "../../../api/types";
-import { changeText, isEmpty, nobodyAnswered, percent, plain, scaleRange, shareText, signed } from "../../../viz/format";
+import { isEmpty, nobodyAnswered, scaleRange, shareText } from "../../../viz/format";
+import { changeText, percent, plain, signed } from "../../../ui";
 import { Histogram } from "../../../viz/Histogram";
 import { Bar, ChangeMark } from "../../../viz/marks";
 import { doubtAbout } from "../dashboard/readings";

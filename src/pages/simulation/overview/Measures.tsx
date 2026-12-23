@@ -1,10 +1,7 @@
 import { Text, View } from "nsh";
 import type { NotablePost, Results, Simulation } from "../../../api/types";
-import { Button, captionText } from "../../../ui";
-import {
-  bandNames, bandOf, duration, intervalText, isEmpty, nobodyAnswered, nobodyFelt, ofTotal, percent, pointName, roundName, shareText, signed,
-  whole,
-} from "../../../viz/format";
+import { Button, captionText, percent, signed, whole, RemoteText } from "../../../ui";
+import { bandNames, bandOf, duration, intervalText, isEmpty, nobodyAnswered, nobodyFelt, ofTotal, pointName, roundName, shareText } from "../../../viz/format";
 import { StanceMark } from "../../../viz/marks";
 import { StackedBar } from "../../../viz/OpinionChart";
 import { ScoreLine } from "../../../viz/ScoreLine";
@@ -15,7 +12,7 @@ import { drewText, reasonName } from "../dashboard/drew";
 import { furthest } from "../dashboard/furthest";
 import { doubtAbout, moodsOf, sinceFirst } from "../dashboard/readings";
 import { FlowTable } from "./Flows";
-import { Absent, Detail, EndpointWords, Part } from "./Detail";
+import { Absent, Detail, Part } from "./Detail";
 import { Doubt, ResponseCounts, supportOfEveryone, UnclearMeaning } from "./Responses";
 
 function Lines(props: { lines: string[] }) {
@@ -217,7 +214,7 @@ export function RunDetails(props: { simulation: Simulation; plannedCalls: number
     return [
       ["Endpoint", endpoint ? endpoint.name : "No longer in Settings"],
       ["Model", model || config.model || "Not set"],
-      ["Temperature", config.temperature === null ? "The model's own" : String(config.temperature)],
+      ["Temperature", config.temperature === null ? "The model\u2019s own" : String(config.temperature)],
       ["Model calls", whole(usage.calls)],
       ...(planned === null ? [] : [["Calls estimated before the run", whole(planned)] as [string, string]]),
       ["Calls that failed", `${whole(usage.failedCalls)}${usage.calls > 0 ? `, ${percent(usage.failedCalls / usage.calls)}` : ""}`],
@@ -232,7 +229,7 @@ export function RunDetails(props: { simulation: Simulation; plannedCalls: number
       <If when={failure() !== null}>
         <Part title="Why it failed">
           <Text class="max-w-[640px] select-text text-sm leading-5 text-foreground">{failure()!}</Text>
-          <EndpointWords text={props.simulation.remoteText} />
+          <RemoteText text={props.simulation.remoteText} />
         </Part>
       </If>
       <DataTable label="Run details">

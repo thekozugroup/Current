@@ -69,7 +69,7 @@ export function McpSettings() {
             />
             <Snippet
               title="Other clients"
-              help="Add this to the client's configuration file. Claude Desktop calls it claude_desktop_config.json."
+              help="Add this to the client’s configuration file. Claude Desktop calls it claude_desktop_config.json."
               text={clientConfig(answer().server)}
             />
           </>

@@ -1,6 +1,6 @@
 import { Text, View } from "nsh";
 import type { Bin } from "../api/types";
-import { people, plain } from "./format";
+import { people, plain } from "../ui";
 
 const HEIGHT = 48;
 

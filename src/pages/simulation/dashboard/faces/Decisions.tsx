@@ -1,8 +1,8 @@
 import { Text, View } from "nsh";
 import type { Decision, Responses } from "../../../../api/types";
-import { captionText } from "../../../../ui";
+import { captionText, counted, percent, plain, signed } from "../../../../ui";
 import { Cut, textWidth } from "../../../../viz/Cut";
-import { counted, leftOutOf, leftOutText, percent, plain, scaleRange, signed } from "../../../../viz/format";
+import { leftOutOf, leftOutText, scaleRange } from "../../../../viz/format";
 import { hasLeftOut, LeftOutLine } from "../../../../viz/LeftOut";
 import { divide, planRows, usedHeight, wantedHeight } from "../../../../viz/share-rows";
 import { type FaceProps, FigureFace, Foot, Nothing, ShareList, SplitFace } from "../parts";
@@ -70,7 +70,7 @@ function DecisionPart(props: { decision: Decision; running: boolean; width: numb
         <If when={props.decision.kind !== "scale"} else={<ScaleLine decision={props.decision as Scale} />}>
           <If
             when={answersOf(props.decision).length > 0}
-            else={<Text class="text-sm text-foreground">{`${props.decision.kind === "open" ? props.decision.answered : 0} answers in people's own words`}</Text>}
+            else={<Text class="text-sm text-foreground">{`${props.decision.kind === "open" ? props.decision.answered : 0} answers in people\u2019s own words`}</Text>}
           >
             <ShareList items={asItems(props.decision)} width={props.width} height={props.height} />
           </If>
