@@ -14,7 +14,7 @@ mod population;
 pub(crate) mod prompts;
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     future::Future,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
@@ -27,19 +27,19 @@ use tokio_util::sync::CancellationToken;
 use self::{
     estimate::active_in_round,
     population::{BATCH, Skeleton},
-    prompts::{FeedItem, Memory, Prompt, Scene, Turn},
+    prompts::{Asked, Example, FeedItem, Memory, Prompt, Scene, Turn},
 };
 use crate::{
     error::ApiError,
-    metrics,
+    matching, metrics,
     model::{
-        Action, Agent, AgentState, Emotion, Event, Issue, OpenAnswer, Phase, Post, PostKind,
-        Progress, Reaction, ReactionKind, Segment, SimulationConfig, SimulationStatus, Stage,
-        Usage,
+        Action, Agent, AgentState, Answer, Emotion, Event, Issue, OpenAnswer, Phase, Post,
+        PostKind, Progress, Reaction, ReactionKind, Segment, SimulationConfig, SimulationStatus,
+        Stage, Usage,
     },
     providers::{
         ChatRequest, ModelClient, Role,
-        json::{AskError, ask},
+        json::{AskError, Reading, ask, ask_until_clear},
     },
     report::{themes, written},
     storage::{Pulse, StepRecord, Store, Writer},
@@ -82,6 +82,10 @@ pub(crate) struct Live {
     expected: u32,
     failures_in_a_row: u32,
     fatal: Option<String>,
+    /// All answers are in. From here on a broken endpoint costs the write-up, not the run.
+    answered: bool,
+    /// Why the endpoint is no longer asked, once all answers are in.
+    given_up: Option<String>,
     /// The simulation is no longer ours to write to.
     lost: bool,
 }
@@ -100,6 +104,8 @@ impl Live {
             expected: estimate(config).calls,
             failures_in_a_row: 0,
             fatal: None,
+            answered: false,
+            given_up: None,
             lost: false,
         }
     }
@@ -213,33 +219,75 @@ impl Run {
         max_tokens: u32,
         read: impl Fn(&Value) -> Result<T, String>,
     ) -> Result<T, CallError> {
-        let request = ChatRequest {
+        let request = self.request(system, user, temperature, max_tokens);
+        let mut usage = Usage::default();
+        self.finish_call(async {
+            let result = ask(self.client.as_ref(), request, &mut usage, read).await;
+            (result, usage)
+        })
+        .await
+    }
+
+    /// Like [`Run::call`], and asks once more when a reply leaves something unclear.
+    async fn call_until_clear<T: Reading>(
+        &self,
+        (system, user): Prompt,
+        temperature: f64,
+        read: impl Fn(&Value) -> Result<T, String>,
+    ) -> Result<T, CallError> {
+        let request = self.request(system, user, temperature, 2048);
+        let mut usage = Usage::default();
+        self.finish_call(async {
+            let result = ask_until_clear(self.client.as_ref(), request, &mut usage, read).await;
+            (result, usage)
+        })
+        .await
+    }
+
+    fn request(
+        &self,
+        system: String,
+        user: String,
+        temperature: f64,
+        max_tokens: u32,
+    ) -> ChatRequest {
+        ChatRequest {
             model: self.model.clone(),
             system,
             turns: vec![(Role::User, user)],
             temperature,
             max_tokens,
             json: true,
-        };
-        let mut usage = Usage::default();
+        }
+    }
+
+    async fn finish_call<T>(
+        &self,
+        work: impl Future<Output = (Result<T, AskError>, Usage)>,
+    ) -> Result<T, CallError> {
+        if let Some(reason) = self.live().given_up.clone() {
+            return Err(CallError::Failed(reason));
+        }
         let result = tokio::select! {
             biased;
             () = self.stop.cancelled() => None,
-            result = ask(self.client.as_ref(), request, &mut usage, read) => Some(result),
+            result = work => Some(result),
         };
 
         let mut live = self.live();
+        let Some((result, usage)) = result else {
+            return Err(CallError::Stopped);
+        };
         live.usage.calls += usage.calls;
         live.usage.prompt_tokens += usage.prompt_tokens;
         live.usage.completion_tokens += usage.completion_tokens;
         let error = match result {
-            None => return Err(CallError::Stopped),
-            Some(Ok(value)) => {
+            Ok(value) => {
                 live.failures_in_a_row = 0;
                 live.done += 1;
                 return Ok(value);
             }
-            Some(Err(error)) => error,
+            Err(error) => error,
         };
         live.usage.failed_calls += 1;
         live.failures_in_a_row += 1;
@@ -251,9 +299,13 @@ impl Run {
         } else {
             (self.config.concurrency * 2).max(8)
         };
-        if live.failures_in_a_row >= patience && live.fatal.is_none() {
-            live.fatal = Some(error.to_string());
-            self.stop.cancel();
+        if live.failures_in_a_row >= patience {
+            if live.answered {
+                live.given_up = Some(error.to_string());
+            } else if live.fatal.is_none() {
+                live.fatal = Some(error.to_string());
+                self.stop.cancel();
+            }
         }
         Err(CallError::Failed(error.to_string()))
     }
@@ -353,9 +405,9 @@ impl Run {
             proposition: &proposition,
             brief: &brief,
         };
-        let agents = self.populate(&scene).await?;
+        let (agents, issues) = self.populate(&scene).await?;
         let mut society = Society::new(agents, &self.config);
-        society.follows = self.connect(&society.agents)?;
+        society.follows = self.connect(&society.agents, issues)?;
 
         let discussed = self.config.rounds > 0;
         self.poll(&scene, &mut society, Stage::Baseline, !discussed)
@@ -370,31 +422,82 @@ impl Run {
         if discussed {
             self.poll(&scene, &mut society, Stage::Final, true).await?;
         }
+        {
+            let mut live = self.live();
+            live.answered = true;
+            live.failures_in_a_row = 0;
+        }
         themes::run(self, &proposition).await?;
         written::run(self, &proposition).await
     }
 
     async fn prepare(&self) -> Step<(String, String)> {
         self.begin(Phase::Preparing, 1, "Preparing the scenario")?;
+        let own = one_line(&self.config.proposition);
+        let mentions = |statement: &str| {
+            self.config
+                .factors
+                .iter()
+                .find(|factor| matching::mentions_value(statement, &factor.value))
+                .map(|factor| one_line(&factor.value))
+        };
         let read = |value: &Value| {
             let text = |key: &str| {
                 parse::text(&value[key]).ok_or_else(|| format!("the key \"{key}\" is missing"))
             };
-            let proposition = one_line(&text("proposition")?);
-            Ok((clip(&proposition, 240), clip(&text("brief")?, 1200)))
+            let brief = clip(&text("brief")?, 1200);
+            if !own.is_empty() {
+                return Ok(Scenario {
+                    proposition: own.clone(),
+                    brief,
+                    value: None,
+                });
+            }
+            let proposition = clip(&one_line(&text("proposition")?), 240);
+            Ok(Scenario {
+                value: mentions(&proposition),
+                proposition,
+                brief,
+            })
         };
-        let (written, brief) = self
-            .call(prompts::prepare(&self.config), STEADY, 2048, read)
-            .await
-            .map_err(CallError::into_stop)?;
+        let prompt = prompts::prepare(&self.config);
+        let written = self.call_until_clear(prompt, STEADY, read).await;
         self.tick();
-        let own = one_line(&self.config.proposition);
-        let proposition = if own.is_empty() { written } else { own };
+        let Scenario {
+            proposition,
+            brief,
+            value,
+        } = match written {
+            Ok(scenario) => scenario,
+            // With a statement of their own, the user's words are enough to go on.
+            Err(CallError::Failed(message)) if !own.is_empty() => {
+                self.note(
+                    Phase::Preparing,
+                    format!("The summary could not be written, so everyone read your own text instead. {message}"),
+                )?;
+                let background = [&self.config.context, &self.config.question]
+                    .into_iter()
+                    .find(|text| !text.trim().is_empty())
+                    .map_or("", String::as_str);
+                Scenario {
+                    proposition: own,
+                    brief: clip(background, 1200),
+                    value: None,
+                }
+            }
+            Err(error) => return Err(error.into_stop()),
+        };
+        if let Some(value) = value {
+            self.note(
+                Phase::Preparing,
+                format!("The statement contains \"{}\", the value of a factor. Write your own statement before you compare runs with other values.", clip(&value, 80)),
+            )?;
+        }
         self.writer().brief(&proposition, &brief)?;
         Ok((proposition, brief))
     }
 
-    async fn populate(&self, scene: &Scene<'_>) -> Step<Vec<Agent>> {
+    async fn populate(&self, scene: &Scene<'_>) -> Step<(Vec<Agent>, Vec<Issue>)> {
         let skeletons = population::skeletons(&self.config, self.seed);
         let batch = |people: Vec<(usize, Skeleton)>| -> Vec<Vec<(usize, Skeleton)>> {
             people
@@ -475,15 +578,16 @@ impl Run {
                 .to_owned(),
             }]
         };
-        self.writer().step(&StepRecord {
-            agents: agents.clone(),
-            issues,
-            ..StepRecord::default()
-        })?;
-        Ok(agents)
+        Ok((agents, issues))
     }
 
-    fn connect(&self, agents: &[Agent]) -> Step<HashMap<String, HashSet<String>>> {
+    /// Stores the people together with who follows whom, so the graph never shows one
+    /// without the other.
+    fn connect(
+        &self,
+        agents: &[Agent],
+        issues: Vec<Issue>,
+    ) -> Step<HashMap<String, HashSet<String>>> {
         let follows = network::follow_network(agents, self.seed);
         let mut by_follower: HashMap<String, HashSet<String>> = HashMap::new();
         for link in &follows {
@@ -493,7 +597,9 @@ impl Run {
                 .insert(link.followee_id.clone());
         }
         self.writer().step(&StepRecord {
+            agents: agents.to_vec(),
             follows,
+            issues,
             ..StepRecord::default()
         })?;
         Ok(by_follower)
@@ -524,7 +630,11 @@ impl Run {
                 } else {
                     Vec::new()
                 };
-                let prompt = prompts::private(
+                let Asked {
+                    prompt,
+                    example,
+                    allowed,
+                } = prompts::private(
                     scene,
                     (index, agent),
                     self.segment(agent),
@@ -533,8 +643,13 @@ impl Run {
                     memory.as_ref(),
                     ask_open,
                 );
-                let read = |value: &Value| read_private(value, &self.config);
-                self.call(prompt, self.config.temperature, 2048, read).await
+                let read = |value: &Value| read_private(value, &self.config, &allowed);
+                self.call_until_clear(prompt, self.config.temperature, read)
+                    .await
+                    .map(|answer| {
+                        let copied = answer.repeats(&example);
+                        (answer, copied)
+                    })
             })
             .await;
 
@@ -547,7 +662,7 @@ impl Run {
         let mut last_error = None;
         for (index, result) in results.into_iter().enumerate() {
             let agent_id = society.agents[index].id.clone();
-            let answer = match result {
+            let (answer, copied_example) = match result {
                 Ok(answer) => answer,
                 Err(CallError::Stopped) => continue,
                 Err(CallError::Failed(message)) => {
@@ -561,6 +676,11 @@ impl Run {
                     continue;
                 }
             };
+            // The reply counts only with a stance, so this one has one.
+            let Some(stance) = answer.stance else {
+                continue;
+            };
+            let unclear = answer.open_points();
             let mut action = Action::Pass;
             if stage == Stage::Baseline && !answer.opinion.is_empty() {
                 action = Action::Post;
@@ -587,7 +707,7 @@ impl Run {
                 agent_id,
                 stage,
                 round,
-                stance: answer.stance,
+                stance,
                 sentiment: answer.sentiment,
                 emotion: answer.emotion,
                 confidence: answer.confidence,
@@ -595,9 +715,18 @@ impl Run {
                 answers: answer.answers,
                 reason: answer.opinion,
                 kept_stance: false,
+                unclear,
+                copied_example,
             });
         }
         self.writer().step(&record)?;
+        if stage == Stage::Final {
+            self.require_majority(
+                record.states.len(),
+                society.agents.len(),
+                last_error.as_deref(),
+            )?;
+        }
         let nobody = record.states.is_empty();
         if stage == Stage::Baseline {
             society.absorb(&record);
@@ -608,6 +737,30 @@ impl Run {
             (true, Some(error), Stage::Baseline) => Err(Stop::Failed(error)),
             _ => Ok(()),
         }
+    }
+
+    /// Ends the run when too few people answered the final poll for it to stand for the
+    /// group. A user who cancels gets a cancelled run instead.
+    fn require_majority(&self, answered: usize, people: usize, error: Option<&str>) -> Step<()> {
+        let mut live = self.live();
+        if metrics::enough(answered, people) || (self.stop.is_cancelled() && live.fatal.is_none()) {
+            return Ok(());
+        }
+        let who = match answered {
+            0 => format!("None of the {people} people"),
+            _ => format!("Only {answered} of {people} people"),
+        };
+        let reason = live
+            .fatal
+            .as_deref()
+            .or(error)
+            .map(|error| format!(" Reason: {}", error.trim()))
+            .unwrap_or_default();
+        let message = format!(
+            "{who} answered the final poll, so there is no final result. The numbers below come from the last round of discussion.{reason}"
+        );
+        live.fatal = Some(message.clone());
+        Err(Stop::Failed(message))
     }
 
     /// One discussion round. Everyone acts on the same snapshot.
@@ -647,11 +800,20 @@ impl Run {
                     said: people.said(index, 2),
                     feed: posts.iter().map(|post| people.item(index, post)).collect(),
                 };
-                let prompt =
-                    prompts::round(scene, (index, agent), self.segment(agent), self.seed, &turn);
-                let count = posts.len();
-                let read = |value: &Value| read_turn(value, count);
-                let result = self.call(prompt, self.config.temperature, 2048, read).await;
+                let marked: Vec<bool> = turn.feed.iter().map(|item| item.marked).collect();
+                let Asked {
+                    prompt,
+                    example,
+                    allowed,
+                } = prompts::round(scene, (index, agent), self.segment(agent), self.seed, &turn);
+                let read = |value: &Value| read_turn(value, &marked, &allowed);
+                let result = self
+                    .call_until_clear(prompt, self.config.temperature, read)
+                    .await
+                    .map(|turn| {
+                        let copied = turn.repeats(&example);
+                        (turn, copied)
+                    });
                 let feed: Vec<String> = posts.iter().map(|post| post.id.clone()).collect();
                 (index, feed, result)
             })
@@ -662,7 +824,7 @@ impl Run {
         for (index, feed, result) in results {
             let agent_id = society.agents[index].id.clone();
             let previous = society.states[index].as_ref();
-            let turn = match result {
+            let (turn, copied_example) = match result {
                 Ok(turn) => turn,
                 Err(CallError::Stopped) => continue,
                 Err(CallError::Failed(message)) => {
@@ -715,7 +877,10 @@ impl Run {
                 Action::Pass | Action::Idle | Action::Failed => {}
             }
             if let Some(state) = turn.into_state(agent_id, round, previous) {
-                record.states.push(state);
+                record.states.push(AgentState {
+                    copied_example,
+                    ..state
+                });
             }
             heard.push((index, feed));
         }
@@ -747,23 +912,30 @@ impl Run {
             return (0..count).collect();
         }
         let mut rng = Rng::new(self.seed, &[7, u64::from(round)]);
-        let mut weights: Vec<f64> = agents.iter().map(|a| a.activity.max(0.05)).collect();
-        let mut active = Vec::with_capacity(count);
-        while active.len() < count {
-            let Some(index) = rng.weighted(&weights) else {
-                break;
-            };
-            weights[index] = 0.0;
-            active.push(index);
-        }
-        active.sort_unstable();
-        active
+        draw_active(agents, count, &mut rng)
     }
 
     fn segment(&self, agent: &Agent) -> Option<&Segment> {
         let id = agent.segment_id.as_deref()?;
         self.config.population.segments.iter().find(|s| s.id == id)
     }
+}
+
+/// Draws who is online. Talkative people come more often, quiet ones still turn up.
+fn draw_active(agents: &[Agent], count: usize, rng: &mut Rng) -> Vec<usize> {
+    let mut weights: Vec<f64> = agents.iter().map(|a| a.activity.max(0.05)).collect();
+    let mut active = Vec::with_capacity(count);
+    while active.len() < count {
+        let Some(index) = rng.weighted(&weights) else {
+            break;
+        };
+        if let Some(weight) = weights.get_mut(index) {
+            *weight = 0.0;
+        }
+        active.push(index);
+    }
+    active.sort_unstable();
+    active
 }
 
 impl CallError {
@@ -786,6 +958,8 @@ fn carried(previous: &AgentState, round: u32, action: Action) -> AgentState {
         action,
         answers: Default::default(),
         kept_stance: false,
+        unclear: Vec::new(),
+        copied_example: false,
         ..previous.clone()
     }
 }
@@ -889,12 +1063,13 @@ impl Society {
 
     fn item<'a>(&'a self, reader: usize, post: &'a Post) -> FeedItem<'a> {
         let author = self.names.get(&post.agent_id).copied();
+        let me = self.agents.get(reader).map(|agent| agent.id.as_str());
         let answers = post
             .parent_id
             .as_deref()
             .and_then(|id| self.post(id))
             .map(|parent| {
-                if parent.agent_id == self.agents[reader].id {
+                if Some(parent.agent_id.as_str()) == me {
                     "you"
                 } else {
                     self.name(&parent.agent_id)
@@ -905,6 +1080,10 @@ impl Society {
             occupation: author.map_or("", |index| self.agents[index].occupation.as_str()),
             answers,
             post,
+            marked: self
+                .reactions
+                .iter()
+                .any(|r| Some(r.agent_id.as_str()) == me && r.post_id == post.id),
         }
     }
 
@@ -931,31 +1110,160 @@ impl Society {
     }
 }
 
-/// A private answer after reading.
+/// The scenario in words.
+struct Scenario {
+    proposition: String,
+    brief: String,
+    /// A factor's value that the statement states, although it should not.
+    value: Option<String>,
+}
+
+impl Reading for Scenario {
+    fn unclear(&self) -> Option<String> {
+        self.value.as_ref().map(|value| {
+            format!(
+                "the proposition states a value from the facts ({}). Say it in words instead, such as \"the proposed fee\"",
+                clip(value, 80)
+            )
+        })
+    }
+
+    fn join(self, second: Self) -> Self {
+        second
+    }
+
+    fn flaw(&self) -> Option<String> {
+        None
+    }
+}
+
+/// What a reply left open: the key and what is allowed there.
+type Open = BTreeMap<String, String>;
+
+fn describe(open: &Open) -> Option<String> {
+    let list: Vec<String> = open
+        .iter()
+        .map(|(key, allowed)| format!("\"{key}\" must be {allowed}"))
+        .collect();
+    (!list.is_empty()).then(|| list.join("; "))
+}
+
+/// Points that both replies left open.
+fn still_open(first: Open, second: &Open) -> Open {
+    first
+        .into_iter()
+        .filter(|(key, _)| second.contains_key(key))
+        .collect()
+}
+
+/// A private answer after reading. What could not be read is `None` or absent.
 #[derive(Debug)]
 struct PrivateAnswer {
     opinion: String,
-    stance: f64,
-    sentiment: f64,
-    emotion: Emotion,
-    confidence: f64,
-    answers: std::collections::BTreeMap<String, crate::model::Answer>,
+    stance: Option<f64>,
+    sentiment: Option<f64>,
+    emotion: Option<Emotion>,
+    confidence: Option<f64>,
+    answers: BTreeMap<String, Answer>,
     open: Vec<(String, String)>,
+    /// Points left open, and the outcome id behind each `q` key.
+    unclear: Open,
+    outcomes: BTreeMap<String, String>,
 }
 
-/// Only the stance is required. Anything else that is missing gets a middle value, so
-/// that one forgotten key does not cost an agent.
-fn read_private(value: &Value, config: &SimulationConfig) -> Result<PrivateAnswer, String> {
-    Ok(PrivateAnswer {
-        stance: parse::stance(&value["stance"])
-            .ok_or("the key \"stance\" is missing or is not one of the listed values")?,
+/// Reads whatever is clear. Fails only when nothing is.
+fn read_private(
+    value: &Value,
+    config: &SimulationConfig,
+    allowed: &BTreeMap<String, String>,
+) -> Result<PrivateAnswer, String> {
+    let mut answer = PrivateAnswer {
         opinion: parse::text(&value["opinion"]).unwrap_or_default(),
-        sentiment: parse::sentiment(&value["sentiment"]).unwrap_or(0.0),
-        emotion: parse::emotion(&value["emotion"]).unwrap_or_default(),
-        confidence: parse::confidence(&value["confidence"]).unwrap_or(0.5),
+        stance: parse::stance(&value["stance"]),
+        sentiment: parse::sentiment(&value["sentiment"]),
+        emotion: parse::emotion(&value["emotion"]),
+        confidence: parse::confidence(&value["confidence"]),
         answers: parse::answers(value, &config.outcomes),
         open: parse::open_answers(value, &config.outcomes),
-    })
+        unclear: allowed.clone(),
+        outcomes: config
+            .outcomes
+            .iter()
+            .enumerate()
+            .map(|(index, outcome)| (format!("q{}", index + 1), outcome.id.clone()))
+            .collect(),
+    };
+    if answer.stance.is_none() && answer.opinion.is_empty() && answer.answers.is_empty() {
+        return Err("the keys \"opinion\" and \"stance\" are missing".to_owned());
+    }
+    for (key, clear) in [
+        ("stance", answer.stance.is_some()),
+        ("sentiment", answer.sentiment.is_some()),
+        ("emotion", answer.emotion.is_some()),
+        ("confidence", answer.confidence.is_some()),
+    ] {
+        if clear {
+            answer.unclear.remove(key);
+        }
+    }
+    for (key, outcome) in &answer.outcomes {
+        if answer.answers.contains_key(outcome) {
+            answer.unclear.remove(key);
+        }
+    }
+    Ok(answer)
+}
+
+impl PrivateAnswer {
+    /// Names of the points that stayed open, with outcomes by id.
+    fn open_points(&self) -> Vec<String> {
+        self.unclear
+            .keys()
+            .map(|key| self.outcomes.get(key).unwrap_or(key).clone())
+            .collect()
+    }
+
+    /// Whether this is the example from the prompt, sent back.
+    fn repeats(&self, example: &Example) -> bool {
+        self.opinion == example.text
+            || (self.stance == Some(example.stance)
+                && self.sentiment == Some(example.sentiment)
+                && self.emotion == example.emotion
+                && self.confidence == example.confidence
+                && self.answers == example.answers)
+    }
+}
+
+impl Reading for PrivateAnswer {
+    fn unclear(&self) -> Option<String> {
+        describe(&self.unclear)
+    }
+
+    fn join(mut self, second: Self) -> Self {
+        self.unclear = still_open(self.unclear, &second.unclear);
+        if self.opinion.is_empty() {
+            self.opinion = second.opinion;
+        }
+        self.stance = self.stance.or(second.stance);
+        self.sentiment = self.sentiment.or(second.sentiment);
+        self.emotion = self.emotion.or(second.emotion);
+        self.confidence = self.confidence.or(second.confidence);
+        for (outcome, answer) in second.answers {
+            self.answers.entry(outcome).or_insert(answer);
+        }
+        for (outcome, text) in second.open {
+            if !self.open.iter().any(|(known, _)| *known == outcome) {
+                self.open.push((outcome, text));
+            }
+        }
+        self
+    }
+
+    fn flaw(&self) -> Option<String> {
+        self.stance
+            .is_none()
+            .then(|| "the key \"stance\" has none of the listed values".to_owned())
+    }
 }
 
 /// What an agent did in a round, after reading.
@@ -969,36 +1277,80 @@ struct TurnAnswer {
     reason: String,
     sentiment: Option<f64>,
     emotion: Option<Emotion>,
+    unclear: Open,
 }
 
-fn read_turn(value: &Value, feed: usize) -> Result<TurnAnswer, String> {
+/// Reads a turn. `marked` says which posts of the feed the agent reacted to before.
+fn read_turn(
+    value: &Value,
+    marked: &[bool],
+    allowed: &BTreeMap<String, String>,
+) -> Result<TurnAnswer, String> {
     let text = parse::text(&value["text"]).unwrap_or_default();
     let stance = parse::stance(&value["stance"]);
+    let sentiment = parse::sentiment(&value["sentiment"]);
+    let emotion = parse::emotion(&value["emotion"]);
     let named = value["action"].as_str().map(|a| a.trim().to_lowercase());
     if named.is_none() && stance.is_none() && text.is_empty() {
         return Err("the keys \"action\" and \"stance\" are missing".to_owned());
     }
-    let target = target(&value["target"]).filter(|at| *at < feed);
+    let target = target(&value["target"]).filter(|at| *at < marked.len());
+    // A post counts one reaction per person.
+    let fresh = target
+        .and_then(|at| marked.get(at))
+        .is_some_and(|marked| !marked);
     let action = match named.as_deref() {
         Some("reply" | "comment" | "answer") if text.is_empty() => Action::Pass,
         // A reply to nothing still says something.
         Some("reply" | "comment" | "answer") if target.is_none() => Action::Post,
         Some("reply" | "comment" | "answer") => Action::Reply,
-        Some("agree" | "like") if target.is_some() => Action::Agree,
-        Some("disagree" | "dislike") if target.is_some() => Action::Disagree,
+        Some("agree" | "like") if fresh => Action::Agree,
+        Some("disagree" | "dislike") if fresh => Action::Disagree,
         Some("agree" | "like" | "disagree" | "dislike" | "pass") => Action::Pass,
         _ if text.is_empty() => Action::Pass,
         _ => Action::Post,
     };
+    let mut unclear = allowed.clone();
+    for (key, clear) in [
+        ("stance", stance.is_some()),
+        ("sentiment", sentiment.is_some()),
+        ("emotion", emotion.is_some()),
+    ] {
+        if clear {
+            unclear.remove(key);
+        }
+    }
     Ok(TurnAnswer {
         action,
         target,
         text,
         stance,
         reason: parse::text(&value["reason"]).unwrap_or_default(),
-        sentiment: parse::sentiment(&value["sentiment"]),
-        emotion: parse::emotion(&value["emotion"]),
+        sentiment,
+        emotion,
+        unclear,
     })
+}
+
+impl Reading for TurnAnswer {
+    fn unclear(&self) -> Option<String> {
+        describe(&self.unclear)
+    }
+
+    fn join(mut self, second: Self) -> Self {
+        self.unclear = still_open(self.unclear, &second.unclear);
+        self.stance = self.stance.or(second.stance);
+        self.sentiment = self.sentiment.or(second.sentiment);
+        self.emotion = self.emotion.or(second.emotion);
+        if self.reason.is_empty() {
+            self.reason = second.reason;
+        }
+        self
+    }
+
+    fn flaw(&self) -> Option<String> {
+        None
+    }
 }
 
 /// Reads `p3`, `"P3"`, `3` or `post 3` as position 2.
@@ -1016,6 +1368,15 @@ fn target(value: &Value) -> Option<usize> {
 }
 
 impl TurnAnswer {
+    /// Whether this is the example from the prompt, sent back.
+    fn repeats(&self, example: &Example) -> bool {
+        let closed = self.stance == Some(example.stance)
+            && self.sentiment == Some(example.sentiment)
+            && self.emotion == example.emotion;
+        (!example.text.is_empty() && self.text == example.text)
+            || (closed && self.reason == example.reason)
+    }
+
     /// The new view. A changed stance needs a reason, otherwise the old one stands. An
     /// agent without an earlier view gets one only when it names a stance.
     fn into_state(
@@ -1041,13 +1402,9 @@ impl TurnAnswer {
             stance,
             sentiment: self
                 .sentiment
-                .or(previous.map(|state| state.sentiment))
-                .unwrap_or(0.0),
-            emotion: self
-                .emotion
-                .or(previous.map(|state| state.emotion))
-                .unwrap_or_default(),
-            confidence: previous.map_or(0.5, |state| state.confidence),
+                .or(previous.and_then(|state| state.sentiment)),
+            emotion: self.emotion.or(previous.and_then(|state| state.emotion)),
+            confidence: previous.and_then(|state| state.confidence),
             action: self.action,
             answers: Default::default(),
             reason: if self.reason.is_empty() {
@@ -1058,6 +1415,8 @@ impl TurnAnswer {
                 self.reason
             },
             kept_stance,
+            unclear: self.unclear.into_keys().collect(),
+            copied_example: false,
         })
     }
 }
@@ -1068,7 +1427,7 @@ mod tests {
     use serde_json::json;
 
     fn read(value: Value) -> TurnAnswer {
-        read_turn(&value, 3).unwrap()
+        read_turn(&value, &[false; 3], &BTreeMap::new()).unwrap()
     }
 
     #[test]
@@ -1097,9 +1456,49 @@ mod tests {
             Action::Post
         );
         assert_eq!(action(json!({"stance": "support"})), Action::Pass);
-        assert!(read_turn(&json!({"thought": "hm"}), 3).is_err());
+        assert!(read_turn(&json!({"thought": "hm"}), &[false; 3], &BTreeMap::new()).is_err());
         assert_eq!(target(&json!("post 3")), Some(2));
         assert_eq!(target(&json!("p0")), None);
+    }
+
+    #[test]
+    fn a_post_takes_one_reaction_from_each_person() {
+        let turn = |value: Value| read_turn(&value, &[true, false], &BTreeMap::new()).unwrap();
+        for kind in ["agree", "disagree"] {
+            let again = turn(json!({"action": kind, "target": "p1"}));
+            assert_eq!(again.action, Action::Pass);
+            let first = turn(json!({"action": kind, "target": "p2"}));
+            assert_ne!(first.action, Action::Pass);
+        }
+        // Answering it again is fine.
+        let reply = turn(json!({"action": "reply", "target": "p1", "text": "Still."}));
+        assert_eq!(reply.action, Action::Reply);
+    }
+
+    #[test]
+    fn talkative_people_are_online_more_often() {
+        let agents: Vec<Agent> = (0..20)
+            .map(|i| Agent {
+                id: i.to_string(),
+                name: String::new(),
+                age: 40,
+                occupation: String::new(),
+                location: String::new(),
+                traits: Vec::new(),
+                bio: String::new(),
+                influence: 0.5,
+                activity: if i < 10 { 0.1 } else { 0.9 },
+                segment_id: None,
+            })
+            .collect();
+        let mut quiet = 0;
+        for round in 0..300 {
+            let active = draw_active(&agents, 6, &mut Rng::new(1, &[7, round]));
+            assert_eq!(active.len(), 6);
+            quiet += active.iter().filter(|index| **index < 10).count();
+        }
+        // An even draw would give 900 of 1800.
+        assert!((100..400).contains(&quiet), "{quiet}");
     }
 
     #[test]
@@ -1113,7 +1512,7 @@ mod tests {
             .into_state("a".into(), 2, Some(&before))
             .unwrap();
         assert_eq!((unexplained.stance, unexplained.kept_stance), (-0.67, true));
-        assert_eq!(unexplained.sentiment, 0.5);
+        assert_eq!(unexplained.sentiment, Some(0.5));
         assert_eq!(unexplained.reason, "Costs.");
 
         let explained = read(json!({"stance": "support", "reason": "They dropped the fee."}))

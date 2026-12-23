@@ -8,6 +8,7 @@
 pub mod anthropic;
 mod http;
 pub mod json;
+mod lenient;
 pub mod openai;
 mod presets;
 
@@ -20,6 +21,7 @@ use crate::{
     secrets::Secret,
 };
 
+pub(crate) use http::is_loopback;
 pub use presets::{ProviderPreset, presets};
 
 /// Why a call to an endpoint failed. Messages are safe to show: secrets are removed.
@@ -38,6 +40,20 @@ pub enum ProviderError {
         "The endpoint did not find the URL or the model. Check the base URL and model name. {detail}"
     )]
     NotFound {
+        /// The endpoint's own words.
+        detail: String,
+    },
+    /// A 3xx. Following it could hand the credentials to another host.
+    #[error(
+        "The endpoint redirects to {target}. Current does not follow redirects, because they can send your key to another server. If you trust that address, enter it as the base URL."
+    )]
+    Redirected {
+        /// Scheme, host and port of the new address.
+        target: String,
+    },
+    /// The endpoint answered with success and an error message inside.
+    #[error("The endpoint reported an error. {detail}")]
+    Reported {
         /// The endpoint's own words.
         detail: String,
     },
@@ -111,7 +127,11 @@ impl ProviderError {
     pub fn is_fatal(&self) -> bool {
         matches!(
             self,
-            Self::Auth { .. } | Self::NotFound { .. } | Self::Quota { .. } | Self::Setup(_)
+            Self::Auth { .. }
+                | Self::NotFound { .. }
+                | Self::Redirected { .. }
+                | Self::Quota { .. }
+                | Self::Setup(_)
         )
     }
 }
@@ -246,20 +266,22 @@ pub fn normalize_base_url(kind: ProviderKind, url: &str) -> String {
     url.to_owned()
 }
 
-/// Whether a header's value should be treated like a key.
+/// Header names whose values are harmless and useful to see. Everything else may be a
+/// credential, whatever it is called.
+const PUBLIC_HEADERS: [&str; 7] = [
+    "anthropic-beta",
+    "anthropic-version",
+    "http-referer",
+    "openai-organization",
+    "openai-project",
+    "user-agent",
+    "x-title",
+];
+
+/// Whether a header's value is treated like a key: every header, except for a short list
+/// of names that never carry one.
 pub fn is_secret_header(name: &str) -> bool {
-    let name = name.to_lowercase();
-    [
-        "auth",
-        "key",
-        "token",
-        "secret",
-        "cookie",
-        "password",
-        "credential",
-    ]
-    .iter()
-    .any(|word| name.contains(word))
+    !PUBLIC_HEADERS.contains(&name.trim().to_lowercase().as_str())
 }
 
 #[cfg(test)]
@@ -286,6 +308,28 @@ mod tests {
                 normalize_base_url(ProviderKind::Anthropic, url),
                 "https://api.anthropic.com"
             );
+        }
+    }
+
+    #[test]
+    fn only_a_few_header_names_are_public() {
+        for name in [
+            "X-Gateway",
+            "X-Access-Pass",
+            "X-Session",
+            "Authorization",
+            "X-Team",
+            "",
+        ] {
+            assert!(is_secret_header(name), "{name}");
+        }
+        for name in [
+            "anthropic-version",
+            "HTTP-Referer",
+            " X-Title ",
+            "OpenAI-Project",
+        ] {
+            assert!(!is_secret_header(name), "{name}");
         }
     }
 

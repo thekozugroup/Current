@@ -2,11 +2,16 @@
 //!
 //! Never edit a released migration. Add a new one at the end instead.
 
-use std::path::Path;
+use std::{collections::BTreeMap, fs, path::Path};
 
 use rusqlite::{Connection, TransactionBehavior};
 
-use crate::error::{ApiError, ErrorCode};
+use crate::{
+    error::{ApiError, ErrorCode},
+    providers::is_secret_header,
+    secrets::HIDDEN,
+    util::FolderLock,
+};
 
 pub(super) const MIGRATIONS: &[&str] = &[
     // 1: spaces, providers, simulations and everything a run produces.
@@ -142,12 +147,53 @@ pub(super) const MIGRATIONS: &[&str] = &[
     ) STRICT;
     CREATE INDEX issues_by_simulation ON issues(simulation_id);
     ",
+    // 3: values an agent did not give are NULL, answers that copy the example are marked,
+    // a statement remembers who wrote it and for which factor values, and a caller can
+    // give a simulation a key of its own.
+    r"
+    CREATE TABLE agent_states_new (
+        agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+        stage TEXT NOT NULL,
+        round INTEGER NOT NULL,
+        stance REAL NOT NULL,
+        sentiment REAL,
+        emotion TEXT,
+        confidence REAL,
+        action TEXT NOT NULL,
+        answers TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        kept_stance INTEGER NOT NULL DEFAULT 0,
+        unclear TEXT NOT NULL DEFAULT '[]',
+        copied_example INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (agent_id, stage, round)
+    ) STRICT, WITHOUT ROWID;
+    INSERT INTO agent_states_new
+        (agent_id, stage, round, stance, sentiment, emotion, confidence, action, answers, reason, kept_stance)
+        SELECT agent_id, stage, round, stance, sentiment, emotion, confidence, action, answers, reason, kept_stance
+        FROM agent_states;
+    DROP TABLE agent_states;
+    ALTER TABLE agent_states_new RENAME TO agent_states;
+    ALTER TABLE simulations ADD COLUMN statement_generated INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE simulations ADD COLUMN statement_factors TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE simulations ADD COLUMN external_key TEXT;
+    CREATE UNIQUE INDEX simulations_by_external_key ON simulations(external_key)
+        WHERE external_key IS NOT NULL;
+    ",
 ];
 
 /// Brings a database up to the newest schema. Each step commits on its own, and a copy
 /// of the file is kept before existing data is changed.
 pub(super) fn migrate(connection: &mut Connection, path: Option<&Path>) -> Result<(), ApiError> {
     let newest = MIGRATIONS.len();
+    if user_version(connection)? == newest {
+        return Ok(());
+    }
+    // The app and the MCP server can open an old file at the same time. One of them
+    // copies and upgrades it, the other waits here and finds it done.
+    let _lock = path
+        .and_then(Path::parent)
+        .map(FolderLock::acquire)
+        .transpose()?;
     let version = user_version(connection)?;
     if version > newest {
         return Err(ApiError::new(
@@ -159,21 +205,77 @@ pub(super) fn migrate(connection: &mut Connection, path: Option<&Path>) -> Resul
         return Ok(());
     }
     if let (Some(path), true) = (path, version > 0) {
-        let backup = path.with_extension(format!("backup-v{version}.db"));
-        if !backup.exists() {
-            connection.execute("VACUUM INTO ?1", [backup.to_string_lossy()])?;
-        }
+        back_up(
+            connection,
+            &path.with_extension(format!("backup-v{version}.db")),
+        )?;
     }
     for target in version + 1..=newest {
         let step = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         // Another process may have done this step while we waited for the lock.
         if user_version(&step)? < target {
-            step.execute_batch(MIGRATIONS[target - 1])?;
+            step.execute_batch(MIGRATIONS.get(target - 1).copied().unwrap_or_default())?;
             step.pragma_update(None, "user_version", target as i64)?;
         }
         step.commit()?;
     }
     Ok(())
+}
+
+/// Copies the database. The copy appears under its name only once it is complete.
+fn back_up(connection: &Connection, backup: &Path) -> Result<(), ApiError> {
+    if backup.exists() {
+        return Ok(());
+    }
+    let temp = backup.with_extension(format!("{}.tmp", uuid::Uuid::new_v4().simple()));
+    let copied = connection
+        .execute("VACUUM INTO ?1", [temp.to_string_lossy()])
+        .map_err(ApiError::from)
+        .and_then(|_| hide_headers(&temp))
+        .and_then(|()| Ok(fs::rename(&temp, backup)?));
+    if copied.is_err() {
+        // The first error is the useful one.
+        let _ = fs::remove_file(&temp);
+    }
+    copied
+}
+
+/// Removes header values from a copy of the database. Earlier versions kept some there,
+/// and a credential must not outlive its removal in a forgotten file.
+pub(super) fn hide_headers(copy: &Path) -> Result<(), ApiError> {
+    let connection = Connection::open(copy)?;
+    let rows: Vec<(String, String)> = connection
+        .prepare("SELECT id, headers FROM providers")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let mut changed = false;
+    for (id, text) in rows {
+        let mut headers: BTreeMap<String, String> = serde_json::from_str(&text)?;
+        if hide(&mut headers).is_empty() {
+            continue;
+        }
+        connection.execute(
+            "UPDATE providers SET headers = ?2 WHERE id = ?1",
+            [&id, &serde_json::to_string(&headers)?],
+        )?;
+        changed = true;
+    }
+    if changed {
+        // An update alone leaves the old text in the file.
+        connection.execute_batch("VACUUM")?;
+    }
+    Ok(())
+}
+
+/// Replaces secret header values with the placeholder and returns what was there.
+pub(super) fn hide(headers: &mut BTreeMap<String, String>) -> BTreeMap<String, String> {
+    let mut found = BTreeMap::new();
+    for (name, value) in headers {
+        if is_secret_header(name) && value != HIDDEN {
+            found.insert(name.clone(), std::mem::replace(value, HIDDEN.to_owned()));
+        }
+    }
+    found
 }
 
 fn user_version(connection: &Connection) -> Result<usize, ApiError> {

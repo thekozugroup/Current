@@ -25,27 +25,24 @@ pub(super) struct Reader<'a> {
 }
 
 /// Picks up to eight posts: replies to the reader, people they follow, one that others
-/// engaged with, and two from people they do not follow, so that opinions from outside
-/// their circle always get through. The order is random.
+/// engaged with, and two from people they do not follow. When none of those are new, older
+/// ones come back, so opinions from outside their circle always get through. The order is
+/// random.
 pub(super) fn build<'a>(
     talk: &Conversation<'a>,
     reader: &Reader<'_>,
     rng: &mut Rng,
 ) -> Vec<&'a Post> {
-    let mut pool: Vec<&Post> = talk
+    let (mut again, mut pool): (Vec<&Post>, Vec<&Post>) = talk
         .posts
         .iter()
-        .filter(|post| post.agent_id != reader.id && !reader.seen.contains(&post.id))
-        .collect();
+        .filter(|post| post.agent_id != reader.id)
+        .partition(|post| reader.seen.contains(&post.id));
+    rng.shuffle(&mut again);
     if pool.len() < FEED {
         // Better to see something twice than an empty feed.
-        let mut again: Vec<&Post> = talk
-            .posts
-            .iter()
-            .filter(|post| post.agent_id != reader.id && reader.seen.contains(&post.id))
-            .collect();
-        rng.shuffle(&mut again);
-        pool.extend(again.into_iter().take(FEED - pool.len()));
+        let missing = FEED - pool.len();
+        pool.extend(again.iter().copied().take(missing));
     }
     // Shuffled first, so every sort below breaks ties at random.
     rng.shuffle(&mut pool);
@@ -69,7 +66,10 @@ pub(super) fn build<'a>(
     });
     feed.take(&newest, 3, |post| reader.follows.contains(&post.agent_id));
     feed.take(&hottest, 1, |_| true);
-    feed.take(&pool, 2, |post| !reader.follows.contains(&post.agent_id));
+    let outsiders = feed.take(&pool, 2, |post| !reader.follows.contains(&post.agent_id));
+    feed.take(&again, 2 - outsiders, |post| {
+        !reader.follows.contains(&post.agent_id)
+    });
     let missing = FEED - feed.posts.len();
     feed.take(&pool, missing, |_| true);
     let mut posts = feed.posts;
@@ -95,7 +95,7 @@ struct Picker<'a> {
 }
 
 impl<'a> Picker<'a> {
-    fn take(&mut self, from: &[&'a Post], limit: usize, fits: impl Fn(&Post) -> bool) {
+    fn take(&mut self, from: &[&'a Post], limit: usize, fits: impl Fn(&Post) -> bool) -> usize {
         let mut taken = 0;
         for &post in from {
             if taken == limit {
@@ -116,6 +116,7 @@ impl<'a> Picker<'a> {
             self.authors.insert(&post.agent_id, from_author + 1);
             taken += 1;
         }
+        taken
     }
 }
 
@@ -186,6 +187,56 @@ mod tests {
             assert!(friend <= PER_AUTHOR);
         }
         assert_eq!(feed(&posts, &[], &[], 3), feed(&posts, &[], &[], 3));
+    }
+
+    fn number(id: &str) -> u32 {
+        id[1..].parse().unwrap()
+    }
+
+    #[test]
+    fn outsiders_get_two_places_whatever_else_is_new() {
+        // 60 new posts by people the reader follows, against three by strangers. Filling
+        // up at random would leave the strangers out most of the time.
+        let friends: Vec<String> = (0..30).map(|i| format!("f{i}")).collect();
+        let mut posts: Vec<Post> = (0..60)
+            .map(|i| post(100 + i, &friends[i as usize % 30], 1, None))
+            .collect();
+        posts.extend((0..3).map(|i| post(i, &format!("s{i}"), 1, None)));
+        let follows: Vec<&str> = friends.iter().map(String::as_str).collect();
+        for seed in 0..50 {
+            let ids = feed(&posts, &follows, &[], seed);
+            assert_eq!(ids.len(), FEED);
+            let outside = ids.iter().filter(|id| number(id) < 100).count();
+            assert!(outside >= 2, "seed {seed}: {ids:?}");
+        }
+    }
+
+    #[test]
+    fn older_outsiders_come_back_when_only_followed_people_wrote() {
+        let mut posts: Vec<Post> = (0..8).map(|i| post(100 + i, "friend", 1, None)).collect();
+        posts.extend((0..8).map(|i| post(200 + i, &format!("f{i}"), 1, None)));
+        posts.extend((0..4).map(|i| post(i, &format!("s{i}"), 0, None)));
+        let follows = ["friend", "f0", "f1", "f2", "f3", "f4", "f5", "f6", "f7"];
+        for seed in 0..50 {
+            let ids = feed(&posts, &follows, &["p0", "p1", "p2", "p3"], seed);
+            assert_eq!(ids.len(), FEED);
+            assert_eq!(
+                ids.iter().filter(|id| number(id) < 100).count(),
+                2,
+                "{ids:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_one_takes_more_than_two_places() {
+        let mut posts: Vec<Post> = (0..40).map(|i| post(i, "loud", 1, None)).collect();
+        posts.extend((40..50).map(|i| post(i, &format!("s{i}"), 1, None)));
+        for seed in 0..50 {
+            let ids = feed(&posts, &["loud"], &[], seed);
+            let loud = ids.iter().filter(|id| number(id) < 40).count();
+            assert_eq!((ids.len(), loud), (8, 2), "{ids:?}");
+        }
     }
 
     #[test]

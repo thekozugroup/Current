@@ -8,6 +8,7 @@ pub(crate) mod views;
 use std::sync::Arc;
 
 use serde::{Serialize, de::DeserializeOwned};
+use serde_json::Value;
 use ts_rs::TS;
 
 use self::types::*;
@@ -18,6 +19,7 @@ use crate::{
     metrics::{Comparison, Results},
     model::{Provider, Simulation, Space},
     providers::{ProviderPreset, presets},
+    util::clip,
 };
 
 /// Receives every route. Used to write the contract.
@@ -85,9 +87,9 @@ routes! {
     "simulations/list": SimulationListRequest => Vec<SimulationSummary> = |core, body| core.simulations(body.space_id.as_deref())?;
     /// One simulation with its setup.
     "simulations/get": IdRequest => Simulation = |core, body| core.simulation(&body.id)?;
-    /// Creates a draft.
+    /// Creates a draft. With an `externalKey` that is taken, returns that simulation instead.
     "simulations/create": SimulationCreate => Simulation = |core, body| core.create_simulation(body)?;
-    /// Renames, moves or changes the setup of a simulation.
+    /// Renames, moves or changes the setup of a simulation. New setup for a failed or cancelled one deletes its results and makes it a draft again.
     "simulations/update": SimulationUpdate => Simulation = |core, body| core.update_simulation(body)?;
     /// Copies a setup into a new draft, keeping the statement and seed so both can be compared.
     "simulations/duplicate": SimulationDuplicate => Simulation = |core, body| core.duplicate_simulation(body)?;
@@ -101,14 +103,17 @@ routes! {
     "simulations/progress": IdRequest => RunState = |core, body| core.run_state(&body.id)?;
     /// Every metric and the written report. Null until the first answers are in.
     "simulations/results": IdRequest => Option<Results> = |core, body| core.results(&body.id)?;
-    /// Agents, follow links and the state of everyone at each point of the run.
+    /// Agents with their position, follow links and the state of everyone at each point of the run.
     "simulations/graph": IdRequest => Graph = |core, body| core.graph(&body.id)?;
     /// Posts, filtered by round, author, theme or kind.
     "simulations/posts": PostsRequest => PostList = |core, body| core.posts(&body)?;
     /// One agent with their views over time, posts and connections.
     "simulations/agent": AgentRequest => AgentDetail = |core, body| core.agent(&body.id, &body.agent_id)?;
     /// Model calls and tokens a setup will need, head counts per segment, and warnings.
-    "simulations/estimate": EstimateRequest => Estimate = |core, body| core.estimate(body.config)?;
+    "simulations/estimate": EstimateRequest => Estimate = |core, body| match &body.id {
+        Some(id) => core.estimate_for(id, body.config)?,
+        None => core.estimate(body.config)?,
+    };
     /// Differences between two simulations, with intervals.
     "simulations/compare": CompareRequest => Comparison = |core, body| core.compare(&body.a, &body.b)?;
     /// A Markdown report or a JSON file, as text for the caller to save.
@@ -141,9 +146,9 @@ impl Core {
     }
 }
 
-fn parse<T: DeserializeOwned>(body: &str) -> Result<T, ApiError> {
+fn parse<T: DeserializeOwned + Serialize>(body: &str) -> Result<T, ApiError> {
     let body = if body.trim().is_empty() { "{}" } else { body };
-    serde_json::from_str(body).map_err(|error| {
+    let request: T = serde_json::from_str(body).map_err(|error| {
         // Only the kind of problem: the full text can quote values such as a key.
         let text = error.to_string();
         let message = match text
@@ -160,7 +165,52 @@ fn parse<T: DeserializeOwned>(body: &str) -> Result<T, ApiError> {
             ),
         };
         ApiError::new(ErrorCode::Invalid, message)
-    })
+    })?;
+    // A misspelt field would otherwise fall back to its default without a word. What the
+    // request type writes out is what it knows.
+    let sent: Value = serde_json::from_str(body)?;
+    let mut check = validate::Checker::default();
+    unknown_fields(&sent, &serde_json::to_value(&request)?, "", &mut check);
+    check.finish()?;
+    Ok(request)
+}
+
+/// Reports every field that was sent and is not part of the request.
+fn unknown_fields(sent: &Value, known: &Value, path: &str, check: &mut validate::Checker) {
+    match (sent, known) {
+        (Value::Object(sent), Value::Object(known)) => {
+            for (name, value) in sent {
+                let dot = if path.is_empty() { "" } else { "." };
+                // Names can be long, and a value may have been sent as one by mistake.
+                let field = format!("{path}{dot}{}", clip(name, 60));
+                match known.get(name) {
+                    Some(known) => unknown_fields(value, known, &field, check),
+                    None => {
+                        let names: Vec<&str> = known.keys().map(String::as_str).collect();
+                        let hint = if names.is_empty() {
+                            "Leave it out.".to_owned()
+                        } else {
+                            format!("Use one of: {}.", names.join(", "))
+                        };
+                        check.require(
+                            false,
+                            field,
+                            format!(
+                                "There is no field named \"{}\" here. {hint}",
+                                clip(name, 60)
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+        (Value::Array(sent), Value::Array(known)) => {
+            for (index, (sent, known)) in sent.iter().zip(known).enumerate() {
+                unknown_fields(sent, known, &format!("{path}[{index}]"), check);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn encode<T: Serialize>(value: &T) -> Result<String, ApiError> {

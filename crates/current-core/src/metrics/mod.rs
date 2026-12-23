@@ -29,9 +29,11 @@ const CAVEAT: &str = "These people are simulated. Their reactions can surface ar
 struct View<'a> {
     agent: &'a Agent,
     state: &'a AgentState,
-    /// Where `choice` and `scale` answers are. Differs from `state` when the run
-    /// stopped during the discussion, because rounds do not ask for them.
-    answers: &'a AgentState,
+}
+
+/// Whether enough people answered the final poll for it to stand for the group.
+pub(crate) fn enough(answered: usize, people: usize) -> bool {
+    answered > 0 && answered * 2 >= people
 }
 
 /// Lookups over a run's data.
@@ -105,8 +107,7 @@ impl<'a> Index<'a> {
 
     fn final_views(&self) -> (FinalSource, Vec<View<'a>>) {
         // A poll that was stopped halfway would speak for only some of the agents.
-        let polled = !self.finals.is_empty() && self.finals.len() * 2 >= self.baseline.len();
-        let source = if polled {
+        let source = if enough(self.finals.len(), self.data.agents.len()) {
             FinalSource::Poll
         } else if self.last_round > 0 {
             FinalSource::LastRound
@@ -124,15 +125,7 @@ impl<'a> Index<'a> {
                     FinalSource::LastRound => self.at(id, u32::MAX)?,
                     FinalSource::Baseline => *self.baseline.get(id)?,
                 };
-                let answers = match source {
-                    FinalSource::LastRound => self.baseline.get(id).copied().unwrap_or(state),
-                    _ => state,
-                };
-                Some(View {
-                    agent,
-                    state,
-                    answers,
-                })
+                Some(View { agent, state })
             })
             .collect();
         (source, views)
@@ -144,11 +137,7 @@ impl<'a> Index<'a> {
             .iter()
             .filter_map(|agent| {
                 let state = *self.baseline.get(agent.id.as_str())?;
-                Some(View {
-                    agent,
-                    state,
-                    answers: state,
-                })
+                Some(View { agent, state })
             })
             .collect()
     }
@@ -208,7 +197,7 @@ pub(crate) fn compute(
             .config
             .outcomes
             .iter()
-            .map(|outcome| decision(&index, outcome, &views, &first, discussed))
+            .map(|outcome| decision(&index, outcome, &views, &first, source))
             .collect(),
         sentiment: sentiment(&views, &first),
         consensus,
@@ -223,13 +212,15 @@ pub(crate) fn compute(
             answered: count(views.len()),
             coverage: 0.0,
             failed_call_rate: 0.0,
-            mean_confidence: round_to(mean(views.iter().map(|v| v.state.confidence)), 4),
+            mean_confidence: round_to(mean(views.iter().filter_map(|v| v.state.confidence)), 4),
             baseline_spread: round_to(stdev(first.iter().map(|v| v.state.stance)), 4),
             repeated_posts: round_to(
                 repeated_share(data.posts.iter().map(|post| post.content.as_str())),
                 4,
             ),
             kept_stances: count(data.states.iter().filter(|s| s.kept_stance).count()),
+            unclear_answers: count(data.states.iter().map(|s| s.unclear.len()).sum()),
+            copied_examples: count(data.states.iter().filter(|s| s.copied_example).count()),
             usage: data.usage.clone(),
             warnings: Vec::new(),
             issues: data.issues.iter().take(20).cloned().collect(),
@@ -237,7 +228,7 @@ pub(crate) fn compute(
         },
         report: data.report.clone(),
     };
-    finish_reliability(&mut results, first.len());
+    finish_reliability(&mut results, first.len(), &Asked::count(data));
     Some(results)
 }
 
@@ -260,10 +251,12 @@ pub(crate) fn headline(results: &Results) -> Headline {
                 } => options
                     .iter()
                     .find(|option| option.option == *top)
-                    .map(|option| TopDecision {
-                        outcome_id: outcome_id.clone(),
-                        option: top.clone(),
-                        share: option.latest,
+                    .and_then(|option| {
+                        Some(TopDecision {
+                            outcome_id: outcome_id.clone(),
+                            option: top.clone(),
+                            share: option.latest?,
+                        })
                     }),
                 _ => None,
             }),
@@ -297,7 +290,7 @@ fn opinion(index: &Index<'_>) -> Vec<OpinionPoint> {
         round,
         label,
         bands: bands(states.iter().copied()),
-        mean_sentiment: round_to(mean(states.iter().map(|s| s.sentiment)), 4),
+        mean_sentiment: round_to(mean(states.iter().filter_map(|s| s.sentiment)), 4),
         events: if stage == Stage::Round {
             index
                 .data
@@ -356,7 +349,7 @@ fn tally(views: &[View<'_>], outcome: &Outcome) -> Vec<usize> {
         .map(|option| {
             views
                 .iter()
-                .filter(|view| chosen(view.answers, outcome) == Some(option))
+                .filter(|view| chosen(view.state, outcome) == Some(option))
                 .count()
         })
         .collect()
@@ -385,8 +378,11 @@ fn decision(
     outcome: &Outcome,
     views: &[View<'_>],
     first: &[View<'_>],
-    discussed: bool,
+    source: FinalSource,
 ) -> Decision {
+    let discussed = source != FinalSource::Baseline;
+    // Rounds do not ask the outcomes, so without a poll no one has a final answer.
+    let measured = source != FinalSource::LastRound;
     let outcome_id = outcome.id.clone();
     let prompt = outcome.prompt.clone();
     let config = &index.data.config;
@@ -400,19 +396,21 @@ fn decision(
                 options: outcome
                     .options
                     .iter()
-                    .enumerate()
-                    .map(|(i, option)| {
-                        let (latest, baseline) =
-                            (share(now[i], total), share(before[i], first_total));
+                    .zip(now.iter().zip(&before))
+                    .map(|(option, (now, before))| {
+                        let latest = measured.then(|| share(*now, total));
+                        let baseline = share(*before, first_total);
                         OptionResult {
                             option: option.clone(),
                             latest,
                             baseline,
-                            change: discussed.then(|| round_to(latest.share - baseline.share, 4)),
+                            change: latest
+                                .filter(|_| discussed)
+                                .map(|latest| round_to(latest.share - baseline.share, 4)),
                         }
                     })
                     .collect(),
-                top: leader(&now).map(|i| outcome.options[i].clone()),
+                top: leader(&now).and_then(|i| outcome.options.get(i).cloned()),
                 segments: config
                     .population
                     .segments
@@ -435,7 +433,7 @@ fn decision(
             let values = |views: &[View<'_>]| -> Vec<f64> {
                 views
                     .iter()
-                    .filter_map(|view| rated(view.answers, outcome))
+                    .filter_map(|view| rated(view.state, outcome))
                     .collect()
             };
             let (now, before) = (values(views), values(first));
@@ -542,7 +540,9 @@ fn histogram(values: &[f64], min: f64, max: f64) -> Vec<Bin> {
         } else {
             ((value - min) / width).floor()
         };
-        counts[(at.max(0.0) as usize).min(bins - 1)] += 1;
+        if let Some(count) = counts.get_mut((at.max(0.0) as usize).min(bins - 1)) {
+            *count += 1;
+        }
     }
     counts
         .into_iter()
@@ -574,8 +574,10 @@ pub(crate) fn sentiment_label(value: f64) -> &'static str {
 }
 
 fn sentiment(views: &[View<'_>], first: &[View<'_>]) -> Sentiment {
-    let average = |views: &[View<'_>]| round_to(mean(views.iter().map(|v| v.state.sentiment)), 4);
+    let average =
+        |views: &[View<'_>]| round_to(mean(views.iter().filter_map(|v| v.state.sentiment)), 4);
     let now = average(views);
+    let known: Vec<Emotion> = views.iter().filter_map(|v| v.state.emotion).collect();
     Sentiment {
         mean: now,
         baseline_mean: average(first),
@@ -585,8 +587,8 @@ fn sentiment(views: &[View<'_>], first: &[View<'_>]) -> Sentiment {
             .map(|emotion| EmotionShare {
                 emotion,
                 share: share(
-                    views.iter().filter(|v| v.state.emotion == emotion).count(),
-                    views.len(),
+                    known.iter().filter(|felt| **felt == emotion).count(),
+                    known.len(),
                 ),
             })
             .collect(),
@@ -720,7 +722,7 @@ fn themes(index: &Index<'_>, views: &[View<'_>]) -> Themes {
             let sentiment = mean(posts.iter().filter_map(|post| {
                 index
                     .at(&post.agent_id, post.round)
-                    .map(|state| state.sentiment)
+                    .and_then(|state| state.sentiment)
             }));
             let total = posts.len();
             // Most engaged first, then the fuller post, then the earlier one.
@@ -787,14 +789,14 @@ fn segments(
                 bands: now,
                 support_change: (discussed && !members.is_empty())
                     .then(|| round_to(now.support.share - before.support.share, 4)),
-                sentiment: round_to(mean(members.iter().map(|v| v.state.sentiment)), 4),
+                sentiment: round_to(mean(members.iter().filter_map(|v| v.state.sentiment)), 4),
                 top_decision: choice.and_then(|outcome| {
                     let counts = tally(&members, outcome);
                     let top = leader(&counts)?;
                     Some(TopDecision {
                         outcome_id: outcome.id.clone(),
-                        option: outcome.options[top].clone(),
-                        share: share(counts[top], counts.iter().sum()),
+                        option: outcome.options.get(top)?.clone(),
+                        share: share(*counts.get(top)?, counts.iter().sum()),
                     })
                 }),
                 counts_only: count(members.len()) < SMALL_SEGMENT,
@@ -969,7 +971,47 @@ fn ratio(part: u32, whole: u32) -> f64 {
     }
 }
 
-fn finish_reliability(results: &mut Results, baseline_answers: usize) {
+/// How much was asked, to weigh what went wrong.
+struct Asked {
+    /// Answers that came back.
+    replies: usize,
+    /// Closed questions in them: position, mood, emotion, confidence and outcomes.
+    points: usize,
+    /// People who answered the final poll.
+    polled: usize,
+}
+
+impl Asked {
+    fn count(data: &RunData) -> Self {
+        let outcomes = data
+            .config
+            .outcomes
+            .iter()
+            .filter(|outcome| outcome.kind != OutcomeKind::Open)
+            .count();
+        let mut asked = Self {
+            replies: 0,
+            points: 0,
+            polled: 0,
+        };
+        for state in &data.states {
+            if matches!(state.action, Action::Idle | Action::Failed) {
+                continue;
+            }
+            asked.replies += 1;
+            // Rounds ask for position, mood and emotion.
+            asked.points += if state.stage == Stage::Round {
+                3
+            } else {
+                4 + outcomes
+            };
+            asked.polled += usize::from(state.stage == Stage::Final);
+        }
+        asked
+    }
+}
+
+fn finish_reliability(results: &mut Results, baseline_answers: usize, asked: &Asked) {
     let mut warnings = Vec::new();
     let mut warn = |kind, message: String| warnings.push(Warning { kind, message });
     let r = &mut results.reliability;
@@ -981,10 +1023,26 @@ fn finish_reliability(results: &mut Results, baseline_answers: usize) {
         SimulationStatus::Failed | SimulationStatus::Cancelled
     );
     if over && results.final_source != FinalSource::Poll {
+        let reason = if asked.polled > 0 {
+            "Too few people answered the final poll"
+        } else {
+            "The run ended without a final poll"
+        };
         warn(
             WarningKind::Incomplete,
-            "The run stopped before the final poll, so these are the last views collected."
-                .to_owned(),
+            format!(
+                "{reason}, so these are the last views collected. Questions that only the final poll asks have no final result."
+            ),
+        );
+    }
+    // Two answers can match the example by chance.
+    if r.copied_examples >= 2 && r.copied_examples as usize * 10 >= asked.replies {
+        warn(
+            WarningKind::CopiedExample,
+            format!(
+                "{} of {} answers repeat the example from the prompt, so the model appears to be copying it instead of answering. Do not use this result. Try a larger model.",
+                r.copied_examples, asked.replies
+            ),
         );
     }
     if results.status != SimulationStatus::Running && r.coverage < 0.8 {
@@ -993,6 +1051,15 @@ fn finish_reliability(results: &mut Results, baseline_answers: usize) {
             format!(
                 "Only {} of {} people are behind the final numbers.",
                 r.answered, r.planned
+            ),
+        );
+    }
+    if r.unclear_answers as usize * 20 > asked.points {
+        warn(
+            WarningKind::UnclearAnswers,
+            format!(
+                "{} of {} questions got no clear answer, even when asked twice. They are left out of the numbers.",
+                r.unclear_answers, asked.points
             ),
         );
     }
@@ -1018,7 +1085,7 @@ fn finish_reliability(results: &mut Results, baseline_answers: usize) {
         } = decision
             && let Some(top) = options
                 .iter()
-                .find(|o| o.latest.total >= 2 && o.latest.share >= 0.95)
+                .find(|o| o.latest.is_some_and(|s| s.total >= 2 && s.share >= 0.95))
         {
             warn(
                 WarningKind::NearUnanimous,

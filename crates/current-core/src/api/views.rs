@@ -45,7 +45,12 @@ pub(crate) fn run_state(simulation: Simulation) -> RunState {
     }
 }
 
-pub(crate) fn graph(simulation: &Simulation, data: RunData, results: Option<&Results>) -> Graph {
+pub(crate) fn graph(
+    simulation: &Simulation,
+    data: RunData,
+    results: Option<&Results>,
+    layout: &[(f64, f64)],
+) -> Graph {
     let points: &[OpinionPoint] = results.map_or(&[], |results| &results.opinion);
     let authors: HashMap<&str, &str> = data
         .posts
@@ -113,7 +118,26 @@ pub(crate) fn graph(simulation: &Simulation, data: RunData, results: Option<&Res
             }
         })
         .collect();
+    let mut followers: HashMap<&str, u32> = HashMap::new();
+    for link in &data.follows {
+        *followers.entry(link.followee_id.as_str()).or_default() += 1;
+    }
+    let layout = data
+        .agents
+        .iter()
+        .zip(layout)
+        .map(|(agent, (x, y))| GraphNode {
+            agent_id: agent.id.clone(),
+            x: *x,
+            y: *y,
+            followers: followers
+                .get(agent.id.as_str())
+                .copied()
+                .unwrap_or_default(),
+        })
+        .collect();
     Graph {
+        layout,
         simulation_id: simulation.id.clone(),
         segments: simulation.config.population.segments.clone(),
         frames,

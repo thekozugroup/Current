@@ -5,10 +5,13 @@ use std::fmt::Write as _;
 use serde_json::Value;
 
 use crate::{
-    engine::{CallError, Run, STEADY, Stop, prompts::Prompt},
+    engine::{
+        CallError, Run, STEADY, Stop,
+        prompts::{Prompt, QUOTED},
+    },
     error::ApiError,
     model::{OpenAnswer, OutcomeKind, Phase, Post, Theme},
-    util::{Rng, clip, new_id, one_line},
+    util::{Rng, clip, new_id, one_line, quoted},
 };
 
 /// Posts or answers sorted in one call.
@@ -110,12 +113,9 @@ async fn find(
     let mut failure = None;
     for (chunk, result) in results {
         match result {
-            Ok(topics) => assigned.extend(
-                chunk
-                    .iter()
-                    .zip(topics)
-                    .filter_map(|(post, topic)| Some((post.id.clone(), themes[topic?].id.clone()))),
-            ),
+            Ok(topics) => assigned.extend(chunk.iter().zip(topics).filter_map(|(post, topic)| {
+                Some((post.id.clone(), themes_ref.get(topic?)?.id.clone()))
+            })),
             Err(CallError::Stopped) => return Err(CallError::Stopped),
             Err(error) => failure = Some(error),
         }
@@ -135,9 +135,9 @@ fn sample(posts: &[Post], seed: u64) -> Vec<&Post> {
     let mut rng = Rng::new(seed, &[8]);
     let width = posts.len() as f64 / SAMPLE as f64;
     (0..SAMPLE)
-        .map(|slot| {
+        .filter_map(|slot| {
             let at = (slot as f64 + rng.unit()) * width;
-            &posts[(at as usize).min(posts.len() - 1)]
+            posts.get((at as usize).min(posts.len() - 1))
         })
         .collect()
 }
@@ -149,12 +149,14 @@ fn list(text: &mut String, prefix: char, items: impl Iterator<Item = String>) {
 }
 
 fn discover_prompt(proposition: &str, posts: &[&Post], total: usize) -> Prompt {
-    let mut user =
-        format!("People discussed this statement: \"{proposition}\"\n\nWhat they wrote:\n");
+    let mut user = format!(
+        "{QUOTED}\n\nPeople discussed this statement: {}\n\nWhat they wrote:\n",
+        quoted(proposition, 300)
+    );
     list(
         &mut user,
         'p',
-        posts.iter().map(|p| clip(&one_line(&p.content), 180)),
+        posts.iter().map(|p| quoted(&p.content, 180)),
     );
     let wanted = match total {
         0..8 => "1 to 3",
@@ -208,15 +210,21 @@ fn read_themes(value: &Value) -> Result<Vec<Theme>, String> {
 }
 
 fn assign_prompt(themes: &[Theme], posts: &[Post]) -> Prompt {
-    let mut user = "Topics:\n".to_owned();
+    let mut user = format!("{QUOTED}\n\nTopics:\n");
     for (index, theme) in themes.iter().enumerate() {
-        let _ = writeln!(user, "{}. {}: {}", index + 1, theme.title, theme.summary);
+        let _ = writeln!(
+            user,
+            "{}. {}: {}",
+            index + 1,
+            quoted(&theme.title, 100),
+            quoted(&theme.summary, 300)
+        );
     }
     user.push_str("0. None of these\n\nPosts:\n");
     list(
         &mut user,
         'p',
-        posts.iter().map(|p| clip(&one_line(&p.content), 220)),
+        posts.iter().map(|p| quoted(&p.content, 220)),
     );
     user.push_str(
         "\nFor every post, give the number of the one topic it is mostly about. Use 0 when none fits.\n\nReply with one key per post, like this:\n{\"p1\": 2, \"p2\": 0}",
@@ -287,7 +295,7 @@ async fn group(run: &Run, question: &str, answers: &[&OpenAnswer]) -> Result<Ass
             assigned.extend(
                 members
                     .into_iter()
-                    .map(|index| (chunk[index].agent_id.clone(), label.clone())),
+                    .filter_map(|index| Some((chunk.get(index)?.agent_id.clone(), label.clone()))),
             );
         }
     }
@@ -296,14 +304,10 @@ async fn group(run: &Run, question: &str, answers: &[&OpenAnswer]) -> Result<Ass
 
 fn group_prompt(question: &str, answers: &[&OpenAnswer], labels: &[String]) -> Prompt {
     let mut user = format!(
-        "People were asked: \"{}\"\n\nAnswers:\n",
-        one_line(question)
+        "{QUOTED}\n\nPeople were asked: {}\n\nAnswers:\n",
+        quoted(question, 1000)
     );
-    list(
-        &mut user,
-        'a',
-        answers.iter().map(|a| clip(&one_line(&a.text), 220)),
-    );
+    list(&mut user, 'a', answers.iter().map(|a| quoted(&a.text, 220)));
     user.push_str("\nPut answers that say the same thing together, in 2 to 6 groups. Each answer goes in one group.\n");
     if !labels.is_empty() {
         let _ = writeln!(

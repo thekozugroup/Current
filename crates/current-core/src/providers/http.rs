@@ -8,13 +8,18 @@ use std::{
 
 use reqwest::{
     Client, Method, StatusCode,
-    header::{HeaderMap, HeaderName, HeaderValue, RETRY_AFTER},
+    header::{HeaderMap, HeaderName, HeaderValue, LOCATION, RETRY_AFTER},
 };
 use serde_json::Value;
 
 use super::{Endpoint, ProviderError};
-use crate::util::{Rng, clip, one_line};
+use crate::{
+    model::ProviderKind,
+    util::{Rng, clip, one_line},
+};
 
+/// Largest reply read, errors and model lists included. A long chat reply is well under 1 MB.
+const MAX_REPLY: usize = 4 * 1024 * 1024;
 /// Longest piece of an endpoint's error text to pass on.
 const MAX_DETAIL: usize = 300;
 
@@ -40,12 +45,6 @@ pub(super) struct Http {
 
 impl Http {
     pub(super) fn new(endpoint: Endpoint, mut headers: HeaderMap) -> Result<Self, ProviderError> {
-        // Fails only when a provider is already installed, which is just as good.
-        // Ring builds everywhere without a C toolchain for assembly. It is deprecated only
-        // for its lack of post-quantum key exchange.
-        #[allow(deprecated)]
-        let _ = rustls::crypto::ring::default_provider().install_default();
-
         let url = reqwest::Url::parse(&endpoint.base_url)
             .ok()
             .filter(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
@@ -61,7 +60,9 @@ impl Http {
         let mut builder = Client::builder()
             .user_agent(concat!("Current/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(15).min(endpoint.timeout))
-            .timeout(endpoint.timeout);
+            .timeout(endpoint.timeout)
+            // Headers go along with a redirect, to any host.
+            .redirect(reqwest::redirect::Policy::none());
         // A system proxy cannot reach a model server on this machine.
         if is_loopback(&url) {
             builder = builder.no_proxy();
@@ -104,6 +105,7 @@ impl Http {
                 error,
                 ProviderError::RateLimited { .. }
                     | ProviderError::Server { .. }
+                    | ProviderError::Reported { .. }
                     | ProviderError::Timeout { .. }
                     | ProviderError::Unreachable { .. }
             );
@@ -133,42 +135,100 @@ impl Http {
         if let Some(body) = body {
             request = request.json(body);
         }
-        let response = request
+        let mut response = request
             .send()
             .await
             .map_err(|e| (self.transport(&e), None))?;
         let status = response.status();
         let retry_after = retry_after(response.headers());
-        let bytes = response
-            .bytes()
+        if status.is_redirection() {
+            let target = redirect_target(&response);
+            return Err((ProviderError::Redirected { target }, None));
+        }
+        let mut bytes: Vec<u8> = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
             .await
-            .map_err(|e| (self.transport(&e), None))?;
+            .map_err(|e| (self.transport(&e), None))?
+        {
+            if bytes.len() + chunk.len() > MAX_REPLY {
+                let detail = "It was larger than 4 MB, so Current stopped reading.".to_owned();
+                return Err((ProviderError::BadReply { detail }, None));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
         let parsed: Option<Value> = serde_json::from_slice(&bytes).ok();
 
         if !status.is_success() {
             let detail = self.detail(parsed.as_ref(), &bytes);
-            return Err((status_error(status, detail), retry_after));
+            let error = if status == StatusCode::FORBIDDEN && is_web_page(&bytes) {
+                ProviderError::Rejected {
+                    status: 403,
+                    detail: "It sent a web page instead of an API reply. A firewall, a proxy or a sign-in page may be in the way.".to_owned(),
+                }
+            } else {
+                self.hinted(status_error(status, detail))
+            };
+            return Err((error, retry_after));
         }
         match parsed {
-            // Some gateways answer 200 with an error object inside.
-            Some(value) if value.get("error").is_some_and(|e| !e.is_null()) => {
+            Some(value) if reports_error(&value) => {
                 let detail = self.detail(Some(&value), &bytes);
-                let code = value["error"]["code"]
-                    .as_u64()
+                let code = value
+                    .pointer("/error/code")
+                    .and_then(Value::as_u64)
                     .and_then(|code| u16::try_from(code).ok())
                     .and_then(|code| StatusCode::from_u16(code).ok())
-                    .filter(|code| code.as_u16() >= 400)
-                    .unwrap_or(StatusCode::BAD_GATEWAY);
-                Err((status_error(code, detail), retry_after))
+                    .filter(|code| code.as_u16() >= 400);
+                let error = match code {
+                    Some(code) => status_error(code, detail),
+                    // LM Studio answers 200 to a path it does not have.
+                    None if detail.to_lowercase().contains("unexpected endpoint") => {
+                        ProviderError::NotFound { detail }
+                    }
+                    None => ProviderError::Reported { detail },
+                };
+                Err((self.hinted(error), retry_after))
             }
             Some(value) => Ok(value),
-            None => Err((
+            None if is_stream(&bytes) => Err((
                 ProviderError::BadReply {
-                    detail: "It was not JSON. Check that the base URL points to the API."
-                        .to_owned(),
+                    detail: "It streams its replies piece by piece, although Current asks for whole ones. Turn streaming off in the server's settings, or use another endpoint.".to_owned(),
                 },
                 None,
             )),
+            None => {
+                let hint = self.missing_version().unwrap_or_default();
+                Err((
+                    ProviderError::BadReply {
+                        detail: format!("It was not JSON. Check that the base URL points to the API. {hint}")
+                            .trim_end()
+                            .to_owned(),
+                    },
+                    None,
+                ))
+            }
+        }
+    }
+
+    /// Advice for the most common wrong base URL of an OpenAI-compatible server.
+    fn missing_version(&self) -> Option<&'static str> {
+        let url = reqwest::Url::parse(&self.endpoint.base_url).ok()?;
+        let versioned = url.path_segments()?.any(|part| {
+            part.strip_prefix('v')
+                .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+        });
+        (self.endpoint.kind == ProviderKind::Openai && !versioned).then_some(
+            "Most servers of this type need /v1 at the end of the base URL. Try adding it.",
+        )
+    }
+
+    fn hinted(&self, error: ProviderError) -> ProviderError {
+        match (error, self.missing_version()) {
+            (ProviderError::NotFound { detail }, Some(hint)) => ProviderError::NotFound {
+                detail: format!("{hint} {detail}").trim_end().to_owned(),
+            },
+            (error, _) => error,
         }
     }
 
@@ -208,7 +268,7 @@ impl Http {
         let text = from_json.unwrap_or_else(|| {
             let body = String::from_utf8_lossy(bytes);
             // An HTML error page says nothing useful.
-            if body.trim_start().starts_with('<') {
+            if is_web_page(bytes) {
                 String::new()
             } else {
                 body.into_owned()
@@ -277,6 +337,52 @@ impl Http {
             }
         }
     }
+}
+
+/// Scheme, host and port of a redirect. The rest of the address can hold a secret.
+fn redirect_target(response: &reqwest::Response) -> String {
+    response
+        .headers()
+        .get(LOCATION)
+        .and_then(|location| location.to_str().ok())
+        .and_then(|location| response.url().join(location).ok())
+        .filter(reqwest::Url::has_host)
+        .map_or_else(
+            || "an address it does not name".to_owned(),
+            |url| url.origin().ascii_serialization(),
+        )
+}
+
+fn is_web_page(bytes: &[u8]) -> bool {
+    bytes.trim_ascii_start().starts_with(b"<")
+}
+
+/// Server-sent events, which some servers send even when asked not to.
+fn is_stream(bytes: &[u8]) -> bool {
+    let start = bytes.trim_ascii_start();
+    [&b"data:"[..], b"event:", b": "]
+        .iter()
+        .any(|prefix| start.starts_with(prefix))
+}
+
+/// Whether a reply with a success status is an error message. An `error` that is false or
+/// empty beside a real answer is not.
+fn reports_error(reply: &Value) -> bool {
+    let error = match reply.get("error") {
+        None | Some(Value::Null | Value::Bool(false)) => false,
+        Some(Value::String(text)) => !text.trim().is_empty(),
+        Some(Value::Object(fields)) => !fields.is_empty(),
+        Some(Value::Array(items)) => !items.is_empty(),
+        Some(Value::Number(number)) => number.as_f64() != Some(0.0),
+        Some(Value::Bool(true)) => true,
+    };
+    let answered = ["choices", "content", "data", "models"].iter().any(|key| {
+        reply
+            .get(*key)
+            .and_then(Value::as_array)
+            .is_some_and(|items| !items.is_empty())
+    });
+    error && !answered
 }
 
 fn merge(a: Quirks, b: Quirks) -> Quirks {
@@ -380,7 +486,8 @@ fn retry_after(headers: &HeaderMap) -> Option<Duration> {
     date.duration_since(std::time::SystemTime::now()).ok()
 }
 
-fn is_loopback(url: &reqwest::Url) -> bool {
+/// Whether a URL points to this machine.
+pub(crate) fn is_loopback(url: &reqwest::Url) -> bool {
     url.host_str().is_some_and(|host| {
         host == "localhost"
             || host.ends_with(".localhost")

@@ -66,12 +66,16 @@ pub struct Provider {
     pub default_model: String,
     /// Models offered in pickers.
     pub models: Vec<String>,
-    /// Extra request headers. Values that look like credentials read as `[hidden]`.
+    /// Extra request headers. Every value counts as a credential and reads as `[hidden]`,
+    /// except those of a few harmless names such as `anthropic-version` or `x-title`.
     pub headers: BTreeMap<String, String>,
     /// Environment variable to read the key from, if any.
     pub api_key_env: Option<String>,
     /// Where the key comes from right now.
     pub key_source: KeySource,
+    /// Something about these settings the user should know, such as a key that is sent
+    /// unencrypted. Null when there is nothing. It does not keep the provider from working.
+    pub warning: Option<String>,
     /// Seconds to wait for one reply before trying again.
     pub timeout_secs: u32,
     /// RFC 3339 UTC.
@@ -230,7 +234,8 @@ pub struct SimulationConfig {
     /// What the user wants to learn. Needed to run.
     pub question: String,
     /// Statement to measure stance against. Empty means the model writes one from the
-    /// question. Duplicates carry the original's, so the two runs can be compared.
+    /// question. Duplicates carry the original's, so the two runs can be compared. Refer
+    /// to factors in words ("the proposed fee"), not by value, so it fits every variation.
     pub proposition: String,
     /// Background such as an announcement, policy or notes. May be empty.
     pub context: String,
@@ -378,6 +383,8 @@ pub struct Simulation {
     pub model: Option<String>,
     /// Whether this is the bundled example.
     pub sample: bool,
+    /// Key the caller chose when creating it, unique among all simulations. Null without.
+    pub external_key: Option<String>,
     /// RFC 3339 UTC.
     pub created_at: String,
     /// RFC 3339 UTC.
@@ -610,12 +617,12 @@ pub struct AgentState {
     pub round: u32,
     /// View of the proposition, -1 (against) to 1 (for).
     pub stance: f64,
-    /// Mood, -1 (negative) to 1 (positive).
-    pub sentiment: f64,
-    /// Main emotion.
-    pub emotion: Emotion,
-    /// How sure they are, 0 to 1.
-    pub confidence: f64,
+    /// Mood, -1 (negative) to 1 (positive). Null when no answer could be read.
+    pub sentiment: Option<f64>,
+    /// Main emotion. Null when no answer could be read.
+    pub emotion: Option<Emotion>,
+    /// How sure they are, 0 to 1. Null when no answer could be read.
+    pub confidence: Option<f64>,
     /// What they did this round.
     pub action: Action,
     /// Answers to `choice` and `scale` outcomes, keyed by outcome id. Asked in private
@@ -625,6 +632,14 @@ pub struct AgentState {
     pub reason: String,
     /// The agent named a new stance without giving a reason, so the old one was kept.
     pub kept_stance: bool,
+    /// Parts of this answer that were missing or unclear after asking twice: `stance`,
+    /// `sentiment`, `emotion`, `confidence` or an outcome id. During rounds the earlier
+    /// value stands in for them.
+    #[serde(default)]
+    pub unclear: Vec<String>,
+    /// The answer repeats the format example from the prompt instead of giving a view.
+    #[serde(default)]
+    pub copied_example: bool,
 }
 
 /// Original post or reply.
@@ -728,4 +743,30 @@ pub struct Issue {
     pub agent_id: Option<String>,
     /// What went wrong.
     pub message: String,
+}
+
+/// A finished simulation with nothing in it.
+#[cfg(test)]
+pub(crate) fn test_simulation() -> Simulation {
+    Simulation {
+        id: "s".into(),
+        space_id: "sp".into(),
+        name: String::new(),
+        status: SimulationStatus::Completed,
+        config: SimulationConfig::default(),
+        progress: Progress::default(),
+        error: None,
+        usage: Usage::default(),
+        headline: None,
+        proposition: String::new(),
+        brief: String::new(),
+        provider_name: None,
+        model: None,
+        sample: false,
+        external_key: None,
+        created_at: String::new(),
+        updated_at: String::new(),
+        started_at: None,
+        finished_at: None,
+    }
 }

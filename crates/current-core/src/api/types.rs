@@ -104,7 +104,8 @@ pub struct ProviderDraft {
     pub default_model: Option<String>,
     /// Models offered in pickers.
     pub models: Option<Vec<String>>,
-    /// All extra headers. Send `[hidden]` as the value to keep a stored secret one.
+    /// All extra headers. Values are kept with the API keys and read as `[hidden]`, except
+    /// for a few harmless names. Send `[hidden]` to keep a stored value.
     pub headers: Option<BTreeMap<String, String>>,
     /// API key to save. An empty string removes it. Never returned by any route.
     pub api_key: Option<String>,
@@ -163,6 +164,9 @@ pub struct ProviderTestResult {
     pub latency_ms: u32,
     /// What went wrong. Null when it worked.
     pub error: Option<String>,
+    /// Something to know even when it worked, such as a key that is sent unencrypted.
+    /// Null when there is nothing.
+    pub warning: Option<String>,
 }
 
 /// Models an endpoint offers.
@@ -219,7 +223,7 @@ pub struct SimulationSummary {
 }
 
 /// Creates a draft.
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields = nullable)]
 pub struct SimulationCreate {
@@ -230,10 +234,15 @@ pub struct SimulationCreate {
     /// Setup. Fields left out take their defaults, and missing ids are filled in.
     #[ts(as = "Option<ConfigDraft>")]
     pub config: Option<SimulationConfig>,
+    /// A key of the caller's choice, up to 128 characters. When a simulation with this key
+    /// exists, it is returned unchanged and nothing is created, so a request can be sent
+    /// again without harm.
+    pub external_key: Option<String>,
 }
 
 /// Changes a simulation. Name and space can always change. The setup can change until
-/// the simulation has run to completion.
+/// the simulation has run to completion. Changing the setup of a failed or cancelled
+/// simulation deletes what that run collected and makes it a draft again.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields = nullable)]
@@ -283,7 +292,11 @@ pub struct RunState {
 /// Setup to estimate.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct EstimateRequest {
+    /// Simulation the setup belongs to, if it is saved. Adds a warning when the user's
+    /// statement mentions a factor value that changed since it was written.
+    pub id: Option<String>,
     /// Setup. It does not have to be complete.
     #[ts(as = "ConfigDraft")]
     pub config: SimulationConfig,
@@ -297,10 +310,10 @@ pub struct GraphState {
     pub agent_id: String,
     /// Stance, -1 to 1.
     pub stance: f64,
-    /// Sentiment, -1 to 1.
-    pub sentiment: f64,
-    /// Main emotion.
-    pub emotion: Emotion,
+    /// Sentiment, -1 to 1. Null when they gave none.
+    pub sentiment: Option<f64>,
+    /// Main emotion. Null when they gave none.
+    pub emotion: Option<Emotion>,
     /// What they did in this frame.
     pub action: Action,
 }
@@ -349,6 +362,20 @@ pub struct GraphFrame {
     pub interactions: Vec<Interaction>,
 }
 
+/// Where to draw an agent. The same on every call and in every frame.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphNode {
+    /// Agent id.
+    pub agent_id: String,
+    /// Centre from the left edge, 0 to 1. Meant for an area half as wide again as high.
+    pub x: f64,
+    /// Centre from the top edge, 0 to 1.
+    pub y: f64,
+    /// Agents who follow this one.
+    pub followers: u32,
+}
+
 /// Agents, who follows whom, and every moment of the run.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -357,6 +384,9 @@ pub struct Graph {
     pub simulation_id: String,
     /// Agents.
     pub agents: Vec<Agent>,
+    /// Position and follower count of every agent, in the order of `agents`. People of one
+    /// segment are together, and those who follow each other are closer.
+    pub layout: Vec<GraphNode>,
     /// Segments, for names and grouping.
     pub segments: Vec<Segment>,
     /// Follow links.

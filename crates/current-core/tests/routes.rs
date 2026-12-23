@@ -114,16 +114,16 @@ async fn provider_secrets_go_in_and_never_come_out() {
     assert_eq!(list[0]["keySource"], "stored");
     assert!(list[0].get("apiKey").is_none());
 
-    // Values of headers that look like credentials are hidden and can be kept.
+    // Header values are hidden, whatever the name, and can be kept.
     let updated = lab
         .call(
             "providers/update",
-            json!({"id": id, "headers": {"X-Api-Token": KEY, "X-Team": "blue"}}),
+            json!({"id": id, "headers": {"X-Api-Token": KEY, "X-Title": "Cafe"}}),
         )
         .await;
     assert_eq!(
         updated["headers"],
-        json!({"X-Api-Token": "[hidden]", "X-Team": "blue"})
+        json!({"X-Api-Token": "[hidden]", "X-Title": "Cafe"})
     );
     assert_eq!(updated["keySource"], "stored");
     let kept = lab

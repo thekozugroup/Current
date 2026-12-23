@@ -179,6 +179,7 @@ pub(super) fn set_up(
         space_id: space.id.clone(),
         name: args.name.clone(),
         config: Some(config_from(args, provider.id.clone())),
+        external_key: None,
     });
     let made = match made {
         Ok(made) => made,

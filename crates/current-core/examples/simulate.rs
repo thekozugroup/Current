@@ -106,6 +106,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         space_id: space.id,
         name: "Library hours".to_owned(),
         config: Some(config),
+        external_key: None,
     })?;
     core.run_simulation(&simulation.id)?;
     let done = core

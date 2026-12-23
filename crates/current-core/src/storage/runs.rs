@@ -9,9 +9,10 @@ use crate::{
     metrics::Headline,
     model::{
         Action, Agent, AgentState, Emotion, Follow, Issue, OpenAnswer, Phase, Post, Progress,
-        Reaction, SimulationConfig, SimulationStatus, Stage, Theme, Usage,
+        Reaction, Simulation, SimulationConfig, SimulationStatus, Stage, Theme, Usage,
     },
     report::Report,
+    statement::Origin,
     util::now,
 };
 
@@ -97,13 +98,7 @@ impl Store {
                 }
                 Some(_) => {}
             }
-            // Follows, posts, reactions, states and answers go with the agents.
-            for table in ["agents", "themes", "issues"] {
-                t.execute(
-                    &format!("DELETE FROM {table} WHERE simulation_id = ?1"),
-                    [start.id],
-                )?;
-            }
+            super::clear_run(t, start.id)?;
             let progress = Progress {
                 phase: Phase::Preparing,
                 total_rounds: start.config.rounds,
@@ -173,14 +168,22 @@ impl Store {
         load(&t, id)
     }
 
-    /// Stores a finished run in one go. Used for the sample.
-    pub(crate) fn import_run(
+    /// Adds a finished example in a space of its own, or finds the one that is there.
+    /// One transaction, so asking twice at the same time still makes one.
+    pub(crate) fn import_sample(
         &self,
-        id: &str,
+        space: (&str, &str, &str),
+        (id, name): (&str, &str),
         data: &RunData,
         meta: &ImportMeta<'_>,
-    ) -> Result<(), ApiError> {
+    ) -> Result<Option<Simulation>, ApiError> {
         self.write(|t| {
+            if let Some(sample) = super::find_sample(t)? {
+                return Ok(Some(sample));
+            }
+            super::insert_space(t, space.0, space.1, space.2)?;
+            let origin = Origin::of(&data.config, false);
+            super::insert_simulation(t, id, space.0, name, &data.config, &origin)?;
             insert_themes(t, id, &data.themes)?;
             insert_step(
                 t,
@@ -221,7 +224,8 @@ impl Store {
                     meta.finished_at,
                 ],
             )?;
-            found(changed, "simulation")
+            found(changed, "simulation")?;
+            Ok(None)
         })
     }
 }
@@ -431,8 +435,10 @@ fn insert_step(t: &Transaction<'_>, id: &str, record: &StepRecord) -> Result<(),
             item.theme_id,
         ])?;
     }
+    // The first reaction to a post counts. Replacing it would rewrite an earlier round.
     let mut reaction = t.prepare_cached(
-        "INSERT OR REPLACE INTO reactions (agent_id, post_id, round, kind) VALUES (?1, ?2, ?3, ?4)",
+        "INSERT INTO reactions (agent_id, post_id, round, kind) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT DO NOTHING",
     )?;
     for item in &record.reactions {
         reaction.execute(params![
@@ -443,8 +449,8 @@ fn insert_step(t: &Transaction<'_>, id: &str, record: &StepRecord) -> Result<(),
         ])?;
     }
     let mut state = t.prepare_cached(
-        "INSERT INTO agent_states (agent_id, stage, round, stance, sentiment, emotion, confidence, action, answers, reason, kept_stance)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        "INSERT INTO agent_states (agent_id, stage, round, stance, sentiment, emotion, confidence, action, answers, reason, kept_stance, unclear, copied_example)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
     )?;
     for item in &record.states {
         state.execute(params![
@@ -453,12 +459,14 @@ fn insert_step(t: &Transaction<'_>, id: &str, record: &StepRecord) -> Result<(),
             item.round,
             item.stance,
             item.sentiment,
-            item.emotion.as_str(),
+            item.emotion.map(Emotion::as_str),
             item.confidence,
             item.action.as_str(),
             json(&item.answers)?,
             item.reason,
             item.kept_stance,
+            json(&item.unclear)?,
+            item.copied_example,
         ])?;
     }
     let mut answer = t.prepare_cached(
@@ -539,7 +547,7 @@ fn load(c: &Connection, id: &str) -> Result<RunData, ApiError> {
         )?
         .query_map([id], |row| {
             let stage: String = row.get("stage")?;
-            let emotion: String = row.get("emotion")?;
+            let emotion: Option<String> = row.get("emotion")?;
             let action: String = row.get("action")?;
             Ok(AgentState {
                 agent_id: row.get("agent_id")?,
@@ -547,12 +555,14 @@ fn load(c: &Connection, id: &str) -> Result<RunData, ApiError> {
                 round: row.get("round")?,
                 stance: row.get("stance")?,
                 sentiment: row.get("sentiment")?,
-                emotion: Emotion::parse(&emotion).unwrap_or_default(),
+                emotion: emotion.as_deref().and_then(Emotion::parse),
                 confidence: row.get("confidence")?,
                 action: Action::parse(&action).unwrap_or(Action::Pass),
                 answers: from_json(row, "answers")?,
                 reason: row.get("reason")?,
                 kept_stance: row.get("kept_stance")?,
+                unclear: from_json(row, "unclear")?,
+                copied_example: row.get("copied_example")?,
             })
         })?
         .collect::<Result<_, _>>()?;

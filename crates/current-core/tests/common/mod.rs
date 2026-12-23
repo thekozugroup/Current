@@ -27,7 +27,7 @@ pub enum Fault {
     NoJsonMode,
     /// Rejects `temperature` and `output_config`.
     NoSampling,
-    /// Every third request is told to come back.
+    /// Every third request is told to come back, but none twice.
     Busy,
     /// Always a server error.
     Down,
@@ -39,9 +39,21 @@ pub enum Fault {
     NoAnalysis,
 }
 
+/// What a scripted test sees of a request.
+pub struct Ask<'a> {
+    pub system: &'a str,
+    pub user: &'a str,
+    /// The first reply was not good enough.
+    pub again: bool,
+}
+
+/// Changes the usual reply. A string is sent as it is, and `{"status": 500}` is an error.
+pub type Script = Arc<dyn Fn(&Ask<'_>, Value) -> Value + Send + Sync>;
+
 #[derive(Clone)]
 pub struct Model {
     fault: Fault,
+    script: Option<Script>,
     delay: Duration,
     count: Arc<AtomicUsize>,
     pub seen: Arc<Mutex<Vec<Value>>>,
@@ -201,7 +213,12 @@ impl Respond for Model {
                 .set_body_json(json!({"data": [{"id": "model-b"}, {"id": "model-a"}]}));
         }
         let body: Value = request.body_json().unwrap();
-        self.seen.lock().unwrap().push(body.clone());
+        let again = {
+            let mut seen = self.seen.lock().unwrap();
+            let again = seen.contains(&body);
+            seen.push(body.clone());
+            again
+        };
         let number = self.count.fetch_add(1, Ordering::SeqCst);
         let messages = body["messages"].as_array().unwrap();
         let system = body["system"]
@@ -231,13 +248,24 @@ impl Respond for Model {
                 };
                 return Self::error(400, &format!("{field}: this field is not supported"));
             }
-            Fault::Busy if number.is_multiple_of(3) => {
+            Fault::Busy if number.is_multiple_of(3) && !again => {
                 return Self::error(429, "Slow down").insert_header("retry-after", "0");
             }
             _ => {}
         }
 
-        let reply = answer(&system, &user);
+        let mut reply = answer(&system, &user);
+        if let Some(script) = &self.script {
+            let ask = Ask {
+                system: &system,
+                user: &user,
+                again: repairing,
+            };
+            reply = script(&ask, reply);
+            if let Some(status) = reply["status"].as_u64() {
+                return Self::error(status as u16, "Scripted failure");
+            }
+        }
         let mut text = match reply {
             Value::String(text) => text,
             other => other.to_string(),
@@ -322,9 +350,34 @@ pub async fn send(core: &Arc<Core>, route: &str, body: Value) -> Result<Value, A
 
 impl Lab {
     pub async fn new(kind: &'static str, fault: Fault, delay_ms: u64) -> Self {
+        Self::build(kind, fault, delay_ms, None).await
+    }
+
+    /// An endpoint whose replies a test can change.
+    pub async fn scripted(
+        script: impl Fn(&Ask<'_>, Value) -> Value + Send + Sync + 'static,
+    ) -> Self {
+        Self::build("openai", Fault::None, 0, Some(Arc::new(script))).await
+    }
+
+    /// Runs a setup to the end and returns the id, the last state and the results.
+    pub async fn run(&self, config: Value) -> (String, Value, Value) {
+        let id = self.create(config).await;
+        let state = self.finish(&id).await;
+        let results = self.call("simulations/results", json!({"id": id})).await;
+        (id, state, results)
+    }
+
+    async fn build(
+        kind: &'static str,
+        fault: Fault,
+        delay_ms: u64,
+        script: Option<Script>,
+    ) -> Self {
         let server = MockServer::start().await;
         let model = Model {
             fault,
+            script,
             delay: Duration::from_millis(delay_ms),
             count: Arc::default(),
             seen: Arc::default(),

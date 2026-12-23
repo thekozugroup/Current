@@ -1,12 +1,12 @@
 //! Getting a usable JSON object out of whatever a model writes.
 //!
-//! Small models wrap JSON in prose, fences or thinking tags, leave trailing commas and
-//! put raw line breaks in strings. [`candidates`] finds every object worth trying, and
-//! [`ask`] sends one repair request when none of them has the expected shape.
+//! Small models wrap JSON in prose, fences or thinking tags, and write JSON that is not
+//! quite JSON. [`candidates`] finds every object worth trying, and [`ask`] sends one
+//! repair request when none of them has the expected shape.
 
 use serde_json::Value;
 
-use super::{ChatRequest, ModelClient, ProviderError, Role};
+use super::{ChatRequest, ModelClient, ProviderError, Role, lenient};
 use crate::{
     model::Usage,
     util::{clip, one_line},
@@ -31,9 +31,47 @@ pub enum AskError {
     },
 }
 
+/// A reply that can be usable and still leave something open.
+pub trait Reading: Sized {
+    /// What is missing or unclear, and what is allowed instead. `None` when all is clear.
+    fn unclear(&self) -> Option<String>;
+    /// Fills what this reply left open from a second one.
+    fn join(self, second: Self) -> Self;
+    /// Why the reply is no use as it is, asked after the second try.
+    fn flaw(&self) -> Option<String>;
+}
+
+/// A reply that is either usable or not.
+struct Whole<T>(T);
+
+impl<T> Reading for Whole<T> {
+    fn unclear(&self) -> Option<String> {
+        None
+    }
+    fn join(self, second: Self) -> Self {
+        second
+    }
+    fn flaw(&self) -> Option<String> {
+        None
+    }
+}
+
 /// Sends a request and reads the reply with `read`. When no JSON in the reply is
 /// accepted, asks once more and says what was wrong.
 pub async fn ask<T>(
+    client: &dyn ModelClient,
+    request: ChatRequest,
+    usage: &mut Usage,
+    read: impl Fn(&Value) -> Result<T, String>,
+) -> Result<T, AskError> {
+    ask_until_clear(client, request, usage, |value| read(value).map(Whole))
+        .await
+        .map(|Whole(value)| value)
+}
+
+/// Like [`ask`], and also asks once more when the reply leaves something unclear. What
+/// is still unclear after that stays open in the result.
+pub async fn ask_until_clear<T: Reading>(
     client: &dyn ModelClient,
     mut request: ChatRequest,
     usage: &mut Usage,
@@ -42,12 +80,18 @@ pub async fn ask<T>(
     request.json = true;
     let first = client.chat(&request).await?;
     first.add_to(usage);
-    let reason = match read_reply(&first.text, &read) {
-        Ok(value) => return Ok(value),
-        Err(reason) => reason,
+    let more_room = first.truncated && request.max_tokens < RAISED_LIMIT;
+    // A reply that ran out of room is asked for again in full, so its complete objects
+    // count but not what is left of a cut-off one.
+    let (kept, reason) = match read_reply(&first.text, !more_room, &read) {
+        Ok(value) => match value.unclear() {
+            None => return Ok(value),
+            Some(reason) => (Some(value), reason),
+        },
+        Err(reason) => (None, reason),
     };
 
-    if first.truncated && request.max_tokens < RAISED_LIMIT {
+    if more_room {
         // Repeating the cut-off text would not help. Give the model room instead.
         request.max_tokens = RAISED_LIMIT;
     } else {
@@ -62,14 +106,38 @@ pub async fn ask<T>(
             ));
         }
     }
-    let second = client.chat(&request).await?;
-    second.add_to(usage);
-    read_reply(&second.text, &read).map_err(|reason| AskError::Unusable { reason })
+    let second = match client.chat(&request).await {
+        Ok(reply) => {
+            reply.add_to(usage);
+            read_reply(&reply.text, true, &read)
+        }
+        Err(error) if kept.is_none() => return Err(AskError::Provider(error)),
+        Err(error) => Err(error.to_string()),
+    };
+    let joined = match (kept, second) {
+        (Some(kept), Ok(second)) => kept.join(second),
+        (Some(kept), Err(_)) => kept,
+        (None, Ok(second)) => second,
+        // Better part of the first reply than nothing.
+        (None, Err(reason)) => {
+            read_reply(&first.text, true, &read).map_err(|_| AskError::Unusable { reason })?
+        }
+    };
+    match joined.flaw() {
+        Some(reason) => Err(AskError::Unusable { reason }),
+        None => Ok(joined),
+    }
 }
 
-fn read_reply<T>(text: &str, read: impl Fn(&Value) -> Result<T, String>) -> Result<T, String> {
+fn read_reply<T>(
+    text: &str,
+    cut_too: bool,
+    read: impl Fn(&Value) -> Result<T, String>,
+) -> Result<T, String> {
     let mut reason = "it had no JSON object in it".to_owned();
-    for (index, value) in candidates(text).iter().enumerate() {
+    let (complete, cut) = found(text);
+    let cut = cut.filter(|_| cut_too);
+    for (index, value) in complete.iter().chain(&cut).enumerate() {
         match read(value) {
             Ok(result) => return Ok(result),
             // The first candidate is the likeliest, so its problem is the one to report.
@@ -80,36 +148,52 @@ fn read_reply<T>(text: &str, read: impl Fn(&Value) -> Result<T, String>) -> Resu
     Err(reason)
 }
 
-/// Every JSON object in the text, most likely first.
+/// Every JSON object in the text, most likely first. An object that the text ends inside
+/// comes last, with the parts that were finished.
 pub fn candidates(text: &str) -> Vec<Value> {
+    let (mut complete, cut) = found(text);
+    complete.extend(cut);
+    complete
+}
+
+fn found(text: &str) -> (Vec<Value>, Option<Value>) {
     let text = strip_thinking(text);
-    let mut found = Vec::new();
-    let mut add = |piece: &str| {
-        if let Some(value) = parse_lenient(piece) {
-            // `[{...}]` around a single answer is a common slip.
-            let value = match value {
-                Value::Array(mut items) if items.len() == 1 && items[0].is_object() => {
-                    items.remove(0)
-                }
-                other => other,
-            };
-            if (value.is_object() || value.is_array()) && !found.contains(&value) {
-                found.push(value);
-            }
+    let mut complete = Vec::new();
+    let mut add = |value: Value| {
+        // `[{...}]` around a single answer is a common slip.
+        let value = match value {
+            Value::Array(mut items) if items.len() == 1 => match items.pop() {
+                Some(item) if item.is_object() => item,
+                item => Value::Array(item.into_iter().collect()),
+            },
+            other => other,
+        };
+        if (value.is_object() || value.is_array()) && !complete.contains(&value) {
+            complete.push(value);
         }
     };
-    add(&text);
+    let parse = |piece: &str| {
+        let strict = serde_json::from_str(piece.trim()).ok();
+        strict.or_else(|| lenient::whole(piece))
+    };
+    if let Some(value) = parse(&text) {
+        add(value);
+    }
     // The last fence is usually the final answer; earlier ones are drafts.
     let fences: Vec<&str> = text.split("```").skip(1).step_by(2).collect();
-    for fence in fences.iter().rev() {
-        add(fence.trim_start_matches(|c: char| c.is_ascii_alphabetic()));
+    for fence in fences.iter().rev().take(8) {
+        if let Some(value) = parse(fence.trim_start_matches(|c: char| c.is_ascii_alphabetic())) {
+            add(value);
+        }
     }
-    let mut objects = balanced_objects(&text);
-    objects.sort_by_key(|piece| std::cmp::Reverse(piece.len()));
-    for piece in objects {
-        add(piece);
+    let mut objects = lenient::objects(&text);
+    objects
+        .complete
+        .sort_by_key(|(length, _)| std::cmp::Reverse(*length));
+    for (_, value) in objects.complete.into_iter().take(64) {
+        add(value);
     }
-    found
+    (complete, objects.cut)
 }
 
 /// Removes `<think>` blocks, including one that was opened by the chat template.
@@ -123,93 +207,6 @@ fn strip_thinking(text: &str) -> String {
         }
     }
     text.trim().to_owned()
-}
-
-/// Top-level `{...}` spans, ignoring braces inside strings.
-fn balanced_objects(text: &str) -> Vec<&str> {
-    let bytes = text.as_bytes();
-    let mut spans = Vec::new();
-    let mut at = 0;
-    while let Some(start) = text[at..].find('{').map(|offset| at + offset) {
-        let (mut depth, mut in_string, mut escaped) = (0usize, false, false);
-        let mut end = None;
-        for (index, byte) in bytes.iter().enumerate().skip(start) {
-            match byte {
-                _ if escaped => escaped = false,
-                b'\\' if in_string => escaped = true,
-                b'"' => in_string = !in_string,
-                b'{' if !in_string => depth += 1,
-                b'}' if !in_string => {
-                    depth -= 1;
-                    if depth == 0 {
-                        end = Some(index + 1);
-                        break;
-                    }
-                }
-                _ => {}
-            }
-        }
-        match end {
-            Some(end) => {
-                spans.push(&text[start..end]);
-                at = end;
-            }
-            // An unbalanced brace in prose must not hide a later object.
-            None => at = start + 1,
-        }
-    }
-    spans
-}
-
-fn parse_lenient(text: &str) -> Option<Value> {
-    let text = text.trim();
-    if !text.starts_with(['{', '[']) {
-        return None;
-    }
-    serde_json::from_str(text)
-        .ok()
-        .or_else(|| serde_json::from_str(&mend(text)).ok())
-}
-
-/// Fixes trailing commas, raw control characters in strings and `+0.5` numbers.
-fn mend(text: &str) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    let mut out = String::with_capacity(text.len());
-    let (mut in_string, mut escaped) = (false, false);
-    for (index, &c) in chars.iter().enumerate() {
-        if in_string {
-            match c {
-                _ if escaped => {
-                    escaped = false;
-                    out.push(c);
-                }
-                '\\' => {
-                    escaped = true;
-                    out.push(c);
-                }
-                '"' => {
-                    in_string = false;
-                    out.push(c);
-                }
-                '\n' => out.push_str("\\n"),
-                '\r' => {}
-                '\t' => out.push(' '),
-                _ => out.push(c),
-            }
-            continue;
-        }
-        let next = chars[index + 1..].iter().find(|c| !c.is_whitespace());
-        match c {
-            '"' => {
-                in_string = true;
-                out.push(c);
-            }
-            ',' if matches!(next, Some('}' | ']')) => {}
-            '+' if matches!(next, Some('0'..='9')) => {}
-            _ => out.push(c),
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -253,6 +250,6 @@ mod tests {
     fn later_candidates_are_tried_when_the_first_has_the_wrong_shape() {
         let text = r#"Example: {"example": true, "padding": "long enough"} Answer: {"a": 5}"#;
         let read = |value: &Value| value["a"].as_i64().ok_or_else(|| "no \"a\"".to_owned());
-        assert_eq!(read_reply(text, read), Ok(5));
+        assert_eq!(read_reply(text, false, read), Ok(5));
     }
 }

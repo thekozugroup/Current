@@ -88,11 +88,13 @@ pub struct OpinionPoint {
 pub struct OptionResult {
     /// Option text.
     pub option: String,
-    /// Final share.
-    pub latest: Share,
+    /// Final share. Null when the run ended before enough people answered the final poll:
+    /// the discussion does not ask this question, so there is no newer answer than the
+    /// first one.
+    pub latest: Option<Share>,
     /// First share.
     pub baseline: Share,
-    /// Difference. Null without a discussion.
+    /// Difference. Null without a discussion or a final share.
     pub change: Option<f64>,
 }
 
@@ -104,7 +106,8 @@ pub struct SegmentAnswer {
     pub segment_id: String,
     /// Segment name.
     pub segment_name: String,
-    /// Agents in it who answered.
+    /// Agents in it who answered. 0 when there was no final poll, see
+    /// [`OptionResult::latest`].
     pub total: u32,
     /// For a `choice`: agents per option, in the order of `options`. Empty for a `scale`.
     pub counts: Vec<u32>,
@@ -170,7 +173,8 @@ pub enum Decision {
         prompt: String,
         /// Options in the order they were defined.
         options: Vec<OptionResult>,
-        /// Most chosen option. Null for a tie or when no one answered.
+        /// Most chosen option. Null for a tie, when no one answered or without a final
+        /// poll.
         top: Option<String>,
         /// By segment. Empty without segments.
         segments: Vec<SegmentAnswer>,
@@ -189,15 +193,15 @@ pub enum Decision {
         min_label: Option<String>,
         /// What the highest value means.
         max_label: Option<String>,
-        /// Agents who answered.
+        /// Agents behind the final answers. 0 when there was no final poll.
         answered: u32,
-        /// Final mean. Null when no one answered.
+        /// Final mean. Null when no one answered or there was no final poll.
         mean: Option<f64>,
-        /// Final median. Null when no one answered.
+        /// Final median. Null when no one answered or there was no final poll.
         median: Option<f64>,
         /// First mean. Null when no one answered.
         baseline_mean: Option<f64>,
-        /// Difference between the means. Null without a discussion.
+        /// Difference between the means. Null without a discussion or a final mean.
         change: Option<f64>,
         /// Final answers by value.
         distribution: Vec<Bin>,
@@ -450,8 +454,12 @@ pub enum WarningKind {
     LowCoverage,
     /// Many steps failed.
     FailedCalls,
-    /// The run stopped early.
+    /// The run stopped early, or too few people answered the final poll.
     Incomplete,
+    /// Parts of many answers stayed missing or unclear after asking twice.
+    UnclearAnswers,
+    /// The model sends the format example back instead of answering.
+    CopiedExample,
     /// A step of the write-up is missing.
     MissingAnalysis,
 }
@@ -478,7 +486,7 @@ pub struct Reliability {
     pub coverage: f64,
     /// `failed / (replies + failed)`, counting model calls.
     pub failed_call_rate: f64,
-    /// Mean confidence in the final answers, 0 to 1.
+    /// Mean confidence in the final answers that state one, 0 to 1.
     pub mean_confidence: f64,
     /// Spread of the first answers (standard deviation of stance, 0 to 1).
     pub baseline_spread: f64,
@@ -486,6 +494,11 @@ pub struct Reliability {
     pub repeated_posts: f64,
     /// Times an agent named a new stance without a reason and kept the old one.
     pub kept_stances: u32,
+    /// Parts of answers (stance, mood, emotion, confidence or an outcome) that stayed
+    /// missing or unclear after asking twice. They are left out of the numbers.
+    pub unclear_answers: u32,
+    /// Answers that only repeat the format example from the prompt.
+    pub copied_examples: u32,
     /// Tokens, calls and time.
     pub usage: Usage,
     /// Things to be careful about, most important first.
@@ -554,7 +567,8 @@ pub struct Headline {
     pub text: Option<String>,
 }
 
-/// A factor whose value differs between two simulations.
+/// A factor that differs between two simulations. When the notes differ, the values carry
+/// them in parentheses.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct FactorDifference {
@@ -566,7 +580,8 @@ pub struct FactorDifference {
     pub b: Option<String>,
 }
 
-/// Difference between two shares, second minus first, with a 95% interval.
+/// Difference between two shares, second minus first, with a 95% interval (Newcombe's
+/// hybrid score interval).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ShareDelta {
@@ -604,6 +619,16 @@ pub struct DecisionDelta {
     pub options: Vec<OptionDelta>,
 }
 
+/// Random seeds of two simulations. Null when one was not started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SeedPair {
+    /// Seed of the first simulation.
+    pub a: Option<u32>,
+    /// Seed of the second simulation.
+    pub b: Option<u32>,
+}
+
 /// Two simulations side by side.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -617,9 +642,11 @@ pub struct Comparison {
     /// Other parts of the setup that differ, for example `Model`. When this is not
     /// empty, the difference cannot be put down to the factors alone.
     pub other_differences: Vec<String>,
+    /// Seeds. Two runs normally have different ones, so that is not a difference in setup.
+    pub seeds: SeedPair,
     /// Difference in support.
     pub support: ShareDelta,
-    /// Difference in each shared `choice`.
+    /// Difference in each shared `choice` that both final polls answered.
     pub decisions: Vec<DecisionDelta>,
     /// One sentence on how to read it.
     pub note: String,

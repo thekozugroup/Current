@@ -10,7 +10,13 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::{ApiError, ErrorCode};
+use crate::{
+    error::{ApiError, ErrorCode},
+    util::FolderLock,
+};
+
+/// Shown in place of a stored secret value.
+pub(crate) const HIDDEN: &str = "[hidden]";
 
 /// A value that must not be printed. `Debug` never shows the content.
 #[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -61,7 +67,8 @@ struct SecretFile {
 }
 
 /// Reads and writes `secrets.json`. The file is re-read on every access so the app
-/// and the MCP server see each other's changes.
+/// and the MCP server see each other's changes, and a change holds the folder's lock from
+/// reading to writing so they do not undo them.
 #[derive(Debug)]
 pub struct SecretStore {
     path: PathBuf,
@@ -139,18 +146,70 @@ impl SecretStore {
         Ok(self.read()?.providers)
     }
 
-    /// Replaces the secrets for a provider. Empty secrets remove the entry.
-    pub fn set(&self, provider_id: &str, secrets: ProviderSecrets) -> Result<(), ApiError> {
+    /// Changes the secrets of a provider. `work` gets the current ones and returns the new
+    /// ones, then `commit` does what belongs together with the change. When `commit` fails,
+    /// the old secrets come back. Empty secrets remove the entry.
+    pub(crate) fn change<T>(
+        &self,
+        provider_id: &str,
+        work: impl FnOnce(ProviderSecrets) -> Result<(ProviderSecrets, T), ApiError>,
+        commit: impl FnOnce(&T) -> Result<(), ApiError>,
+    ) -> Result<T, ApiError> {
         let _guard = self.guard();
+        let _lock = FolderLock::acquire(self.path.parent().unwrap_or(Path::new(".")))?;
+        let before = self
+            .read()?
+            .providers
+            .remove(provider_id)
+            .unwrap_or_default();
+        let (after, value) = work(before.clone())?;
+        let changed = after != before;
+        if changed {
+            self.put(provider_id, after)?;
+        }
+        if let Err(error) = commit(&value) {
+            if changed {
+                // Keep the two files in step. The first error is the one to report.
+                let _ = self.put(provider_id, before);
+            }
+            return Err(error);
+        }
+        Ok(value)
+    }
+
+    fn put(&self, provider_id: &str, secrets: ProviderSecrets) -> Result<(), ApiError> {
         let mut file = self.read()?;
         if secrets.is_empty() {
-            if file.providers.remove(provider_id).is_none() {
-                return Ok(());
-            }
+            file.providers.remove(provider_id);
         } else {
             file.providers.insert(provider_id.to_owned(), secrets);
         }
         self.write(file)
+    }
+
+    /// Replaces the secrets for a provider. Empty secrets remove the entry.
+    pub fn set(&self, provider_id: &str, secrets: ProviderSecrets) -> Result<(), ApiError> {
+        self.change(provider_id, |_| Ok((secrets, ())), |()| Ok(()))
+    }
+
+    /// Removes the secrets of a provider. True when a damaged file made that impossible,
+    /// in which case nothing in it can be used any more either.
+    pub(crate) fn forget(&self, provider_id: &str) -> Result<bool, ApiError> {
+        if self.is_damaged()? {
+            return Ok(true);
+        }
+        self.set(provider_id, ProviderSecrets::default())?;
+        Ok(false)
+    }
+
+    /// Whether the file is there but cannot be understood.
+    pub(crate) fn is_damaged(&self) -> Result<bool, ApiError> {
+        let _guard = self.guard();
+        match fs::read(&self.path) {
+            Ok(bytes) => Ok(serde_json::from_slice::<SecretFile>(&bytes).is_err()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error.into()),
+        }
     }
 }
 
@@ -180,6 +239,38 @@ mod tests {
         assert_eq!(store.get("b").unwrap(), with_key("two"));
     }
 
+    #[test]
+    fn stores_in_one_folder_do_not_undo_each_other() {
+        // Each store stands in for a process: they share no memory, only the folder.
+        let dir = tempfile::tempdir().unwrap();
+        std::thread::scope(|scope| {
+            for process in 0..4 {
+                let path = dir.path();
+                scope.spawn(move || {
+                    let store = SecretStore::new(path);
+                    for i in 0..25 {
+                        store.set(&format!("{process}-{i}"), with_key("k")).unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(SecretStore::new(dir.path()).all().unwrap().len(), 100);
+    }
+
+    #[test]
+    fn a_failed_commit_brings_the_old_secrets_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SecretStore::new(dir.path());
+        store.set("a", with_key("one")).unwrap();
+        let error = store.change(
+            "a",
+            |_| Ok((with_key("two"), ())),
+            |()| Err(ApiError::internal("no")),
+        );
+        assert!(error.is_err());
+        assert_eq!(store.get("a").unwrap(), with_key("one"));
+    }
+
     #[cfg(unix)]
     #[test]
     fn file_is_private_to_the_user() {
@@ -193,7 +284,14 @@ mod tests {
             .permissions()
             .mode();
         assert_eq!(mode & 0o777, 0o600);
-        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        // Only the lock file besides it, no leftovers.
+        let mut names: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["current.lock", "secrets.json"]);
+        assert_eq!(fs::read(dir.path().join("current.lock")).unwrap(), b"");
     }
 
     #[test]

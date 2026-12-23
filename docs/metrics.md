@@ -26,7 +26,7 @@ applied:
 | Case | Final numbers come from |
 |---|---|
 | A simulation with 0 rounds | The baseline. There is no discussion and no final poll, so change from baseline and minds changed are not reported. Open outcomes are asked at the baseline |
-| A run that stopped before half the agents answered the final poll | Each agent's last known view from the discussion |
+| A run in which fewer than half the agents answered the final poll | Each agent's last known view from the discussion. The run is marked as failed, and outcomes that are only measured in the final poll have no result |
 
 Stance runs from −1 (strongly oppose) to +1 (strongly support). Agents answer with
 labels such as "slightly oppose"; Current maps the labels to numbers. Three bands are
@@ -73,8 +73,20 @@ closely simulated agents match real people.
 
 To test a variable, duplicate a simulation, change one factor and run both. The
 comparison view reports the difference in support and in each shared choice option,
-`Δ = p_B − p_A`, with the interval
-`Δ ± 1.96 · √(p_A(1 − p_A)/n_A + p_B(1 − p_B)/n_B)`, and lists the factors that differ.
+`Δ = p_B − p_A`, with a 95% interval, and lists every part of the setup that differs.
+Seeds are listed separately, because two runs are expected to have different ones.
+
+The interval is Newcombe's hybrid score interval, built from the Wilson intervals
+`(l_A, u_A)` and `(l_B, u_B)` of the two shares:
+
+```
+lower = Δ − √((p_B − l_B)² + (u_A − p_A)²)
+upper = Δ + √((u_B − p_B)² + (p_A − l_A)²)
+```
+
+A difference is called clear only when this interval excludes 0. The simpler
+normal-approximation interval calls small differences clear too often at the sample
+sizes a simulation uses, which is why it is not used here.
 
 ## Reliability
 
@@ -84,6 +96,12 @@ Each result carries a reliability section:
   you asked for, and the share of model calls that failed;
 - mean confidence reported by agents;
 - stance changes that agents gave no reason for, which Current discards and counts;
+- answers Current could not read with certainty. It matches a model's answer to the
+  listed options exactly, asks once more when the answer is unclear, and otherwise
+  records it as missing instead of guessing;
+- answers that equal the format example shown in the prompt, which means the model
+  copied the example instead of answering. A high share makes the result unusable and
+  is flagged;
 - variety warnings: a baseline with almost no spread in stance (standard deviation
   under 0.15), 95% or more of agents picking the same option, or more than 20% of posts
   being near copies of earlier posts;

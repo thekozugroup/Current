@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 use crate::{
     error::{ApiError, FieldError},
+    matching,
     model::{OutcomeKind, SimulationConfig},
     util::new_id,
 };
@@ -192,6 +193,46 @@ pub(crate) fn config(config: &SimulationConfig, complete: bool) -> Result<(), Ap
         "config.events",
         "Use at most 20 events.",
     );
+    // These go into every prompt, so a pasted document would cost more than the run.
+    let mut limit = |text: &str, max: usize, field: String, what: &str| {
+        check.require(
+            short(text, max),
+            field,
+            format!("Shorten {what} to {max} characters."),
+        );
+    };
+    for (i, factor) in c.factors.iter().enumerate() {
+        let field = |name: &str| format!("config.factors[{i}].{name}");
+        limit(&factor.name, 120, field("name"), "the factor's name");
+        limit(&factor.value, 500, field("value"), "the factor's value");
+        let note = factor.note.as_deref().unwrap_or_default();
+        limit(note, 1000, field("note"), "the factor's note");
+    }
+    for (i, segment) in c.population.segments.iter().enumerate() {
+        let field = |name: &str| format!("config.population.segments[{i}].{name}");
+        limit(&segment.name, 80, field("name"), "the segment's name");
+        let text = &segment.description;
+        limit(text, 1000, field("description"), "the description");
+    }
+    for (i, outcome) in c.outcomes.iter().enumerate() {
+        let field = |name: &str| format!("config.outcomes[{i}].{name}");
+        limit(&outcome.prompt, 1000, field("prompt"), "the question");
+        for (j, option) in outcome.options.iter().enumerate() {
+            limit(option, 200, field(&format!("options[{j}]")), "the option");
+        }
+        for (name, label) in [
+            ("minLabel", &outcome.min_label),
+            ("maxLabel", &outcome.max_label),
+        ] {
+            let label = label.as_deref().unwrap_or_default();
+            limit(label, 100, field(name), "the label");
+        }
+    }
+    for (i, event) in c.events.iter().enumerate() {
+        let field = format!("config.events[{i}].content");
+        limit(&event.content, 2000, field, "the event");
+    }
+    limit(&c.model, 200, "config.model".to_owned(), "the model name");
     for (i, segment) in c.population.segments.iter().enumerate() {
         check.require(
             segment.share.is_finite() && (0.0..=100.0).contains(&segment.share),
@@ -252,22 +293,25 @@ pub(crate) fn config(config: &SimulationConfig, complete: bool) -> Result<(), Ap
             );
             match outcome.kind {
                 OutcomeKind::Choice => {
-                    let distinct: HashSet<String> = outcome
-                        .options
-                        .iter()
-                        .filter(|option| !option.is_empty())
-                        .map(|option| option.to_lowercase())
-                        .collect();
                     check.require(
                         (2..=10).contains(&outcome.options.len()),
                         field("options"),
                         "Add between 2 and 10 options.",
                     );
-                    check.require(
-                        distinct.len() == outcome.options.len(),
-                        field("options"),
-                        "Give every option its own text.",
-                    );
+                    if outcome.options.iter().any(String::is_empty) {
+                        check.require(false, field("options"), "Give every option its own text.");
+                    } else if let Some((first, second)) = matching::confusable(&outcome.options) {
+                        let show = |at: usize| outcome.options.get(at).map_or("", String::as_str);
+                        check.require(
+                            false,
+                            field("options"),
+                            format!(
+                                "\"{}\" and \"{}\" cannot be told apart in an answer. Reword one of them.",
+                                show(first),
+                                show(second)
+                            ),
+                        );
+                    }
                 }
                 OutcomeKind::Scale => {
                     let (min, max) = outcome.range();

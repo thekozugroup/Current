@@ -14,6 +14,7 @@ use crate::{
     api::{types::*, validate, views},
     engine::{self, Estimate, Live, Run, prompts},
     error::{ApiError, ErrorCode},
+    layout,
     metrics::{self, Comparison, Results},
     model::{
         KeySource, Provider, ProviderKind, Segment, Simulation, SimulationConfig, SimulationStatus,
@@ -25,13 +26,12 @@ use crate::{
     },
     report::export,
     sample,
-    secrets::{ProviderSecrets, Secret, SecretStore},
-    storage::{RunStart, Store},
-    util::{new_id, now, one_line, round_to},
+    secrets::{HIDDEN, ProviderSecrets, Secret, SecretStore},
+    statement::{self, Origin},
+    storage::{RunData, RunStart, Store},
+    util::{clip, new_id, now, one_line, round_to},
 };
 
-/// Shown in place of a stored secret header value.
-const HIDDEN: &str = "[hidden]";
 const DEFAULT_TIMEOUT: u32 = 120;
 
 /// The runtime every model call and run lives on. Created on first use.
@@ -71,7 +71,20 @@ pub struct Core {
     secrets: SecretStore,
     runs: Arc<Mutex<HashMap<String, ActiveRun>>>,
     options: CoreOptions,
+    /// Graph positions of the runs looked at last, by simulation id.
+    layouts: Mutex<Vec<(String, Layout)>>,
 }
+
+/// Graph positions, and the first agent of the run they belong to: a simulation that ran
+/// again has other people.
+#[derive(Clone)]
+struct Layout {
+    first_agent: String,
+    points: Arc<Vec<(f64, f64)>>,
+}
+
+/// Simulations whose graph positions are kept in memory.
+const KEPT_LAYOUTS: usize = 32;
 
 impl std::fmt::Debug for Core {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -114,12 +127,33 @@ impl Core {
     pub fn open(data_dir: impl Into<PathBuf>, options: CoreOptions) -> Result<Arc<Self>, ApiError> {
         let data_dir = data_dir.into();
         let store = Arc::new(Store::open(&data_dir)?);
+        let secrets = SecretStore::new(&data_dir);
+        let moved = store.move_headers(&data_dir, |id, found| {
+            let add = |mut known: ProviderSecrets| {
+                for (name, value) in &found {
+                    known
+                        .headers
+                        .entry(name.clone())
+                        .or_insert_with(|| Secret::new(value.clone()));
+                }
+                Ok((known, ()))
+            };
+            secrets.change(id, add, |()| Ok(()))
+        });
+        // With a damaged keys file there is nowhere to move them to. They keep working
+        // from the database, are never shown, and move the next time Current opens.
+        if let Err(error) = moved
+            && !secrets.is_damaged().unwrap_or(true)
+        {
+            return Err(error);
+        }
         Ok(Arc::new(Self {
-            secrets: SecretStore::new(&data_dir),
+            secrets,
             data_dir,
             store,
             runs: Arc::default(),
             options,
+            layouts: Mutex::default(),
         }))
     }
 
@@ -195,20 +229,22 @@ impl Core {
     // Providers
 
     /// Every configured provider, oldest first.
+    ///
+    /// With a damaged keys file the list still works, so a provider can be repaired or
+    /// deleted. Anything that needs a key reports the damage.
     pub fn providers(&self) -> Result<Vec<Provider>, ApiError> {
-        let secrets = self.secrets.all()?;
-        let mut providers = self.store.providers()?;
-        for provider in &mut providers {
-            provider.key_source = key_source(provider, secrets.get(&provider.id));
-        }
-        Ok(providers)
+        let secrets = self.secrets.all().unwrap_or_default();
+        let providers = self.store.providers()?;
+        Ok(providers
+            .into_iter()
+            .map(|provider| public(provider, &secrets))
+            .collect())
     }
 
     /// One provider.
     pub fn provider(&self, id: &str) -> Result<Provider, ApiError> {
-        let mut provider = self.store.provider(id)?;
-        provider.key_source = key_source(&provider, Some(&self.secrets.get(id)?));
-        Ok(provider)
+        let provider = self.store.provider(id)?;
+        Ok(public(provider, &self.secrets.all().unwrap_or_default()))
     }
 
     /// Adds a provider. Needs a name, kind and base URL.
@@ -224,6 +260,7 @@ impl Core {
             headers: BTreeMap::new(),
             api_key_env: None,
             key_source: KeySource::None,
+            warning: None,
             timeout_secs: DEFAULT_TIMEOUT,
             created_at: now.clone(),
             updated_at: now,
@@ -231,40 +268,44 @@ impl Core {
         let mut check = validate::Checker::default();
         check.require(draft.kind.is_some(), "kind", "Choose the type of endpoint.");
         check.finish()?;
-        let (provider, secrets) = apply(blank, ProviderSecrets::default(), draft)?;
-        validate::name(&provider.name, "name", 80)?;
-        self.save_provider(&provider, secrets)
+        let id = blank.id.clone();
+        self.secrets.change(
+            &id,
+            |secrets| {
+                let (provider, secrets) = apply(blank, secrets, draft)?;
+                validate::name(&provider.name, "name", 80)?;
+                Ok((secrets, provider))
+            },
+            |provider| self.store.save_provider(provider),
+        )?;
+        self.provider(&id)
     }
 
     /// Changes a provider.
     pub fn update_provider(&self, request: ProviderUpdate) -> Result<Provider, ApiError> {
-        let current = self.store.provider(&request.id)?;
-        let secrets = self.secrets.get(&request.id)?;
-        let (mut provider, secrets) = apply(current, secrets, request.changes)?;
-        validate::name(&provider.name, "name", 80)?;
-        provider.updated_at = now();
-        self.save_provider(&provider, secrets)
-    }
-
-    fn save_provider(
-        &self,
-        provider: &Provider,
-        secrets: ProviderSecrets,
-    ) -> Result<Provider, ApiError> {
-        let before = self.secrets.get(&provider.id)?;
-        self.secrets.set(&provider.id, secrets)?;
-        if let Err(error) = self.store.save_provider(provider) {
-            // Keep the two files in step. The first error is the one to report.
-            let _ = self.secrets.set(&provider.id, before);
-            return Err(error);
-        }
-        self.provider(&provider.id)
+        let id = request.id;
+        // The row is read under the same lock, so two changes at once do not mix.
+        self.secrets.change(
+            &id,
+            |secrets| {
+                let current = self.store.provider(&id)?;
+                let (mut provider, secrets) = apply(current, secrets, request.changes)?;
+                validate::name(&provider.name, "name", 80)?;
+                provider.updated_at = now();
+                Ok((secrets, provider))
+            },
+            |provider| self.store.save_provider(provider),
+        )?;
+        self.provider(&id)
     }
 
     /// Deletes a provider and its saved key.
     pub fn delete_provider(&self, id: &str) -> Result<Deleted, ApiError> {
+        self.store.provider(id)?;
+        // The key goes first: when that fails, the provider is still there to try again.
+        // A damaged file has nothing left to remove, and must not keep the provider.
+        self.secrets.forget(id)?;
         self.store.delete_provider(id)?;
-        self.secrets.set(id, ProviderSecrets::default())?;
         Ok(Deleted { id: id.to_owned() })
     }
 
@@ -287,6 +328,7 @@ impl Core {
                     headers: BTreeMap::new(),
                     api_key_env: None,
                     key_source: KeySource::None,
+                    warning: None,
                     timeout_secs: DEFAULT_TIMEOUT,
                     created_at: String::new(),
                     updated_at: String::new(),
@@ -302,7 +344,7 @@ impl Core {
         provider: &Provider,
         secrets: &ProviderSecrets,
     ) -> Result<Arc<dyn ModelClient>, ProviderError> {
-        let mut endpoint = endpoint(provider, secrets, RetryPolicy::default());
+        let mut endpoint = endpoint(provider, secrets, RetryPolicy::default())?;
         endpoint.retry.attempts = 1;
         endpoint.timeout = endpoint.timeout.min(Duration::from_secs(60));
         providers::connect(endpoint)
@@ -348,6 +390,7 @@ impl Core {
             ok: outcome.is_ok(),
             latency_ms: u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX),
             model,
+            warning: unencrypted(&provider, &secrets),
             error: outcome
                 .err()
                 .map(|error| error.to_string().trim().to_owned()),
@@ -386,19 +429,53 @@ impl Core {
         self.store.simulation(id)
     }
 
-    /// Creates a draft.
+    /// The simulation created with an external key, if there is one.
+    pub fn simulation_by_key(&self, external_key: &str) -> Result<Option<Simulation>, ApiError> {
+        self.sweep()?;
+        self.store
+            .simulation_id_by_key(external_key.trim())?
+            .map(|id| self.store.simulation(&id))
+            .transpose()
+    }
+
+    /// Creates a draft. With an external key that is taken, returns the simulation that
+    /// has it and creates nothing.
     pub fn create_simulation(&self, request: SimulationCreate) -> Result<Simulation, ApiError> {
         let name = validate::name(&request.name, "name", 120)?;
+        let key = request.external_key.as_deref().map(str::trim);
+        if let Some(key) = key {
+            let mut check = validate::Checker::default();
+            check.require(
+                !key.is_empty(),
+                "externalKey",
+                "Enter a key, or leave this field out.",
+            );
+            check.require(
+                key.chars().count() <= 128,
+                "externalKey",
+                "Use at most 128 characters for the key.",
+            );
+            check.finish()?;
+        }
         let mut config = request.config.unwrap_or_default();
         validate::normalize(&mut config);
         validate::config(&config, false)?;
         let id = new_id();
-        self.store
-            .insert_simulation(&id, &request.space_id, &name, &config)?;
-        self.store.simulation(&id)
+        let origin = Origin::of(&config, false);
+        let Some(key) = key else {
+            self.store
+                .insert_simulation(&id, &request.space_id, &name, &config, &origin)?;
+            return self.store.simulation(&id);
+        };
+        let place = (id.as_str(), request.space_id.as_str(), name.as_str());
+        let id = self
+            .store
+            .insert_keyed_simulation(key, place, &config, &origin)?;
+        self.simulation(&id)
     }
 
-    /// Renames, moves or changes the setup of a simulation.
+    /// Renames, moves or changes the setup of a simulation. A failed or cancelled one
+    /// goes back to a draft without results when its setup changes.
     pub fn update_simulation(&self, request: SimulationUpdate) -> Result<Simulation, ApiError> {
         self.sweep()?;
         let name = request
@@ -410,12 +487,6 @@ impl Core {
             Some(mut config) => {
                 validate::normalize(&mut config);
                 validate::config(&config, false)?;
-                let before = self.store.simulation(&request.id)?.config;
-                // A statement carried over from another question would measure the
-                // wrong thing, and nobody would notice.
-                if config.question != before.question && config.proposition == before.proposition {
-                    config.proposition.clear();
-                }
                 Some(config)
             }
         };
@@ -423,31 +494,39 @@ impl Core {
             &request.id,
             name.as_deref(),
             request.space_id.as_deref(),
-            config.as_ref(),
+            config,
         )?;
         self.store.simulation(&request.id)
     }
 
     /// Copies a setup into a new draft. The copy keeps the statement and the seed, so a
-    /// change in one factor is the only difference between the two runs.
+    /// change in one factor is the only difference between the two runs. A statement
+    /// written by a model is dropped later, when a value it states changes.
     pub fn duplicate_simulation(
         &self,
         request: SimulationDuplicate,
     ) -> Result<Simulation, ApiError> {
         let original = self.simulation(&request.id)?;
+        let mut origin = self.store.statement_origin(&request.id)?;
         let mut config = original.config;
+        validate::normalize(&mut config);
+        validate::config(&config, false)?;
         if config.proposition.is_empty() {
             config.proposition = original.proposition;
+            origin = Origin::of(&config, true);
         }
-        let name = request.name.unwrap_or_else(|| {
-            let base: String = original.name.chars().take(110).collect();
-            format!("{base} copy")
-        });
-        self.create_simulation(SimulationCreate {
-            space_id: request.space_id.unwrap_or(original.space_id),
-            name,
-            config: Some(config),
-        })
+        let name = match request.name {
+            Some(name) => validate::name(&name, "name", 120)?,
+            None => {
+                let base: String = original.name.chars().take(110).collect();
+                format!("{base} copy")
+            }
+        };
+        let space_id = request.space_id.unwrap_or(original.space_id);
+        let id = new_id();
+        self.store
+            .insert_simulation(&id, &space_id, &name, &config, &origin)?;
+        self.store.simulation(&id)
     }
 
     /// Deletes a simulation. Stops it first when it is running.
@@ -466,7 +545,7 @@ impl Core {
         validate::normalize(&mut config);
         validate::config(&config, true)?;
         let provider_id = config.provider_id.clone().unwrap_or_default();
-        let provider = self.provider(&provider_id).map_err(|error| {
+        let provider = self.store.provider(&provider_id).map_err(|error| {
             if error.code == ErrorCode::NotFound {
                 ApiError::invalid_field(
                     "config.providerId",
@@ -494,7 +573,7 @@ impl Core {
             &provider,
             &self.secrets.get(&provider_id)?,
             self.options.retry,
-        ))?;
+        )?)?;
         let runtime = runtime()?;
 
         let token = new_id();
@@ -592,7 +671,36 @@ impl Core {
         let simulation = self.simulation(id)?;
         let data = self.store.run_data(id)?;
         let results = metrics::compute(id, simulation.status, &data);
-        Ok(views::graph(&simulation, data, results.as_ref()))
+        let layout = self.layout(&simulation, &data);
+        Ok(views::graph(&simulation, data, results.as_ref(), &layout))
+    }
+
+    /// Where the agents are drawn. Computed once for each run and process.
+    fn layout(&self, simulation: &Simulation, data: &RunData) -> Arc<Vec<(f64, f64)>> {
+        let first_agent = data.agents.first().map_or("", |agent| agent.id.as_str());
+        let layouts = || self.layouts.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = layouts()
+            .iter()
+            .find(|(id, layout)| *id == simulation.id && layout.first_agent == first_agent)
+            .map(|(_, layout)| Arc::clone(&layout.points));
+        if let Some(points) = known {
+            return points;
+        }
+        let seed = simulation.config.seed.unwrap_or_default();
+        let points = Arc::new(layout::layout(&data.agents, &data.follows, u64::from(seed)));
+        let mut layouts = layouts();
+        layouts.retain(|(id, _)| *id != simulation.id);
+        if layouts.len() >= KEPT_LAYOUTS {
+            layouts.remove(0);
+        }
+        layouts.push((
+            simulation.id.clone(),
+            Layout {
+                first_agent: first_agent.to_owned(),
+                points: Arc::clone(&points),
+            },
+        ));
+        points
     }
 
     /// Posts, filtered.
@@ -610,6 +718,25 @@ impl Core {
         validate::normalize(&mut config);
         validate::config(&config, false)?;
         Ok(engine::estimate(&config))
+    }
+
+    /// Like [`Core::estimate`] for changes to an existing simulation. Also warns when the
+    /// user's own statement states a factor value that is another one now.
+    pub fn estimate_for(&self, id: &str, config: SimulationConfig) -> Result<Estimate, ApiError> {
+        let mut config = config;
+        validate::normalize(&mut config);
+        let mut estimate = self.estimate(config.clone())?;
+        let before = self.store.simulation(id)?.config;
+        let origin = self.store.statement_origin(id)?;
+        let origin = statement::carry_over(&before, &origin, &mut config);
+        for factor in origin.outdated(&config.proposition, &config.factors) {
+            estimate.warnings.push(format!(
+                "Your statement mentions \"{}\", but \"{}\" has another value now. Change the statement, or clear it to have a new one written.",
+                clip(&one_line(&factor.value), 80),
+                clip(&one_line(&factor.name), 80)
+            ));
+        }
+        Ok(estimate)
     }
 
     /// Differences between two simulations, `b - a`.
@@ -695,7 +822,7 @@ impl Core {
                 "Choose a model, or set a default model for the provider.",
             ));
         }
-        let client = providers::connect(endpoint(&provider, &secrets, self.options.retry))?;
+        let client = providers::connect(endpoint(&provider, &secrets, self.options.retry)?)?;
         let (system, user) = prompts::suggest_segments(
             &request.question,
             request.context.as_deref().unwrap_or_default(),
@@ -765,11 +892,39 @@ fn read_segments(value: &serde_json::Value) -> Result<Vec<Segment>, String> {
 fn env_key(provider: &Provider) -> Option<Secret> {
     let value = std::env::var(provider.api_key_env.as_deref()?).ok()?;
     let value = value.trim();
-    (!value.is_empty()).then(|| Secret::new(value))
+    (!value.is_empty() && !is_placeholder(value)).then(|| Secret::new(value))
 }
 
-fn key_source(provider: &Provider, secrets: Option<&ProviderSecrets>) -> KeySource {
-    if secrets.is_some_and(|secrets| secrets.api_key.is_some()) {
+/// Whether a variable holds the unexpanded name of another one: `${NAME}`, `$NAME` or
+/// `%NAME%`. Some programs pass their settings on like that when the variable is unset.
+fn is_placeholder(value: &str) -> bool {
+    let is_name = |name: &str| {
+        name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    };
+    let between = |start: &str, end: &str| value.strip_prefix(start)?.strip_suffix(end);
+    between("${", "}").is_some()
+        || value.strip_prefix('$').is_some_and(is_name)
+        || between("%", "%").is_some_and(is_name)
+}
+
+/// A warning when a key or a secret header goes over the network in the clear. Allowed,
+/// because model servers on a local network rarely have a certificate.
+fn unencrypted(provider: &Provider, secrets: &ProviderSecrets) -> Option<String> {
+    let url = reqwest::Url::parse(&provider.base_url).ok()?;
+    let sends_secret = secrets.api_key.is_some()
+        || env_key(provider).is_some()
+        || provider.headers.keys().any(|name| is_secret_header(name));
+    (url.scheme() == "http" && !providers::is_loopback(&url) && sends_secret).then(|| {
+        format!(
+            "The key is sent unencrypted to {}.",
+            url.host_str().unwrap_or_default()
+        )
+    })
+}
+
+fn key_source(provider: &Provider, secrets: &ProviderSecrets) -> KeySource {
+    if secrets.api_key.is_some() {
         KeySource::Stored
     } else if env_key(provider).is_some() {
         KeySource::Env
@@ -778,26 +933,50 @@ fn key_source(provider: &Provider, secrets: Option<&ProviderSecrets>) -> KeySour
     }
 }
 
-fn endpoint(provider: &Provider, secrets: &ProviderSecrets, retry: RetryPolicy) -> Endpoint {
+/// A provider as callers may see it: no header value that could be a credential.
+fn public(mut provider: Provider, secrets: &BTreeMap<String, ProviderSecrets>) -> Provider {
+    let secrets = secrets.get(&provider.id).cloned().unwrap_or_default();
+    provider.key_source = key_source(&provider, &secrets);
+    provider.warning = unencrypted(&provider, &secrets);
+    for (name, value) in &mut provider.headers {
+        if is_secret_header(name) {
+            HIDDEN.clone_into(value);
+        }
+    }
+    provider
+}
+
+fn endpoint(
+    provider: &Provider,
+    secrets: &ProviderSecrets,
+    retry: RetryPolicy,
+) -> Result<Endpoint, ProviderError> {
     let headers = provider
         .headers
         .iter()
         .map(|(name, value)| {
             let value = match secrets.headers.get(name) {
                 Some(secret) => secret.clone(),
+                // The placeholder stands for a value that is gone. Sending it would only
+                // earn a confusing answer.
+                None if value == HIDDEN => {
+                    return Err(ProviderError::Setup(format!(
+                        "The saved value of the header \"{name}\" is missing. Enter it again in the provider's settings."
+                    )));
+                }
                 None => Secret::new(value.clone()),
             };
-            (name.clone(), value)
+            Ok((name.clone(), value))
         })
-        .collect();
-    Endpoint {
+        .collect::<Result<_, _>>()?;
+    Ok(Endpoint {
         kind: provider.kind,
         base_url: provider.base_url.clone(),
         api_key: secrets.api_key.clone().or_else(|| env_key(provider)),
         headers,
         timeout: Duration::from_secs(u64::from(provider.timeout_secs)),
         retry,
-    }
+    })
 }
 
 /// Puts a draft's values on top of a provider and checks the result. Secret values go
@@ -845,6 +1024,13 @@ fn apply(
             .map(|model| model.trim().to_owned())
             .filter(|model| !model.is_empty() && seen.insert(model.clone()))
             .collect();
+    }
+    // Values from before every header counted as a secret, when they could not move.
+    for (name, value) in &mut provider.headers {
+        if is_secret_header(name) && value != HIDDEN {
+            let value = std::mem::replace(value, HIDDEN.to_owned());
+            secrets.headers.insert(name.clone(), Secret::new(value));
+        }
     }
     if let Some(headers) = draft.headers {
         let mut kept = std::mem::take(&mut secrets.headers);
@@ -936,6 +1122,32 @@ mod tests {
             assert_eq!(total, 100.0);
         }
         assert!(read_segments(&json!({"segments": [{"name": "One"}]})).is_err());
+    }
+
+    #[test]
+    fn unexpanded_placeholders_are_not_keys() {
+        for value in [
+            "${OPENAI_API_KEY}",
+            "$OPENAI_API_KEY",
+            "%OPENAI_API_KEY%",
+            "${KEY:-}",
+            "$_k",
+        ] {
+            assert!(is_placeholder(value), "{value}");
+        }
+        for value in [
+            "sk-abc",
+            "$",
+            "%",
+            "%%",
+            "$2b$10$abc",
+            "a$KEY",
+            "%41%42",
+            "$KEY-1",
+            "{KEY}",
+        ] {
+            assert!(!is_placeholder(value), "{value}");
+        }
     }
 
     #[test]

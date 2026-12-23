@@ -7,10 +7,13 @@ use serde_json::Value;
 
 use super::{Finding, Report, export::percent, themes::note};
 use crate::{
-    engine::{Run, STEADY, Stop, prompts::Prompt},
+    engine::{
+        Run, STEADY, Stop,
+        prompts::{Prompt, QUOTED},
+    },
     metrics::{self, Decision, FinalSource, Quote, Results},
     model::{Phase, SimulationConfig, SimulationStatus, Stage},
-    util::{clip, one_line},
+    util::{clip, one_line, quoted},
 };
 
 /// Writes the report from the stored run. A failure is noted and does not end the run.
@@ -58,7 +61,8 @@ fn digest(proposition: &str, r: &Results) -> String {
     let bands = &r.support.latest;
     let _ = writeln!(
         text,
-        "Statement: \"{proposition}\"\nAt the end: {} support it, {} are neutral, {} oppose it.",
+        "Statement: {}\nAt the end: {} support it, {} are neutral, {} oppose it.",
+        quoted(proposition, 300),
         of(&bands.support),
         of(&bands.neutral),
         of(&bands.oppose)
@@ -77,9 +81,9 @@ fn digest(proposition: &str, r: &Results) -> String {
             if !point.events.is_empty() {
                 let _ = writeln!(
                     text,
-                    "Round {}: news \"{}\". Support went from {} to {} in that round.",
+                    "Round {}: news {}. Support went from {} to {} in that round.",
                     point.round,
-                    clip(&point.events.join(" "), 240),
+                    quoted(&point.events.join(" "), 240),
                     percent(before),
                     percent(point.bands.support.share)
                 );
@@ -110,14 +114,23 @@ fn digest(proposition: &str, r: &Results) -> String {
             } => {
                 let options: Vec<String> = options
                     .iter()
-                    .map(|o| format!("{} {} (first {})", o.option, of(&o.latest), of(&o.baseline)))
+                    .filter_map(|o| {
+                        Some(format!(
+                            "{} {} (first {})",
+                            quoted(&o.option, 200),
+                            of(o.latest.as_ref()?),
+                            of(&o.baseline)
+                        ))
+                    })
                     .collect();
-                let _ = writeln!(
-                    text,
-                    "Asked \"{}\": {}.",
-                    one_line(prompt),
-                    options.join("; ")
-                );
+                if !options.is_empty() {
+                    let _ = writeln!(
+                        text,
+                        "Asked {}: {}.",
+                        quoted(prompt, 1000),
+                        options.join("; ")
+                    );
+                }
             }
             Decision::Scale {
                 prompt,
@@ -129,8 +142,8 @@ fn digest(proposition: &str, r: &Results) -> String {
             } => {
                 let _ = writeln!(
                     text,
-                    "Asked \"{}\" from {min} to {max}: mean {mean}, first {}.",
-                    one_line(prompt),
+                    "Asked {} from {min} to {max}: mean {mean}, first {}.",
+                    quoted(prompt, 1000),
                     baseline_mean.map_or_else(|| "unknown".to_owned(), |mean| mean.to_string())
                 );
             }
@@ -139,13 +152,13 @@ fn digest(proposition: &str, r: &Results) -> String {
                 let groups: Vec<String> = groups
                     .iter()
                     .take(5)
-                    .map(|g| format!("{} ({})", g.label, g.share.count))
+                    .map(|g| format!("{} ({})", quoted(&g.label, 100), g.share.count))
                     .collect();
                 if !groups.is_empty() {
                     let _ = writeln!(
                         text,
-                        "Asked \"{}\": {}.",
-                        one_line(prompt),
+                        "Asked {}: {}.",
+                        quoted(prompt, 1000),
                         groups.join("; ")
                     );
                 }
@@ -155,8 +168,8 @@ fn digest(proposition: &str, r: &Results) -> String {
     for segment in &r.segments {
         let _ = writeln!(
             text,
-            "Group \"{}\": {} support it, mood {:.2}.",
-            segment.name,
+            "Group {}: {} support it, mood {:.2}.",
+            quoted(&segment.name, 200),
             of(&segment.bands.support),
             segment.sentiment
         );
@@ -164,11 +177,11 @@ fn digest(proposition: &str, r: &Results) -> String {
     for theme in &r.themes.items {
         let _ = writeln!(
             text,
-            "Topic \"{}\": raised by {} writers, who lean {:+.2}. {}",
-            theme.title,
+            "Topic {}: raised by {} writers, who lean {:+.2}. {}",
+            quoted(&theme.title, 100),
             of(&theme.authors),
             theme.lean,
-            theme.summary
+            quoted(&theme.summary, 400)
         );
     }
     text
@@ -181,8 +194,8 @@ fn prompt(
     quotes: &[Quote],
 ) -> Prompt {
     let mut user = format!(
-        "Question behind the simulation: {}\n\nResults:\n{}",
-        one_line(&config.question),
+        "{QUOTED}\n\nQuestion behind the simulation: {}\n\nResults:\n{}",
+        quoted(&config.question, 2_000),
         digest(proposition, results)
     );
     if !quotes.is_empty() {
@@ -190,10 +203,10 @@ fn prompt(
         for (index, quote) in quotes.iter().enumerate() {
             let _ = writeln!(
                 user,
-                "p{} {}: \"{}\"",
+                "p{} {}: {}",
                 index + 1,
                 quote.agent_name,
-                clip(&one_line(&quote.text), 220)
+                quoted(&quote.text, 220)
             );
         }
     }

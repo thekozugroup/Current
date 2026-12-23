@@ -121,6 +121,7 @@ struct ScriptFinding {
 
 /// Adds the sample, or finds it when it is already there.
 pub(crate) fn load(store: &Store) -> Result<SampleLoaded, ApiError> {
+    // Saves the work of building it. The import checks again.
     if let Some(sample) = store.sample()? {
         return Ok(SampleLoaded {
             space_id: sample.space_id,
@@ -133,32 +134,30 @@ pub(crate) fn load(store: &Store) -> Result<SampleLoaded, ApiError> {
     let results = metrics::compute(&simulation_id, SimulationStatus::Completed, &data)
         .ok_or_else(|| ApiError::internal("The sample has no answers."))?;
     let at = now();
-    store.insert_space(
-        &space_id,
-        SPACE,
-        "A finished example to look around in. Delete it whenever you like.",
+    let present = store.import_sample(
+        (
+            &space_id,
+            SPACE,
+            "A finished example to look around in. Delete it whenever you like.",
+        ),
+        (&simulation_id, NAME),
+        &data,
+        &ImportMeta {
+            headline: &metrics::headline(&results),
+            proposition: PROPOSITION,
+            brief: BRIEF,
+            provider_name: "Bundled example",
+            model: "Written by hand",
+            started_at: &at,
+            finished_at: &at,
+        },
     )?;
-    let filled = store
-        .insert_simulation(&simulation_id, &space_id, NAME, &data.config)
-        .and_then(|()| {
-            store.import_run(
-                &simulation_id,
-                &data,
-                &ImportMeta {
-                    headline: &metrics::headline(&results),
-                    proposition: PROPOSITION,
-                    brief: BRIEF,
-                    provider_name: "Bundled example",
-                    model: "Written by hand",
-                    started_at: &at,
-                    finished_at: &at,
-                },
-            )
+    if let Some(sample) = present {
+        return Ok(SampleLoaded {
+            space_id: sample.space_id,
+            simulation_id: sample.id,
+            created: false,
         });
-    if let Err(error) = filled {
-        // Do not leave a half-filled space behind. The first error is the useful one.
-        let _ = store.delete_space(&space_id);
-        return Err(error);
     }
     Ok(SampleLoaded {
         space_id,
@@ -279,9 +278,9 @@ fn build(script: Script) -> Result<RunData, ApiError> {
             stage,
             round,
             stance: view.stance,
-            sentiment: view.sentiment,
-            emotion: view.emotion,
-            confidence: view.confidence,
+            sentiment: Some(view.sentiment),
+            emotion: Some(view.emotion),
+            confidence: Some(view.confidence),
             action: if stage == Stage::Baseline {
                 Action::Post
             } else {
@@ -293,6 +292,8 @@ fn build(script: Script) -> Result<RunData, ApiError> {
             ]),
             reason: reason.to_owned(),
             kept_stance: false,
+            unclear: Vec::new(),
+            copied_example: false,
         };
         let first = view(Stage::Baseline, 0, &person.start, &person.first.text);
         states.push(AgentState {
@@ -355,8 +356,8 @@ fn build(script: Script) -> Result<RunData, ApiError> {
                 .ok_or_else(|| unknown(&turn.agent))?;
             state.action = turn.action;
             state.stance = turn.stance.unwrap_or(state.stance);
-            state.sentiment = turn.sentiment.unwrap_or(state.sentiment);
-            state.emotion = turn.emotion.unwrap_or(state.emotion);
+            state.sentiment = turn.sentiment.or(state.sentiment);
+            state.emotion = turn.emotion.or(state.emotion);
             if let Some(reason) = &turn.reason {
                 state.reason.clone_from(reason);
             }

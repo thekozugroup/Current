@@ -145,12 +145,26 @@ pub(super) fn read_batch(value: &Value, size: usize) -> Result<Vec<Option<Sketch
         .or_else(|| value.as_object()?.values().find_map(Value::as_array))
         .ok_or("the key \"people\" with a list is missing")?;
     let mut batch = vec![None; size];
-    for (position, person) in people.iter().enumerate() {
-        let slot = person["n"]
+    let numbered = |person: &Value| {
+        let n = person["n"]
             .as_u64()
-            .and_then(|n| usize::try_from(n).ok()?.checked_sub(1))
-            .filter(|slot| *slot < size && batch[*slot].is_none())
-            .unwrap_or(position);
+            .or_else(|| person["n"].as_str()?.trim().parse().ok())?;
+        usize::try_from(n).ok()?.checked_sub(1)
+    };
+    // Entries that carry a usable number go first. The rest fill what is left, so no one
+    // is overwritten.
+    let mut unplaced = Vec::new();
+    let mut order: Vec<(usize, &Value)> = Vec::new();
+    let mut claimed = HashSet::new();
+    for person in people {
+        match numbered(person).filter(|slot| *slot < size && claimed.insert(*slot)) {
+            Some(slot) => order.push((slot, person)),
+            None => unplaced.push(person),
+        }
+    }
+    let free = (0..size).filter(|slot| !claimed.contains(slot));
+    order.extend(free.zip(unplaced));
+    for (slot, person) in order {
         let field = |key: &str, max| {
             person[key]
                 .as_str()
@@ -292,6 +306,30 @@ mod tests {
         assert_eq!(batch[2], None);
         assert!(read_batch(&json!({"people": []}), 3).is_err());
         assert!(read_batch(&json!({"text": "hi"}), 3).is_err());
+    }
+
+    #[test]
+    fn an_entry_without_a_number_never_replaces_another() {
+        let names = |value: Value| -> Vec<Option<String>> {
+            read_batch(&value, 3)
+                .unwrap()
+                .into_iter()
+                .map(|sketch| sketch.map(|sketch| sketch.name))
+                .collect()
+        };
+        let some = |name: &str| Some(name.to_owned());
+        assert_eq!(
+            names(json!({"people": [
+                {"n": 2, "name": "Bo"}, {"name": "Cy"}, {"n": 1, "name": "Ann"}
+            ]})),
+            [some("Ann"), some("Bo"), some("Cy")]
+        );
+        assert_eq!(
+            names(json!({"people": [
+                {"n": 1, "name": "Ann"}, {"n": 1, "name": "Bo"}, {"n": 7, "name": "Cy"}, {"name": "Di"}
+            ]})),
+            [some("Ann"), some("Bo"), some("Cy")]
+        );
     }
 
     #[test]

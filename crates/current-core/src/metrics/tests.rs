@@ -29,13 +29,15 @@ fn state(id: usize, stage: Stage, round: u32, stance: f64) -> AgentState {
         stage,
         round,
         stance,
-        sentiment: stance,
-        emotion: Emotion::Neutral,
-        confidence: 0.6,
+        sentiment: Some(stance),
+        emotion: Some(Emotion::Neutral),
+        confidence: Some(0.6),
         action: Action::Pass,
         answers: BTreeMap::new(),
         reason: String::new(),
         kept_stance: false,
+        unclear: Vec::new(),
+        copied_example: false,
     }
 }
 
@@ -270,7 +272,13 @@ fn decisions_count_answers_not_agents() {
         panic!("{:?}", r.decisions)
     };
     assert_eq!(top.as_deref(), Some("Yes"));
-    assert_eq!((options[0].latest.count, options[0].latest.total), (3, 4));
+    assert_eq!(
+        (
+            options[0].latest.unwrap().count,
+            options[0].latest.unwrap().total
+        ),
+        (3, 4)
+    );
     // One agent did not answer the first time, so the first total is three.
     assert_eq!(
         (options[1].baseline.count, options[1].baseline.total),
@@ -437,11 +445,163 @@ fn an_unfinished_poll_does_not_speak_for_everyone() {
     let r = compute("s", SimulationStatus::Cancelled, &d).unwrap();
     assert_eq!((r.final_source, r.answered), (FinalSource::LastRound, 4));
     assert_eq!(kinds(&r)[0], WarningKind::Incomplete);
-    // Rounds do not ask the outcome questions, so the first answers stand.
-    let Decision::Choice { options, .. } = &r.decisions[0] else {
+    // Rounds do not ask the outcome questions, so nothing newer than the first answers is
+    // known, and those are not passed off as the result.
+    let Decision::Choice {
+        options,
+        top,
+        segments,
+        ..
+    } = &r.decisions[0]
+    else {
         panic!()
     };
-    assert_eq!(options[1].latest.count, 3);
+    assert_eq!((options[1].latest, options[1].change), (None, None));
+    assert_eq!(options[1].baseline.count, 3);
+    assert_eq!((top.as_ref(), segments[0].total), (None, 0));
+    let Decision::Scale {
+        mean,
+        median,
+        baseline_mean,
+        change,
+        answered,
+        distribution,
+        ..
+    } = &r.decisions[1]
+    else {
+        panic!()
+    };
+    assert_eq!((*mean, *median, *change, *answered), (None, None, None, 0));
+    assert_eq!(*baseline_mean, Some(4.0));
+    assert!(distribution.iter().all(|bin| bin.count == 0));
+    assert!(r.segments.iter().all(|s| s.top_decision.is_none()));
+    assert_eq!(headline(&r).top_decision, None);
+    assert!(!kinds(&r).contains(&WarningKind::NearUnanimous));
+}
+
+#[test]
+fn a_poll_needs_half_of_the_people() {
+    for (answered, source) in [
+        (4, FinalSource::Poll),
+        (2, FinalSource::Poll),
+        (1, FinalSource::LastRound),
+        (0, FinalSource::LastRound),
+    ] {
+        let mut d = data(&[0.0; 4], &[1.0; 4]);
+        d.states.retain(|s| {
+            s.stage != Stage::Final || s.agent_id[1..].parse::<usize>().unwrap() < answered
+        });
+        assert_eq!(run(&d).final_source, source, "{answered}");
+    }
+    // Half of the people, not half of those who answered at the start.
+    let mut d = data(&[0.0; 6], &[1.0; 6]);
+    d.states.retain(|s| match s.stage {
+        Stage::Final => s.agent_id == "a0" || s.agent_id == "a1",
+        _ => ["a0", "a1", "a2"].contains(&s.agent_id.as_str()),
+    });
+    assert_eq!(run(&d).final_source, FinalSource::LastRound);
+}
+
+#[test]
+fn values_no_one_gave_are_left_out() {
+    let mut d = data(&[0.5; 4], &[0.5; 4]);
+    for s in d.states.iter_mut().filter(|s| s.stage == Stage::Final) {
+        if s.agent_id == "a0" {
+            s.sentiment = Some(-1.0);
+            s.emotion = Some(Emotion::Angry);
+            s.confidence = Some(0.9);
+        } else {
+            (s.sentiment, s.emotion, s.confidence) = (None, None, None);
+            s.unclear = ["sentiment", "emotion", "confidence"]
+                .map(str::to_owned)
+                .to_vec();
+        }
+    }
+    let r = run(&d);
+    assert_eq!(
+        (r.sentiment.mean, r.reliability.mean_confidence),
+        (-1.0, 0.9)
+    );
+    let angry = r
+        .sentiment
+        .emotions
+        .iter()
+        .find(|e| e.emotion == Emotion::Angry);
+    let share = angry.unwrap().share;
+    assert_eq!((share.count, share.total), (1, 1));
+    // 9 of 4 x (4 + 3 + 4) questions.
+    assert_eq!(r.reliability.unclear_answers, 9);
+    let text = &r
+        .reliability
+        .warnings
+        .iter()
+        .find(|w| w.kind == WarningKind::UnclearAnswers);
+    assert!(text.unwrap().message.starts_with("9 of 44 questions"));
+    d.states
+        .iter_mut()
+        .filter(|s| s.agent_id != "a1")
+        .for_each(|s| s.unclear.clear());
+    d.states.iter_mut().for_each(|s| s.unclear.truncate(2));
+    assert!(!kinds(&run(&d)).contains(&WarningKind::UnclearAnswers));
+}
+
+#[test]
+fn copying_the_example_is_reported() {
+    let mut d = data(&[0.5; 10], &[0.5; 10]);
+    let warned = |d: &RunData| kinds(&run(d)).contains(&WarningKind::CopiedExample);
+    // 30 answers: two copies are chance, three are not.
+    for copies in 0..5 {
+        for (i, s) in d.states.iter_mut().enumerate() {
+            s.copied_example = i < copies;
+        }
+        assert_eq!(warned(&d), copies >= 3, "{copies}");
+        assert_eq!(run(&d).reliability.copied_examples as usize, copies);
+    }
+    // One of one is not enough to tell.
+    let mut d = data(&[0.5], &[]);
+    d.states[0].copied_example = true;
+    assert!(!warned(&d));
+}
+
+#[test]
+fn decreases_can_be_clear() {
+    let one = |stances: &[f64]| run(&data(stances, stances));
+    let mut many = vec![1.0; 9];
+    many.push(-1.0);
+    let mut few = vec![-1.0; 9];
+    few.push(1.0);
+    let s = || crate::model::test_simulation();
+    let down = compare((&s(), &one(&many)), (&s(), &one(&few)));
+    assert!(down.support.clear && down.support.high < 0.0, "{down:?}");
+    let up = compare((&s(), &one(&few)), (&s(), &one(&many)));
+    assert!(up.support.clear && up.support.low > 0.0, "{up:?}");
+}
+
+#[test]
+fn the_conversation_during_rounds_decides_who_spoke() {
+    // Everyone reacts at the start, only supporters go on writing.
+    let mut d = data(&[1.0, 1.0, -1.0, -1.0], &[1.0, 1.0, -1.0, -1.0]);
+    d.posts = (0..4)
+        .map(|i| post(&format!("p{i}"), i, 0, None, None))
+        .collect();
+    assert_eq!(run(&d).voices.gap, None);
+    d.posts.push(post("p9", 0, 1, None, None));
+    let gap = run(&d).voices.gap.unwrap();
+    assert_eq!((gap.posters.count, gap.posters.total, gap.gap), (1, 1, 0.5));
+}
+
+#[test]
+fn kept_stances_are_counted() {
+    let mut d = data(&[0.0; 4], &[1.0; 4]);
+    for s in d
+        .states
+        .iter_mut()
+        .filter(|s| s.stage == Stage::Round)
+        .take(3)
+    {
+        s.kept_stance = true;
+    }
+    assert_eq!(run(&d).reliability.kept_stances, 3);
 }
 
 #[test]

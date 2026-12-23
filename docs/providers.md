@@ -82,7 +82,9 @@ The variable must be set for the process that runs the simulation. Apps started 
 
 API keys are saved in `secrets.json` in the data folder. They never go into the database, logs, error messages or API responses. On macOS and Linux only your user account can read the file (mode 0600). The file is not encrypted, so anything that can read your files can read the keys.
 
-Custom headers whose names contain `auth`, `key`, `token`, `secret`, `cookie`, `password` or `credential` are treated the same way. Other header values are stored in the database, so do not put secrets in them.
+Custom header values are treated the same way: they are saved in `secrets.json` and shown as `[hidden]`. The exceptions are a few headers that carry no credential and are useful to see, such as `anthropic-version`, `HTTP-Referer` and `X-Title`; their values are stored in the database and shown as written.
+
+Current does not follow redirects, so a key is only ever sent to the host in the base URL. If an endpoint answers with a redirect, the error names the address it pointed to so you can correct the base URL. When a key would be sent over plain `http://` to a host other than your own computer, Current warns that it is sent unencrypted.
 
 The database, `current.db`, is in the same folder:
 

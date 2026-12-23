@@ -290,9 +290,16 @@ fn decision(out: &mut String, decision: &Decision) {
                     out,
                     "| {} | {} | {} | {} |",
                     cell(&option.option),
-                    of(&option.latest),
-                    interval(&option.latest),
-                    points(option.change)
+                    option
+                        .latest
+                        .as_ref()
+                        .map_or_else(|| "No final poll".to_owned(), of),
+                    option.latest.as_ref().map(interval).unwrap_or_default(),
+                    if option.latest.is_some() {
+                        points(option.change)
+                    } else {
+                        String::new()
+                    }
                 );
             }
         }
@@ -309,6 +316,16 @@ fn decision(out: &mut String, decision: &Decision) {
             let show = |value: &Option<f64>| {
                 value.map_or_else(|| "no answers".to_owned(), |value| value.to_string())
             };
+            if mean.is_none() && baseline_mean.is_some() {
+                let _ = writeln!(
+                    out,
+                    "### {}\n\nOn a scale from {min} to {max}: no final result, first mean {}.",
+                    one_line(prompt),
+                    show(baseline_mean)
+                );
+                out.push('\n');
+                return;
+            }
             let _ = writeln!(
                 out,
                 "### {}\n\nOn a scale from {min} to {max}: mean {}, median {}, first mean {}. {answered} answers.",

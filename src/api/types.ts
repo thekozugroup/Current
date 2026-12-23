@@ -82,12 +82,12 @@ export type AgentState = {
   round: number;
   /** View of the proposition, -1 (against) to 1 (for). */
   stance: number;
-  /** Mood, -1 (negative) to 1 (positive). */
-  sentiment: number;
-  /** Main emotion. */
-  emotion: Emotion;
-  /** How sure they are, 0 to 1. */
-  confidence: number;
+  /** Mood, -1 (negative) to 1 (positive). Null when no answer could be read. */
+  sentiment: number | null;
+  /** Main emotion. Null when no answer could be read. */
+  emotion: Emotion | null;
+  /** How sure they are, 0 to 1. Null when no answer could be read. */
+  confidence: number | null;
   /** What they did this round. */
   action: Action;
   /**
@@ -99,6 +99,14 @@ export type AgentState = {
   reason: string;
   /** The agent named a new stance without giving a reason, so the old one was kept. */
   keptStance: boolean;
+  /**
+   * Parts of this answer that were missing or unclear after asking twice: `stance`,
+   * `sentiment`, `emotion`, `confidence` or an outcome id. During rounds the earlier
+   * value stands in for them.
+   */
+  unclear: Array<string>;
+  /** The answer repeats the format example from the prompt instead of giving a view. */
+  copiedExample: boolean;
 };
 
 /** An answer to a `choice` outcome (the option's text) or a `scale` outcome (a number). */
@@ -200,9 +208,11 @@ export type Comparison = {
    * empty, the difference cannot be put down to the factors alone.
    */
   otherDifferences: Array<string>;
+  /** Seeds. Two runs normally have different ones, so that is not a difference in setup. */
+  seeds: SeedPair;
   /** Difference in support. */
   support: ShareDelta;
-  /** Difference in each shared `choice`. */
+  /** Difference in each shared `choice` that both final polls answered. */
   decisions: Array<DecisionDelta>;
   /** One sentence on how to read it. */
   note: string;
@@ -219,7 +229,10 @@ export type Decision = { kind: "choice";
   prompt: string;
   /** Options in the order they were defined. */
   options: Array<OptionResult>;
-  /** Most chosen option. Null for a tie or when no one answered. */
+  /**
+   * Most chosen option. Null for a tie, when no one answered or without a final
+   * poll.
+   */
   top: string | null;
   /** By segment. Empty without segments. */
   segments: Array<SegmentAnswer>;
@@ -236,15 +249,15 @@ export type Decision = { kind: "choice";
   minLabel: string | null;
   /** What the highest value means. */
   maxLabel: string | null;
-  /** Agents who answered. */
+  /** Agents behind the final answers. 0 when there was no final poll. */
   answered: number;
-  /** Final mean. Null when no one answered. */
+  /** Final mean. Null when no one answered or there was no final poll. */
   mean: number | null;
-  /** Final median. Null when no one answered. */
+  /** Final median. Null when no one answered or there was no final poll. */
   median: number | null;
   /** First mean. Null when no one answered. */
   baselineMean: number | null;
-  /** Difference between the means. Null without a discussion. */
+  /** Difference between the means. Null without a discussion or a final mean. */
   change: number | null;
   /** Final answers by value. */
   distribution: Array<Bin>;
@@ -328,6 +341,11 @@ export type Estimate = {
 
 /** Setup to estimate. */
 export type EstimateRequest = {
+  /**
+   * Simulation the setup belongs to, if it is saved. Adds a warning when the user's
+   * statement mentions a factor value that changed since it was written.
+   */
+  id?: string | null;
   /** Setup. It does not have to be complete. */
   config: ConfigDraft;
 };
@@ -375,7 +393,10 @@ export type Factor = {
   note: string | null;
 };
 
-/** A factor whose value differs between two simulations. */
+/**
+ * A factor that differs between two simulations. When the notes differ, the values carry
+ * them in parentheses.
+ */
 export type FactorDifference = {
   /** Factor name. */
   name: string;
@@ -430,6 +451,11 @@ export type Graph = {
   simulationId: string;
   /** Agents. */
   agents: Array<Agent>;
+  /**
+   * Position and follower count of every agent, in the order of `agents`. People of one
+   * segment are together, and those who follow each other are closer.
+   */
+  layout: Array<GraphNode>;
   /** Segments, for names and grouping. */
   segments: Array<Segment>;
   /** Follow links. */
@@ -456,16 +482,28 @@ export type GraphFrame = {
   interactions: Array<Interaction>;
 };
 
+/** Where to draw an agent. The same on every call and in every frame. */
+export type GraphNode = {
+  /** Agent id. */
+  agentId: string;
+  /** Centre from the left edge, 0 to 1. Meant for an area half as wide again as high. */
+  x: number;
+  /** Centre from the top edge, 0 to 1. */
+  y: number;
+  /** Agents who follow this one. */
+  followers: number;
+};
+
 /** An agent's view in a graph frame. */
 export type GraphState = {
   /** Agent id. */
   agentId: string;
   /** Stance, -1 to 1. */
   stance: number;
-  /** Sentiment, -1 to 1. */
-  sentiment: number;
-  /** Main emotion. */
-  emotion: Emotion;
+  /** Sentiment, -1 to 1. Null when they gave none. */
+  sentiment: number | null;
+  /** Main emotion. Null when they gave none. */
+  emotion: Emotion | null;
   /** What they did in this frame. */
   action: Action;
 };
@@ -573,11 +611,15 @@ export type OptionDelta = {
 export type OptionResult = {
   /** Option text. */
   option: string;
-  /** Final share. */
-  latest: Share;
+  /**
+   * Final share. Null when the run ended before enough people answered the final poll:
+   * the discussion does not ask this question, so there is no newer answer than the
+   * first one.
+   */
+  latest: Share | null;
   /** First share. */
   baseline: Share;
-  /** Difference. Null without a discussion. */
+  /** Difference. Null without a discussion or a final share. */
   change: number | null;
 };
 
@@ -740,12 +782,20 @@ export type Provider = {
   defaultModel: string;
   /** Models offered in pickers. */
   models: Array<string>;
-  /** Extra request headers. Values that look like credentials read as `[hidden]`. */
+  /**
+   * Extra request headers. Every value counts as a credential and reads as `[hidden]`,
+   * except those of a few harmless names such as `anthropic-version` or `x-title`.
+   */
   headers: { [key in string]: string };
   /** Environment variable to read the key from, if any. */
   apiKeyEnv: string | null;
   /** Where the key comes from right now. */
   keySource: KeySource;
+  /**
+   * Something about these settings the user should know, such as a key that is sent
+   * unencrypted. Null when there is nothing. It does not keep the provider from working.
+   */
+  warning: string | null;
   /** Seconds to wait for one reply before trying again. */
   timeoutSecs: number;
   /** RFC 3339 UTC. */
@@ -769,7 +819,10 @@ export type ProviderDraft = {
   defaultModel?: string | null;
   /** Models offered in pickers. */
   models?: Array<string> | null;
-  /** All extra headers. Send `[hidden]` as the value to keep a stored secret one. */
+  /**
+   * All extra headers. Values are kept with the API keys and read as `[hidden]`, except
+   * for a few harmless names. Send `[hidden]` to keep a stored value.
+   */
   headers?: { [key in string]: string } | null;
   /** API key to save. An empty string removes it. Never returned by any route. */
   apiKey?: string | null;
@@ -828,6 +881,11 @@ export type ProviderTestResult = {
   latencyMs: number;
   /** What went wrong. Null when it worked. */
   error: string | null;
+  /**
+   * Something to know even when it worked, such as a key that is sent unencrypted.
+   * Null when there is nothing.
+   */
+  warning: string | null;
 };
 
 /** Changes a provider. Fields left out stay as they are. */
@@ -844,7 +902,10 @@ export type ProviderUpdate = {
   defaultModel?: string | null;
   /** Models offered in pickers. */
   models?: Array<string> | null;
-  /** All extra headers. Send `[hidden]` as the value to keep a stored secret one. */
+  /**
+   * All extra headers. Values are kept with the API keys and read as `[hidden]`, except
+   * for a few harmless names. Send `[hidden]` to keep a stored value.
+   */
   headers?: { [key in string]: string } | null;
   /** API key to save. An empty string removes it. Never returned by any route. */
   apiKey?: string | null;
@@ -883,7 +944,7 @@ export type Reliability = {
   coverage: number;
   /** `failed / (replies + failed)`, counting model calls. */
   failedCallRate: number;
-  /** Mean confidence in the final answers, 0 to 1. */
+  /** Mean confidence in the final answers that state one, 0 to 1. */
   meanConfidence: number;
   /** Spread of the first answers (standard deviation of stance, 0 to 1). */
   baselineSpread: number;
@@ -891,6 +952,13 @@ export type Reliability = {
   repeatedPosts: number;
   /** Times an agent named a new stance without a reason and kept the old one. */
   keptStances: number;
+  /**
+   * Parts of answers (stance, mood, emotion, confidence or an outcome) that stayed
+   * missing or unclear after asking twice. They are left out of the numbers.
+   */
+  unclearAnswers: number;
+  /** Answers that only repeat the format example from the prompt. */
+  copiedExamples: number;
   /** Tokens, calls and time. */
   usage: Usage;
   /** Things to be careful about, most important first. */
@@ -1011,6 +1079,14 @@ export type Score = {
   note: string | null;
 };
 
+/** Random seeds of two simulations. Null when one was not started. */
+export type SeedPair = {
+  /** Seed of the first simulation. */
+  a: number | null;
+  /** Seed of the second simulation. */
+  b: number | null;
+};
+
 /** A group of agents that share a description. */
 export type Segment = {
   /** Id, unique within the simulation. Filled in when missing. */
@@ -1029,7 +1105,10 @@ export type SegmentAnswer = {
   segmentId: string;
   /** Segment name. */
   segmentName: string;
-  /** Agents in it who answered. */
+  /**
+   * Agents in it who answered. 0 when there was no final poll, see
+   * [`OptionResult::latest`].
+   */
   total: number;
   /** For a `choice`: agents per option, in the order of `options`. Empty for a `scale`. */
   counts: Array<number>;
@@ -1096,7 +1175,10 @@ export type Share = {
   high: number;
 };
 
-/** Difference between two shares, second minus first, with a 95% interval. */
+/**
+ * Difference between two shares, second minus first, with a 95% interval (Newcombe's
+ * hybrid score interval).
+ */
 export type ShareDelta = {
   /** Share in the first simulation. */
   a: Share;
@@ -1142,6 +1224,8 @@ export type Simulation = {
   model: string | null;
   /** Whether this is the bundled example. */
   sample: boolean;
+  /** Key the caller chose when creating it, unique among all simulations. Null without. */
+  externalKey: string | null;
   /** RFC 3339 UTC. */
   createdAt: string;
   /** RFC 3339 UTC. */
@@ -1158,7 +1242,8 @@ export type SimulationConfig = {
   question: string;
   /**
    * Statement to measure stance against. Empty means the model writes one from the
-   * question. Duplicates carry the original's, so the two runs can be compared.
+   * question. Duplicates carry the original's, so the two runs can be compared. Refer
+   * to factors in words ("the proposed fee"), not by value, so it fits every variation.
    */
   proposition: string;
   /** Background such as an announcement, policy or notes. May be empty. */
@@ -1200,6 +1285,12 @@ export type SimulationCreate = {
   name: string;
   /** Setup. Fields left out take their defaults, and missing ids are filled in. */
   config?: ConfigDraft | null;
+  /**
+   * A key of the caller's choice, up to 128 characters. When a simulation with this key
+   * exists, it is returned unchanged and nothing is created, so a request can be sent
+   * again without harm.
+   */
+  externalKey?: string | null;
 };
 
 /** Copies a setup into a new draft. */
@@ -1257,7 +1348,8 @@ export type SimulationSummary = {
 
 /**
  * Changes a simulation. Name and space can always change. The setup can change until
- * the simulation has run to completion.
+ * the simulation has run to completion. Changing the setup of a failed or cancelled
+ * simulation deletes what that run collected and makes it a draft again.
  */
 export type SimulationUpdate = {
   /** Simulation id. */
@@ -1427,7 +1519,7 @@ export type Warning = {
 };
 
 /** What a warning is about. */
-export type WarningKind = "lowSpread" | "nearUnanimous" | "repetitivePosts" | "withinNoise" | "lowCoverage" | "failedCalls" | "incomplete" | "missingAnalysis";
+export type WarningKind = "lowSpread" | "nearUnanimous" | "repetitivePosts" | "withinNoise" | "lowCoverage" | "failedCalls" | "incomplete" | "unclearAnswers" | "copiedExample" | "missingAnalysis";
 
 /** Every route with its request and response body. */
 export interface Routes {
@@ -1461,9 +1553,9 @@ export interface Routes {
   "simulations/list": { request: SimulationListRequest; response: Array<SimulationSummary> };
   /** One simulation with its setup. */
   "simulations/get": { request: IdRequest; response: Simulation };
-  /** Creates a draft. */
+  /** Creates a draft. With an `externalKey` that is taken, returns that simulation instead. */
   "simulations/create": { request: SimulationCreate; response: Simulation };
-  /** Renames, moves or changes the setup of a simulation. */
+  /** Renames, moves or changes the setup of a simulation. New setup for a failed or cancelled one deletes its results and makes it a draft again. */
   "simulations/update": { request: SimulationUpdate; response: Simulation };
   /** Copies a setup into a new draft, keeping the statement and seed so both can be compared. */
   "simulations/duplicate": { request: SimulationDuplicate; response: Simulation };
@@ -1477,7 +1569,7 @@ export interface Routes {
   "simulations/progress": { request: IdRequest; response: RunState };
   /** Every metric and the written report. Null until the first answers are in. */
   "simulations/results": { request: IdRequest; response: Results | null };
-  /** Agents, follow links and the state of everyone at each point of the run. */
+  /** Agents with their position, follow links and the state of everyone at each point of the run. */
   "simulations/graph": { request: IdRequest; response: Graph };
   /** Posts, filtered by round, author, theme or kind. */
   "simulations/posts": { request: PostsRequest; response: PostList };

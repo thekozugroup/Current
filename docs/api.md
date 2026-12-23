@@ -35,15 +35,15 @@ maps each route name to `{ request, response }`.
 | `providers/models` | `ProviderProbe` | `ModelList` | Asks an endpoint which models it offers. Does not save them. |
 | `simulations/list` | `SimulationListRequest` | `Array<SimulationSummary>` | Simulations of one space or of all, newest first. |
 | `simulations/get` | `IdRequest` | `Simulation` | One simulation with its setup. |
-| `simulations/create` | `SimulationCreate` | `Simulation` | Creates a draft. |
-| `simulations/update` | `SimulationUpdate` | `Simulation` | Renames, moves or changes the setup of a simulation. |
+| `simulations/create` | `SimulationCreate` | `Simulation` | Creates a draft. With an `externalKey` that is taken, returns that simulation instead. |
+| `simulations/update` | `SimulationUpdate` | `Simulation` | Renames, moves or changes the setup of a simulation. New setup for a failed or cancelled one deletes its results and makes it a draft again. |
 | `simulations/duplicate` | `SimulationDuplicate` | `Simulation` | Copies a setup into a new draft, keeping the statement and seed so both can be compared. |
 | `simulations/delete` | `IdRequest` | `Deleted` | Deletes a simulation. Stops it first when it is running. |
 | `simulations/run` | `IdRequest` | `RunState` | Starts a draft, or a failed or cancelled simulation again from the beginning. Returns at once. |
 | `simulations/cancel` | `IdRequest` | `RunState` | Asks a run to stop. What was collected is kept. The status changes within seconds. |
 | `simulations/progress` | `IdRequest` | `RunState` | Status, progress and cost of a run. Cheap to poll. |
 | `simulations/results` | `IdRequest` | `Results \| null` | Every metric and the written report. Null until the first answers are in. |
-| `simulations/graph` | `IdRequest` | `Graph` | Agents, follow links and the state of everyone at each point of the run. |
+| `simulations/graph` | `IdRequest` | `Graph` | Agents with their position, follow links and the state of everyone at each point of the run. |
 | `simulations/posts` | `PostsRequest` | `PostList` | Posts, filtered by round, author, theme or kind. |
 | `simulations/agent` | `AgentRequest` | `AgentDetail` | One agent with their views over time, posts and connections. |
 | `simulations/estimate` | `EstimateRequest` | `Estimate` | Model calls and tokens a setup will need, head counts per segment, and warnings. |
@@ -82,10 +82,56 @@ complete. A completed simulation keeps its setup: use `simulations/duplicate` to
 something and run again. The copy keeps the statement and the seed, so
 `simulations/compare` shows the effect of what you changed.
 
+**Changing a stopped run.** New setup for a failed or cancelled simulation deletes what
+that run collected and makes it a draft again, because old answers do not belong to a new
+question. A new name or another space changes nothing else.
+
+**Creating once.** Send an `externalKey` of up to 128 characters with
+`simulations/create` when a request may be repeated. If a simulation with that key exists,
+it is returned as it is and nothing is created. The key is unique in the data folder, and
+deleting the simulation frees it. In Rust, `Core::simulation_by_key` looks one up.
+
+**The statement.** When `proposition` is empty, the model writes the statement people are
+asked about. It is told not to name factor values, so that the same statement fits a copy
+with other values. If a value did get in and you change that factor, the statement is
+cleared and written again at the next run. A statement you wrote stays when a factor
+changes, and `simulations/estimate` warns when it mentions the old value. Send `id` along
+with the setup to get that warning before saving. A new question clears either kind,
+unless you send a new statement with it.
+
+**Unknown fields and limits.** A field the API does not know is refused, and `fields` names
+it. Texts have limits too, for routes and typed methods alike: 120 characters for a factor
+name, 500 for its value, 1,000 for its note, 80 for a segment name, 1,000 for its
+description, 1,000 for an outcome question, 200 for an option, 100 for a scale label,
+2,000 for an event and 200 for a model name.
+
 **Following a run.** Poll `simulations/progress` about once a second. `status` goes from
 `running` to `completed`, `failed` or `cancelled`. `simulations/results`,
 `simulations/graph` and `simulations/posts` work during a run too and show what is there
 so far. `simulations/results` is `null` until the first answers are in.
+
+**When the final poll fails.** If fewer than half of the people answer it, the run ends as
+`failed` and `error` says how many did. The results stay readable: `finalSource` is
+`lastRound`, support and mood come from the last round of discussion, and outcomes, which
+only the poll measures, have `null` for `latest`, `mean` and `median`. A run with 0 rounds
+has no final poll and ends with its first answers.
+
+**Unclear answers.** Current does not guess. When an answer fits none of the allowed values
+or more than one, that person is asked once more. What is still unclear counts as missing
+and shows up in `reliability.unclearAnswers`. `reliability.copiedExamples` counts replies
+that only repeat the format example. With many of those, a `copiedExample` warning says
+not to use the result.
+
+**Comparing.** `simulations/compare` lists every part of the setup that differs, the
+statement included. `seeds` is separate because two runs normally have different ones.
+`clear` means that the 95% interval of a difference (Newcombe's hybrid score interval)
+leaves out 0.
+
+**Drawing the graph.** `layout` in `simulations/graph` has a position for every agent, from
+0 to 1 in both directions, and their number of followers. People of one segment are
+together. The positions belong to the simulation and never change. They are made for an
+area half as wide again as it is high, such as 900 by 600: at that size no two people are
+less than 20 pixels apart.
 
 **Several processes.** The app and the MCP server share one database. Each can follow and
 cancel runs the other started. A run whose process disappeared is marked as failed after
@@ -94,9 +140,18 @@ a short while.
 **API keys.** `providers/create` and `providers/update` accept `apiKey` or the name of an
 environment variable in `apiKeyEnv`. A saved key wins over the variable. Keys are kept in
 `secrets.json` in the data folder, readable only by you on macOS and Linux, and no route
-returns them. `keySource` tells where a key comes from. Headers whose names look like credentials
-are treated the same way: their value reads `[hidden]`, and sending `[hidden]` back keeps
-the stored value.
+returns them. `keySource` tells where a key comes from. A variable that holds an unexpanded
+placeholder such as `${OPENAI_API_KEY}` counts as unset.
+
+**Extra headers.** Every header value is treated like a key: it is kept in `secrets.json`,
+reads `[hidden]`, and sending `[hidden]` back keeps the stored value. Only the values of
+`anthropic-beta`, `anthropic-version`, `http-referer`, `openai-organization`,
+`openai-project`, `user-agent` and `x-title` are shown.
+
+**Where a key goes.** Redirects are not followed, so a key only reaches the address you
+entered. The error names the address the endpoint pointed to. Plain `http://` is allowed
+for model servers on a local network, and `warning` in a provider and in a test result says
+when a key is sent to another machine unencrypted. A reply larger than 4 MB is refused.
 
 **Connection tests.** `providers/test` and `providers/models` take a saved provider
 (`id`), unsaved form values (`draft`), or both, in which case the draft goes on top. A

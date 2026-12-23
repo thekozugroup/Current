@@ -78,12 +78,16 @@ fn decision(decision: &Decision) -> output::Decision {
         } => output::Decision {
             options: options
                 .iter()
-                .map(|option| output::OptionResult {
-                    option: option.option.clone(),
-                    count: option.latest.count,
-                    share: option.latest.share,
-                    change: option.change,
-                    example: None,
+                // No latest value means the final poll did not happen: list nothing
+                // instead of repeating the first answers.
+                .filter_map(|option| {
+                    option.latest.map(|latest| output::OptionResult {
+                        option: option.option.clone(),
+                        count: latest.count,
+                        share: latest.share,
+                        change: option.change,
+                        example: None,
+                    })
                 })
                 .collect(),
             ..empty("choice", prompt)

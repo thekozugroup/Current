@@ -6,19 +6,21 @@ mod migrations;
 mod runs;
 
 use std::{
+    collections::BTreeMap,
     fs,
     path::Path,
     sync::{Mutex, MutexGuard, PoisonError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
-    error::ApiError,
+    error::{ApiError, ErrorCode},
     metrics::Headline,
     model::{Progress, Provider, Simulation, SimulationConfig, SimulationStatus, Space, Usage},
+    statement::{self, Origin},
     util::now,
 };
 
@@ -33,29 +35,76 @@ pub(crate) struct Store {
     connection: Mutex<Connection>,
 }
 
-/// Provider row as stored: key source is not known here, and headers are the public ones.
+/// Provider row as stored: key source and warning are not known here, and secret header
+/// values are placeholders.
 pub(crate) type ProviderRow = Provider;
 
 impl Store {
     pub(crate) fn open(data_dir: &Path) -> Result<Self, ApiError> {
+        // Only a folder of our own is made private. One that was there before may be
+        // shared on purpose.
+        let created = !data_dir.exists();
         fs::create_dir_all(data_dir)?;
+        #[cfg(not(unix))]
+        let _ = created;
         #[cfg(unix)]
-        {
+        if created {
             use std::os::unix::fs::PermissionsExt;
             // Best effort: some file systems have no permissions.
             let _ = fs::set_permissions(data_dir, fs::Permissions::from_mode(0o700));
         }
         let path = data_dir.join("current.db");
-        let mut connection = Connection::open(&path)?;
-        // First, so that switching to WAL waits for another process too.
-        connection.busy_timeout(Duration::from_secs(10))?;
-        connection.pragma_update(None, "journal_mode", "WAL")?;
-        connection.pragma_update(None, "synchronous", "NORMAL")?;
-        connection.pragma_update(None, "foreign_keys", true)?;
+        let mut connection = connect(&path).map_err(|error| {
+            if matches!(
+                error.sqlite_error_code(),
+                Some(rusqlite::ErrorCode::NotADatabase | rusqlite::ErrorCode::DatabaseCorrupt)
+            ) {
+                damaged(data_dir, &path)
+            } else {
+                error.into()
+            }
+        })?;
         migrations::migrate(&mut connection, Some(&path))?;
         Ok(Self {
             connection: Mutex::new(connection),
         })
+    }
+
+    /// Moves header values that count as credentials out of the database. `keep` gets
+    /// them by provider id and must store them before they are removed here.
+    pub(crate) fn move_headers(
+        &self,
+        data_dir: &Path,
+        mut keep: impl FnMut(&str, BTreeMap<String, String>) -> Result<(), ApiError>,
+    ) -> Result<(), ApiError> {
+        let mut moved = false;
+        for mut provider in self.providers()? {
+            let found = migrations::hide(&mut provider.headers);
+            if found.is_empty() {
+                continue;
+            }
+            keep(&provider.id, found)?;
+            self.lock().execute(
+                "UPDATE providers SET headers = ?2 WHERE id = ?1",
+                params![provider.id, json(&provider.headers)?],
+            )?;
+            moved = true;
+        }
+        if moved {
+            // The old text is still in free pages, in the log and in copies made by an
+            // earlier upgrade. Another process may be reading, so this is best effort.
+            let _ = self
+                .lock()
+                .execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);");
+            for entry in fs::read_dir(data_dir)?.flatten() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if name.starts_with("current.backup-v") && name.ends_with(".db") {
+                    let _ = migrations::hide_headers(&entry.path());
+                }
+            }
+        }
+        Ok(())
     }
 
     fn lock(&self) -> MutexGuard<'_, Connection> {
@@ -99,11 +148,7 @@ impl Store {
         name: &str,
         description: &str,
     ) -> Result<(), ApiError> {
-        self.lock().execute(
-            "INSERT INTO spaces (id, name, description, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)",
-            params![id, name, description, now()],
-        )?;
-        Ok(())
+        insert_space(&self.lock(), id, name, description)
     }
 
     pub(crate) fn update_space(
@@ -199,62 +244,124 @@ impl Store {
 
     /// The simulation loaded as sample data, if it is still there.
     pub(crate) fn sample(&self) -> Result<Option<Simulation>, ApiError> {
-        Ok(self
-            .lock()
-            .query_row(
-                "SELECT * FROM simulations WHERE sample = 1 ORDER BY created_at LIMIT 1",
-                [],
-                simulation_row,
-            )
-            .optional()?)
+        find_sample(&self.lock())
     }
 
+    /// Adds a draft. `origin` says where its statement comes from.
     pub(crate) fn insert_simulation(
         &self,
         id: &str,
         space_id: &str,
         name: &str,
         config: &SimulationConfig,
+        origin: &Origin,
     ) -> Result<(), ApiError> {
-        let config = json(config)?;
+        self.write(|t| insert_simulation(t, id, space_id, name, config, origin))
+    }
+
+    /// Adds a draft under a key of the caller's choice, or finds the simulation that has
+    /// it. One write transaction, so of two processes that try at once one creates it and
+    /// the other finds it. Returns the id.
+    pub(crate) fn insert_keyed_simulation(
+        &self,
+        key: &str,
+        (id, space_id, name): (&str, &str, &str),
+        config: &SimulationConfig,
+        origin: &Origin,
+    ) -> Result<String, ApiError> {
         self.write(|t| {
-            let changed = t.execute(
-                "INSERT INTO simulations (id, space_id, name, status, config, progress, usage, created_at, updated_at)
-                 SELECT ?1, id, ?3, 'draft', ?4, ?5, ?6, ?7, ?7 FROM spaces WHERE id = ?2",
-                params![id, space_id, name, config, json(&Progress::default())?, json(&Usage::default())?, now()],
+            if let Some(existing) = find_key(t, key)? {
+                return Ok(existing);
+            }
+            insert_simulation(t, id, space_id, name, config, origin)?;
+            t.execute(
+                "UPDATE simulations SET external_key = ?2 WHERE id = ?1",
+                [id, key],
             )?;
-            found(changed, "space")
+            Ok(id.to_owned())
         })
     }
 
-    /// Changes a simulation. A new config needs a simulation that can still be edited.
+    /// Id of the simulation with an external key.
+    pub(crate) fn simulation_id_by_key(&self, key: &str) -> Result<Option<String>, ApiError> {
+        find_key(&self.lock(), key)
+    }
+
+    /// Where the statement in a simulation's setup comes from.
+    pub(crate) fn statement_origin(&self, id: &str) -> Result<Origin, ApiError> {
+        self.lock()
+            .query_row(
+                "SELECT statement_generated, statement_factors FROM simulations WHERE id = ?1",
+                [id],
+                origin_row,
+            )
+            .optional()?
+            .ok_or_else(|| ApiError::not_found("simulation"))
+    }
+
+    /// Changes a simulation. A new setup needs a simulation that can still be edited.
+    /// When it differs from the one of a failed or cancelled run, everything that run
+    /// collected goes, because it answers another question now.
     pub(crate) fn update_simulation(
         &self,
         id: &str,
         name: Option<&str>,
         space_id: Option<&str>,
-        config: Option<&SimulationConfig>,
+        config: Option<SimulationConfig>,
     ) -> Result<(), ApiError> {
-        let config = config.map(json).transpose()?;
         if let Some(space_id) = space_id {
             self.space(space_id)?;
         }
         self.write(|t| {
-            let status: Option<String> = t
-                .query_row("SELECT status FROM simulations WHERE id = ?1", [id], |row| row.get(0))
+            let before = t
+                .query_row(
+                    "SELECT * FROM simulations WHERE id = ?1",
+                    [id],
+                    |row| Ok((simulation_row(row)?, origin_row(row)?)),
+                )
                 .optional()?;
-            let status = status.ok_or_else(|| ApiError::not_found("simulation"))?;
-            if config.is_some() && matches!(status.as_str(), "running" | "completed") {
-                return Err(ApiError::conflict(if status == "running" {
-                    "This simulation is running. Cancel it before changing its setup."
-                } else {
-                    "This simulation is finished, so its setup is fixed. Duplicate it to change something."
-                }));
-            }
+            let (simulation, origin) = before.ok_or_else(|| ApiError::not_found("simulation"))?;
             t.execute(
                 "UPDATE simulations SET name = coalesce(?2, name), space_id = coalesce(?3, space_id),
-                    config = coalesce(?4, config), updated_at = ?5 WHERE id = ?1",
-                params![id, name, space_id, config, now()],
+                    updated_at = ?4 WHERE id = ?1",
+                params![id, name, space_id, now()],
+            )?;
+            let Some(mut config) = config else {
+                return Ok(());
+            };
+            match simulation.status {
+                SimulationStatus::Running => {
+                    return Err(ApiError::conflict(
+                        "This simulation is running. Cancel it before changing its setup.",
+                    ));
+                }
+                SimulationStatus::Completed => {
+                    return Err(ApiError::conflict(
+                        "This simulation is finished, so its setup is fixed. Duplicate it to change something.",
+                    ));
+                }
+                SimulationStatus::Draft
+                | SimulationStatus::Failed
+                | SimulationStatus::Cancelled => {}
+            }
+            let origin = statement::carry_over(&simulation.config, &origin, &mut config);
+            if config == simulation.config {
+                return Ok(());
+            }
+            if simulation.status != SimulationStatus::Draft {
+                clear_run(t, id)?;
+                t.execute(
+                    "UPDATE simulations SET status = 'draft', progress = ?2, usage = ?3,
+                        error = NULL, headline = NULL, report = NULL, proposition = '', brief = '',
+                        provider_name = NULL, model = NULL, run_token = NULL, heartbeat_at = NULL,
+                        cancel_requested = 0, started_at = NULL, finished_at = NULL
+                     WHERE id = ?1",
+                    params![id, json(&Progress::default())?, json(&Usage::default())?],
+                )?;
+            }
+            t.execute(
+                "UPDATE simulations SET config = ?2, statement_generated = ?3, statement_factors = ?4 WHERE id = ?1",
+                params![id, json(&config)?, origin.generated, json(&origin.factors)?],
             )?;
             Ok(())
         })
@@ -268,7 +375,131 @@ impl Store {
     }
 }
 
+/// How long to wait for another process that is writing.
+const BUSY: Duration = Duration::from_secs(10);
+
+fn connect(path: &Path) -> rusqlite::Result<Connection> {
+    let connection = Connection::open(path)?;
+    connection.busy_timeout(BUSY)?;
+    // SQLite does not wait here when two processes switch the same new file to WAL, but
+    // reports it as busy at once.
+    let started = Instant::now();
+    while let Err(error) = connection.pragma_update(None, "journal_mode", "WAL") {
+        let busy = matches!(
+            error.sqlite_error_code(),
+            Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+        );
+        if !busy || started.elapsed() > BUSY {
+            return Err(error);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    connection.pragma_update(None, "synchronous", "NORMAL")?;
+    connection.pragma_update(None, "foreign_keys", true)?;
+    Ok(connection)
+}
+
+/// The error for a database that cannot be read, with what to do about it.
+fn damaged(data_dir: &Path, path: &Path) -> ApiError {
+    let mut backups: Vec<String> = fs::read_dir(data_dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("current.backup-v") && name.ends_with(".db"))
+        .collect();
+    backups.sort();
+    let way_out = match backups.last() {
+        Some(backup) => format!(
+            "To go back to the last backup, rename {backup} to current.db. To start fresh, open Current without it."
+        ),
+        None => "Current then starts with an empty one.".to_owned(),
+    };
+    ApiError::new(
+        ErrorCode::Storage,
+        format!(
+            "The database {} is damaged or is not a database. Close Current and move the file to another folder. {way_out}",
+            path.display()
+        ),
+    )
+}
+
 const SPACE: &str = "SELECT s.*, (SELECT count(*) FROM simulations WHERE space_id = s.id) AS simulation_count FROM spaces s";
+
+fn insert_space(t: &Connection, id: &str, name: &str, description: &str) -> Result<(), ApiError> {
+    t.execute(
+        "INSERT INTO spaces (id, name, description, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)",
+        params![id, name, description, now()],
+    )?;
+    Ok(())
+}
+
+fn insert_simulation(
+    t: &Connection,
+    id: &str,
+    space_id: &str,
+    name: &str,
+    config: &SimulationConfig,
+    origin: &Origin,
+) -> Result<(), ApiError> {
+    let changed = t.execute(
+        "INSERT INTO simulations (id, space_id, name, status, config, progress, usage, statement_generated,
+            statement_factors, created_at, updated_at)
+         SELECT ?1, id, ?3, 'draft', ?4, ?5, ?6, ?7, ?8, ?9, ?9 FROM spaces WHERE id = ?2",
+        params![
+            id,
+            space_id,
+            name,
+            json(config)?,
+            json(&Progress::default())?,
+            json(&Usage::default())?,
+            origin.generated,
+            json(&origin.factors)?,
+            now()
+        ],
+    )?;
+    found(changed, "space")
+}
+
+fn find_key(connection: &Connection, key: &str) -> Result<Option<String>, ApiError> {
+    Ok(connection
+        .query_row(
+            "SELECT id FROM simulations WHERE external_key = ?1",
+            [key],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+/// Deletes what a run collected.
+fn clear_run(t: &Connection, id: &str) -> Result<(), ApiError> {
+    // Follows, posts, reactions, states and answers go with the agents.
+    for table in ["agents", "themes", "issues"] {
+        t.execute(
+            &format!("DELETE FROM {table} WHERE simulation_id = ?1"),
+            [id],
+        )?;
+    }
+    Ok(())
+}
+
+/// The simulation loaded as sample data, if it is still there.
+fn find_sample(connection: &Connection) -> Result<Option<Simulation>, ApiError> {
+    Ok(connection
+        .query_row(
+            "SELECT * FROM simulations WHERE sample = 1 ORDER BY created_at LIMIT 1",
+            [],
+            simulation_row,
+        )
+        .optional()?)
+}
+
+fn origin_row(row: &Row<'_>) -> rusqlite::Result<Origin> {
+    Ok(Origin {
+        generated: row.get("statement_generated")?,
+        factors: from_json(row, "statement_factors")?,
+    })
+}
 
 fn found(changed: usize, what: &str) -> Result<(), ApiError> {
     if changed == 0 {
@@ -323,6 +554,7 @@ fn provider_row(row: &Row<'_>) -> rusqlite::Result<ProviderRow> {
         headers: from_json(row, "headers")?,
         api_key_env: row.get("api_key_env")?,
         key_source: crate::model::KeySource::None,
+        warning: None,
         timeout_secs: row.get("timeout_secs")?,
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
@@ -348,6 +580,7 @@ fn simulation_row(row: &Row<'_>) -> rusqlite::Result<Simulation> {
         provider_name: row.get("provider_name")?,
         model: row.get("model")?,
         sample: row.get("sample")?,
+        external_key: row.get("external_key")?,
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
         started_at: row.get("started_at")?,
@@ -385,7 +618,13 @@ mod tests {
             (data.agents.len(), data.posts.len(), data.states.len()),
             (2, 2, 2)
         );
-        assert!(!data.states[0].kept_stance);
+        assert!(!data.states[0].kept_stance && data.states[0].unclear.is_empty());
+        // Values survive the move to a table that allows missing ones.
+        assert!(
+            data.states
+                .iter()
+                .all(|s| s.sentiment.is_some() && s.confidence.is_some())
+        );
         assert_eq!(data.posts[1].parent_id.as_deref(), Some("post1"));
 
         let backup = Connection::open(dir.path().join("current.backup-v1.db")).unwrap();
@@ -397,6 +636,177 @@ mod tests {
         // Opening again changes nothing.
         drop(store);
         assert_eq!(Store::open(dir.path()).unwrap().spaces().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn processes_that_upgrade_at_once_make_one_good_backup() {
+        for _ in 0..5 {
+            let dir = tempfile::tempdir().unwrap();
+            {
+                let old = Connection::open(dir.path().join("current.db")).unwrap();
+                old.execute_batch(migrations::MIGRATIONS[0]).unwrap();
+                old.pragma_update(None, "user_version", 1).unwrap();
+                old.execute_batch(include_str!("../../tests/fixtures/schema-v1.sql"))
+                    .unwrap();
+                old.execute(
+                    "UPDATE providers SET headers = '{\"X-Gateway\":\"plain-secret\"}'",
+                    [],
+                )
+                .unwrap();
+            }
+            let start = std::sync::Barrier::new(6);
+            std::thread::scope(|scope| {
+                for _ in 0..6 {
+                    scope.spawn(|| {
+                        start.wait();
+                        let store = Store::open(dir.path()).unwrap();
+                        assert_eq!(store.run_data("sim1").unwrap().states.len(), 2);
+                    });
+                }
+            });
+            let backup = dir.path().join("current.backup-v1.db");
+            let bytes = fs::read(&backup).unwrap();
+            assert!(!String::from_utf8_lossy(&bytes).contains("plain-secret"));
+            let version: i64 = Connection::open(&backup)
+                .unwrap()
+                .query_row("PRAGMA user_version", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(version, 1, "the copy is of the old state");
+            let leftovers = fs::read_dir(dir.path())
+                .unwrap()
+                .filter(|e| {
+                    e.as_ref()
+                        .unwrap()
+                        .file_name()
+                        .to_string_lossy()
+                        .contains(".tmp")
+                })
+                .count();
+            assert_eq!(leftovers, 0);
+        }
+    }
+
+    #[test]
+    fn a_damaged_database_comes_with_a_way_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("current.db");
+        fs::write(
+            &path,
+            "This is not a database, whatever its name says.".repeat(50),
+        )
+        .unwrap();
+        let error = Store::open(dir.path()).unwrap_err();
+        assert_eq!(error.code, ErrorCode::Storage);
+        assert!(error.message.contains(&*path.to_string_lossy()), "{error}");
+        assert!(error.message.contains("move the file"), "{error}");
+        fs::write(dir.path().join("current.backup-v2.db"), "").unwrap();
+        let error = Store::open(dir.path()).unwrap_err();
+        assert!(
+            error.message.contains("rename current.backup-v2.db"),
+            "{error}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_folder_of_our_own_is_made_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let shared = dir.path().join("shared");
+        fs::create_dir(&shared).unwrap();
+        fs::set_permissions(&shared, fs::Permissions::from_mode(0o775)).unwrap();
+        Store::open(&shared).unwrap();
+        assert_eq!(mode(&shared), 0o775);
+        let own = dir.path().join("own");
+        Store::open(&own).unwrap();
+        assert_eq!(mode(&own), 0o700);
+    }
+
+    #[test]
+    fn a_run_that_was_taken_over_stops_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        store.insert_space("s", "Space", "").unwrap();
+        let config = SimulationConfig::default();
+        store
+            .insert_simulation("a", "s", "One", &config, &Origin::default())
+            .unwrap();
+        let start = |token| {
+            store.start_run(&RunStart {
+                id: "a",
+                token,
+                config: &config,
+                provider_name: "P",
+                model: "m",
+            })
+        };
+        start("first").unwrap();
+        let first = Writer {
+            store: &store,
+            id: "a",
+            token: "first",
+        };
+        first.brief("Mine", "").unwrap();
+        // Another process takes the run for lost and starts it again.
+        store
+            .lock()
+            .execute("UPDATE simulations SET status = 'failed'", [])
+            .unwrap();
+        start("second").unwrap();
+        let progress = Progress::default();
+        let usage = Usage::default();
+        assert!(first.brief("Stale", "").is_err());
+        assert!(first.step(&StepRecord::default()).is_err());
+        assert!(first.progress(&progress, &usage).is_err());
+        assert!(
+            first
+                .finish(SimulationStatus::Completed, None, &progress, &usage)
+                .is_err()
+        );
+        assert_eq!(first.heartbeat().unwrap(), Pulse::Lost);
+        let now = store.simulation("a").unwrap();
+        assert_eq!(
+            (now.status, now.proposition.as_str()),
+            (SimulationStatus::Running, "")
+        );
+        let second = Writer {
+            token: "second",
+            ..first
+        };
+        second.brief("Current", "").unwrap();
+    }
+
+    #[test]
+    fn the_first_reaction_to_a_post_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let sample = crate::sample::load(&store).unwrap();
+        let id = sample.simulation_id.as_str();
+        let first = store.run_data(id).unwrap().reactions;
+        let earlier = &first[0];
+        let mut again = earlier.clone();
+        again.round += 5;
+        store
+            .lock()
+            .execute(
+                "UPDATE simulations SET status = 'running', run_token = 'me' WHERE id = ?1",
+                [id],
+            )
+            .unwrap();
+        let writer = Writer {
+            store: &store,
+            id,
+            token: "me",
+        };
+        writer
+            .step(&StepRecord {
+                reactions: vec![again],
+                ..StepRecord::default()
+            })
+            .unwrap();
+        let now = store.run_data(id).unwrap().reactions;
+        assert_eq!(json(&now).unwrap(), json(&first).unwrap());
     }
 
     #[test]
@@ -416,12 +826,24 @@ mod tests {
         let store = Store::open(dir.path()).unwrap();
         store.insert_space("s", "Space", "").unwrap();
         store
-            .insert_simulation("a", "s", "One", &SimulationConfig::default())
+            .insert_simulation(
+                "a",
+                "s",
+                "One",
+                &SimulationConfig::default(),
+                &Origin::default(),
+            )
             .unwrap();
         assert_eq!(store.space("s").unwrap().simulation_count, 1);
         store.delete_space("s").unwrap();
         assert!(store.simulation("a").is_err());
-        let missing = store.insert_simulation("b", "s", "Two", &SimulationConfig::default());
+        let missing = store.insert_simulation(
+            "b",
+            "s",
+            "Two",
+            &SimulationConfig::default(),
+            &Origin::default(),
+        );
         assert_eq!(missing.unwrap_err(), ApiError::not_found("space"));
     }
 }
