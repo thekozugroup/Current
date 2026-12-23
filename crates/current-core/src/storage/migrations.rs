@@ -10,6 +10,7 @@ use std::{
 
 use rusqlite::{Connection, TransactionBehavior};
 
+use super::file::files;
 use crate::{
     error::{ApiError, ErrorCode, ErrorReason},
     providers::is_secret_header,
@@ -354,6 +355,36 @@ const BACKUP_END: &str = ".db";
 /// Whether a file in the data folder is a copy that [`migrate`] made.
 pub(super) fn is_backup(name: &str) -> bool {
     name.starts_with(BACKUP_START) && name.ends_with(BACKUP_END)
+}
+
+/// Whether a file in the data folder is a copy that [`back_up`] did not finish.
+fn is_unfinished_backup(name: &str) -> bool {
+    let parts = (name.strip_prefix(BACKUP_START))
+        .and_then(|rest| rest.strip_suffix(".tmp"))
+        .and_then(|rest| rest.split_once('.'));
+    parts.is_some_and(|(version, id)| {
+        let digits = |c: char| c.is_ascii_digit();
+        let hex = |c: char| c.is_ascii_hexdigit();
+        !version.is_empty() && version.chars().all(digits) && id.len() == 32 && id.chars().all(hex)
+    })
+}
+
+/// Removes copies that a crash left unfinished. Waits for the folder's lock only when there
+/// are any. Whoever holds it is the only one who makes copies.
+pub(super) fn remove_unfinished_backups(data_dir: &Path) -> Result<(), ApiError> {
+    let unfinished = || {
+        files(data_dir)
+            .into_iter()
+            .filter(|n| is_unfinished_backup(n))
+    };
+    if unfinished().next().is_none() {
+        return Ok(());
+    }
+    let lock = FolderLock::acquire(data_dir)?;
+    for name in unfinished().filter(|_| lock.holds()) {
+        fs::remove_file(data_dir.join(name))?;
+    }
+    Ok(())
 }
 
 /// Copies the database. The copy appears under its name only once it is complete.

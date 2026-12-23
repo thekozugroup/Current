@@ -132,7 +132,7 @@ Saving a key takes the lock file `current.lock` in the data folder for a moment,
 | `current.lock` | Empty. Held while keys are saved or the database is upgraded |
 | `current.log` | Technical details of problems, for finding out later what went wrong |
 
-To go back to a backup, close Current, move `current.db` and the two files beside it to another folder, and rename the backup to `current.db`. Then install the older version of Current. A newer one would change the format of the file again. Current does not delete backups. You can, once you no longer need them.
+To go back to a backup, close Current, move `current.db` and the two files beside it to another folder, and rename the backup to `current.db`. Then install the older version of Current. A newer one would change the format of the file again. Current does not delete backups. You can, once you no longer need them. It does remove a copy that was left unfinished, such as `current.backup-v3.1f0c….tmp`, at the next start.
 
 `current.log` holds times, Current's own messages and what the system reported, such as “connection refused”. It never has what an endpoint said, and text that looks like a key is replaced by `[hidden]`. It stays below about 64 KB. Nothing sends it anywhere. Have a look at it before you share it, as a message can name your data folder.
 

@@ -237,3 +237,38 @@ fn refuses_a_database_from_the_future() {
     assert!(error.message.contains("newer version"));
     assert_eq!(error.reason, Some(ErrorReason::NewerData));
 }
+
+/// Such a copy has questions and answers in it, and nobody would look for it.
+#[test]
+fn a_copy_that_a_crash_left_unfinished_is_removed_at_the_next_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = "0123456789abcdef0123456789abcdef";
+    let left = [
+        format!("current.backup-v1.{id}.tmp"),
+        format!("current.backup-v12.{id}.tmp"),
+    ];
+    let others = [
+        "current.backup-v1.db".to_owned(),
+        "current.backup-v1.tmp".to_owned(),
+        "current.backup-v1.0123.tmp".to_owned(),
+        format!("current.backup-v.{id}.tmp"),
+        format!("current.backup-vx.{id}.tmp"),
+        format!("current.backup-v1.{id}.tmp.txt"),
+        format!("my current.backup-v1.{id}.tmp"),
+        format!("other.{id}.tmp"),
+    ];
+    let inside = dir.path().join("folder");
+    fs::create_dir(&inside).unwrap();
+    for name in left.iter().chain(&others) {
+        fs::write(dir.path().join(name), "a copy").unwrap();
+    }
+    fs::write(inside.join(&left[0]), "a copy").unwrap();
+    Store::open(dir.path()).unwrap();
+    for name in &left {
+        assert!(!dir.path().join(name).exists(), "{name}");
+    }
+    for name in &others {
+        assert!(dir.path().join(name).exists(), "{name}");
+    }
+    assert!(inside.join(&left[0]).exists());
+}

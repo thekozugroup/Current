@@ -77,11 +77,15 @@ pub(crate) struct Store {
 impl Store {
     pub(crate) fn open(data_dir: &Path) -> Result<Self, ApiError> {
         let file::Opened { reader, writer } = file::open(data_dir)?;
+        let trace = Trace::new(data_dir);
+        if let Err(error) = migrations::remove_unfinished_backups(data_dir) {
+            trace.dropped("removing unfinished copies of the database", &error);
+        }
         Ok(Self {
             reader: Mutex::new(reader),
             writer: Mutex::new(writer),
             ends: MissingEnds::default(),
-            trace: Trace::new(data_dir),
+            trace,
             loads: AtomicUsize::default(),
         })
     }

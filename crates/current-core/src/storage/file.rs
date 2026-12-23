@@ -118,15 +118,18 @@ fn make_private(data_dir: &Path, database: &Path) {
 #[cfg(not(unix))]
 fn make_private(_: &Path, _: &Path) {}
 
+/// Names of everything in the data folder.
+pub(super) fn files(data_dir: &Path) -> Vec<String> {
+    let entries = fs::read_dir(data_dir).into_iter().flatten().flatten();
+    entries
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
 /// Names of the copies that upgrades made, oldest first.
 pub(super) fn backups(data_dir: &Path) -> Vec<String> {
-    let mut names: Vec<String> = fs::read_dir(data_dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .filter(|name| migrations::is_backup(name))
-        .collect();
+    let mut names = files(data_dir);
+    names.retain(|name| migrations::is_backup(name));
     // By number: 10 comes after 9.
     names.sort_by_key(|name| (name.len(), name.clone()));
     names
