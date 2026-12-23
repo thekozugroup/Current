@@ -2973,7 +2973,7 @@ async fn a_comparison_says_when_the_missing_people_could_explain_it() {
     let choice = &compared["decisions"][0];
     assert_eq!(choice["caveat"], "missingAnswers");
     assert_eq!(choice["options"][0]["change"]["clear"], false);
-    let note = "People without a clear answer could explain the difference in support and in the answers to “What will you do?”.";
+    let note = "People without a clear answer could explain the difference in support and in the answers to “What will you do?”";
     assert!(
         compared["note"].as_str().unwrap().contains(note),
         "{compared}"

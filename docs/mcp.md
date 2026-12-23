@@ -259,7 +259,9 @@ The limits count the runs of one server process, not those of the app or of a se
 client. If another program deletes, changes or restarts a run before the server has counted
 it, or takes it for interrupted, all that was set aside for it counts as used. So does a
 request that was counted but cut off before it left, when a run is stopped at that moment:
-that can be as many as the run has going at once (`concurrency`).
+that can be as many as the run has going at once (`concurrency`). A request that fails
+before it reaches the endpoint, for example because the connection was dead, is counted as
+well, so the count can be higher than what the endpoint received by one for each such failure.
 
 ## Long runs
 
