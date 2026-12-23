@@ -197,6 +197,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "ts-rs",
+ "unicode-normalization",
  "uuid",
  "wiremock",
 ]

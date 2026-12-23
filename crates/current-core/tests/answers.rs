@@ -64,10 +64,11 @@ async fn an_unclear_answer_is_asked_for_once_more() {
             reply["q1"] = json!("whatever");
         } else if private(ask) {
             counted.fetch_add(1, Ordering::SeqCst);
-            reply["stance"] = json!("I oppose it");
-            reply["q1"] = json!("I would not go elsewhere, I would stay");
+            reply["stance"] = json!("Oppose.");
+            reply["q1"] = json!("I would stay");
             // Only what was unclear is taken from the second reply.
             reply["emotion"] = json!("angry");
+            reply["q2"] = json!(10);
         }
         reply
     })
@@ -88,6 +89,18 @@ async fn an_unclear_answer_is_asked_for_once_more() {
         .find(|item| item["emotion"] == "curious")
         .unwrap();
     assert_eq!(curious["share"]["count"], 6);
+    assert_ne!(results["decisions"][1]["mean"], 10.0);
+    // Both replies of each person count: 2 calls each, 1 for the summary, 1 for the
+    // people, 3 for themes and answers, 1 for the report.
+    let usage = &results["reliability"]["usage"];
+    assert_eq!(
+        (&usage["calls"], &usage["failedCalls"]),
+        (&json!(18), &json!(0))
+    );
+    assert_eq!(
+        (&usage["promptTokens"], &usage["completionTokens"]),
+        (&json!(1800), &json!(360))
+    );
     // The second request names what is allowed.
     let seen = lab.model.seen.lock().unwrap();
     let again = seen
@@ -103,6 +116,14 @@ async fn an_unclear_answer_is_asked_for_once_more() {
         text.contains("strongly support") && text.contains("Go elsewhere"),
         "{text}"
     );
+    // And asks for nothing that was already clear.
+    assert!(
+        text.contains("Send one JSON object with only \"q1\", \"stance\"."),
+        "{text}"
+    );
+    for clear in ["emotion", "sentiment", "confidence", "q2", "opinion"] {
+        assert!(!text.contains(&format!("\"{clear}\"")), "{text}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

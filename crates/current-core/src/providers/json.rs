@@ -31,11 +31,29 @@ pub enum AskError {
     },
 }
 
+/// Which keys a request asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wanted {
+    /// Every key the prompt describes.
+    All,
+    /// Only those the first reply left open.
+    Open,
+}
+
+/// What a usable reply left open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Gap {
+    /// What is missing or unclear, and what is allowed instead.
+    pub reason: String,
+    /// The keys to ask for again. Empty when the whole answer has to come again.
+    pub keys: Vec<String>,
+}
+
 /// A reply that can be usable and still leave something open.
 pub trait Reading: Sized {
-    /// What is missing or unclear, and what is allowed instead. `None` when all is clear.
-    fn unclear(&self) -> Option<String>;
-    /// Fills what this reply left open from a second one.
+    /// What is missing or unclear. `None` when all is clear.
+    fn unclear(&self) -> Option<Gap>;
+    /// Fills what this reply left open from a second one. What was clear stays.
     fn join(self, second: Self) -> Self;
     /// Why the reply is no use as it is, asked after the second try.
     fn flaw(&self) -> Option<String>;
@@ -45,7 +63,7 @@ pub trait Reading: Sized {
 struct Whole<T>(T);
 
 impl<T> Reading for Whole<T> {
-    fn unclear(&self) -> Option<String> {
+    fn unclear(&self) -> Option<Gap> {
         None
     }
     fn join(self, second: Self) -> Self {
@@ -64,18 +82,19 @@ pub async fn ask<T>(
     usage: &mut Usage,
     read: impl Fn(&Value) -> Result<T, String>,
 ) -> Result<T, AskError> {
-    ask_until_clear(client, request, usage, |value| read(value).map(Whole))
+    ask_until_clear(client, request, usage, |value, _| read(value).map(Whole))
         .await
         .map(|Whole(value)| value)
 }
 
-/// Like [`ask`], and also asks once more when the reply leaves something unclear. What
-/// is still unclear after that stays open in the result.
+/// Like [`ask`], and also asks once more when the reply leaves something unclear, then
+/// only for the keys that are open. What is still unclear after that stays open in the
+/// result.
 pub async fn ask_until_clear<T: Reading>(
     client: &dyn ModelClient,
     mut request: ChatRequest,
     usage: &mut Usage,
-    read: impl Fn(&Value) -> Result<T, String>,
+    read: impl Fn(&Value, Wanted) -> Result<T, String>,
 ) -> Result<T, AskError> {
     request.json = true;
     let first = client.chat(&request).await?;
@@ -83,13 +102,17 @@ pub async fn ask_until_clear<T: Reading>(
     let more_room = first.truncated && request.max_tokens < RAISED_LIMIT;
     // A reply that ran out of room is asked for again in full, so its complete objects
     // count but not what is left of a cut-off one.
-    let (kept, reason) = match read_reply(&first.text, !more_room, &read) {
+    let (kept, gap) = match read_reply(&first.text, !more_room, |value| read(value, Wanted::All)) {
         Ok(value) => match value.unclear() {
             None => return Ok(value),
-            Some(reason) => (Some(value), reason),
+            Some(gap) => (Some(value), gap),
         },
-        Err(reason) => (None, reason),
+        Err(reason) => {
+            let keys = Vec::new();
+            (None, Gap { reason, keys })
+        }
     };
+    let mut wanted = Wanted::All;
 
     if more_room {
         // Repeating the cut-off text would not help. Give the model room instead.
@@ -98,18 +121,26 @@ pub async fn ask_until_clear<T: Reading>(
         let shown = clip(&first.text, 1500);
         if !shown.is_empty() {
             request.turns.push((Role::Assistant, shown));
-            request.turns.push((
-                Role::User,
+            let Gap { reason, keys } = gap;
+            let again = if keys.is_empty() {
                 format!(
                     "That reply could not be used: {reason}. Send the answer again as one JSON object with the keys described above. No other text."
-                ),
-            ));
+                )
+            } else {
+                wanted = Wanted::Open;
+                let keys: Vec<String> = keys.iter().map(|key| format!("\"{key}\"")).collect();
+                format!(
+                    "Part of that reply was missing or unclear: {reason}. The rest is fine. Send one JSON object with only {}. No other text.",
+                    keys.join(", ")
+                )
+            };
+            request.turns.push((Role::User, again));
         }
     }
     let second = match client.chat(&request).await {
         Ok(reply) => {
             reply.add_to(usage);
-            read_reply(&reply.text, true, &read)
+            read_reply(&reply.text, true, |value| read(value, wanted))
         }
         Err(error) if kept.is_none() => return Err(AskError::Provider(error)),
         Err(error) => Err(error.to_string()),
@@ -119,9 +150,8 @@ pub async fn ask_until_clear<T: Reading>(
         (Some(kept), Err(_)) => kept,
         (None, Ok(second)) => second,
         // Better part of the first reply than nothing.
-        (None, Err(reason)) => {
-            read_reply(&first.text, true, &read).map_err(|_| AskError::Unusable { reason })?
-        }
+        (None, Err(reason)) => read_reply(&first.text, true, |value| read(value, Wanted::All))
+            .map_err(|_| AskError::Unusable { reason })?,
     };
     match joined.flaw() {
         Some(reason) => Err(AskError::Unusable { reason }),

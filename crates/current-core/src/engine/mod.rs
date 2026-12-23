@@ -39,7 +39,7 @@ use crate::{
     },
     providers::{
         ChatRequest, ModelClient, Role,
-        json::{AskError, Reading, ask, ask_until_clear},
+        json::{AskError, Gap, Reading, Wanted, ask, ask_until_clear},
     },
     report::{themes, written},
     storage::{Pulse, StepRecord, Store, Writer},
@@ -233,7 +233,7 @@ impl Run {
         &self,
         (system, user): Prompt,
         temperature: f64,
-        read: impl Fn(&Value) -> Result<T, String>,
+        read: impl Fn(&Value, Wanted) -> Result<T, String>,
     ) -> Result<T, CallError> {
         let request = self.request(system, user, temperature, 2048);
         let mut usage = Usage::default();
@@ -441,7 +441,7 @@ impl Run {
                 .find(|factor| matching::mentions_value(statement, &factor.value))
                 .map(|factor| one_line(&factor.value))
         };
-        let read = |value: &Value| {
+        let read = |value: &Value, _: Wanted| {
             let text = |key: &str| {
                 parse::text(&value[key]).ok_or_else(|| format!("the key \"{key}\" is missing"))
             };
@@ -643,7 +643,8 @@ impl Run {
                     memory.as_ref(),
                     ask_open,
                 );
-                let read = |value: &Value| read_private(value, &self.config, &allowed);
+                let read =
+                    |value: &Value, wanted| read_private(value, wanted, &self.config, &allowed);
                 self.call_until_clear(prompt, self.config.temperature, read)
                     .await
                     .map(|answer| {
@@ -806,7 +807,7 @@ impl Run {
                     example,
                     allowed,
                 } = prompts::round(scene, (index, agent), self.segment(agent), self.seed, &turn);
-                let read = |value: &Value| read_turn(value, &marked, &allowed);
+                let read = |value: &Value, wanted| read_turn(value, wanted, &marked, &allowed);
                 let result = self
                     .call_until_clear(prompt, self.config.temperature, read)
                     .await
@@ -1119,12 +1120,13 @@ struct Scenario {
 }
 
 impl Reading for Scenario {
-    fn unclear(&self) -> Option<String> {
-        self.value.as_ref().map(|value| {
-            format!(
+    fn unclear(&self) -> Option<Gap> {
+        self.value.as_ref().map(|value| Gap {
+            reason: format!(
                 "the proposition states a value from the facts ({}). Say it in words instead, such as \"the proposed fee\"",
                 clip(value, 80)
-            )
+            ),
+            keys: Vec::new(),
         })
     }
 
@@ -1140,12 +1142,20 @@ impl Reading for Scenario {
 /// What a reply left open: the key and what is allowed there.
 type Open = BTreeMap<String, String>;
 
-fn describe(open: &Open) -> Option<String> {
+fn gap(open: &Open) -> Option<Gap> {
     let list: Vec<String> = open
         .iter()
         .map(|(key, allowed)| format!("\"{key}\" must be {allowed}"))
         .collect();
-    (!list.is_empty()).then(|| list.join("; "))
+    (!list.is_empty()).then(|| Gap {
+        reason: list.join("; "),
+        keys: open.keys().cloned().collect(),
+    })
+}
+
+/// Whether a reply to the second question has any of the keys it asked for.
+fn has_any(value: &Value, allowed: &Open) -> bool {
+    allowed.keys().any(|key| !value[key.as_str()].is_null())
 }
 
 /// Points that both replies left open.
@@ -1174,6 +1184,7 @@ struct PrivateAnswer {
 /// Reads whatever is clear. Fails only when nothing is.
 fn read_private(
     value: &Value,
+    wanted: Wanted,
     config: &SimulationConfig,
     allowed: &BTreeMap<String, String>,
 ) -> Result<PrivateAnswer, String> {
@@ -1193,7 +1204,13 @@ fn read_private(
             .map(|(index, outcome)| (format!("q{}", index + 1), outcome.id.clone()))
             .collect(),
     };
-    if answer.stance.is_none() && answer.opinion.is_empty() && answer.answers.is_empty() {
+    let usable = match wanted {
+        Wanted::All => {
+            answer.stance.is_some() || !answer.opinion.is_empty() || !answer.answers.is_empty()
+        }
+        Wanted::Open => has_any(value, allowed),
+    };
+    if !usable {
         return Err("the keys \"opinion\" and \"stance\" are missing".to_owned());
     }
     for (key, clear) in [
@@ -1235,8 +1252,8 @@ impl PrivateAnswer {
 }
 
 impl Reading for PrivateAnswer {
-    fn unclear(&self) -> Option<String> {
-        describe(&self.unclear)
+    fn unclear(&self) -> Option<Gap> {
+        gap(&self.unclear)
     }
 
     fn join(mut self, second: Self) -> Self {
@@ -1283,6 +1300,7 @@ struct TurnAnswer {
 /// Reads a turn. `marked` says which posts of the feed the agent reacted to before.
 fn read_turn(
     value: &Value,
+    wanted: Wanted,
     marked: &[bool],
     allowed: &BTreeMap<String, String>,
 ) -> Result<TurnAnswer, String> {
@@ -1291,7 +1309,11 @@ fn read_turn(
     let sentiment = parse::sentiment(&value["sentiment"]);
     let emotion = parse::emotion(&value["emotion"]);
     let named = value["action"].as_str().map(|a| a.trim().to_lowercase());
-    if named.is_none() && stance.is_none() && text.is_empty() {
+    let usable = match wanted {
+        Wanted::All => named.is_some() || stance.is_some() || !text.is_empty(),
+        Wanted::Open => has_any(value, allowed),
+    };
+    if !usable {
         return Err("the keys \"action\" and \"stance\" are missing".to_owned());
     }
     let target = target(&value["target"]).filter(|at| *at < marked.len());
@@ -1333,8 +1355,8 @@ fn read_turn(
 }
 
 impl Reading for TurnAnswer {
-    fn unclear(&self) -> Option<String> {
-        describe(&self.unclear)
+    fn unclear(&self) -> Option<Gap> {
+        gap(&self.unclear)
     }
 
     fn join(mut self, second: Self) -> Self {
@@ -1427,7 +1449,7 @@ mod tests {
     use serde_json::json;
 
     fn read(value: Value) -> TurnAnswer {
-        read_turn(&value, &[false; 3], &BTreeMap::new()).unwrap()
+        read_turn(&value, Wanted::All, &[false; 3], &BTreeMap::new()).unwrap()
     }
 
     #[test]
@@ -1456,14 +1478,24 @@ mod tests {
             Action::Post
         );
         assert_eq!(action(json!({"stance": "support"})), Action::Pass);
-        assert!(read_turn(&json!({"thought": "hm"}), &[false; 3], &BTreeMap::new()).is_err());
+        assert!(
+            read_turn(
+                &json!({"thought": "hm"}),
+                Wanted::All,
+                &[false; 3],
+                &BTreeMap::new()
+            )
+            .is_err()
+        );
         assert_eq!(target(&json!("post 3")), Some(2));
         assert_eq!(target(&json!("p0")), None);
     }
 
     #[test]
     fn a_post_takes_one_reaction_from_each_person() {
-        let turn = |value: Value| read_turn(&value, &[true, false], &BTreeMap::new()).unwrap();
+        let turn = |value: Value| {
+            read_turn(&value, Wanted::All, &[true, false], &BTreeMap::new()).unwrap()
+        };
         for kind in ["agree", "disagree"] {
             let again = turn(json!({"action": kind, "target": "p1"}));
             assert_eq!(again.action, Action::Pass);
@@ -1529,5 +1561,88 @@ mod tests {
                 .into_state("a".into(), 2, None)
                 .is_none()
         );
+    }
+
+    fn allowed(keys: &[&str]) -> Open {
+        keys.iter()
+            .map(|key| ((*key).to_owned(), "a word".to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn a_second_answer_fills_gaps_and_changes_nothing_else() {
+        let config = SimulationConfig {
+            outcomes: ["a", "b"]
+                .map(|id| crate::model::Outcome {
+                    id: id.into(),
+                    options: vec!["Yes".into(), "No".into()],
+                    ..Default::default()
+                })
+                .to_vec(),
+            ..SimulationConfig::default()
+        };
+        let keys = allowed(&["stance", "sentiment", "emotion", "confidence", "q1", "q2"]);
+        let read = |value: &Value, wanted| read_private(value, wanted, &config, &keys);
+        let first = read(
+            &json!({"opinion": "One.", "stance": "oppose", "sentiment": "positive", "q1": "Yes",
+                    "emotion": "purple", "confidence": "?", "q2": "It depends"}),
+            Wanted::All,
+        )
+        .unwrap();
+        assert_eq!(
+            Reading::unclear(&first).unwrap().keys,
+            ["confidence", "emotion", "q2"]
+        );
+        let second = read(
+            &json!({"opinion": "Two.", "stance": "strongly support", "sentiment": "negative",
+                    "q1": "No", "emotion": "angry", "q2": "No"}),
+            Wanted::Open,
+        )
+        .unwrap();
+        let joined = first.join(second);
+        assert_eq!(joined.opinion, "One.");
+        assert_eq!((joined.stance, joined.sentiment), (Some(-0.67), Some(0.5)));
+        assert_eq!(joined.emotion, Some(Emotion::Angry));
+        assert_eq!(joined.answers["a"], Answer::Choice("Yes".into()));
+        assert_eq!(joined.answers["b"], Answer::Choice("No".into()));
+        assert_eq!(joined.open_points(), ["confidence"]);
+        // The second question names single keys, so one of them alone is an answer.
+        assert!(read(&json!({"q2": "No"}), Wanted::Open).is_ok());
+        assert!(read(&json!({"confidence": "high"}), Wanted::Open).is_ok());
+        assert!(read(&json!({"confidence": "high"}), Wanted::All).is_err());
+        assert!(read(&json!({"opinion": "Three."}), Wanted::Open).is_err());
+    }
+
+    #[test]
+    fn a_second_turn_fills_gaps_and_changes_nothing_else() {
+        let keys = allowed(&["stance", "sentiment", "emotion"]);
+        let read = |value: &Value, wanted| read_turn(value, wanted, &[false; 3], &keys);
+        let first = read(
+            &json!({"action": "reply", "target": "p2", "text": "No.", "stance": "oppose",
+                    "reason": "Costs.", "sentiment": "7", "emotion": "angry"}),
+            Wanted::All,
+        )
+        .unwrap();
+        assert_eq!(Reading::unclear(&first).unwrap().keys, ["sentiment"]);
+        let second = read(
+            &json!({"action": "pass", "text": "Other.", "stance": "support", "reason": "New.",
+                    "sentiment": "negative", "emotion": "hopeful"}),
+            Wanted::Open,
+        )
+        .unwrap();
+        let joined = first.join(second);
+        assert_eq!(
+            (joined.action, joined.target, joined.text.as_str()),
+            (Action::Reply, Some(1), "No.")
+        );
+        assert_eq!(
+            (joined.stance, joined.reason.as_str()),
+            (Some(-0.67), "Costs.")
+        );
+        assert_eq!(joined.sentiment, Some(-0.5));
+        assert_eq!(joined.emotion, Some(Emotion::Angry));
+        assert!(joined.unclear.is_empty());
+        assert!(read(&json!({"sentiment": "mixed"}), Wanted::Open).is_ok());
+        assert!(read(&json!({"text": "Hi"}), Wanted::Open).is_err());
     }
 }
