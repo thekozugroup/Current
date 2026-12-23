@@ -10,7 +10,7 @@ import {
 } from "../state/library";
 import { currentSimulation, navigate, openSpace, selectedSpace } from "../state/router";
 import { runSimulation } from "../state/simulation-actions";
-import { Dialog, Input } from "../ui";
+import { counted, Dialog, Input } from "../ui";
 
 type Naming =
   | { kind: "create-space" }
@@ -93,7 +93,7 @@ function removalTitle(task: Removal | null): string {
   if (task.kind === "simulation") return `Delete “${task.simulation.name}”?`;
   const count = simulationsIn(task.space.id).length;
   if (count === 0) return `Delete “${task.space.name}”?`;
-  return `Delete “${task.space.name}” and its ${count === 1 ? "simulation" : `${count} simulations`}?`;
+  return `Delete “${task.space.name}” and its ${count === 1 ? "simulation" : counted(count, "simulation", "simulations")}?`;
 }
 
 function removalMessage(task: Removal | null): string {

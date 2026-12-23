@@ -1,7 +1,7 @@
 import { describe, expect, test, type App } from "nsh/test";
-import { UNPRICED, UNRUNNABLE } from "../fake-core";
+import { AGENT_QUESTION, CONTESTED, RACED, REMOTE, RUN_ELSEWHERE, UNPRICED, UNRUNNABLE } from "../fake-core";
 import type { Setting } from "../FakeApp";
-import { openFake } from "../open-fake";
+import { choose, openFake } from "../open-fake";
 import { fillScenario, typeInto } from "./fill";
 
 const QUESTION = "What do you want to find out?";
@@ -20,7 +20,7 @@ async function editSetup(name: string, item = "Edit Setup"): Promise<App> {
   await app.press("label:Expand City transit");
   await app.press("label:Expand Pricing changes");
   await app.rightClick(`role:tree >> text:${name}`);
-  await app.press(`role:menuitem[${item}]`);
+  await choose(app, `role:menuitem[${item}]`);
   return app;
 }
 
@@ -83,11 +83,16 @@ describe("a new simulation", () => {
     expect(app.shows("role:button[Add event]")).toBe(false);
   });
 
-  test("shows the problem that only the core knows, and saves over the first attempt", async () => {
+  test("shows an endpoint that cannot be used at the Endpoint field, and creates no draft", async () => {
     const app = await newForm();
     await typeInto(app, QUESTION, UNRUNNABLE);
     await app.press("id:setup-run");
     await app.waitFor("text:The endpoint for this simulation was deleted. Choose another one.");
+    expect(app.accessibility("id:setup-endpoint")?.description).toBe(
+      "The endpoint for this simulation was deleted. Choose another one.",
+    );
+    await app.press("label:Expand Pricing changes");
+    expect(app.count(row(UNRUNNABLE))).toBe(0);
     await app.clear(`label:${QUESTION}`);
     await typeInto(app, QUESTION, "Will members renew?");
     await app.press("id:setup-run");
@@ -131,44 +136,93 @@ describe("people", () => {
     expect(app.value("label:Name of segment 1")).toBe("Neighbours");
   });
 
-  test("wants shares of 100 to run, not to save", async () => {
+  test("wants at least one share above 0 to run, and names of their own", async () => {
     const app = await newForm();
     await typeInto(app, QUESTION, "Will members renew?");
     await app.press("role:button[Add segment]");
     await typeInto(app, "Name of segment 1", "Neighbours");
     await app.clear("label:Share of Neighbours in percent");
-    await app.type("label:Share of Neighbours in percent", "40");
-    await app.waitFor("text:Shares add up to 40%");
+    await app.type("label:Share of Neighbours in percent", "0");
     await app.press("id:setup-run");
-    await app.waitFor("text:/40% in total/");
-    await app.press("role:button[Split evenly]");
-    await app.waitFor("text:Shares add up to 100%");
+    await app.waitFor("text:0% in total. Give at least one segment a share above 0.");
+    await app.clear("label:Share of Neighbours in percent");
+    await app.type("label:Share of Neighbours in percent", "40");
+    await app.waitFor("text:Shares add up to 40%. The number of people is divided in proportion.");
+    await app.press("role:button[Add segment]");
+    await typeInto(app, "Name of segment 2", "neighbours");
+    await app.press("id:setup-run");
+    await app.waitFor("text:Give each segment a different name.");
+    await app.type("label:Name of segment 2", "Visitors");
     await app.press("id:setup-run");
     await app.waitFor("role:tab[Overview]");
   });
 
-  test("shows the core's warnings about small groups", async () => {
-    const app = await newForm();
-    await typeInto(app, QUESTION, "Will members renew?");
-    await app.press("role:button[Suggest segments]");
-    await app.waitFor("label:Name of segment 3");
+  test("shows the core's one warning about small groups, whatever their number", async () => {
+    const app = await newForm({ size: { width: 880, height: 560 } });
+    await app.press("role:button[Add segment]");
+    await typeInto(app, "Name of segment 1", "Members");
+    await app.press("role:button[Add segment]");
+    const share = async (segment: string, percent: string): Promise<void> => {
+      await app.clear(`label:Share of ${segment} in percent`);
+      await app.type(`label:Share of ${segment} in percent`, percent);
+    };
+    const low = (): boolean => app.layout("id:setup-footer")!.height < 98;
+    await share("Members", "4");
+    await share("segment 2", "96");
+    await app.waitFor("text:/^“Members” gets 1 person\\. Results for fewer than 3 people say very little/");
+    expect(low()).toBe(true);
     await app.clear("id:setup-size");
-    await app.type("id:setup-size", "6");
-    await app.waitFor("text:/gets 2 people/");
-    expect(app.count("text:/gets 2 people/")).toBe(3);
+    await app.type("id:setup-size", "4");
+    await share("Members", "50");
+    await share("segment 2", "50");
+    await app.waitFor("text:/^2 segments get fewer than 3 people each/");
+    expect(low()).toBe(true);
+    for (let i = 0; i < 10; i++) await app.press("role:button[Add segment]");
+    await app.waitFor("text:/^12 segments get fewer than 3 people each/");
+    expect(low()).toBe(true);
     expect(app.shows("text:/^and .* more$/")).toBe(false);
   });
 
   test("shows three warnings at most, and one where the window is short", async () => {
     for (const [height, shown] of [[780, 3], [560, 1]] as const) {
       const app = await newForm({ size: { width: 880, height } });
+      await typeInto(app, QUESTION, "Will members renew?");
+      await typeInto(app, "Statement (optional)", "Paying $55 on May 1 for 12 months is fair.");
+      const values = [["Fee", "$55"], ["Date", "May 1"], ["Term", "12 months"]] as const;
+      for (const [index, [name, value]] of values.entries()) {
+        if (index > 0) await app.press("role:button[Add factor]");
+        await typeInto(app, `Name of factor ${index + 1}`, name);
+        await typeInto(app, `Value of ${name}`, value);
+      }
       await app.clear("id:setup-size");
-      await app.type("id:setup-size", "5");
-      for (let i = 0; i < 5; i++) await app.press("role:button[Add segment]");
-      await app.waitFor(`text:and ${5 - shown} more`);
-      expect(app.count("text:/gets 1 person/")).toBe(shown);
+      await app.type("id:setup-size", "4");
+      await app.press("role:button[Add segment]");
+      await app.press("role:button[Add segment]");
+      await app.press("role:button[Save draft]");
+      await app.waitFor(row("Will members renew"));
+      await app.waitFor("label:Value of Fee");
+      for (const [name] of values) {
+        await app.clear(`label:Value of ${name}`);
+        await typeInto(app, `Value of ${name}`, "Another");
+      }
+      await app.waitFor(`text:and ${4 - shown} more`);
+      expect(app.count("text:/^Your statement mentions/")).toBe(shown - 1);
       if (height === 560) expect(app.layout("id:setup-footer")!.height).toBeLessThan(98);
     }
+  });
+
+  test("shows a failed suggestion with the endpoint's own words under it", async () => {
+    const app = await newForm({ endpoints: 3 });
+    await typeInto(app, QUESTION, "Will members renew?");
+    await app.press("id:setup-endpoint");
+    await choose(app, "role:option[Office server]");
+    await app.type("id:setup-model-input", "house");
+    await choose(app, "text:Use “house”");
+    await app.press("role:button[Suggest segments]");
+    await app.waitFor("text:The endpoint rejected the API key (401). Check the key in Settings.");
+    expect(app.count(`text:The endpoint answered: “${REMOTE}”`)).toBe(1);
+    await app.press("role:button[Fetch models]");
+    await app.waitUntil(() => app.count(`text:The endpoint answered: “${REMOTE}”`) === 2);
   });
 });
 
@@ -265,13 +319,214 @@ describe("problems", () => {
   });
 });
 
+describe("saving", () => {
+  test("is confirmed the first time and every other, as good news", async () => {
+    const app = await newForm();
+    await typeInto(app, QUESTION, "Will members renew?");
+    expect(app.shows("id:setup-saved")).toBe(false);
+    const confirmed = async (): Promise<void> => {
+      await app.press("role:button[Save draft]");
+      await app.waitFor("id:setup-saved >> text:Draft saved");
+      expect(app.shows("id:setup-saved >> id:setup-saved-mark")).toBe(true);
+      // The mark of a problem belongs to the count of problems, which is not there.
+      expect(app.shows("id:setup-problems")).toBe(false);
+    };
+    await confirmed();
+    await app.waitFor(row("Will members renew"));
+    expect(app.shows("id:setup-saved")).toBe(true);
+    await app.type("id:setup-question", " In May?");
+    await app.waitFor("id:setup-saved", { state: "gone" });
+    await confirmed();
+    // Coming back to it later is no news.
+    await app.press(row("City transit"));
+    await app.press(row("Will members renew"));
+    await app.waitFor("id:setup-question");
+    expect(app.shows("id:setup-saved")).toBe(false);
+  });
+});
+
+test("a quiet button's text stands on the edge of its column", async () => {
+  const app = await newForm();
+  const edge = app.layout("label:/^Value of factor 1/")!.x;
+  expect(Math.abs(app.layout("text:Add note")!.x - edge) <= 1).toBe(true);
+});
+
+describe("the estimate", () => {
+  test("says how far a run can go", async () => {
+    const app = await newForm();
+    // 24 people asked 4 times, 6 rounds of 15 and 6 more calls. 48 second questions at most.
+    await app.waitFor("text:About 192 model calls, 240 at most, and 160,000 tokens");
+  });
+
+  test("clears what an edit elsewhere in the form put right", async () => {
+    const app = await newForm();
+    await typeInto(app, QUESTION, "Will members renew?");
+    await app.press("role:button[Add outcome]");
+    await typeInto(app, "Question to ask", "How likely?");
+    await app.press("label:Scale");
+    await app.clear("label:Lowest");
+    await app.type("label:Lowest", "10");
+    await app.press("id:setup-run");
+    await app.waitFor("text:Set the highest value above the lowest.");
+    await app.clear("label:Lowest");
+    await app.type("label:Lowest", "1");
+    await app.waitFor("text:Set the highest value above the lowest.", { state: "gone" });
+  });
+});
+
+describe("a change made somewhere else", () => {
+  const title = "text:This setup was changed somewhere else";
+  /** A saved draft an agent changes before it is saved again. */
+  const contested = async (): Promise<App> => {
+    const app = await newForm();
+    await typeInto(app, QUESTION, CONTESTED);
+    await app.press("role:button[Save draft]");
+    await app.waitFor(row(CONTESTED));
+    await app.waitFor("id:setup-question");
+    await app.type("id:setup-question", " fee");
+    return app;
+  };
+
+  test("is saved over with Keep mine, and saving goes on from there", async () => {
+    const app = await contested();
+    await app.press("role:button[Save draft]");
+    await app.waitFor(title);
+    await app.keyboard.press("escape");
+    await app.waitFor(title, { state: "gone" });
+    expect(app.value("id:setup-question")).toBe(`${CONTESTED} fee`);
+    await app.press("role:button[Save draft]");
+    await app.waitFor(title);
+    // Return keeps mine, as the filled button says.
+    await app.keyboard.press("enter");
+    await app.waitFor("text:Draft saved");
+    await app.type("id:setup-question", " now");
+    await app.press("role:button[Save draft]");
+    await app.waitFor("text:Draft saved");
+    expect(app.shows(title)).toBe(false);
+    await app.press(row("City transit"));
+    await app.press(row(CONTESTED));
+    await app.waitFor("id:setup-question");
+    expect(app.value("id:setup-question")).toBe(`${CONTESTED} fee now`);
+  });
+
+  test("takes the form's place with Load theirs, and can be edited on", async () => {
+    const app = await contested();
+    await app.press("role:button[Save draft]");
+    await app.press("role:dialog >> role:button[Load theirs]");
+    await app.waitUntil(() => app.value("id:setup-question") === AGENT_QUESTION);
+    await app.type("id:setup-question", " And you?");
+    await app.press("role:button[Save draft]");
+    await app.waitFor("text:Draft saved");
+    expect(app.shows(title)).toBe(false);
+  });
+
+  test("asks on leaving too, and Cancel stays", async () => {
+    const app = await contested();
+    await app.press("role:button[Settings]");
+    await app.press("role:dialog >> role:button[Save draft]");
+    await app.waitFor(title);
+    await app.press("role:dialog >> role:button[Cancel]");
+    expect(app.shows("role:header[Settings]")).toBe(false);
+    await app.press("role:button[Settings]");
+    await app.press("role:dialog >> role:button[Save draft]");
+    await app.press("role:dialog >> role:button[Keep mine]");
+    await app.waitFor("role:header[Settings]");
+  });
+
+  test("between saving and running asks as well, and Keep mine runs", async () => {
+    for (const [choice, asked] of [["Keep mine", RACED], ["Load theirs", AGENT_QUESTION]] as const) {
+      const app = await newForm();
+      await typeInto(app, QUESTION, RACED);
+      await app.press("id:setup-run");
+      await app.waitFor(title);
+      await app.press(`role:dialog >> role:button[${choice}]`);
+      if (choice === "Keep mine") {
+        await app.waitFor("role:tab[Overview]");
+        await app.waitFor("label:Round 0 of 6");
+      } else {
+        await app.waitUntil(() => app.value("id:setup-question") === asked);
+        expect(app.enabled("id:setup-run")).toBe(true);
+      }
+    }
+  });
+
+  test("says so when it was a run, whose results saving deletes", async () => {
+    const app = await newForm();
+    await typeInto(app, QUESTION, RUN_ELSEWHERE);
+    await app.press("role:button[Save draft]");
+    await app.waitFor(row(RUN_ELSEWHERE));
+    await app.waitFor("id:setup-question");
+    await app.type("id:setup-question", " now");
+    await app.press("role:button[Save draft]");
+    await app.waitFor("text:/Keeping yours deletes what that run collected/");
+    await app.press("role:dialog >> role:button[Keep mine]");
+    await app.waitFor("text:Draft saved");
+    expect(app.count("label:Not run yet")).toBe(2);
+  });
+
+  test("is not what a run of the form is: its copy, and it once stopped, save and run again unasked", async () => {
+    const app = await newForm();
+    await typeInto(app, QUESTION, "Will members renew?");
+    await app.press("role:button[Save draft]");
+    await app.waitFor(row("Will members renew"));
+    await app.waitFor("id:setup-question");
+    await app.press("id:setup-run");
+    await app.waitFor("role:button[Stop]");
+
+    await app.press("id:page-menu");
+    await choose(app, "role:menuitem[Duplicate]");
+    await app.waitFor(row("Will members renew copy"));
+    await app.waitFor("id:setup-question");
+    for (const more of [" In May?", " Or June?"]) {
+      await app.type("id:setup-question", more);
+      await app.press("role:button[Save draft]");
+      await app.waitFor("text:Draft saved");
+      expect(app.shows("role:dialog")).toBe(false);
+    }
+
+    // The original started once, so its revision is past the one its form had.
+    await app.press(row("Will members renew"));
+    await app.press("role:button[Stop]");
+    await app.press("role:button[Run again]");
+    await app.press("role:button[Delete and run]");
+    await app.press("role:button[Stop]");
+    await app.waitFor("role:button[Run again]");
+    await app.press("id:page-menu");
+    await choose(app, "role:menuitem[Edit Setup]");
+    await app.waitFor("id:setup-question");
+    await app.type("id:setup-question", " Really?");
+    await app.press("role:button[Save draft]");
+    await app.press("role:button[Delete and save]");
+    await app.waitFor("text:Draft saved");
+    expect(app.shows(title)).toBe(false);
+    await app.press("id:setup-run");
+    await app.waitFor("role:button[Stop]");
+    expect(app.shows(title)).toBe(false);
+  });
+
+  test("in the sidebar of this window asks nothing", async () => {
+    const app = await editSetup("Annual billing by default", "Open");
+    await app.waitFor("id:setup-question");
+    await app.press("id:page-menu");
+    await choose(app, "role:menuitem[Rename…]");
+    await app.type("id:name-field", "Yearly billing");
+    await app.keyboard.press("enter");
+    await app.waitFor(row("Yearly billing"));
+    await app.type("id:setup-question", " Soon?");
+    await app.press("role:button[Save draft]");
+    await app.waitFor("text:Draft saved");
+    expect(app.shows(title)).toBe(false);
+    expect(app.shows(row("Yearly billing"))).toBe(true);
+  });
+});
+
 describe("the model", () => {
   test("is the endpoint's default one, and can be typed", async () => {
     const app = await newForm();
     expect(app.value("id:setup-model-input")).toBe("gpt-5-mini");
     await app.clear("id:setup-model-input");
     await app.type("id:setup-model-input", "house-model");
-    await app.press("text:Use “house-model”");
+    await choose(app, "text:Use “house-model”");
     await typeInto(app, QUESTION, "Will members renew?");
     await app.press("role:button[Save draft]");
     await app.waitFor(row("Will members renew"));
@@ -287,11 +542,11 @@ describe("the model", () => {
     expect(app.shows("text:To get suggestions, add an endpoint.")).toBe(true);
     await app.press("id:setup-footer >> role:button[Add endpoint…]");
     await app.press("id:endpoint-preset");
-    await app.press("role:option[Ollama]");
+    await choose(app, "role:option[Ollama]");
     await app.press("role:button[Fetch models]");
     await app.waitFor("text:/models found/");
     await app.press("id:endpoint-model");
-    await app.press("role:option[llama3.3]");
+    await choose(app, "role:option[llama3.3]");
     await app.press("id:endpoint-save");
     await app.waitFor("id:setup-endpoint");
     expect(app.shows("id:setup-endpoint >> text:Ollama")).toBe(true);
@@ -331,10 +586,10 @@ describe("leaving with unsaved changes", () => {
 describe("a simulation that has run", () => {
   test("shows a complete one to read, and copies it to change", async () => {
     const app = await editSetup("Raise the monthly plan to $49", "Show Setup");
-    await app.waitFor("role:button[Duplicate to change]");
+    await app.waitFor("role:button[Duplicate]");
     expect(app.shows("text:$49, up from $39")).toBe(true);
     expect(app.shows("id:setup-run")).toBe(false);
-    await app.press("role:button[Duplicate to change]");
+    await app.press("role:button[Duplicate]");
     await app.waitFor(row("Raise the monthly plan to $49 copy"));
     await app.waitFor("label:Value of Monthly price");
     expect(app.value("label:Value of Monthly price")).toBe("$49, up from $39");

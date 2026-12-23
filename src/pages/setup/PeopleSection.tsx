@@ -1,6 +1,6 @@
 import { Text, untracked, View } from "nsh";
 import { Plus } from "nsh-icon-lucide";
-import { Button, FieldLabel, FieldMessage, Input, Notice, NumberField } from "../../ui";
+import { Button, exactPercent, FieldLabel, FieldMessage, Input, Notice, NumberField, people } from "../../ui";
 import { errorKey, LIMITS, newSegment, shareTotal, splitEvenly, type SegmentRow } from "./form";
 import { Anchor, ColumnLabel, RemoveButton, RemovedNotice, Section } from "./parts";
 import type { Setup } from "./setup";
@@ -17,7 +17,7 @@ function Segment(props: { setup: Setup; segment: SegmentRow; index: number }) {
   const called = () => props.segment.name.trim() || `segment ${props.index + 1}`;
   const example = () => examples[props.index % examples.length]!;
   const key = (input: string) => errorKey("segments", id, input);
-  const people = () => setup.estimate()?.segments.find((one) => one.segmentId === id)?.size;
+  const size = () => setup.estimate()?.segments.find((one) => one.segmentId === id)?.size;
   return (
     <Anchor at={setup.anchor(`segments.${id}`)}>
       <View class="gap-2">
@@ -53,7 +53,7 @@ function Segment(props: { setup: Setup; segment: SegmentRow; index: number }) {
           />
           <View class="h-7 w-[72px] justify-center">
             <Text class="text-right text-sm tabular-nums text-subtle-foreground">
-              {people() === undefined ? "" : people() === 1 ? "1 person" : `${people()} people`}
+              {size() === undefined ? "" : people(size()!)}
             </Text>
           </View>
           <RemoveButton label={`Remove ${called()}`} onPress={() => setup.removeRow("segments", id, `Segment ${props.index + 1}`)} />
@@ -132,7 +132,7 @@ export function PeopleSection(props: { setup: Setup }) {
                   <Notice
                     live
                     tone={setup.error("shares") ? "danger" : "warning"}
-                    message={setup.error("shares") ? `${total()}% in total. ${setup.error("shares")}` : `Shares add up to ${total()}%`}
+                    message={setup.error("shares") ? `${exactPercent((total() ?? 0) / 100)} in total. ${setup.error("shares")}` : `Shares add up to ${exactPercent((total() ?? 0) / 100)}. The number of people is divided in proportion.`}
                   />
                 </If>
               </View>
@@ -159,8 +159,8 @@ export function PeopleSection(props: { setup: Setup }) {
           </View>
           <FieldMessage hint={setup.suggestBlocked() ?? undefined} />
         </View>
-        <If when={setup.suggestError() !== null}>
-          <Notice live tone="danger" message={setup.suggestError() ?? ""} />
+        <If when={setup.suggestError()}>
+          {(failure) => <Notice live tone="danger" message={failure().message} remoteText={failure().remoteText} />}
         </If>
         <If when={setup.replaced() !== null}>
           <Notice live tone="plain" message="The suggested segments took the place of yours.">

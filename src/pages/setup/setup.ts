@@ -5,7 +5,7 @@ import { createSpace, refreshLibrary, reportError, simulations, spaces } from ".
 import { lastEndpoint } from "../../state/preferences";
 import { fetchModels, providers } from "../../state/providers";
 import { navigate } from "../../state/router";
-import type { Focusable } from "../../ui";
+import { counted, type Focusable } from "../../ui";
 import {
   blankForm,
   configFrom,
@@ -13,7 +13,6 @@ import {
   errorsFrom,
   formFrom,
   hasText,
-  missingFor,
   nameFrom,
   sameSetup,
   type EventRow,
@@ -64,8 +63,23 @@ const ROW_INPUTS: Record<RowList, string[]> = {
 /** Inputs that Advanced hides while it is closed. */
 const ADVANCED = ["activeShare", "temperature", "concurrency", "seed"];
 
-/** The state of one setup form: what it holds, what is wrong with it, what it costs, and saving and running it. */
-export function createSetup(saved: Simulation | null, spaceId: string | null) {
+/** Inputs of the form alone, which the core's check of a setup says nothing about. */
+const OWN_CHECKS = ["space", "name"];
+
+/** What to do about a change someone else saved: save the form over it, show it instead, or neither. */
+export type ConflictChoice = "mine" | "theirs" | "cancel";
+
+/** A change made elsewhere that is in the way. `ran` when the simulation was run since, so saving deletes results. */
+interface Conflict {
+  ran: boolean;
+  answer: (choice: ConflictChoice) => void;
+}
+
+/**
+ * The state of one setup form: what it holds, what is wrong with it, what it costs, and saving and running it.
+ * `showSaved` puts a newer version of the simulation in the place of this form.
+ */
+export function createSetup(saved: Simulation | null, spaceId: string | null, showSaved: (theirs: Simulation) => void) {
   const form = signal<FormValues>(saved ? formFrom(saved.config) : blankForm());
   const name = signal(saved?.name ?? "");
   const space = signal<string | null>(saved?.spaceId ?? spaceId ?? usualSpace());
@@ -79,8 +93,9 @@ export function createSetup(saved: Simulation | null, spaceId: string | null) {
   /** The core could not work the last estimate out, though no input is wrong. */
   const estimateFailed = signal(false);
   const busy = signal<"save" | "run" | null>(null);
-  const justSaved = signal(false);
   const resumed = saved && resumeAt?.id === saved.id ? resumeAt : null;
+  // The first save brings a draft to its own page, which then is what says so.
+  const justSaved = signal(resumed !== null);
   resumeAt = null;
   const advancedOpen = signal(resumed?.advanced ?? false);
 
@@ -95,6 +110,8 @@ export function createSetup(saved: Simulation | null, spaceId: string | null) {
   const savedContent = signal(untracked(content));
   /** The setup as the core has it. */
   let savedConfig: SimulationConfig | null = saved ? untracked(config) : null;
+  /** The simulation as the core answered last. Its revision tells whether someone else changed it since. */
+  let stored: Simulation | null = saved;
   const dirty = computed(() => content() !== savedContent());
 
   const provider = computed(() => providers().find((one) => one.id === form().providerId) ?? null);
@@ -159,6 +176,13 @@ export function createSetup(saved: Simulation | null, spaceId: string | null) {
   const showErrors = (next: FormErrors): void => {
     errors.set(next);
     showFirstProblem();
+  };
+  /** Brings the problems on screen up to date after an edit. New ones wait for the next press on Run. */
+  const refreshErrors = (now: FormErrors): void => {
+    const still = Object.entries(errors()).flatMap(([key, message]) =>
+      OWN_CHECKS.includes(key) ? [[key, message]] : key in now ? [[key, now[key]!]] : [],
+    );
+    errors.set(Object.fromEntries(still));
   };
   /** Shows what went wrong with a request: at the inputs it names, else over the foot of the window. */
   const showFailure = (reason: unknown, sent: SimulationConfig): void => {
@@ -242,6 +266,7 @@ export function createSetup(saved: Simulation | null, spaceId: string | null) {
             estimate.set(next);
             estimateFailed.set(false);
             liveErrors.set({});
+            refreshErrors(errorsFrom(next.problems, sent));
           });
         })
         .catch((reason: unknown) => {
@@ -274,36 +299,75 @@ export function createSetup(saved: Simulation | null, spaceId: string | null) {
         if (space() === spaceWas) space.set(listed.spaceId);
         savedContent.set(JSON.stringify([listed.spaceId, newWas, nameNow, setupWas]));
       });
+      if (stored) stored = { ...stored, name: listed.name, spaceId: listed.spaceId };
     });
   });
 
   // Saving and running
 
-  /** Creates or updates the simulation. Resolves with its id, or `null` with the problems shown. */
-  const persist = async (): Promise<string | null> => {
-    const sent = config();
+  /** Waits for the person to choose, while someone else's change is in the way. */
+  const conflict = signal<Conflict | null>(null);
+  const settleConflict = (choice: ConflictChoice): void => {
+    const now = conflict();
+    conflict.set(null);
+    now?.answer(choice);
+  };
+  cleanup(() => settleConflict("cancel"));
+
+  /**
+   * Deals with a refusal because of a change made elsewhere. Resolves with how to go on: `again` when nothing
+   * the form shows was changed, `mine` to save over the change, or `null` to stop. Any other failure is thrown.
+   */
+  const afterConflict = async (reason: unknown): Promise<"again" | "mine" | null> => {
+    const known = stored;
+    if (known === null || normalizeError(reason).code !== "conflict") throw reason;
+    const theirs = await request("simulations/get", { id: known.id });
+    if (theirs.revision === known.revision) throw reason;
+    // Each start of a run raises the revision too. Of one that is going the core says so itself.
+    const ran = theirs.status !== known.status && theirs.status !== "draft";
+    const same = theirs.name === known.name && sameSetup(theirs.config, known.config);
+    if (theirs.status === "running" || (same && !ran)) {
+      stored = theirs;
+      return "again";
+    }
+    const choice = await new Promise<ConflictChoice>((answer) => conflict.set({ ran, answer }));
+    if (choice === "mine") return "mine";
+    if (choice === "theirs") {
+      // Nothing here is to be kept, so leaving this form asks nothing.
+      savedContent.set(content());
+      showSaved(theirs);
+    }
+    return null;
+  };
+
+  const spaceProblem = (): FormErrors => {
+    if (newSpace() !== null) return newSpace()!.trim() ? {} : { space: "Name the new space, or choose one you have." };
+    return space() === null ? { space: "Choose a space for this simulation." } : {};
+  };
+
+  /**
+   * Creates or updates the simulation with the setup `sent`. `over` saves it over whatever is there by now.
+   * Resolves with its id, or `null` with the problems shown.
+   */
+  const persist = async (sent: SimulationConfig, over = false): Promise<string | null> => {
+    const problem = spaceProblem();
+    if ("space" in problem) {
+      showErrors(problem);
+      return null;
+    }
     if (newSpace() !== null) {
-      const wanted = newSpace()!.trim();
-      if (!wanted) {
-        showErrors({ space: "Name the new space, or choose one you have." });
-        return null;
-      }
-      const made = await createSpace(wanted);
+      const made = await createSpace(newSpace()!.trim());
       if (!made) return null;
       batch(() => {
         space.set(made.id);
         newSpace.set(null);
       });
     }
-    const spaceNow = space();
-    if (spaceNow === null) {
-      showErrors({ space: "Choose a space for this simulation." });
-      return null;
-    }
+    const spaceNow = space()!;
     const nameNow = name().trim() || nameFrom(sent.question);
     const now = id();
+    const unchanged = !over && savedConfig !== null && sameSetup(sent, savedConfig);
     try {
-      const unchanged = savedConfig !== null && sameSetup(sent, savedConfig);
       const answer =
         now === null
           ? await request("simulations/create", { spaceId: spaceNow, name: nameNow, config: sent })
@@ -312,9 +376,11 @@ export function createSetup(saved: Simulation | null, spaceId: string | null) {
               spaceId: spaceNow,
               name: nameNow,
               ...(unchanged ? {} : { config: sent }),
+              ...(over ? {} : { expectedRevision: stored?.revision }),
             });
       if (!unchanged) discards = false;
       savedConfig = sent;
+      stored = answer;
       const typedName = name().trim() ? answer.name : "";
       givenName = typedName ? null : answer.name;
       batch(() => {
@@ -328,15 +394,20 @@ export function createSetup(saved: Simulation | null, spaceId: string | null) {
       await refreshLibrary();
       return answer.id;
     } catch (reason) {
-      showFailure(reason, sent);
-      return null;
+      try {
+        const next = await afterConflict(reason);
+        return next === null ? null : await persist(sent, next === "mine");
+      } catch (failure) {
+        showFailure(failure, sent);
+        return null;
+      }
     }
   };
 
   const save = async (): Promise<boolean> => {
     if (busy() !== null) return false;
     busy.set("save");
-    const savedId = await persist();
+    const savedId = await persist(config());
     batch(() => {
       busy.set(null);
       justSaved.set(savedId !== null);
@@ -344,20 +415,43 @@ export function createSetup(saved: Simulation | null, spaceId: string | null) {
     return savedId !== null;
   };
 
-  /** Saves, starts the run and shows its Overview. */
+  /** What keeps the setup from running, by input. The core answers for the setup and the form for the space. */
+  const problemsOf = async (sent: SimulationConfig): Promise<FormErrors> => {
+    try {
+      const { problems } = await request("simulations/estimate", { id: id(), config: sent });
+      return { ...spaceProblem(), ...errorsFrom(problems, sent) };
+    } catch (reason) {
+      // A check that failed for another reason stops nothing: starting the run checks the same again.
+      return { ...spaceProblem(), ...errorsFrom(normalizeError(reason).fields, sent) };
+    }
+  };
+
+  /** Starts the saved simulation `started`. Resolves with whether it runs. */
+  const start = async (started: string, sent: SimulationConfig): Promise<boolean> => {
+    try {
+      await request("simulations/run", { id: started, expectedRevision: stored?.revision });
+      return true;
+    } catch (reason) {
+      const next = await afterConflict(reason);
+      if (next === null) return false;
+      if (next === "mine" && (await persist(sent, true)) === null) return false;
+      return start(started, sent);
+    }
+  };
+
+  /** Checks the setup, saves it, starts the run and shows its Overview. A setup that cannot run leaves no draft. */
   const run = async (): Promise<void> => {
     if (busy() !== null) return;
     const sent = config();
-    const missing = missingFor(sent, provider()?.defaultModel ?? "");
-    if (missing.length > 0) {
-      showErrors(errorsFrom(missing, sent));
-      return;
-    }
     busy.set("run");
     try {
-      const started = await persist();
-      if (started === null) return;
-      await request("simulations/run", { id: started });
+      const problems = await problemsOf(sent);
+      if (Object.keys(problems).length > 0) {
+        showErrors(problems);
+        return;
+      }
+      const started = await persist(sent);
+      if (started === null || !(await start(started, sent))) return;
       await refreshLibrary();
       navigate({ page: "simulation", simulationId: started, tab: "overview" });
     } catch (reason) {
@@ -370,7 +464,7 @@ export function createSetup(saved: Simulation | null, spaceId: string | null) {
   // Help from the chosen model
 
   const suggesting = signal(false);
-  const suggestError = signal<string | null>(null);
+  const suggestError = signal<ApiError | null>(null);
   /** The segments a suggestion took the place of, to bring back. */
   const replaced = signal<SegmentRow[] | null>(null);
   /** Why segments cannot be suggested yet, or `null`. */
@@ -395,14 +489,14 @@ export function createSetup(saved: Simulation | null, spaceId: string | null) {
         if (before.some((segment) => segment.name.trim() || segment.description.trim())) replaced.set(before);
       });
     } catch (reason) {
-      suggestError.set(normalizeError(reason).message);
+      suggestError.set(normalizeError(reason));
     } finally {
       suggesting.set(false);
     }
   };
 
   const fetching = signal(false);
-  const modelsNote = signal<{ error: boolean; text: string } | null>(null);
+  const modelsNote = signal<{ error: boolean; text: string; remoteText?: string | null } | null>(null);
   const loadModels = async (): Promise<void> => {
     const chosen = provider();
     if (!chosen) return;
@@ -412,10 +506,11 @@ export function createSetup(saved: Simulation | null, spaceId: string | null) {
     });
     try {
       const found = await fetchModels(chosen.id);
-      const text = found.length === 1 ? "1 model found." : `${found.length} models found.`;
+      const text = `${counted(found.length, "model", "models")} found.`;
       modelsNote.set({ error: false, text: found.length === 0 ? "The endpoint lists no models. Type a name." : text });
     } catch (reason) {
-      modelsNote.set({ error: true, text: normalizeError(reason).message });
+      const { message, remoteText } = normalizeError(reason);
+      modelsNote.set({ error: true, text: message, remoteText });
     } finally {
       fetching.set(false);
     }
@@ -474,6 +569,9 @@ export function createSetup(saved: Simulation | null, spaceId: string | null) {
     undoRemoval,
     save,
     run,
+    /** Whether someone else's change waits for the person to choose. */
+    conflict: (): Conflict | null => conflict(),
+    settleConflict,
     suggesting,
     suggestError,
     suggestBlocked,

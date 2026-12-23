@@ -1,12 +1,10 @@
 import { describe, expect, test } from "nsh/test";
-import type { SimulationConfig } from "../../src/api/types";
 import {
   blankForm,
   configFrom,
   errorsFrom,
   formFrom,
   inputOf,
-  missingFor,
   nameFrom,
   newEvent,
   newFactor,
@@ -27,7 +25,6 @@ const filled = (): FormValues => ({
   providerId: "p1",
   model: "gpt-5-mini",
 });
-const fields = (config: SimulationConfig, model = ""): string[] => missingFor(config, model).map(({ field }) => field);
 
 describe("what the form sends", () => {
   test("starts with 24 people, 6 rounds and nothing else", () => {
@@ -85,45 +82,6 @@ describe("what the form sends", () => {
   });
 });
 
-describe("what a run needs", () => {
-  test("nothing more than a question, an endpoint and a model", () => {
-    expect(fields(configFrom(filled()))).toEqual([]);
-    expect(fields(configFrom(blankForm()))).toEqual(["config.question", "config.providerId"]);
-  });
-
-  test("a model unless the endpoint has a default one", () => {
-    const config = configFrom({ ...filled(), model: "" });
-    expect(fields(config)).toEqual(["config.model"]);
-    expect(fields(config, "gpt-5-mini")).toEqual([]);
-  });
-
-  test("whole rows", () => {
-    const config = configFrom({
-      ...filled(),
-      factors: [{ ...newFactor(), name: "Price" }],
-      segments: [{ ...newSegment(), share: 100 }],
-      outcomes: [newOutcome(), { ...newOutcome(), kind: "scale", prompt: "How likely?", scaleMin: 5, scaleMax: 5 }],
-      events: [newEvent(9)],
-    });
-    expect(fields(config)).toEqual([
-      "config.factors[0].value",
-      "config.population.segments[0].name",
-      "config.outcomes[0].prompt",
-      "config.outcomes[0].options",
-      "config.outcomes[1].scaleMax",
-      "config.events[0].content",
-      "config.events[0].round",
-    ]);
-  });
-
-  test("shares that add up to 100", () => {
-    const segments = [40, 40].map((share, index) => ({ ...newSegment(), name: `Group ${index}`, share }));
-    expect(shareTotal(segments)).toBe(80);
-    expect(fields(configFrom({ ...filled(), segments }))).toEqual(["config.population.shares"]);
-    expect(fields(configFrom({ ...filled(), segments: splitEvenly(segments) }))).toEqual([]);
-  });
-});
-
 describe("messages", () => {
   test("go to the row they are about, whichever place it has", () => {
     const form = filled();
@@ -145,6 +103,12 @@ describe("messages", () => {
     );
     expect(errors).toEqual({ providerId: "The endpoint was deleted." });
   });
+});
+
+test("adds up the shares there are", () => {
+  const segments = [40, 40].map((share) => ({ ...newSegment(), share }));
+  expect(shareTotal(segments)).toBe(80);
+  expect(shareTotal([])).toBe(null);
 });
 
 test("splits 100 into whole shares", () => {

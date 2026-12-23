@@ -11,7 +11,21 @@ export { WebLink } from "./link";
 export { ContextMenu, Menu, type MenuEntry } from "./menu";
 export { Notice, type NoticeTone } from "./notice";
 export { NumberField } from "./number-field";
+export {
+  changeText,
+  counted,
+  decimal,
+  exact,
+  exactPercent,
+  people,
+  percent,
+  plain,
+  signed,
+  signedPoints,
+  whole,
+} from "./numbers";
 export { Column, PageScroll } from "./page-scroll";
+export { RemoteText } from "./remote-text";
 export { Row, rowSurface } from "./row";
 export { SectionHeader } from "./section-header";
 export { Select, type Option } from "./select";

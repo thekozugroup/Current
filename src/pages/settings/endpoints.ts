@@ -1,5 +1,13 @@
 import type { Provider, ProviderTestResult } from "../../api/types";
-import type { NoticeTone } from "../../ui";
+import { decimal, type NoticeTone, whole } from "../../ui";
+
+/** What a request to an endpoint came to, to show in a `Notice`. */
+export interface EndpointResult {
+  tone: NoticeTone;
+  message: string;
+  /** The endpoint's own words about a failure. */
+  remoteText?: string | null;
+}
 
 /** The one explanation of an endpoint, wherever there is none yet to show. */
 export const WHAT_AN_ENDPOINT_IS =
@@ -7,10 +15,10 @@ export const WHAT_AN_ENDPOINT_IS =
 /** The same in one line, for the first page. */
 export const ENDPOINT_IN_SHORT = "An endpoint is the address of a model that plays the people.";
 
-/** The outcome of a connection test in one line. */
-export function testMessage({ ok, latencyMs, model, error }: ProviderTestResult): { tone: NoticeTone; message: string } {
-  if (!ok) return { tone: "danger", message: error ?? "The endpoint did not reply." };
-  const time = latencyMs < 1000 ? `${latencyMs} ms` : `${(latencyMs / 1000).toFixed(1)} s`;
+/** The outcome of a connection test. */
+export function testMessage({ ok, latencyMs, model, error, remoteText }: ProviderTestResult): EndpointResult {
+  if (!ok) return { tone: "danger", message: error ?? "The endpoint did not reply.", remoteText };
+  const time = latencyMs < 1000 ? `${whole(latencyMs)} ms` : `${decimal(latencyMs / 1000, 1)} s`;
   return { tone: "success", message: `${model} replied in ${time}.` };
 }
 

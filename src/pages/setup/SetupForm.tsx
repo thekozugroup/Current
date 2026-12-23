@@ -30,8 +30,13 @@ interface Leaving {
   stay?: () => void;
 }
 
-function Editor(props: { saved: Simulation | null; spaceId: string | null }) {
-  const setup = createSetup(untracked(() => props.saved), untracked(() => props.spaceId));
+function Editor(props: { saved: Simulation | null; spaceId: string | null; onReload: (theirs: Simulation) => void }) {
+  const setup = createSetup(
+    untracked(() => props.saved),
+    untracked(() => props.spaceId),
+    // A new simulation that is saved by now has a page of its own, which reads it afresh.
+    (theirs) => (props.saved === null ? openSimulation(theirs.id) : props.onReload(theirs)),
+  );
   let scroller: ScrollRef | undefined;
   let scrolledTo = setup.startScroll;
   const leaving = signal<Leaving | null>(null);
@@ -153,6 +158,19 @@ function Editor(props: { saved: Simulation | null; spaceId: string | null }) {
         destructive
         onAction={finishDiscarding}
       />
+      <Dialog
+        open={setup.conflict() !== null}
+        onClose={() => setup.settleConflict("cancel")}
+        title="This setup was changed somewhere else"
+        message={
+          setup.conflict()?.ran
+            ? "Another window or an agent ran it after you opened it. Keeping yours deletes what that run collected."
+            : "Another window or an agent saved a change after you opened it."
+        }
+        alternative={{ label: "Load theirs", onPress: () => setup.settleConflict("theirs") }}
+        action="Keep mine"
+        onAction={() => setup.settleConflict("mine")}
+      />
     </View>
   );
 }
@@ -169,12 +187,16 @@ export function SetupForm(props: SetupFormProps) {
     async (id) => ({ id, simulation: await request("simulations/get", { id }) }),
   );
   const failure = (): ApiError | null => (loaded.error() ? normalizeError(loaded.error()) : null);
+  /** A newer version than `loaded`, which someone else saved while the form was open. */
+  const newer = signal<{ than: Simulation; simulation: Simulation } | null>(null);
   /** The one form to show, by the simulation it is for. Another simulation gets a form of its own. */
   const forms = (): { key: string; saved: Simulation | null }[] => {
     if (providersState() === "loading") return [];
     if (props.simulationId === null) return [{ key: "new", saved: null }];
     const now = loaded();
-    return now?.id === props.simulationId ? [{ key: now.id, saved: now.simulation }] : [];
+    if (now?.id !== props.simulationId) return [];
+    const saved = newer()?.than === now.simulation ? newer()!.simulation : now.simulation;
+    return [{ key: `${now.id} ${saved.revision}`, saved }];
   };
   const fixed = (saved: Simulation | null) => saved?.status === "completed" || saved?.status === "running";
   return (
@@ -183,7 +205,16 @@ export function SetupForm(props: SetupFormProps) {
       else={
         <Each of={forms()} key={(form) => form.key}>
           {(form) => (
-            <If when={fixed(form().saved)} else={<Editor saved={form().saved} spaceId={props.spaceId} />}>
+            <If
+              when={fixed(form().saved)}
+              else={
+                <Editor
+                  saved={form().saved}
+                  spaceId={props.spaceId}
+                  onReload={(simulation) => newer.set({ than: loaded()!.simulation, simulation })}
+                />
+              }
+            >
               <SetupSummary simulation={form().saved!} />
             </If>
           )}

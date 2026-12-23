@@ -3,17 +3,27 @@ import { normalizeError } from "../src/api/client";
 
 const rejection = (body: unknown): Error => new Error(JSON.stringify(body));
 
-test("an error of the core comes back whole, in the window's words", () => {
+test("an error of the core comes back whole", () => {
   const error = normalizeError(
     rejection({
       code: "invalid",
-      message: "Choose a provider to run on.",
-      fields: [{ field: "config.providerId", message: "The provider was deleted." }],
+      message: "Choose an endpoint to run on.",
+      fields: [{ field: "config.providerId", message: "The endpoint was deleted." }],
+      remoteText: null,
     }),
   );
   expect(error.code).toBe("invalid");
   expect(error.message).toBe("Choose an endpoint to run on.");
   expect(error.fields).toEqual([{ field: "config.providerId", message: "The endpoint was deleted." }]);
+  expect(error.remoteText).toBe(null);
+});
+
+test("an endpoint's own words stay apart from the message, and as they are", () => {
+  const error = normalizeError(
+    rejection({ code: "provider", message: "The endpoint reported an error.", fields: [], remoteText: "No provider left" }),
+  );
+  expect(error.message).toBe("The endpoint reported an error.");
+  expect(error.remoteText).toBe("No provider left");
 });
 
 test("anything else is an internal error with its text", () => {

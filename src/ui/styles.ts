@@ -20,6 +20,10 @@ export const washTransition = "transition-colors duration-[120ms] motion-reduce:
 /** The surface of every popup: menus, selects. */
 export const popupSurface =
   "min-w-48 rounded-(--radius-card) border border-border bg-popover p-1 shadow-lg transition-opacity duration-[120ms] motion-reduce:transition-none";
+/**
+ * What a popup fades in from, and a menu out to. A list of options has no fade out: its items cannot be taken
+ * out of reach for the time it would take.
+ */
 export const popupHidden = "opacity-0";
 /** A row inside a popup. Its corners sit concentric with the popup's. */
 export const popupRow =

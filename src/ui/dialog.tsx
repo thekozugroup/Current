@@ -34,6 +34,8 @@ function Content(props: DialogProps) {
   };
   // A focused button takes Return itself. This is Return while nothing in the dialog has the focus.
   keymap.bind("enter", () => (props.destructive ? props.onClose() : act()), { when: "notEditing" });
+  // Escape is the dialog's while it is open, before anything the page under it does with the key.
+  keymap.bind("escape", () => props.onClose(), { when: "notEditing" });
 
   /** Focuses what Return should press, once it is in the window. */
   const focusFirst = (which: "action" | "cancel") => (button: ViewRef) => {

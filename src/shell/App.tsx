@@ -21,7 +21,7 @@ import {
 import { refreshProviders } from "../state/providers";
 import { currentSimulation, openSimulation, route } from "../state/router";
 import { EndpointSheet } from "../pages/settings/EndpointSheet";
-import { Button, IconButton } from "../ui";
+import { Button, IconButton, RemoteText } from "../ui";
 import { installCommands } from "./commands";
 import { ContentPane } from "./ContentPane";
 import { ShellDialogs } from "./dialogs";
@@ -37,7 +37,10 @@ function ErrorNotice() {
           role="alert"
           class="max-w-[480px] flex-row items-center gap-3 rounded-(--radius-card) border border-border bg-popover py-2 pl-3 pr-2 shadow-lg"
         >
-          <Text class="shrink text-sm text-popover-foreground">{libraryError()!.message}</Text>
+          <View class="shrink gap-1">
+            <Text class="text-sm text-popover-foreground">{libraryError()!.message}</Text>
+            <RemoteText text={libraryError()!.remoteText} />
+          </View>
           <If when={isReadError()}>
             <Button label="Reload spaces" onPress={() => void refreshLibrary()} />
           </If>

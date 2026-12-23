@@ -3,7 +3,8 @@
 //! TSX imports one module from `current-native`: `Current`, whose `request`
 //! takes a route and a JSON body and resolves with a JSON answer. The routes
 //! are `current-core`'s, listed in `docs/api.md`. `mcpServerPath` finds the MCP
-//! server that ships with the app. Everything else native, such as the save
+//! server that ships with the app, and `in_flatpak` tells whether other programs
+//! have to start it through Flatpak. Everything else native, such as the save
 //! dialog, comes from Native Shell itself (`src/api/native.ts`).
 
 use std::path::{Path, PathBuf};
@@ -37,6 +38,28 @@ impl Current {
         let app = std::env::current_exe().ok()?;
         mcp_server_beside(&app).map(|path| path.to_string_lossy().into_owned())
     }
+
+    /// Whether this is the app's Flatpak. The paths it sees are then those of
+    /// its sandbox, where no other program can start `current-mcp`.
+    pub async fn in_flatpak() -> bool {
+        let id = std::env::var("FLATPAK_ID").ok();
+        let info = std::fs::read_to_string("/.flatpak-info").ok();
+        is_own_flatpak(id.as_deref(), info.as_deref())
+    }
+}
+
+/// The app's id, as `nsh.json` has it.
+const APP_ID: &str = "io.github.thekozugroup.Current";
+
+/// Whether the variable `FLATPAK_ID` or the file `/.flatpak-info` names this
+/// app. Another app's sandbox, such as an editor's whose terminal started
+/// Current, does not count.
+fn is_own_flatpak(id: Option<&str>, info: Option<&str>) -> bool {
+    id == Some(APP_ID)
+        || info.is_some_and(|text| {
+            text.lines()
+                .any(|line| line.trim().strip_prefix("name=") == Some(APP_ID))
+        })
 }
 
 /// The `current-mcp` program in the folder of `app`, when there is one.
@@ -66,5 +89,15 @@ mod tests {
             .join(format!("current-mcp{}", std::env::consts::EXE_SUFFIX));
         std::fs::write(&server, "").expect("a file");
         assert_eq!(mcp_server_beside(&app), Some(server));
+    }
+
+    #[test]
+    fn knows_its_own_flatpak_by_the_variable_or_the_file() {
+        let own = "[Application]\nname=io.github.thekozugroup.Current\nruntime=runtime/org.gnome.Platform\n";
+        let other = "[Application]\nname=org.example.Editor\n";
+        assert!(!is_own_flatpak(None, None));
+        assert!(is_own_flatpak(Some(APP_ID), None));
+        assert!(is_own_flatpak(None, Some(own)));
+        assert!(!is_own_flatpak(Some("org.example.Editor"), Some(other)));
     }
 }

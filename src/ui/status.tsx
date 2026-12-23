@@ -1,6 +1,7 @@
 import { View } from "nsh";
 import { X } from "nsh-icon-lucide";
 import { Icon } from "./icon";
+import { remoteSays } from "./remote-text";
 import { Tooltip } from "./tooltip";
 import type { Progress, SimulationStatus } from "../api/types";
 
@@ -28,16 +29,20 @@ export function StatusDot(props: {
   status: SimulationStatus;
   /** More about the status, on hover, such as why a run failed. */
   detail?: string | null;
+  /** What the endpoint said about it, in its own words. */
+  remoteText?: string | null;
 }) {
   const look = () => (props.status === "completed" || props.status === "failed" ? "" : marks[props.status]);
   const says = () => (props.detail ? `${statusNames[props.status]}: ${props.detail}` : statusNames[props.status]);
+  const note = () => (props.remoteText ? remoteSays(props.remoteText) : undefined);
   return (
     <View class="size-[7px] shrink-0 items-center justify-center">
       <If when={props.status !== "completed"}>
         <View
           role="image"
           accessibilityLabel={says()}
-          tooltip={<Tooltip label={says()} placement="top" />}
+          accessibilityDescription={note()}
+          tooltip={<Tooltip label={says()} note={note()} placement="top" />}
           class="-m-1 items-center justify-center p-1"
         >
           <If when={props.status !== "failed"} else={<Icon icon={X} size={9} class="-m-px text-destructive" />}>

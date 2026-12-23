@@ -121,7 +121,7 @@ function SimulationRow(props: { simulation: SimulationSummary }) {
         <View class="h-7 flex-row items-center pl-8 pr-0.5">
           <View class="mr-[7px]">
             <If when={!ticking()} else={<View class="size-[7px]" />}>
-              <StatusDot status={props.simulation.status} detail={props.simulation.error} />
+              <StatusDot status={props.simulation.status} detail={props.simulation.error} remoteText={props.simulation.remoteText} />
             </If>
           </View>
           <RowName id={props.simulation.id} name={props.simulation.name} maxLength={120} rename={renameSimulation} />

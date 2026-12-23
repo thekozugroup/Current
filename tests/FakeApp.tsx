@@ -15,14 +15,17 @@ export interface Setting extends Scenario {
   size?: { width: number; height: number };
   /** Where the MCP server is, `null` for a copy of the app without one. */
   mcpServer?: string | null;
+  /** The app runs as its Flatpak. */
+  flatpak?: boolean;
 }
 
 const text = await Storage.getItem("test.setting");
-const { size, mcpServer = null, ...scenario } = JSON.parse(text ?? "{}") as Setting;
+const { size, mcpServer = null, flatpak = false, ...scenario } = JSON.parse(text ?? "{}") as Setting;
 const saved: string[] = [];
 useTransport(fakeCore(scenario));
 useNative({
   mcpServerPath: async () => mcpServer,
+  inFlatpak: async () => flatpak,
   saveTextFile: async ({ fileName }) => {
     saved.push(fileName);
     void Storage.setItem("test.saved", JSON.stringify(saved));

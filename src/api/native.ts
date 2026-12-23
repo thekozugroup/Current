@@ -13,6 +13,8 @@ export interface Native {
   showInFileManager: (path: string) => Promise<void>;
   /** The `current-mcp` program that came with the app, or `null`. */
   mcpServerPath: () => Promise<string | null>;
+  /** Whether the app runs as its Flatpak, whose paths other programs cannot use. */
+  inFlatpak: () => Promise<boolean>;
 }
 
 /** The part of a file name after its last dot. */
@@ -29,6 +31,7 @@ let native: Native = {
   },
   showInFileManager: (path) => revealPath(path),
   mcpServerPath: async () => (await Current.mcpServerPath()) ?? null,
+  inFlatpak: () => Current.inFlatpak(),
 };
 
 /** Puts `next` in the system's place, for tests of the interface. */
@@ -41,3 +44,4 @@ export const saveTextFile = (file: { fileName: string; text: string; kind: strin
   native.saveTextFile(file);
 export const showInFileManager = (path: string): Promise<void> => native.showInFileManager(path);
 export const mcpServerPath = (): Promise<string | null> => native.mcpServerPath();
+export const inFlatpak = (): Promise<boolean> => native.inFlatpak();

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, open, test, type App, type OpenOptions } from "nsh/test";
 import { UNSAVABLE } from "./fake-core";
+import { choose } from "./open-fake";
 
 const desktop: OpenOptions = { platform: "linux", width: 1180, height: 780 };
 
@@ -119,7 +120,7 @@ describe("the shell", () => {
     await app.press(row("Close Harbour Street to cars"));
 
     await app.press("id:page-menu");
-    await app.press("role:menuitem[Rename…]");
+    await choose(app, "role:menuitem[Rename…]");
     await app.clear("id:name-field");
     await app.type("id:name-field", "Pedestrian harbour");
     await app.press("role:button[Rename simulation]");
@@ -127,11 +128,11 @@ describe("the shell", () => {
     expect(app.shows(row("Pedestrian harbour"))).toBe(true);
 
     await app.press("id:page-menu");
-    await app.press("role:menuitem[Duplicate]");
+    await choose(app, "role:menuitem[Duplicate]");
     await app.waitFor("role:header[Pedestrian harbour copy]");
 
     await app.press("id:page-menu");
-    await app.press("role:menuitem[Delete…]");
+    await choose(app, "role:menuitem[Delete…]");
     await app.press("role:button[Delete simulation]");
     await app.waitFor(row("Pedestrian harbour copy"), { state: "gone" });
     expect(app.shows("role:header[City transit]")).toBe(true);

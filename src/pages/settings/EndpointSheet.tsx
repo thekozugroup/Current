@@ -159,7 +159,10 @@ function Headers(props: { form: EndpointForm }) {
               <IconButton
                 icon={X}
                 label={`Remove header ${index() + 1}`}
-                onPress={() => form.headers.set(form.headers().filter((one) => one.id !== header().id))}
+                onPress={() => {
+                  form.headers.set(form.headers().filter((one) => one.id !== header().id));
+                  form.touch("headers");
+                }}
               />
             </View>
           );
@@ -170,6 +173,7 @@ function Headers(props: { form: EndpointForm }) {
         <Button
           label="Add header"
           look="quiet"
+          flush="start"
           icon={Plus}
           onPress={() => form.headers.set([...form.headers(), form.headerRow()])}
         />
@@ -235,6 +239,8 @@ function SheetContent(props: { task: EndpointTask }) {
   const ready = () => form.started() && form.busy() === null;
   // Return saves, as the filled button says. A text field and a focused control take the key themselves.
   keymap.bind("enter", () => void (ready() && form.save()), { when: "notEditing" });
+  // Before the page under the sheet does something else with the key.
+  keymap.bind("escape", closeEndpointSheet, { when: "notEditing" });
   return (
     <>
       <View class="px-5 pb-3 pt-5">
@@ -286,7 +292,7 @@ function SheetContent(props: { task: EndpointTask }) {
         </View>
       </Scroll>
       <View class="gap-3 border-t border-border px-5 py-3">
-        <If when={form.result()}>{(result) => <Notice live tone={result().tone} message={result().message} />}</If>
+        <If when={form.result()}>{(result) => <Notice live tone={result().tone} message={result().message} remoteText={result().remoteText} />}</If>
         <If when={form.warning()}>{(warning) => <Notice live tone="warning" message={warning()} />}</If>
         <View class="flex-row items-center gap-2">
           <View class="flex-1 flex-row">

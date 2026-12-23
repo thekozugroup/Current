@@ -1,7 +1,7 @@
 import { Text, View, type JSX } from "nsh";
 import type { Outcome, Simulation } from "../../api/types";
 import { duplicateAndOpen } from "../../state/simulation-actions";
-import { Button, captionText, Column, PageScroll, RoundTicks } from "../../ui";
+import { Button, captionText, Column, exact, PageScroll, percent, RoundTicks, whole } from "../../ui";
 import { Section } from "./parts";
 
 function Entry(props: { label: string; children: JSX.Element }) {
@@ -20,7 +20,8 @@ const Value = (props: { text: string; muted?: boolean }) => (
 function answers(outcome: Outcome): string {
   if (outcome.kind === "choice") return `Choice: ${outcome.options.join(", ")}`;
   if (outcome.kind === "open") return "Open text";
-  const end = (value: number | null, label: string | null) => (label ? `${value} (${label})` : `${value}`);
+  const end = (value: number | null, label: string | null) =>
+    [value === null ? "" : exact(value), label ? `(${label})` : ""].filter(Boolean).join(" ");
   return `Scale from ${end(outcome.scaleMin, outcome.minLabel)} to ${end(outcome.scaleMax, outcome.maxLabel)}`;
 }
 
@@ -63,12 +64,12 @@ export function SetupSummary(props: { simulation: Simulation }) {
           </If>
           <Section title="People">
             <Entry label="Number of people">
-              <Value text={String(config.population.size)} />
+              <Value text={whole(config.population.size)} />
             </Entry>
             <Each of={segments}>
               {(segment) => (
                 <Entry label={segment().name}>
-                  <Value text={`${Math.round(segment().share)}%`} />
+                  <Value text={percent(segment().share / 100)} />
                   <If when={!!segment().description}>
                     <Value muted text={segment().description} />
                   </If>
@@ -96,7 +97,7 @@ export function SetupSummary(props: { simulation: Simulation }) {
           <Section title="Discussion">
             <Entry label="Rounds">
               <View class="h-5 flex-row items-center gap-3">
-                <Value text={config.rounds === 0 ? "None. Everyone answered once." : String(config.rounds)} />
+                <Value text={config.rounds === 0 ? "None. Everyone answered once." : whole(config.rounds)} />
                 <If when={config.rounds > 0}>
                   <View accessibilityElementsHidden>
                     <RoundTicks size="page" progress={{ round: 0, totalRounds: config.rounds }} />
@@ -125,13 +126,13 @@ export function SetupSummary(props: { simulation: Simulation }) {
               <Value text={config.stabilityCheck ? "Yes, to measure answer noise" : "No"} />
             </Entry>
             <Entry label="Active per round">
-              <Value text={`${Math.round(config.activeShare * 100)}% of the people`} />
+              <Value text={`${percent(config.activeShare)} of the people`} />
             </Entry>
             <Entry label="Temperature">
-              <Value text={String(config.temperature)} />
+              <Value text={exact(config.temperature)} />
             </Entry>
             <Entry label="Requests at once">
-              <Value text={String(config.concurrency)} />
+              <Value text={whole(config.concurrency)} />
             </Entry>
             <If when={config.seed !== null}>
               <Entry label="Seed">
@@ -146,12 +147,12 @@ export function SetupSummary(props: { simulation: Simulation }) {
           <Text class="min-w-0 flex-1 text-sm text-muted-foreground">
             {running()
               ? "The setup of a running simulation cannot be changed."
-              : "This simulation has run, so its setup stays as it was."}
+              : "This simulation has run, so its setup stays as it was. To change something, duplicate it."}
           </Text>
           <Button
             size="large"
             look="primary"
-            label="Duplicate to change"
+            label="Duplicate"
             onPress={() => void duplicateAndOpen(props.simulation.id)}
           />
         </Column>

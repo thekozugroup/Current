@@ -1,22 +1,23 @@
 import { Text, View, windowSize } from "nsh";
 import { Button as BaseButton } from "nsh/base";
-import { CircleAlert } from "nsh-icon-lucide";
+import { CircleAlert, CircleCheck } from "nsh-icon-lucide";
 import type { Estimate } from "../../api/types";
 import { addEndpoint, providers, providersState } from "../../state/providers";
-import { Button, Column, focusRing, Icon, Notice } from "../../ui";
+import { Button, Column, focusRing, Icon, Notice, whole } from "../../ui";
 import type { Setup } from "./setup";
-
-const whole = new Intl.NumberFormat();
 
 /** Token counts are rough, so they are shown to two digits: 310,000 rather than 308,412. */
 function rough(tokens: number): string {
   if (tokens <= 0) return "0";
   const step = 10 ** Math.max(0, Math.floor(Math.log10(tokens)) - 1);
-  return whole.format(Math.round(tokens / step) * step);
+  return whole(Math.round(tokens / step) * step);
 }
 
-const cost = ({ calls, promptTokens, completionTokens }: Estimate): string =>
-  `About ${whole.format(calls)} model calls and ${rough(promptTokens + completionTokens)} tokens`;
+/** What a run takes, and how far unclear answers, which are asked for again, can push it. */
+function cost({ calls, maxCalls, promptTokens, completionTokens }: Estimate): string {
+  const most = maxCalls > calls ? `, ${whole(maxCalls)} at most,` : "";
+  return `About ${whole(calls)} model calls${most} and ${rough(promptTokens + completionTokens)} tokens`;
+}
 
 /** The most warnings at once. The rest are counted, and take a place as these are dealt with. */
 const MOST_WARNINGS = 3;
@@ -33,7 +34,7 @@ function Warnings(props: { warnings: string[] }) {
         {(warning, index) => (
           <Notice tone="warning" message={warning()}>
             <If when={more() > 0 && index() === shown().length - 1}>
-              <Text class="text-sm text-subtle-foreground">{`and ${more()} more`}</Text>
+              <Text class="text-sm text-subtle-foreground">{`and ${whole(more())} more`}</Text>
             </If>
           </Notice>
         )}
@@ -53,7 +54,7 @@ function Problems(props: { count: number; onPress: () => void }) {
     >
       <Icon icon={CircleAlert} class="text-destructive" />
       <Text accessibilityLiveRegion="polite" class="text-sm text-destructive group-hover:underline">
-        {props.count === 1 ? "1 field needs your attention" : `${props.count} fields need your attention`}
+        {props.count === 1 ? "1 field needs your attention" : `${whole(props.count)} fields need your attention`}
       </Text>
     </BaseButton>
   );
@@ -107,10 +108,12 @@ export function FormFooter(props: { setup: Setup; onSave: () => void; onRun: () 
             </If>
           </View>
           <If when={setup.justSaved() && !setup.dirty()}>
-            <Icon icon={CircleAlert} class="text-destructive" />
-      <Text accessibilityLiveRegion="polite" class="text-sm text-subtle-foreground">
-              Draft saved
-            </Text>
+            <View testID="setup-saved" class="flex-row items-center gap-1.5">
+              <Icon icon={CircleCheck} testID="setup-saved-mark" class="text-success" />
+              <Text accessibilityLiveRegion="polite" class="text-sm text-muted-foreground">
+                Draft saved
+              </Text>
+            </View>
           </If>
           <Button size="large" label="Save draft" disabled={setup.busy() !== null} onPress={() => props.onSave()} />
           <Button

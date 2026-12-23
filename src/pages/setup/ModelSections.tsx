@@ -1,7 +1,7 @@
 import { Text, View } from "nsh";
 import { Plus } from "nsh-icon-lucide";
 import { addEndpoint, providers, providersError, providersState, refreshProviders } from "../../state/providers";
-import { Button, Checkbox, Disclosure, Notice, NumberField, Select, SuggestField } from "../../ui";
+import { Button, Checkbox, Disclosure, Notice, NumberField, RemoteText, Select, SuggestField } from "../../ui";
 import { WHAT_AN_ENDPOINT_IS } from "../settings/endpoints";
 import { Anchor, Section } from "./parts";
 import type { Setup } from "./setup";
@@ -60,29 +60,32 @@ export function ModelSection(props: { setup: Setup }) {
       </Anchor>
       <If when={setup.provider() !== null}>
         <Anchor at={setup.anchor("model")}>
-          <SuggestField
-            label="Model"
-            testID="setup-model"
-            placeholder={defaultModel() || "Choose or type a model"}
-            suggestions={setup.provider()?.models ?? []}
-            empty="No known models. Fetch them or type a name."
-            hint={
-              setup.modelsNote()?.text ??
-              (setup.form().model === "" && defaultModel() ? `Left empty, ${defaultModel()} is used.` : undefined)
-            }
-            ref={setup.input("model")}
-            error={setup.error("model") ?? (setup.modelsNote()?.error ? setup.modelsNote()!.text : undefined)}
-            value={setup.form().model}
-            onChange={(model) => setup.patch({ model })}
-            trailing={
-              <Button
-                label={setup.fetching() ? "Fetching models…" : "Fetch models"}
-                busy={setup.fetching()}
-                tooltip="Asks the endpoint which models it has"
-                onPress={() => void setup.loadModels()}
-              />
-            }
-          />
+          <View class="gap-1">
+            <SuggestField
+              label="Model"
+              testID="setup-model"
+              placeholder={defaultModel() || "Choose or type a model"}
+              suggestions={setup.provider()?.models ?? []}
+              empty="No known models. Fetch them or type a name."
+              hint={
+                setup.modelsNote()?.text ??
+                (setup.form().model === "" && defaultModel() ? `Left empty, ${defaultModel()} is used.` : undefined)
+              }
+              ref={setup.input("model")}
+              error={setup.error("model") ?? (setup.modelsNote()?.error ? setup.modelsNote()!.text : undefined)}
+              value={setup.form().model}
+              onChange={(model) => setup.patch({ model })}
+              trailing={
+                <Button
+                  label={setup.fetching() ? "Fetching models…" : "Fetch models"}
+                  busy={setup.fetching()}
+                  tooltip="Asks the endpoint which models it has"
+                  onPress={() => void setup.loadModels()}
+                />
+              }
+            />
+            <RemoteText text={setup.error("model") ? null : setup.modelsNote()?.remoteText} />
+          </View>
         </Anchor>
       </If>
     </Section>

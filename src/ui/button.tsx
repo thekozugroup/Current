@@ -18,6 +18,9 @@ const inks: Record<ButtonLook, string> = {
   destructive: "text-destructive-foreground",
 };
 
+/** Takes back the padding of a button at one edge. */
+const flushed = { start: "-ml-3", end: "-mr-3" };
+
 /** A labelled action. One `primary` at most on a page. */
 export function Button(props: {
   label: string;
@@ -28,6 +31,11 @@ export function Button(props: {
   busy?: boolean;
   /** 28 points, or 32 for the action a whole page leads to. */
   size?: "regular" | "large";
+  /**
+   * For a quiet button that stands alone in a column: puts its text on that edge of the column, with the area
+   * that lights up reaching past it.
+   */
+  flush?: "start" | "end";
   /** What screen readers say where the label needs its row to make sense, such as "Add note to Start date". */
   spokenLabel?: string;
   /** Shown on hover and keyboard focus, such as why the button is disabled. */
@@ -50,7 +58,7 @@ export function Button(props: {
       disabled={props.disabled || props.busy}
       busy={props.busy}
       tooltip={props.tooltip ? <Tooltip label={props.tooltip} placement="top" /> : undefined}
-      class={`${props.size === "large" ? "h-8" : "h-7"} shrink-0 flex-row items-center justify-center gap-1.5 rounded-(--radius-control) px-3 transition-[background-color,transform,opacity] duration-[120ms] active:scale-[0.97] disabled:opacity-40 motion-reduce:transition-none motion-reduce:active:scale-100 ${focusRing} ${frame()}`}
+      class={`${props.size === "large" ? "h-8" : "h-7"} shrink-0 flex-row items-center justify-center gap-1.5 rounded-(--radius-control) px-3 transition-[background-color,transform,opacity] duration-[120ms] active:scale-[0.97] disabled:opacity-40 motion-reduce:transition-none motion-reduce:active:scale-100 ${props.flush ? flushed[props.flush] : ""} ${focusRing} ${frame()}`}
     >
       <If when={!!props.icon}>
         <Icon icon={props.icon!} class={inks[look()]} />

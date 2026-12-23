@@ -20,13 +20,6 @@ export class ApiError extends Error implements ApiErrorBody {
   }
 }
 
-/** The core and the MCP server call an endpoint a provider. The window does not. */
-const inWindowWords = (message: string): string =>
-  message
-    .replace(/\ba provider\b/g, "an endpoint")
-    .replace(/\bA provider\b/g, "An endpoint")
-    .replace(/\bprovider(s?)\b/g, "endpoint$1");
-
 /** Any rejection as an [`ApiError`]. The bridge rejects with the core's error as JSON text. */
 export function normalizeError(reason: unknown): ApiError {
   if (reason instanceof ApiError) return reason;
@@ -36,8 +29,8 @@ export function normalizeError(reason: unknown): ApiError {
     if (typeof parsed?.code === "string" && typeof parsed.message === "string") {
       return new ApiError({
         code: parsed.code,
-        message: inWindowWords(parsed.message),
-        fields: (parsed.fields ?? []).map(({ field, message }) => ({ field, message: inWindowWords(message) })),
+        message: parsed.message,
+        fields: parsed.fields ?? [],
         remoteText: typeof parsed.remoteText === "string" ? parsed.remoteText : null,
       });
     }

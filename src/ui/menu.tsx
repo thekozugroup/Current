@@ -1,4 +1,4 @@
-import { Text, View, type JSX } from "nsh";
+import { signal, Text, View, type JSX } from "nsh";
 import { ContextMenu as BaseContextMenu, Menu as BaseMenu, MenuItem, MenuSeparator, Submenu } from "nsh/base";
 import { Check, ChevronRight } from "nsh-icon-lucide";
 import { Icon } from "./icon";
@@ -22,7 +22,11 @@ export type MenuEntry =
 /** The width of a check mark, which every entry of a menu with a checkable one leaves free. */
 const markColumn = "size-4 shrink-0 items-center justify-center";
 
-function Entries(props: { entries: MenuEntry[] }) {
+/**
+ * What a menu holds. A closing menu fades out, and for that time it is only a picture: the runtime gives it no
+ * presses, and nothing in it is read out or can be found, however long the fade takes.
+ */
+function Entries(props: { entries: MenuEntry[]; closing: boolean }) {
   const checkable = () => props.entries.some((one) => typeof one === "object" && "checked" in one && one.checked !== undefined);
   const column = () => (
     <If when={checkable()}>
@@ -30,57 +34,64 @@ function Entries(props: { entries: MenuEntry[] }) {
     </If>
   );
   return (
-    <Each of={props.entries}>
-      {(entry) => {
-        const item = entry();
-        if (item === "separator") return <MenuSeparator class="mx-2 my-1 h-px bg-border" />;
-        if ("submenu" in item) {
+    <View
+      accessibilityElementsHidden={props.closing}
+      importantForAccessibility={props.closing ? "no-hide-descendants" : "auto"}
+    >
+      <Each of={props.entries}>
+        {(entry) => {
+          const item = entry();
+          if (item === "separator") return <MenuSeparator class="mx-2 my-1 h-px bg-border" />;
+          if ("submenu" in item) {
+            const closing = signal(false);
+            return (
+              <Submenu
+                offset={4}
+                disabled={item.disabled}
+                onOpenChange={({ open }) => closing.set(!open)}
+                trigger={
+                  <MenuItem disabled={item.disabled} class={popupRow}>
+                    {column()}
+                    <Text class="flex-1 text-sm text-popover-foreground">{item.label}</Text>
+                    <Icon icon={ChevronRight} size={14} />
+                  </MenuItem>
+                }
+              >
+                <Entries entries={item.submenu} closing={props.closing || closing()} />
+              </Submenu>
+            );
+          }
           return (
-            <Submenu
-              offset={4}
+            <MenuItem
+              destructive={item.destructive}
               disabled={item.disabled}
-              trigger={
-                <MenuItem disabled={item.disabled} class={popupRow}>
-                  {column()}
-                  <Text class="flex-1 text-sm text-popover-foreground">{item.label}</Text>
-                  <Icon icon={ChevronRight} size={14} />
-                </MenuItem>
+              onSelect={item.onSelect}
+              checked={item.checked}
+              indicatorClass={item.checked === undefined ? undefined : markColumn}
+              indicator={
+                item.checked === undefined ? undefined : (
+                  <View class="opacity-0 group-checked:opacity-100">
+                    <Icon icon={Check} size={14} class="text-popover-foreground" />
+                  </View>
+                )
               }
+              class={popupRow}
             >
-              <Entries entries={item.submenu} />
-            </Submenu>
+              <If when={item.checked === undefined}>{column()}</If>
+              <Text
+                class="flex-1 text-sm text-popover-foreground group-data-destructive:text-destructive"
+                style={{ numberOfLines: 1 }}
+              >
+                {item.label}
+              </Text>
+              <If when={!!item.shortcut}>
+                <Keycap keys={item.shortcut!} />
+              </If>
+            </MenuItem>
           );
-        }
-        return (
-          <MenuItem
-            destructive={item.destructive}
-            disabled={item.disabled}
-            onSelect={item.onSelect}
-            checked={item.checked}
-            indicatorClass={item.checked === undefined ? undefined : markColumn}
-            indicator={
-              item.checked === undefined ? undefined : (
-                <View class="opacity-0 group-checked:opacity-100">
-                  <Icon icon={Check} size={14} class="text-popover-foreground" />
-                </View>
-              )
-            }
-            class={popupRow}
-          >
-            <If when={item.checked === undefined}>{column()}</If>
-            <Text
-              class="flex-1 text-sm text-popover-foreground group-data-destructive:text-destructive"
-              style={{ numberOfLines: 1 }}
-            >
-              {item.label}
-            </Text>
-            <If when={!!item.shortcut}>
-              <Keycap keys={item.shortcut!} />
-            </If>
-          </MenuItem>
-        );
-      }}
-    </Each>
+        }}
+      </Each>
+    </View>
   );
 }
 
@@ -91,6 +102,7 @@ export function Menu(props: {
   align?: "start" | "end";
   onOpenChange?: (open: boolean) => void;
 }) {
+  const closing = signal(false);
   return (
     <BaseMenu
       presentation="popover"
@@ -100,16 +112,20 @@ export function Menu(props: {
       popupClass={popupSurface}
       popupStartingClass={popupHidden}
       popupEndingClass={popupHidden}
-      onOpenChange={({ open }) => props.onOpenChange?.(open)}
+      onOpenChange={({ open }) => {
+        closing.set(!open);
+        props.onOpenChange?.(open);
+      }}
       trigger={props.trigger}
     >
-      <Entries entries={props.entries} />
+      <Entries entries={props.entries} closing={closing()} />
     </BaseMenu>
   );
 }
 
 /** The same menu on a right click on `trigger`. */
 export function ContextMenu(props: { trigger: JSX.Element; entries: MenuEntry[] }) {
+  const closing = signal(false);
   return (
     <BaseContextMenu
       presentation="popover"
@@ -118,9 +134,10 @@ export function ContextMenu(props: { trigger: JSX.Element; entries: MenuEntry[] 
       popupClass={popupSurface}
       popupStartingClass={popupHidden}
       popupEndingClass={popupHidden}
+      onOpenChange={({ open }) => closing.set(!open)}
       trigger={props.trigger}
     >
-      <Entries entries={props.entries} />
+      <Entries entries={props.entries} closing={closing()} />
     </BaseContextMenu>
   );
 }

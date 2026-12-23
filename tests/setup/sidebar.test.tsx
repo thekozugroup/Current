@@ -1,5 +1,6 @@
 import { describe, expect, test, type App } from "nsh/test";
-import { openFake } from "../open-fake";
+import { REMOTE } from "../fake-core";
+import { choose, openFake } from "../open-fake";
 
 const row = (name: string): string => `role:treeitem[${name}]`;
 
@@ -11,15 +12,19 @@ async function library(storage: Record<string, string> = {}): Promise<App> {
   return app;
 }
 const menu = async (app: App, name: string, item: string): Promise<void> => {
+  // The menu before this one has the same entries.
+  await app.waitUntil(() => app.count("role:menu") === 0);
   await app.rightClick(`role:tree >> text:${name}`);
-  await app.press(`role:menuitem[${item}]`);
+  await choose(app, `role:menuitem[${item}]`);
 };
 
 describe("a row", () => {
   test("marks every status except completed", async () => {
     const app = await library();
     expect(app.count("label:Not run yet")).toBe(1);
-    expect(app.count("label:/^Failed: The endpoint refused/")).toBe(1);
+    expect(app.count("label:/^Failed: The endpoint rejected the API key/")).toBe(1);
+    // What the endpoint said itself comes after, as its own words.
+    expect(app.accessibility("label:/^Failed/")?.description).toBe(`The endpoint answered: “${REMOTE}”`);
     expect(app.count("label:Stopped")).toBe(1);
     expect(app.count("label:Round 4 of 8")).toBe(1);
     expect(app.count("label:Completed")).toBe(0);
@@ -55,8 +60,9 @@ describe("a row", () => {
 
   test("moves a simulation to another space", async () => {
     const app = await library();
-    await menu(app, "Annual billing by default", "Move to Space");
-    await app.press("role:menuitem[City transit]");
+    await app.rightClick("role:tree >> text:Annual billing by default");
+    await app.press("role:menuitem[Move to Space]");
+    await choose(app, "role:menuitem[City transit]");
     await app.waitUntil(() => app.shows(row("Annual billing by default")));
     await app.press("label:Collapse Pricing changes");
     expect(app.shows(row("Annual billing by default"))).toBe(true);

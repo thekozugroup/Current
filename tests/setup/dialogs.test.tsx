@@ -1,8 +1,35 @@
 import { describe, expect, open, test, type App } from "nsh/test";
 import type { Setting } from "../FakeApp";
-import { headless, openFake } from "../open-fake";
+import { choose, headless, openFake } from "../open-fake";
 
 /** The shared dialog: which button Return and Escape press, in each of its forms. */
+describe("a popup that closes", () => {
+  // A step ends well within the fade of a menu, so what is there right after it is what a slow computer shows.
+  test("has nothing left to choose or read out from that moment, and the next one opens at once", async () => {
+    const app = await openFake("../FakeApp.tsx", { endpoints: 1, library: true });
+    const items = () => app.count("role:menuitem");
+    await app.rightClick("role:tree >> text:Pricing changes");
+    expect(items()).toBe(3);
+    await app.keyboard.press("escape");
+    expect(items()).toBe(0);
+    await app.rightClick("role:tree >> text:City transit");
+    expect(app.count("role:menuitem[Delete…]")).toBe(1);
+    // The next menu opens while this one is still open.
+    await app.rightClick("role:tree >> text:Pricing changes");
+    expect(app.count("role:menuitem[Delete…]")).toBe(1);
+    await app.press("role:menuitem[Delete…]");
+    expect(items()).toBe(0);
+    await app.waitFor("role:alertdialog");
+    await app.keyboard.press("escape");
+
+    await app.press("id:sidebar-new-simulation");
+    await app.press("id:setup-endpoint");
+    expect(app.count("role:option") > 0).toBe(true);
+    await app.keyboard.press("escape");
+    expect(app.count("role:option") + app.count("role:listbox")).toBe(0);
+  });
+});
+
 describe("the shared dialog", () => {
   const start = async (name: string): Promise<App> => {
     const app = await open("../Dialogs.tsx", { platform: "linux", width: 1000, height: 600 });
@@ -81,8 +108,10 @@ describe("the app's dialogs", () => {
     return opened;
   };
   const menu = async (on: App, name: string, item: string): Promise<void> => {
+    // The menu before this one has the same entries.
+    await on.waitUntil(() => on.count("role:menu") === 0);
     await on.rightClick(`role:tree >> text:${name}`);
-    await on.press(`role:menuitem[${item}]`);
+    await choose(on, `role:menuitem[${item}]`);
   };
   const closed = (on: App): Promise<void> => on.waitUntil(() => !on.shows("role:dialog") && !on.shows("role:alertdialog"));
   const withQuestion = async (): Promise<App> => {
@@ -162,7 +191,24 @@ describe("the app's dialogs", () => {
       await form.keyboard.press(key);
       await closed(form);
       expect(form.count("label:/^Failed/")).toBe(1);
+      // The key closed the dialog and no more: the page under it is still there, with what was typed.
+      expect(form.value("id:setup-question")).toContain("Every day?");
     }
+  });
+
+  test("the endpoint sheet over a setup: Escape closes the sheet and leaves the setup", async () => {
+    const form = await app({ endpoints: 0 });
+    await menu(form, "Night buses every 20 minutes", "Edit Setup");
+    await form.waitFor("id:setup-question");
+    await form.press("id:setup-footer >> role:button[Add endpoint…]");
+    await form.waitFor("role:dialog");
+    await form.press("role:dialog >> role:button[Cancel]");
+    await closed(form);
+    await form.press("id:setup-footer >> role:button[Add endpoint…]");
+    await form.waitFor("role:dialog");
+    await form.keyboard.press("escape");
+    await closed(form);
+    expect(form.shows("id:setup-question")).toBe(true);
   });
 
   test("new space, rename space and rename simulation: Return does it, Escape does not", async () => {
@@ -179,14 +225,14 @@ describe("the app's dialogs", () => {
     await closed(on);
 
     await on.press("id:page-menu");
-    await on.press("role:menuitem[Rename…]");
+    await choose(on, "role:menuitem[Rename…]");
     await on.type("id:name-field", "Harbour study two");
     await on.keyboard.press("enter");
     await on.waitFor(row("Harbour study two"));
 
     await on.press(row("Remove the free tier"));
     await on.press("id:page-menu");
-    await on.press("role:menuitem[Rename…]");
+    await choose(on, "role:menuitem[Rename…]");
     await on.type("id:name-field", "Remove the free tier now");
     await on.keyboard.press("enter");
     await on.waitFor(row("Remove the free tier now"));
@@ -232,7 +278,7 @@ describe("the app's dialogs", () => {
     await on.press("role:button[Settings]");
     await on.press("role:button[Add endpoint…]");
     await on.press("id:endpoint-preset");
-    await on.press("role:option[Anthropic]");
+    await choose(on, "role:option[Anthropic]");
     await on.type("id:endpoint-key", "not-a-real-key");
     await on.keyboard.press("enter");
     await on.waitFor("role:group[Anthropic]");

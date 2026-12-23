@@ -4,19 +4,20 @@ import { normalizeError, request } from "../../api/client";
 import type { Provider } from "../../api/types";
 import { reportError } from "../../state/library";
 import { addEndpoint, editEndpoint, providers, providersError, providersState, refreshProviders } from "../../state/providers";
-import { Button, captionText, Dialog, IconButton, Notice, type NoticeTone } from "../../ui";
-import { hostOf, keyState, kindName, testMessage, WHAT_AN_ENDPOINT_IS } from "./endpoints";
+import { Button, captionText, Dialog, IconButton, Notice } from "../../ui";
+import { type EndpointResult, hostOf, keyState, kindName, testMessage, WHAT_AN_ENDPOINT_IS } from "./endpoints";
 
 function EndpointRow(props: { provider: Provider; first: boolean; onDelete: () => void }) {
   const testing = signal(false);
-  const result = signal<{ tone: NoticeTone; message: string } | null>(null);
+  const result = signal<EndpointResult | null>(null);
   const test = async (): Promise<void> => {
     testing.set(true);
     result.set(null);
     try {
       result.set(testMessage(await request("providers/test", { id: props.provider.id })));
     } catch (reason) {
-      result.set({ tone: "danger", message: normalizeError(reason).message });
+      const { message, remoteText } = normalizeError(reason);
+      result.set({ tone: "danger", message, remoteText });
     } finally {
       testing.set(false);
     }
@@ -45,7 +46,7 @@ function EndpointRow(props: { provider: Provider; first: boolean; onDelete: () =
           <IconButton icon={Trash2} label={`Delete ${props.provider.name}`} onPress={() => props.onDelete()} />
         </View>
       </View>
-      <If when={result()}>{(shown) => <Notice live tone={shown().tone} message={shown().message} />}</If>
+      <If when={result()}>{(shown) => <Notice live tone={shown().tone} message={shown().message} remoteText={shown().remoteText} />}</If>
       <If when={props.provider.warning}>{(warning) => <Notice tone="warning" message={warning()} />}</If>
     </View>
   );

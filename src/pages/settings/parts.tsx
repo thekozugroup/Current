@@ -41,7 +41,7 @@ export function Snippet(props: { title: string; help?: string; text: string }) {
         <CopyButton text={props.text} />
       </View>
       <View class="rounded-(--radius-control) border border-border bg-muted px-3 py-2.5">
-        <Text class="select-text font-mono text-[12px] leading-[18px] text-foreground">{props.text}</Text>
+        <Text class="select-text font-mono text-(length:--text-caption) leading-4.5 text-foreground">{props.text}</Text>
       </View>
     </View>
   );

@@ -145,6 +145,7 @@ function Factor(props: { setup: Setup; factor: FactorRow; index: number }) {
               <View class="items-start">
                 <Button
                   look="quiet"
+                  flush="start"
                   label="Add note"
                   spokenLabel={`Add note to ${called()}`}
                   onPress={() => {

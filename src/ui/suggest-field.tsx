@@ -66,7 +66,6 @@ export function SuggestField(props: {
         margin={8}
         popupClass={popupSurface}
         popupStartingClass={popupHidden}
-        popupEndingClass={popupHidden}
         listClass="max-h-[260px]"
         itemClass={popupRow}
         class={`h-7 flex-row items-center pr-1.5 ${trailing ? "min-w-0 flex-1" : "self-stretch"} ${fieldFrame} ${fill} ${fieldStateWithin(!!props.error)}`}

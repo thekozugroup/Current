@@ -4,6 +4,7 @@
  */
 import { open, test } from "nsh/test";
 import { shoot } from "./shoot";
+import { choose } from "./open-fake";
 
 const simulation = "role:treeitem[Close Harbour Street to cars]";
 
@@ -43,7 +44,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await app.press("label:Hide sidebar");
     await shot("11-sidebar-hidden");
     await app.press("id:page-menu");
-    await app.press("role:menuitem[Delete…]");
+    await choose(app, "role:menuitem[Delete…]");
     await shot("12-delete");
   }, 120_000);
 

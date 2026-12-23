@@ -47,7 +47,6 @@ export function Select<K extends string>(props: {
         margin={8}
         popupClass={popupSurface}
         popupStartingClass={popupHidden}
-        popupEndingClass={popupHidden}
         itemClass={popupRow}
         renderItem={(item) => (
           <View class="flex-1 flex-row items-center gap-2">

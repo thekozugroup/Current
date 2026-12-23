@@ -66,7 +66,7 @@ function Options(props: { setup: Setup; outcome: OutcomeRow }) {
       <FieldMessage error={setup.error(errorKey("outcomes", id, "options"))} />
       <If when={props.outcome.options.length < LIMITS.options}>
         <View class="flex-row pt-0.5">
-          <Button label="Add option" look="quiet" icon={Plus} onPress={add} />
+          <Button label="Add option" look="quiet" flush="start" icon={Plus} onPress={add} />
         </View>
       </If>
     </View>

@@ -2,8 +2,8 @@ import { batch, computed, resource, signal } from "nsh";
 import { normalizeError, request } from "../../api/client";
 import type { Provider, ProviderDraft, ProviderKind, ProviderPreset } from "../../api/types";
 import { refreshProviders } from "../../state/providers";
-import type { NoticeTone } from "../../ui";
-import { testMessage } from "./endpoints";
+import { counted } from "../../ui";
+import { type EndpointResult, testMessage } from "./endpoints";
 
 /** What the core shows for a header value it keeps secret, and takes to mean "as it was". */
 const HIDDEN = "[hidden]";
@@ -34,6 +34,12 @@ const CUSTOM: ProviderPreset = {
 
 /** Inputs that Advanced holds, by what is known of the endpoint. */
 const ALWAYS_ADVANCED = ["apiKeyEnv", "headers", "timeoutSecs"];
+
+/** The input that shows a problem with `field` of the draft. The list of models has none of its own. */
+const inputFor = (field: string): string => {
+  const [first = field] = field.replace(/^draft\./, "").split(/[.[]/);
+  return first === "models" ? "defaultModel" : first;
+};
 
 /** The state of the endpoint sheet: what it holds, what is wrong with it, and testing and saving it. */
 export function createEndpointForm(provider: Provider | null, onSaved: (saved: Provider) => void) {
@@ -69,7 +75,7 @@ export function createEndpointForm(provider: Provider | null, onSaved: (saved: P
   );
   const timeout = signal<number | null>(provider?.timeoutSecs ?? DEFAULT_TIMEOUT);
   const errors = signal<Record<string, string>>({});
-  const result = signal<{ tone: NoticeTone; message: string } | null>(null);
+  const result = signal<EndpointResult | null>(null);
   const warning = signal<string | null>(provider?.warning ?? null);
   const busy = signal<"test" | "models" | "save" | null>(null);
 
@@ -99,12 +105,12 @@ export function createEndpointForm(provider: Provider | null, onSaved: (saved: P
 
   /** Shows a failure at the inputs it names, else under the form. */
   const showFailure = (reason: unknown): void => {
-    const { fields, message } = normalizeError(reason);
-    const problems = Object.fromEntries(fields.map((field) => [field.field.replace(/^draft\./, ""), field.message]));
+    const { fields, message, remoteText } = normalizeError(reason);
+    const problems = Object.fromEntries(fields.map((field) => [inputFor(field.field), field.message]));
     batch(() => {
       errors.set(problems);
       if (Object.keys(problems).some(inAdvanced)) advancedOpen.set(true);
-      result.set(fields.length > 0 ? null : { tone: "danger", message });
+      result.set(fields.length > 0 ? null : { tone: "danger", message, remoteText });
     });
   };
   const during = async (what: "test" | "models" | "save", work: () => Promise<void>): Promise<void> => {
@@ -188,7 +194,7 @@ export function createEndpointForm(provider: Provider | null, onSaved: (saved: P
     fetch: () =>
       during("models", async () => {
         const found = await listModels();
-        const text = `${found.length} ${found.length === 1 ? "model" : "models"} found. Choose one, or type a name.`;
+        const text = `${counted(found.length, "model", "models")} found. Choose one, or type a name.`;
         result.set(
           found.length > 0
             ? { tone: "success", message: text }
