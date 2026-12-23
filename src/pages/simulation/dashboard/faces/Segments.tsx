@@ -3,7 +3,8 @@ import type { SegmentResult } from "../../../../api/types";
 import { captionText, percent, signedPoints } from "../../../../ui";
 import { Cut } from "../../../../viz/Cut";
 import { isEmpty, nobodyAnswered, ofTotal } from "../../../../viz/format";
-import { type FaceProps, Foot, Nothing, ShareList } from "../parts";
+import { planRows } from "../../../../viz/share-rows";
+import { type FaceProps, Foot, Nothing, ShareList, textOf } from "../parts";
 import { asOf, feeling } from "../readings";
 
 const supportText = ({ countsOnly, bands }: SegmentResult): string =>
@@ -16,6 +17,12 @@ export function SegmentsFace(props: FaceProps) {
   const segments = () => props.results.segments;
   const more = () => (segments().length > SHOWN ? `, ${segments().length - SHOWN} more` : "");
   const small = () => segments().some((segment) => segment.countsOnly);
+  const items = () =>
+    segments().slice(0, SHOWN).map((segment) => ({
+      name: segment.name,
+      share: segment.countsOnly ? segment.bands.support.count / Math.max(1, segment.bands.support.total) : segment.bands.support.share,
+      value: supportText(segment),
+    }));
   const silent = () => segments().some(({ bands, sentiment }) => isEmpty(bands.support) || sentiment === null);
   return (
     <If
@@ -26,15 +33,7 @@ export function SegmentsFace(props: FaceProps) {
         when={props.widget.size === "large"}
         else={
           <View class="flex-1 justify-between">
-            <ShareList
-              width={props.room.width}
-              height={props.room.height - 21}
-              items={segments().slice(0, SHOWN).map((segment) => ({
-                name: segment.name,
-                share: segment.countsOnly ? segment.bands.support.count / Math.max(1, segment.bands.support.total) : segment.bands.support.share,
-                value: supportText(segment),
-              }))}
-            />
+            <ShareList items={items()} plan={planRows(items().map(textOf), props.room.width, props.room.height - 21)} />
             <Foot>{`${asOf(props.simulation, props.results) ?? "People who support the statement"}${more()}`}</Foot>
           </View>
         }

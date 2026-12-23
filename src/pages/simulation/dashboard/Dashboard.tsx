@@ -1,4 +1,4 @@
-import { cleanup, signal, Text, View, type ViewRef } from "nsh";
+import { cleanup, computed, signal, Text, View, type ViewRef } from "nsh";
 import type { Results, Simulation } from "../../../api/types";
 import { Button } from "../../../ui";
 import type { RunStore } from "../run-store";
@@ -6,8 +6,12 @@ import { Gallery } from "./Gallery";
 import { columnsFor, defaultLayout, GAP, isPresent, place, spanOf, type Widget, widgetId } from "./layout";
 import { editing, followSpare, layout, setColumns, setEditing } from "./layout-store";
 import { isSpare } from "./readings";
-import { WidgetCard } from "./WidgetCard";
+import { titleLines, titleOf, WidgetCard } from "./WidgetCard";
 import { WidgetDetail } from "./WidgetDetail";
+
+/** Whether a widget that takes one row begins with a figure: every small one, and a scale. */
+const hasFigure = ({ kind, size, outcome }: Widget, results: Results | null): boolean =>
+  size === "small" || (size === "medium" && kind === "decisions" && outcome !== null && results?.decisions[outcome]?.kind === "scale");
 
 /** The widgets of a simulation on a grid of squares, and those that can be added to it. */
 export function Dashboard(props: {
@@ -38,14 +42,24 @@ export function Dashboard(props: {
     clearTimeout(start);
     setTimeout(() => unfollow?.(), 0);
   });
-  const shown = () =>
+  // Every widget asks for these, so they are worked out once for all.
+  const shown = computed(() =>
     (layout() ?? [])
       .filter((widget) => editing() || props.results === null || isPresent(widget, props.results.decisions.length))
-      .map((widget): Widget => (isEmptyHere(widget) ? { ...widget, size: "small" } : widget));
-  const grid = () => {
+      .map((widget): Widget => (isEmptyHere(widget) ? { ...widget, size: "small" } : widget)),
+  );
+  const grid = computed(() => {
     const { columns, unit } = columnsFor(width());
     const { places, rows } = place(shown().map(({ size }) => size), columns);
     const along = (units: number) => units * unit + (units - 1) * GAP;
+    // Figures stand level along a row, so a question on two lines moves its neighbours' figures down with its own.
+    const linesOf = new Map<number, number>();
+    shown().forEach((widget, index) => {
+      if (!hasFigure(widget, props.results)) return;
+      const { row } = places[index];
+      const lines = titleLines(titleOf(widget, props.results), along(spanOf(widget.size).columns));
+      linesOf.set(row, Math.max(linesOf.get(row) ?? 1, lines));
+    });
     return {
       height: Math.max(0, along(rows)),
       frames: new Map(
@@ -54,12 +68,15 @@ export function Dashboard(props: {
           const { column, row } = places[index];
           return [
             widgetId(widget),
-            { left: column * (unit + GAP), top: row * (unit + GAP), width: along(span.columns), height: along(span.rows) },
+            {
+              frame: { left: column * (unit + GAP), top: row * (unit + GAP), width: along(span.columns), height: along(span.rows) },
+              lines: widget.size === "large" ? 1 : (linesOf.get(row) ?? 1),
+            },
           ];
         }),
       ),
     };
-  };
+  });
   const reveal = (id: string) => (view: ViewRef) => {
     if (added !== id) return;
     added = null;
@@ -82,7 +99,8 @@ export function Dashboard(props: {
                 simulation={props.simulation}
                 results={props.results}
                 run={props.run}
-                frame={grid().frames.get(widgetId(widget())) ?? { left: 0, top: 0, width: 0, height: 0 }}
+                frame={grid().frames.get(widgetId(widget()))?.frame ?? { left: 0, top: 0, width: 0, height: 0 }}
+                rowLines={grid().frames.get(widgetId(widget()))?.lines ?? 1}
                 onOpen={() => opened.set(widget())}
               />
             )}

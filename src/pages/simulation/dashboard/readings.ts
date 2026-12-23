@@ -14,6 +14,8 @@ export interface Reading extends Behind {
   figure: string;
   /** A word beside the figure. */
   unit?: string;
+  /** Set when `unit` is a count, which can stand under the figure as well. */
+  countUnit?: boolean;
   /** What the figure means. */
   meaning: string;
   /** What stands behind it, or how it changed. */
@@ -188,6 +190,7 @@ function figureOf(decision: Decision, running: boolean): Reading | Missing {
   return {
     figure: percent(top.share.share),
     unit: ofTotal(top.share),
+    countUnit: true,
     meaning: tied ? `${top.name}, tied with ${second.name}` : top.name,
     note: first ?? "",
     tooltip: `${decision.prompt} ${intervalText(top.share)}`,
@@ -380,8 +383,8 @@ function read(widget: Widget, simulation: Simulation, results: Results): Reading
         // Too few people for a percentage, so the counts stand for themselves.
         figure: counts ? String(most.bands.support.count) : String(points),
         unit: counts ? `of ${most.bands.support.total}` : points === 1 ? "point" : "points",
-        meaning: counts ? `support it: ${most.name}` : `${most.name} over ${least.name}`,
-        note: counts ? `${ofTotal(least.bands.support)}: ${least.name}` : `${percent(most.bands.support.share)} and ${percent(least.bands.support.share)} support`,
+        meaning: counts ? `${most.name} support it most` : `${most.name} over ${least.name}`,
+        note: counts ? `Least: ${ofTotal(least.bands.support)}` : `${percent(most.bands.support.share)} and ${percent(least.bands.support.share)} support`,
         tooltip: `Most support: ${most.name}. Least: ${least.name}.`,
       };
     }

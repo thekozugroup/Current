@@ -1,6 +1,6 @@
 /** What the widgets of the Overview do, on the fake of `fake-results.ts`. */
 import { expect, test, type App } from "nsh/test";
-import { defaultFor, readLayout, widgetId } from "../../src/pages/simulation/dashboard/layout";
+import { defaultFor, readLayout, widgetId, writeLayout } from "../../src/pages/simulation/dashboard/layout";
 import type { FakeRun } from "./fake-results";
 import { openResults, openRun } from "./open-results";
 import { popupsGone } from "../open-fake";
@@ -136,23 +136,37 @@ test("dragging puts a widget before or after another", async () => {
   expect(kept(app).slice(0, 3)).toEqual(["sentiment small", "agreement small", "support small"]);
 }, 120_000);
 
-test("one outcome can have a widget of its own, and a simulation without it has none", async () => {
-  const app = await openDashboard([full, { name: "One outcome", outcomes: 1 }, { name: "No outcomes", outcomes: 0 }]);
+/** Few widgets, so that a test which changes them draws little. */
+const few = (...outcomes: number[]): string =>
+  writeLayout([{ kind: "support", size: "small", outcome: null }, ...outcomes.map((outcome) => ({ kind: "decisions", size: "medium", outcome }) as const)]);
+
+test("one outcome can have a widget of its own", async () => {
+  const app = await openDashboard([full], { "dashboard.layout": few() });
   await app.press("id:edit-widgets");
   await app.waitFor("id:add-decisions-3");
   await app.press("id:add-decisions-3");
-  await app.press("id:add-decisions-1");
   await app.waitFor("id:widget-decisions-3 >> text:What is the one thing that would change your mind?");
-  await app.press("role:button[Done]");
-  await app.press("role:treeitem[One outcome]");
+  await app.press("id:add-decisions-1");
+  await app.waitFor("id:widget-decisions-1");
+  expect(kept(app)).toEqual(["support small", "decisions-3 medium", "decisions-1 medium"]);
+}, 120_000);
+
+test("a simulation without an outcome has no widget for it, and edit mode says so", async () => {
+  const app = await openDashboard([{ name: "One outcome", outcomes: 1 }, { name: "No outcomes", outcomes: 0 }], { "dashboard.layout": few(2, 0) });
   await app.waitFor("id:widget-decisions-1");
   expect(app.shows("id:widget-decisions-3")).toBe(false);
   await app.press("id:edit-widgets");
   await app.waitFor("text:This simulation has no third outcome");
   await app.press("role:button[Done]");
   await app.press("role:treeitem[No outcomes]");
+  await app.waitFor("id:widget-decisions-1", { state: "gone" });
+  await app.waitFor("id:widget-support");
+}, 120_000);
+
+test("a simulation without outcomes says that none were defined", async () => {
+  const layout = writeLayout([{ kind: "support", size: "small", outcome: null }, { kind: "decisions", size: "large", outcome: null }]);
+  const app = await openDashboard([{ name: "No outcomes", outcomes: 0 }], { "dashboard.layout": layout });
   await app.waitFor("text:/^No outcomes were defined/");
-  expect(app.shows("id:widget-decisions-1")).toBe(false);
 }, 120_000);
 
 test("a damaged layout becomes the default one", async () => {

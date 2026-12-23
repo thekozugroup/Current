@@ -1,9 +1,9 @@
 import { View } from "nsh";
 import type { Band, ThemeResult } from "../../../../api/types";
 import { bandOf } from "../../../../viz/format";
-import { percent } from "../../../../ui";
-import { wantedHeight } from "../../../../viz/share-rows";
-import { type FaceProps, Foot, Nothing, type ShareItem, ShareList } from "../parts";
+import { counted, percent } from "../../../../ui";
+import { planRows } from "../../../../viz/share-rows";
+import { type FaceProps, Foot, Nothing, type ShareItem, ShareList, textOf } from "../parts";
 import { QuoteLines } from "../QuoteLines";
 import { reasonFor } from "../readings";
 
@@ -26,23 +26,32 @@ export function ThemesFace(props: FaceProps) {
   const items = () => props.results.themes.items;
   const large = () => props.widget.size === "large";
   const quote = () => items()[0]?.quotes[0];
-  const rest = () => items().length - SHOWN.medium;
-  const height = () => Math.min(wantedHeight(Math.min(items().length, SHOWN.large)), props.room.height - FOOT - (quote() ? QUOTE + PART_GAP : 0));
+  const shown = () => items().slice(0, large() ? SHOWN.large : SHOWN.medium).map(large() ? leaningItemOf : itemOf);
+  const plan = () =>
+    planRows(shown().map(textOf), props.room.width, props.room.height - FOOT - (large() && quote() ? QUOTE + PART_GAP : 0), {
+      bars: true,
+      restElsewhere: true,
+    });
+  const rest = () => items().length - plan().forms.length;
+  const about = () => {
+    const leaning = large() && items().some(({ lean }) => lean !== null) ? ", and how they lean" : "";
+    return `Share of the people who posted${leaning}${rest() > 0 ? `, ${counted(rest(), "more theme", "more themes")}` : ""}`;
+  };
   return (
     <If when={items().length > 0} else={<Nothing>{reasonFor("themes", props.simulation, props.results)}</Nothing>}>
       <If
         when={large()}
         else={
           <View class="flex-1 justify-between">
-            <ShareList width={props.room.width} height={props.room.height - FOOT} items={items().slice(0, SHOWN.medium).map(itemOf)} />
-            <Foot>{rest() > 0 ? `Share of the people who posted, ${rest()} more themes` : "Share of the people who posted"}</Foot>
+            <ShareList items={shown()} plan={plan()} restElsewhere />
+            <Foot>{about()}</Foot>
           </View>
         }
       >
         <View class="flex-1 justify-between">
           <View class="gap-1.5">
-            <ShareList width={props.room.width} height={height()} items={items().slice(0, SHOWN.large).map(leaningItemOf)} />
-            <Foot>{items().every(({ lean }) => lean === null) ? "Share of the people who posted" : "Share of the people who posted, and how they lean"}</Foot>
+            <ShareList items={shown()} plan={plan()} restElsewhere />
+            <Foot>{about()}</Foot>
           </View>
           <If when={!!quote()}>
             <QuoteLines text={quote()!.text} by={quote()!.agentName} stance={quote()!.stance} detail={items()[0].title} lines={3} />

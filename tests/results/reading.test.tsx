@@ -175,6 +175,13 @@ test("four segments fit on the medium widget, which says how many more there are
   expect(app.count("id:open-segments >> text:/^\\d+% · \\d+$/")).toBe(4);
 }, 120_000);
 
+test("with few people in a segment, the small widget names the one with the most support first", async () => {
+  const app = await openResults({ runs: [{ name: "Few", segments: 5, people: 18 }] }, only("segments", "small"));
+  await openRun(app, "Few");
+  await app.waitFor("id:open-segments >> text:/^[A-Z].* support it most$/");
+  await app.waitFor("id:open-segments >> text:/^Least: \\d of \\d$/");
+}, 60_000);
+
 test("a notable post says what it has most of, and the posts are not read again for it", async () => {
   const app = await openResults({ runs: [full] }, only("posts", "large"));
   await openRun(app, full.name);

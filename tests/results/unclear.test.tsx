@@ -120,12 +120,38 @@ test("checks of a run that stopped count its first answers, as Decisions does", 
   expect(app.count("text:/^Every question got a clear answer/")).toBe(0);
 }, 120_000);
 
+test("the first answers and who is missing from them share a line, and leave room for the answers", async () => {
+  const app = await openOn([stopped], "medium");
+  await openRun(app, stopped.name);
+  const widget = "id:open-decisions-1";
+  await app.waitFor(`${widget} >> text:First answers`);
+  expect(app.count(`${widget} >> text:/^\\d+% \u00b7 \\d+$/`)).toBe(4);
+  const level = (selector: string) => app.layout(selector)!.y;
+  expect(Math.abs(level(`${widget} >> text:First answers`) - level(`${widget} >> text:11 of 24 left out: 11 unclear`)) <= 1).toBe(true);
+}, 60_000);
+
+test("figures stand level beside a question on two lines, in one size", async () => {
+  const app = await openOn([split], "small");
+  await openRun(app, split.name);
+  const figures = [["support", "68%"], ["decisions-1", "100%"], ["decisions-2", "/^\\d\\.\\d of 10$/"], ["trust", "/^1 warning$/"], ["changed", "/ of 21$/"]];
+  await app.waitFor("id:open-decisions-1 >> text:13 of 13");
+  const boxes = figures.map(([id, text]) => {
+    const box = app.layout(`id:open-${id} >> text:${text}`);
+    if (!box) throw new Error(`${id} has no figure ${text}`);
+    return box;
+  });
+  expect(new Set(boxes.map(({ y }) => Math.round(y))).size).toBe(1);
+  expect(new Set(boxes.map(({ height }) => Math.round(height))).size).toBe(1);
+}, 60_000);
+
 test("a run where nobody was clear says so in one line, and Checks lists the questions", async () => {
   const silent: FakeRun = { name: "Nobody answered", silent: true };
   const app = await openOn([silent, noViews], "small");
   await openRun(app, silent.name);
   await app.waitFor("id:doubts >> text:Nobody gave a clear answer to any question, so there are no results.");
   expect(app.count("id:doubts >> text:/./")).toBe(1);
+  await app.waitFor("id:open-support >> text:/^Nobody gave a clear answer/");
+  expect(app.count("text:No result")).toBe(0);
   await app.press("id:open-trust");
   await app.waitFor("id:widget-detail >> text:/^Clear answers to /");
   await app.waitFor("id:widget-detail >> text:0 of 28");

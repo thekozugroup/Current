@@ -19,6 +19,12 @@ export function titleOf(widget: Widget, results: Results | null): string {
   return decision?.prompt ?? kindName(widget.kind);
 }
 
+/** The width inside a widget's edge. */
+const innerWidth = (width: number): number => width - PADDING * 2 - 2;
+
+/** How many lines a title takes. A question gives its answers their meaning, so it may take a second one. */
+export const titleLines = (title: string, width: number): number => (textWidth(title, 12) * 1.1 > innerWidth(width) ? 2 : 1);
+
 /** Everything that can be done with a widget. */
 function menuOf(widget: Widget): MenuEntry[] {
   const id = widgetId(widget);
@@ -56,6 +62,8 @@ export function WidgetCard(props: {
   results: Results | null;
   run: RunStore;
   frame: { left: number; top: number; width: number; height: number };
+  /** The lines of the longest title over a figure in its row. */
+  rowLines: number;
   onOpen: () => void;
   ref?: (view: ViewRef) => void;
 }) {
@@ -69,13 +77,12 @@ export function WidgetCard(props: {
     const now = reading();
     return props.widget.size === "small" && !isMissing(now) ? now.tooltip : undefined;
   };
-  const width = () => props.frame.width - PADDING * 2 - 2;
-  /** A question gives its answers their meaning, so it may take a second line. */
-  const titleLines = () => (textWidth(title(), 12) * 1.1 > width() ? 2 : 1);
+  const lines = () => titleLines(title(), props.frame.width);
   const room = () => ({
-    width: width(),
-    height: props.frame.height - PADDING * 2 - TITLE_HEIGHT * titleLines() - TITLE_GAP - 2,
+    width: innerWidth(props.frame.width),
+    height: props.frame.height - PADDING * 2 - TITLE_HEIGHT * lines() - TITLE_GAP - 2,
   });
+  const drop = () => Math.max(0, props.rowLines - lines()) * TITLE_HEIGHT;
   const side = (x: number, width: number) => (x > width / 2 ? "after" : "before") as "before" | "after";
   return (
     <ContextMenu
@@ -123,11 +130,11 @@ export function WidgetCard(props: {
             class={`flex-1 ${widgetCorner} border border-border bg-card hover:border-tick ${editing() ? "border-tick" : ""} ${focusRing}`}
             style={{ padding: PADDING, gap: TITLE_GAP }}
           >
-            <Cut class={`${captionText} font-semibold text-muted-foreground`} lines={titleLines()}>{title()}</Cut>
+            <Cut class={`${captionText} font-semibold text-muted-foreground`} lines={lines()}>{title()}</Cut>
             <If
               when={absent()}
               else={
-                <Face widget={props.widget} simulation={props.simulation} results={props.results} run={props.run} room={room()} />
+                <Face widget={props.widget} simulation={props.simulation} results={props.results} run={props.run} room={room()} drop={drop()} />
               }
             >
               <View class="flex-1 justify-end opacity-60">

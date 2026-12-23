@@ -8,7 +8,7 @@ import { changeText, counted, percent, plain, signed, signedPoints } from "../..
 import { arrange, fitted, frameOf, neighbour, nodeAt, onCanvas, placeNames, shortName, zoomAround } from "../../src/viz/graph-geometry";
 import { emphasis } from "../../src/viz/AgentGraph";
 import { cardWidth } from "../../src/viz/OpinionChart";
-import { divide, figureWidth, planRows } from "../../src/viz/share-rows";
+import { divide, figureWidth, planLists, planRows } from "../../src/viz/share-rows";
 import { fakeSimulation } from "./fake-results";
 
 const share = (count: number, total: number, low = 0, high = 1): Share => ({ count, total, share: count / total, low, high });
@@ -182,17 +182,25 @@ test("rows of shares give a name the room it needs before a bar", () => {
   const short = { name: "Yes", value: "57% \u00b7 16" };
   expect(planRows([short, short], 300, 100).forms).toEqual(["tall", "tall"]);
   expect(planRows([long, short], 300, 100).forms).toEqual(["stacked", "stacked"]);
-  // The bar is under or beside the name, and every row has one.
-  expect(planRows([long, short, short], 300, 104).forms).toEqual(["stacked", "tall", "tall"]);
-  // With less height the bars go from all rows, never from some, and a long name takes a second line.
+  // Every row is laid out as the longest name needs, or loses its bar where that shows more rows.
+  expect(planRows([long, short, short], 300, 120).forms).toEqual(["stacked", "stacked", "stacked"]);
   const wide = { ...long, value: "39% \u00b7 11" };
   expect(planRows([short, wide, short], 210, 92).forms).toEqual(["bare", "wrapped", "bare"]);
-  const barred = ["tall", "stacked", "low"];
+  expect(planRows([short, wide, short], 310, 90).forms).toEqual(["low", "lowWrapped", "low"]);
+  // A list that keeps its bars shows fewer rows, and a name that is too long for its line takes two.
+  expect(planRows([long, short, short], 300, 86, { bars: true, restElsewhere: true })).toEqual({ ...planRows([long, short], 300, 86), rest: 1 });
+  expect(planRows([short, wide], 210, 92, { bars: true }).forms).toEqual(["stacked", "folded"]);
+  const barred = ["tall", "stacked", "folded", "low", "lowWrapped"];
+  const hasBar = (form: string) => barred.includes(form);
   for (let height = 20; height <= 200; height += 4) {
     for (const items of [[long, short, short, short, short], [short, wide, short], [wide, wide]]) {
       const { forms, rest } = planRows(items, 260, height);
       expect(forms.length + rest).toBe(items.length);
-      expect(new Set(forms.map((form) => barred.includes(form))).size).toBe(1);
+      expect(new Set(forms.map(hasBar)).size).toBe(1);
+      expect(planRows(items, 260, height, { bars: true }).forms.every(hasBar)).toBe(true);
+      // The lists of one widget have one rule.
+      const lists = planLists([items, [], [short, short]], 260, height);
+      expect(new Set(lists.flatMap(({ forms: own }) => own.map(hasBar))).size).toBe(1);
     }
   }
   expect(divide([20, 200, 60], 180)).toEqual([20, 100, 60]);
