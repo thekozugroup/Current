@@ -34,7 +34,7 @@ describe("a first run", () => {
     await app.press("role:button[Create space]");
     await app.waitFor(row("Harbour study"));
     expect(app.shows("role:header[Harbour study]")).toBe(true);
-    expect(app.shows("text:No simulations in this space")).toBe(true);
+    expect(app.shows("text:No simulations yet")).toBe(true);
   });
 });
 
