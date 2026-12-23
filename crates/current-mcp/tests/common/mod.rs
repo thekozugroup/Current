@@ -517,6 +517,7 @@ impl Client {
     }
 
     /// Waits for the next notification.
+    #[cfg(unix)]
     pub fn notification(&mut self) -> Value {
         let message = self.next();
         assert!(message.get("method").is_some(), "{message}");

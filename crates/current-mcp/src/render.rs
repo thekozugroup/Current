@@ -314,11 +314,12 @@ fn decisions_text(summary: &Summary) -> String {
                         .unwrap_or_default();
                     format!("{} ({count}){change}", percent(share))
                 }
-                _ => format!(
-                    "before discussion {} ({})",
-                    percent(option.baseline_share.unwrap_or_default()),
-                    option.baseline_count.unwrap_or_default()
-                ),
+                _ => match (option.baseline_share, option.baseline_count) {
+                    (Some(share), Some(count)) => {
+                        format!("before discussion {} ({count})", percent(share))
+                    }
+                    _ => "no data".to_owned(),
+                },
             };
             text.push_str(&format!("  - {}: {numbers}\n", line(&option.option)));
         }

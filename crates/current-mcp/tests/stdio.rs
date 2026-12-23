@@ -6,8 +6,7 @@ mod common;
 
 use std::{
     collections::HashMap,
-    io::{BufRead, BufReader, Write},
-    process::{Command, Stdio},
+    process::Command,
     thread,
     time::{Duration, Instant},
 };
@@ -1237,11 +1236,13 @@ async fn mistakes_are_reported_so_they_can_be_fixed() {
     let dir = TempDir::new().unwrap();
     let mut client = Client::start(dir.path());
     // The very program that runs, so that a person can paste it.
-    let adding = format!(
-        "{} providers add --data-dir {}",
+    // Paths with odd characters are in quotation marks.
+    let folder = dir.path().display().to_string();
+    let adding = [
         env!("CARGO_BIN_EXE_current-mcp"),
-        dir.path().display()
-    );
+        " providers add --data-dir ",
+        &folder,
+    ];
 
     for (tool, args) in [
         ("create_simulation", small("No endpoint")),
@@ -1249,14 +1250,18 @@ async fn mistakes_are_reported_so_they_can_be_fixed() {
         ("test_provider", json!({})),
     ] {
         let message = client.fail(tool, args);
-        for part in ["Ask the user", "Settings", &adding, "cannot do this"] {
+        for part in ["Ask the user", "Settings", "cannot do this"]
+            .into_iter()
+            .chain(adding)
+        {
             assert!(
                 message.contains(part),
                 "{tool}: {part} missing in {message}"
             );
         }
     }
-    assert!(text(&client.call("list_providers", json!({}))).contains(&adding));
+    let listed = text(&client.call("list_providers", json!({})));
+    assert!(adding.iter().all(|part| listed.contains(part)), "{listed}");
     // A key that arrives anyway is not repeated.
     let message = client.fail(
         "create_simulation",
@@ -1914,6 +1919,32 @@ async fn a_setup_that_grows_while_it_starts_never_passes_the_limit() {
     race_for_the_limit(&mut client, None, 30);
     let mut other = Client::start(dir.path());
     race_for_the_limit(&mut client, Some(&mut other), 30);
+
+    // A change within the limits: what is set aside is what the run that started can take.
+    let args = json!({"population": {"size": 4}, "rounds": 1, "events": [], "concurrency": 1});
+    let mut started = 0;
+    for i in 0..20 {
+        let draft = client.ok("create_simulation", with(small("Aside"), args.clone()));
+        let about = json!({"id": draft["id"]});
+        let left = |client: &mut Client| {
+            let estimate = client.ok("estimate_simulation", about.clone());
+            let number = |key: &str| estimate[key].as_u64().unwrap();
+            (number("total_left"), number("max_calls"))
+        };
+        let (before, _) = left(&mut client);
+        let running =
+            client.post_all(&[("run_simulation", json!({"id": draft["id"], "wait": false}))]);
+        thread::sleep(Duration::from_millis(10 * (i % 10)));
+        other.call("update_simulation", json!({"id": draft["id"], "rounds": 2}));
+        let ran = client.results(&running);
+        if ran[0]["isError"] != true {
+            started += 1;
+            let (after, most) = left(&mut client);
+            assert_eq!(before - after, most, "{i}");
+        }
+        client.ok("delete_simulation", about.clone());
+    }
+    assert!(started > 0);
     other.close();
     client.close();
 }
@@ -2084,10 +2115,7 @@ async fn a_server_makes_only_so_many_calls_in_total() {
     let other = client.ok("create_simulation", small("Other"));
     let now = client.ok("estimate_simulation", json!({"id": other["id"]}));
     let left = now["total_left"].as_u64().unwrap();
-    assert!(
-        spent > 2 && left < 10_000 && left + most >= 10_000,
-        "{left}"
-    );
+    assert!(spent > 2 && left < 10_000 && left + most > 10_000, "{left}");
     client.close();
 
     let mut client = Client::start_with(dir.path(), &["--max-total-calls", "1"]);
@@ -2153,6 +2181,11 @@ async fn many_tests_hold_up_neither_other_calls_nor_the_end() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_client_that_stops_reading_ends_the_server_and_its_runs() {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        process::Stdio,
+    };
+
     let endpoint = Endpoint::slow(200).await;
     let (dir, client) = setup(&endpoint);
     client.close();
