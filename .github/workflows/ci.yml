@@ -74,6 +74,21 @@ jobs:
         if: runner.os == 'Linux'
         run: packaging/version.sh
 
+  oldest-rust:
+    name: Oldest Rust
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Cargo.toml promises that the engine and the MCP server build with this version. The app needs a newer one.
+      - name: Check the engine and the MCP server
+        run: |
+          version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+          rustup toolchain install "$version" --profile minimal
+          RUSTUP_TOOLCHAIN=$version cargo check --workspace --locked
+
   interface:
     name: Interface
     runs-on: ubuntu-24.04
