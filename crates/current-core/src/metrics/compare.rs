@@ -684,6 +684,33 @@ mod tests {
         }
     }
 
+    /// When everyone answers with one end of a scale, its mean is a share.
+    #[test]
+    fn a_scale_has_the_interval_of_a_share_on_its_own_range() {
+        let of = |count: f64| {
+            let part = count / 40.0;
+            Scale {
+                min: 0.0,
+                max: 10.0,
+                decimals: 1,
+                shown: None,
+                exact: Some(part * 10.0),
+                spread: (part * (1.0 - part)).sqrt() * 10.0,
+                answered: 40,
+                responses: None,
+            }
+        };
+        let sides = Sides {
+            partial: false,
+            unusable: false,
+        };
+        let found = scale_delta("How much?", &of(20.0), &of(30.0), sides);
+        let (low, high) = newcombe((30.0, 40.0), (20.0, 40.0));
+        assert_eq!(found.delta, Some(2.5));
+        assert_eq!(found.low, Some(round_to(low * 10.0, 2)));
+        assert_eq!(found.high, Some(round_to(high * 10.0, 2)));
+    }
+
     /// What is shown as no difference is not called a clear one, however many people agree.
     #[test]
     fn a_difference_that_rounds_to_nothing_is_not_clear() {
