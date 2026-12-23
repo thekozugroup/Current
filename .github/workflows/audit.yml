@@ -1,0 +1,85 @@
+name: Audit
+
+# Checks everything that is shipped for known vulnerabilities, licences and where it comes from. deny.toml has the rules.
+# It also runs every day, because an advisory can appear while nothing here changes, and then opens an issue.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to a pull request replaces the run before it. On main every commit keeps its result.
+concurrency:
+  group: audit-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUSTUP_TOOLCHAIN: "1.97.0"
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  dependencies:
+    name: Dependencies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
+        with:
+          version: "0.10.1"
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: cargo-deny@0.22.3
+      - name: Audit the engine and the MCP server
+        run: cargo deny check
+      - name: Audit the bridge
+        if: success() || failure()
+        run: cargo deny --config deny.toml --manifest-path ext/current-native/Cargo.toml check
+      - name: Audit the icon crates in vendor/
+        if: success() || failure()
+        run: packaging/audit-vendor.sh
+      # The app is built from a project that `nsh check` generates, with more dependencies than the bridge has.
+      - name: Generate the project the app is built from
+        id: project
+        if: success() || failure()
+        run: nsh check
+      - name: Audit what the app is built from
+        if: (success() || failure()) && steps.project.outcome == 'success'
+        run: cargo deny --config deny.toml --manifest-path .nsh/rust-describe/Cargo.toml check
+
+  # Nobody looks at a run that no push started.
+  report:
+    name: Open an issue
+    needs: dependencies
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open an issue, unless one is open
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: The daily audit of the dependencies fails
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          open=$(gh issue list --state open --limit 500 --json title --jq "[.[] | select(.title == env.TITLE)] | length")
+          if [ "$open" -eq 0 ]; then
+            gh issue create --title "$TITLE" --body "[This run]($RUN) has the details. Update the crate it names, or add an exception with its reason to \`deny.toml\`."
+          fi

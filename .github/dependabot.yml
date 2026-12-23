@@ -17,6 +17,10 @@ updates:
     schedule:
       interval: monthly
     open-pull-requests-limit: 5
+    # Native Shell moves to another version by hand, in all the places that vendor/README.md lists. One crate alone
+    # breaks the build, and the whole group with it. The Audit workflow watches these crates and vendor/ instead.
+    ignore:
+      - dependency-name: "nsh-*"
     groups:
       compatible:
         patterns: ["*"]

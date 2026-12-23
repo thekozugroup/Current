@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Starts what a release contains and checks that it works.
 
-    python packaging/smoke.py --version 1.2.3 --mcp path/to/current-mcp [--app path/to/Current]
+    python packaging/smoke.py [--version 1.2.3 --mcp path/to/current-mcp] [--app path/to/Current]
 
 current-mcp has to answer an MCP `initialize` request with the right version and list its tools. The app has to
 create its database and still run a few seconds later. Both use a data folder of their own.
@@ -73,13 +73,18 @@ def check_app(program: str, data: str) -> None:
 
 def main() -> None:
     options = argparse.ArgumentParser(description="Checks the programs of a release.")
-    options.add_argument("--version", required=True)
-    options.add_argument("--mcp", required=True)
+    options.add_argument("--version", help="what current-mcp has to say it is")
+    options.add_argument("--mcp")
     options.add_argument("--app")
     given = options.parse_args()
+    if not given.mcp and not given.app:
+        options.error("name --mcp, --app or both")
+    if given.mcp and not given.version:
+        options.error("--mcp needs --version")
     # Windows can keep a file of a program that just ended open for a moment.
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
-        check_mcp(given.mcp, given.version, os.path.join(folder, "mcp"))
+        if given.mcp:
+            check_mcp(given.mcp, given.version, os.path.join(folder, "mcp"))
         if given.app:
             check_app(given.app, os.path.join(folder, "app"))
 

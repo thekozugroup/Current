@@ -12,8 +12,9 @@ on:
 permissions:
   contents: read
 
+# A newer push to a branch replaces the run before it. On main every commit keeps its result.
 concurrency:
-  group: icon-${{ github.ref }}
+  group: icon-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
   cancel-in-progress: true
 
 jobs:
