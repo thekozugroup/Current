@@ -20,7 +20,7 @@ describe("a row", () => {
     const app = await library();
     expect(app.count("label:Not run yet")).toBe(1);
     expect(app.count("label:/^Failed: The endpoint refused/")).toBe(1);
-    expect(app.count("label:Cancelled")).toBe(1);
+    expect(app.count("label:Stopped")).toBe(1);
     expect(app.count("label:Round 4 of 8")).toBe(1);
     expect(app.count("label:Completed")).toBe(0);
     expect(app.count("label:Running")).toBe(0);
@@ -95,11 +95,11 @@ describe("the shortcuts", () => {
 
     await app.press(row("Remove the free tier"));
     await app.keyboard.press("mod+.");
-    await app.waitUntil(() => app.count("label:Cancelled") === 2);
+    await app.waitUntil(() => app.count("label:Stopped") === 2);
     await app.keyboard.press("mod+r");
     await app.waitFor("text:Run “Remove the free tier” again?");
     await app.press("role:button[Delete and run]");
-    await app.waitUntil(() => app.count("label:Cancelled") === 1);
+    await app.waitUntil(() => app.count("label:Stopped") === 1);
   });
 
   test("delete after asking, and make a space", async () => {

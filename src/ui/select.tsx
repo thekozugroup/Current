@@ -1,9 +1,9 @@
-import { Text, View } from "nsh";
+import { Text, View, type ViewRef } from "nsh";
 import { Select as BaseSelect } from "nsh/base";
 import { Check, ChevronsUpDown } from "nsh-icon-lucide";
-import { Field } from "./field";
+import { Field, type Focusable } from "./field";
 import { Icon } from "./icon";
-import { fieldFrame, focusRing, popupHidden, popupRow, popupSurface } from "./styles";
+import { fieldFill, fieldFrame, focusRing, popupHidden, popupRow, popupSurface } from "./styles";
 
 export interface Option<K extends string = string> {
   value: K;
@@ -25,7 +25,9 @@ export function Select<K extends string>(props: {
   hideLabel?: boolean;
   disabled?: boolean;
   testID?: string;
+  ref?: (field: Focusable) => void;
 }) {
+  const fill = fieldFill();
   const chosen = () => props.options.find((o) => o.value === props.value);
   return (
     <Field label={props.label} hint={props.hint} error={props.error} hideLabel={props.hideLabel}>
@@ -39,6 +41,7 @@ export function Select<K extends string>(props: {
         placeholder={props.placeholder}
         disabled={props.disabled}
         accessibilityLabel={props.label}
+        accessibilityDescription={props.error ?? props.hint}
         presentation="popover"
         offset={4}
         margin={8}
@@ -58,7 +61,8 @@ export function Select<K extends string>(props: {
         )}
         trigger={
           <View
-            class={`h-7 flex-row items-center gap-2 pl-2.5 pr-1.5 hover:bg-secondary active:bg-secondary-hover ${fieldFrame} ${focusRing} ${props.error ? "border-destructive" : ""}`}
+            ref={(trigger: ViewRef) => props.ref?.(trigger)}
+            class={`h-7 flex-row items-center gap-2 pl-2.5 pr-1.5 hover:bg-secondary active:bg-secondary-hover ${fieldFrame} ${fill} ${focusRing} ${props.error ? "border-destructive" : ""}`}
           >
             <Text
               class={`flex-1 text-sm ${chosen() ? "text-foreground" : "text-subtle-foreground"}`}

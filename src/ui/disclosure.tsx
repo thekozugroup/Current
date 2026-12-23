@@ -21,7 +21,7 @@ export function Disclosure(props: {
         accessibilityLabel={props.title}
         accessibilityState={{ expanded: props.open }}
         onPress={() => props.onChange(!props.open)}
-        class={`group flex-row items-start gap-2 self-start rounded-(--radius-control) ${focusRing}`}
+        class={`group flex-row gap-2 self-start rounded-(--radius-control) ${props.size === "field" ? "min-h-6 items-center" : "items-start"} ${focusRing}`}
       >
         <View
           class={`transition-transform duration-[180ms] group-aria-expanded:rotate-90 motion-reduce:transition-none ${props.size === "field" ? "" : "pt-0.5"}`}

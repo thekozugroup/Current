@@ -19,7 +19,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     const app = await openFake("../FakeApp.tsx", setting, { colorScheme });
     await app.waitFor("role:treeitem[Pricing changes]");
     await app.press("id:sidebar-new-simulation");
-    await app.waitFor("text:/model calls/");
+    await app.waitFor(setting.endpoints ? "text:/^About .* model calls/" : "text:Add an endpoint to run this.");
     return app;
   };
 
@@ -41,6 +41,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     await take(app, "form-filled-whole");
     const without = await newForm({ library: true, size: tall });
     await take(without, "form-no-endpoint-whole");
+    const footer = await newForm({ library: true });
+    await take(footer, "form-no-endpoint-footer");
   }, 120_000);
 
   test(`the form's problems in ${colorScheme}`, async () => {
@@ -57,6 +59,61 @@ for (const colorScheme of ["light", "dark"] as const) {
     await usual.waitFor("text:/needs your attention/");
     await take(usual, "form-errors");
   }, 120_000);
+
+  test(`the most the form takes in ${colorScheme}`, async () => {
+    const app = await newForm({ endpoints: 1, library: true, size: { width: 1180, height: 1600 } });
+    const add = async (what: string, times: number): Promise<void> => {
+      for (let i = 0; i < times; i++) await app.press(`role:button[Add ${what}]`);
+    };
+    const segments = ["Founders", "Long-time members", "New members", "Staff", "Volunteers", "Students", "Retired", "Families", "Neighbours", "Suppliers", "Former members", "Visitors"];
+    for (const [index, name] of segments.entries()) {
+      await add("segment", 1);
+      await app.waitFor(`label:Name of segment ${index + 1}`);
+      await typeInto(app, `Name of segment ${index + 1}`, name);
+      await typeInto(app, `Description of ${name}`, `Who ${name.toLowerCase()} are and what they care about most.`);
+    }
+    await app.waitFor("text:/and 9 more/");
+    await app.wait(300);
+    await take(app, "form-segments-most");
+    for (let i = 1; i <= 20; i++) {
+      await add("event", 1);
+      await app.waitFor(`label:What happens in event ${i}`);
+      await typeInto(app, `What happens in event ${i}`, `The board publishes letter number ${i}.`);
+    }
+    await app.wait(300);
+    await take(app, "form-events-most");
+  }, 300_000);
+
+  test(`eight outcomes in ${colorScheme}`, async () => {
+    const app = await newForm({ endpoints: 1, library: true, size: { width: 1180, height: 1600 } });
+    for (let outcome = 0; outcome < 8; outcome++) {
+      await app.press("role:button[Add outcome]");
+      for (let i = 0; i < 8; i++) await app.press("role:button[Add option]");
+      await app.type(`label:Question to ask >> nth=${outcome}`, `What will you do in month ${outcome + 1}?`);
+      for (let option = 1; option <= 10; option++) {
+        await app.type(`label:Option ${option} >> nth=${outcome}`, `Choice ${option} of month ${outcome + 1}`);
+      }
+    }
+    await app.wait(300);
+    await take(app, "form-outcomes-most");
+  }, 300_000);
+
+  test(`a removed outcome and a focused field in ${colorScheme}`, async () => {
+    const app = await newForm({ endpoints: 1, library: true, size: { width: 1180, height: 1600 } });
+    await fillScenario(app);
+    await app.press("role:button[Add outcome]");
+    await app.press("label:Remove outcome 1");
+    await app.wait(200);
+    await take(app, "form-removed");
+    const usual = await newForm({ endpoints: 1, library: true });
+    await typeInto(usual, "What do you want to find out?", "Will members renew if the fee goes from $40 to $55?");
+    await usual.wait(200);
+    await take(usual, "form-focus");
+    await usual.clear("id:setup-size");
+    await usual.type("id:setup-size", "30");
+    await usual.wait(200);
+    await take(usual, "form-focus-number");
+  }, 300_000);
 
   test(`the form without an endpoint in ${colorScheme}`, async () => {
     const app = await newForm({ library: true });
@@ -94,6 +151,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     await app.press("role:treeitem[Pricing changes]");
     await app.waitFor("role:button[Leave without saving]");
     await take(app, "form-leaving");
+    await app.keyboard.press("tab");
+    await take(app, "form-leaving-focus");
   }, 120_000);
 
   for (const [name, size] of [["880", small], ["1600", large]] as const) {
@@ -135,12 +194,18 @@ for (const colorScheme of ["light", "dark"] as const) {
     await app.press("role:button[Add endpoint…]");
     await take(app, "sheet-empty");
     await app.press("id:endpoint-preset");
+    await app.press("role:option[Custom endpoint]");
+    await take(app, "sheet-custom");
+    await app.press("id:endpoint-preset");
     await app.press("role:option[OpenAI]");
     await take(app, "sheet-preset");
     await typeInto(app, "API key", "not-a-real-key");
     await app.press("role:button[Test connection]");
     await app.waitFor("text:/replied in/");
     await take(app, "sheet-passed");
+    await app.press("role:dialog >> role:button[Advanced]");
+    await app.wait(400);
+    await take(app, "sheet-advanced");
     await app.clear("id:endpoint-url");
     await app.type("id:endpoint-url", REFUSED);
     await app.press("role:button[Test connection]");
@@ -186,6 +251,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await app.press("label:Expand Pricing changes");
     await app.press("label:Expand City transit");
     await take(app, "sidebar-statuses");
+    await app.hover("role:tree >> text:Remove the free tier");
     await app.rightClick("role:tree >> text:Remove the free tier");
     await app.wait(150);
     await take(app, "context-menu");

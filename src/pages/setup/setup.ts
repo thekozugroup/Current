@@ -5,12 +5,14 @@ import { createSpace, refreshLibrary, reportError, simulations, spaces } from ".
 import { lastEndpoint } from "../../state/preferences";
 import { fetchModels, providers } from "../../state/providers";
 import { navigate } from "../../state/router";
+import type { Focusable } from "../../ui";
 import {
   blankForm,
   configFrom,
   errorKey,
   errorsFrom,
   formFrom,
+  hasText,
   missingFor,
   nameFrom,
   sameSetup,
@@ -32,6 +34,16 @@ interface Rows {
 }
 export type RowList = keyof Rows;
 
+/** What was taken out of a list, to put back until the list changes again. */
+interface Removal {
+  /** What it was, as the list names it: "Outcome 2". */
+  label: string;
+  /** The place in the list it was at. */
+  at: number;
+  /** The whole list as it was, as taking a segment out also changes the shares of the others. */
+  before: Rows[RowList][];
+}
+
 /** How long the form rests after a change before the estimate is asked for again, in milliseconds. */
 const ESTIMATE_DELAY = 400;
 
@@ -41,8 +53,16 @@ let resumeAt: { id: string; scroll: number; advanced: boolean } | null = null;
 /** The space a new simulation starts in when none was asked for: the one used last. */
 const usualSpace = (): string | null => simulations()[0]?.spaceId ?? spaces().at(-1)?.id ?? null;
 
+/** A row's inputs from first to last, for the first one with a problem. */
+const ROW_INPUTS: Record<RowList, string[]> = {
+  factors: ["name", "value", "note"],
+  segments: ["name", "share", "description"],
+  outcomes: ["prompt", "options", "scaleMin", "minLabel", "scaleMax", "maxLabel"],
+  events: ["round", "content"],
+};
+
 /** Inputs that Advanced hides while it is closed. */
-const ADVANCED = ["proposition", "temperature", "activeShare", "concurrency", "seed"];
+const ADVANCED = ["activeShare", "temperature", "concurrency", "seed"];
 
 /** The state of one setup form: what it holds, what is wrong with it, what it costs, and saving and running it. */
 export function createSetup(saved: Simulation | null, spaceId: string | null) {
@@ -56,6 +76,8 @@ export function createSetup(saved: Simulation | null, spaceId: string | null) {
   /** What the core says about values as they are typed, such as a number out of range. */
   const liveErrors = signal<FormErrors>({});
   const estimate = signal<Estimate | null>(null);
+  /** The core could not work the last estimate out, though no input is wrong. */
+  const estimateFailed = signal(false);
   const busy = signal<"save" | "run" | null>(null);
   const justSaved = signal(false);
   const resumed = saved && resumeAt?.id === saved.id ? resumeAt : null;
@@ -86,6 +108,7 @@ export function createSetup(saved: Simulation | null, spaceId: string | null) {
   // Errors and their inputs
 
   const anchors = new Map<string, ViewRef>();
+  const inputs = new Map<string, Focusable>();
   const error = (key: string): string | undefined => errors()[key] ?? liveErrors()[key];
   const forget = (keys: string[]): void => {
     justSaved.set(false);
@@ -93,8 +116,11 @@ export function createSetup(saved: Simulation | null, spaceId: string | null) {
       errors.set(Object.fromEntries(Object.entries(errors()).filter(([key]) => !keys.includes(key))));
     }
   };
+  const allErrors = (): FormErrors => ({ ...liveErrors(), ...errors() });
+  /** The form's inputs from top to bottom. */
   const inOrder = (): string[] => {
-    const rows = (list: RowList) => form()[list].map((row) => `${list}.${row.id}`);
+    const rows = (list: RowList) =>
+      form()[list].flatMap((row) => ROW_INPUTS[list].map((input) => errorKey(list, row.id, input)));
     return [
       "space",
       "name",
@@ -104,6 +130,7 @@ export function createSetup(saved: Simulation | null, spaceId: string | null) {
       "size",
       ...rows("segments"),
       "shares",
+      "proposition",
       ...rows("outcomes"),
       "rounds",
       ...rows("events"),
@@ -112,14 +139,26 @@ export function createSetup(saved: Simulation | null, spaceId: string | null) {
       ...ADVANCED,
     ];
   };
+  const openAdvancedFor = (problems: FormErrors): void => {
+    if (ADVANCED.some((key) => key in problems)) advancedOpen.set(true);
+  };
+  /** Scrolls to the first input with a problem and gives it the keyboard focus. */
+  const showFirstProblem = (): void => {
+    const problems = allErrors();
+    openAdvancedFor(problems);
+    const first = inOrder().find((key) => key in problems) ?? Object.keys(problems)[0];
+    if (first === undefined) return;
+    // Once the messages are laid out, as they push the inputs down.
+    setTimeout(() => {
+      // A row's inputs share the anchor of their row, `list.id`.
+      const anchor = anchors.get(first) ?? anchors.get(first.split(".").slice(0, 2).join("."));
+      inputs.get(first)?.focus();
+      anchor?.reveal({ vertical: "center" });
+    }, 0);
+  };
   const showErrors = (next: FormErrors): void => {
     errors.set(next);
-    const keys = Object.keys(next);
-    const first = inOrder().find((place) => keys.some((key) => key === place || key.startsWith(`${place}.`)));
-    if (first === undefined) return;
-    if (ADVANCED.includes(first)) advancedOpen.set(true);
-    // Once the messages are laid out, as they push the inputs down.
-    setTimeout(() => anchors.get(first)?.reveal({ vertical: "center" }), 0);
+    showFirstProblem();
   };
   /** Shows what went wrong with a request: at the inputs it names, else over the foot of the window. */
   const showFailure = (reason: unknown, sent: SimulationConfig): void => {
@@ -130,13 +169,21 @@ export function createSetup(saved: Simulation | null, spaceId: string | null) {
 
   // Editing
 
+  const removals = signal<Partial<Record<RowList, Removal>>>({});
+  const keepRemovals = (changed: string[]): void => {
+    if (!changed.some((list) => list in removals())) return;
+    removals.set(Object.fromEntries(Object.entries(removals()).filter(([list]) => !changed.includes(list))));
+  };
+
   const patch = (next: Partial<FormValues>): void => {
     form.set({ ...form(), ...next });
+    keepRemovals(Object.keys(next));
     forget("segments" in next ? [...Object.keys(next), "shares"] : Object.keys(next));
   };
   const editRow = <L extends RowList>(list: L, rowId: string, next: Partial<Rows[L]>): void => {
     const rows = form()[list] as Rows[L][];
     form.set({ ...form(), [list]: rows.map((row) => (row.id === rowId ? { ...row, ...next } : row)) });
+    keepRemovals([list]);
     forget([...Object.keys(next).map((input) => errorKey(list, rowId, input)), "shares"]);
   };
   /** The row added last, which takes the keyboard focus as it appears. */
@@ -149,10 +196,36 @@ export function createSetup(saved: Simulation | null, spaceId: string | null) {
     }
     patch({ [list]: [...(form()[list] as Rows[L][]), row] } as Partial<FormValues>);
   };
-  const removeRow = (list: RowList, rowId: string): void =>
-    list === "segments"
-      ? patch({ segments: withoutSegment(form().segments, rowId) })
-      : patch({ [list]: (form()[list] as { id: string }[]).filter((row) => row.id !== rowId) } as Partial<FormValues>);
+  /** Changes a list in a way `undoRemoval` can take back. */
+  const removing = <L extends RowList>(list: L, removal: Omit<Removal, "before">, change: () => void): void => {
+    const before = form()[list];
+    batch(() => {
+      change();
+      removals.set({ ...removals(), [list]: { ...removal, before } });
+    });
+  };
+  const removeRow = (list: RowList, rowId: string, label: string): void => {
+    const rows = form()[list] as Rows[RowList][];
+    const at = rows.findIndex((row) => row.id === rowId);
+    const row = rows[at];
+    if (!row) return;
+    const change = (): void =>
+      list === "segments"
+        ? patch({ segments: withoutSegment(form().segments, rowId) })
+        : patch({ [list]: rows.filter((one) => one.id !== rowId) } as Partial<FormValues>);
+    if (hasText(row)) removing(list, { label, at }, change);
+    else change();
+  };
+  const removeNote = (factorId: string, label: string): void => {
+    const at = form().factors.findIndex((factor) => factor.id === factorId);
+    const change = (): void => editRow("factors", factorId, { note: null });
+    if (form().factors[at]?.note?.trim()) removing("factors", { label, at: at + 1 }, change);
+    else change();
+  };
+  const undoRemoval = (list: RowList): void => {
+    const removal = removals()[list];
+    if (removal) patch({ [list]: removal.before } as Partial<FormValues>);
+  };
 
   // The estimate
 
@@ -167,14 +240,18 @@ export function createSetup(saved: Simulation | null, spaceId: string | null) {
           if (number !== estimates) return;
           batch(() => {
             estimate.set(next);
+            estimateFailed.set(false);
             liveErrors.set({});
           });
         })
         .catch((reason: unknown) => {
           if (number !== estimates) return;
+          const problems = errorsFrom(normalizeError(reason).fields, sent);
           batch(() => {
             estimate.set(null);
-            liveErrors.set(errorsFrom(normalizeError(reason).fields, sent));
+            estimateFailed.set(Object.keys(problems).length === 0);
+            liveErrors.set(problems);
+            openAdvancedFor(problems);
           });
         });
     }, ESTIMATE_DELAY);
@@ -298,9 +375,9 @@ export function createSetup(saved: Simulation | null, spaceId: string | null) {
   const replaced = signal<SegmentRow[] | null>(null);
   /** Why segments cannot be suggested yet, or `null`. */
   const suggestBlocked = (): string | null => {
-    if (!form().question.trim()) return "Write the question first, so the segments can fit it";
-    if (!provider()) return "Choose an endpoint under Model first";
-    if (!form().model.trim() && !provider()!.defaultModel) return "Choose a model under Model first";
+    if (!form().question.trim()) return "To get suggestions, write the question first.";
+    if (!provider()) return providers().length > 0 ? "To get suggestions, choose an endpoint under Model." : "To get suggestions, add an endpoint.";
+    if (!form().model.trim() && !provider()!.defaultModel) return "To get suggestions, choose a model under Model.";
     return null;
   };
   const suggestSegments = async (): Promise<void> => {
@@ -355,6 +432,7 @@ export function createSetup(saved: Simulation | null, spaceId: string | null) {
     newSpace,
     id,
     estimate,
+    estimateFailed,
     busy,
     justSaved,
     advancedOpen,
@@ -369,9 +447,12 @@ export function createSetup(saved: Simulation | null, spaceId: string | null) {
       if (now !== null) resumeAt = { id: now, scroll, advanced: advancedOpen() };
     },
     error,
-    errorCount: () => Object.keys({ ...liveErrors(), ...errors() }).length,
+    errorCount: () => Object.keys(allErrors()).length,
+    showFirstProblem,
     /** Names the view to scroll to for the input or row `key`. */
     anchor: (key: string) => (view: ViewRef) => void anchors.set(key, view),
+    /** Names the input that takes the keyboard focus when `key` has a problem. */
+    input: (key: string) => (field: Focusable) => void inputs.set(key, field),
     rename: (next: string): void => {
       name.set(next);
       forget(["name"]);
@@ -388,6 +469,9 @@ export function createSetup(saved: Simulation | null, spaceId: string | null) {
     addRow,
     isAdded: (rowId: string): boolean => added === rowId,
     removeRow,
+    removeNote,
+    removal: (list: RowList): Removal | undefined => removals()[list],
+    undoRemoval,
     save,
     run,
     suggesting,

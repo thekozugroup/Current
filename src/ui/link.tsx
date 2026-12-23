@@ -11,7 +11,7 @@ export function WebLink(props: { label: string; url: string }) {
       role="link"
       accessibilityLabel={props.label}
       onPress={() => void openUrl(props.url)}
-      class={`group flex-row items-center gap-0.5 self-start rounded-(--radius-tick) ${focusRing}`}
+      class={`group min-h-6 flex-row items-center gap-0.5 self-start rounded-(--radius-tick) ${focusRing}`}
     >
       <Text class="text-sm text-primary group-hover:underline">{props.label}</Text>
       <Icon icon={ArrowUpRight} size={14} class="text-primary" />

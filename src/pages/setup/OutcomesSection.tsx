@@ -1,9 +1,9 @@
-import { View } from "nsh";
+import { Text, View } from "nsh";
 import { Plus } from "nsh-icon-lucide";
 import type { OutcomeKind } from "../../api/types";
 import { Button, FieldLabel, FieldMessage, Input, NumberField, SegmentedControl, type Option } from "../../ui";
 import { errorKey, LIMITS, newOption, newOutcome, type OptionRow, type OutcomeRow } from "./form";
-import { Anchor, RemoveButton, Section } from "./parts";
+import { Anchor, RemoveButton, RemovedNotice, Section } from "./parts";
 import type { Setup } from "./setup";
 
 const kinds: Option<OutcomeKind>[] = [
@@ -45,6 +45,9 @@ function Options(props: { setup: Setup; outcome: OutcomeRow }) {
                   onChange={(text) =>
                     change(props.outcome.options.map((one) => (one.id === option().id ? { ...one, text } : one)))
                   }
+                  ref={(field) => {
+                    if (index() === 0) setup.input(errorKey("outcomes", id, "options"))(field);
+                  }}
                   autoFocus={option().id === added}
                 />
               </View>
@@ -62,7 +65,7 @@ function Options(props: { setup: Setup; outcome: OutcomeRow }) {
       </View>
       <FieldMessage error={setup.error(errorKey("outcomes", id, "options"))} />
       <If when={props.outcome.options.length < LIMITS.options}>
-        <View class="pt-0.5">
+        <View class="flex-row pt-0.5">
           <Button label="Add option" look="quiet" icon={Plus} onPress={add} />
         </View>
       </If>
@@ -77,12 +80,14 @@ function ScaleEnd(props: { setup: Setup; outcome: OutcomeRow; end: "min" | "max"
   const value = low ? "scaleMin" : "scaleMax";
   const label = low ? "minLabel" : "maxLabel";
   return (
-    <View class="flex-row items-end gap-2">
+    <View class="flex-row items-start gap-2">
       <View class="w-[92px]">
         <NumberField
           plain
           width={92}
           label={low ? "Lowest" : "Highest"}
+          ref={setup.input(errorKey("outcomes", id, value))}
+          marked={!!setup.error(errorKey("outcomes", id, value))}
           value={props.outcome[value]}
           onChange={(next) => setup.editRow("outcomes", id, { [value]: next })}
         />
@@ -91,6 +96,7 @@ function ScaleEnd(props: { setup: Setup; outcome: OutcomeRow; end: "min" | "max"
         <Input
           label={low ? "What the lowest means (optional)" : "What the highest means (optional)"}
           placeholder={low ? "Not at all likely" : "Extremely likely"}
+          ref={setup.input(errorKey("outcomes", id, label))}
           error={setup.error(errorKey("outcomes", id, label))}
           value={props.outcome[label]}
           onChange={(next) => setup.editRow("outcomes", id, { [label]: next })}
@@ -105,20 +111,28 @@ function Outcome(props: { setup: Setup; outcome: OutcomeRow; index: number }) {
   const { id } = props.outcome;
   return (
     <Anchor at={setup.anchor(`outcomes.${id}`)}>
-      <View class={`gap-3 ${props.index > 0 ? "border-t border-border pt-4" : ""}`}>
-        <View class="flex-row items-center justify-between">
+      <View class={`gap-3 border-t border-border pt-3`}>
+        <View class="h-7 flex-row items-center justify-between">
+          <Text role="header" class="text-sm font-medium text-foreground">{`Outcome ${props.index + 1}`}</Text>
+          <RemoveButton
+            label={`Remove outcome ${props.index + 1}`}
+            onPress={() => setup.removeRow("outcomes", id, `Outcome ${props.index + 1}`)}
+          />
+        </View>
+        <View class="gap-1.5">
+          <FieldLabel label="Answer type" />
           <SegmentedControl
-            label={`How outcome ${props.index + 1} is answered`}
+            label={`Answer type of outcome ${props.index + 1}`}
             options={kinds}
             value={props.outcome.kind}
             onChange={(kind) => setup.editRow("outcomes", id, { kind })}
           />
-          <RemoveButton label={`Remove outcome ${props.index + 1}`} onPress={() => setup.removeRow("outcomes", id)} />
         </View>
         <Input
-          label="Question"
+          label="Question to ask"
           lines={2}
           placeholder={examples[props.outcome.kind]}
+          ref={setup.input(errorKey("outcomes", id, "prompt"))}
           error={setup.error(errorKey("outcomes", id, "prompt"))}
           value={props.outcome.prompt}
           onChange={(prompt) => setup.editRow("outcomes", id, { prompt })}
@@ -131,7 +145,9 @@ function Outcome(props: { setup: Setup; outcome: OutcomeRow; index: number }) {
           <View class="gap-3">
             <ScaleEnd setup={setup} outcome={props.outcome} end="min" />
             <ScaleEnd setup={setup} outcome={props.outcome} end="max" />
-            <FieldMessage error={setup.error(errorKey("outcomes", id, "scaleMax"))} />
+            <FieldMessage
+              error={setup.error(errorKey("outcomes", id, "scaleMin")) ?? setup.error(errorKey("outcomes", id, "scaleMax"))}
+            />
           </View>
         </If>
       </View>
@@ -144,17 +160,41 @@ export function OutcomesSection(props: { setup: Setup }) {
   const rows = () => setup.form().outcomes;
   const full = () => rows().length >= LIMITS.outcomes;
   return (
-    <Section title="Outcomes" help="What to measure besides support, which every simulation measures. You can leave this empty.">
+    <Section
+      title="Outcomes"
+      help="Every simulation measures how many people support a statement. Add your own questions to measure more."
+    >
+      <Anchor at={setup.anchor("proposition")}>
+        <Input
+          label="Statement (optional)"
+          testID="setup-statement"
+          lines={2}
+          placeholder="The new membership fee is acceptable."
+          hint="Left empty, Current writes one from your question. Avoid exact values, so it still fits when a factor changes."
+          ref={setup.input("proposition")}
+          error={setup.error("proposition")}
+          value={setup.form().proposition}
+          onChange={(proposition) => setup.patch({ proposition })}
+        />
+      </Anchor>
       <Each of={rows()} key={(outcome) => outcome.id}>
-        {(outcome, index) => <Outcome setup={setup} outcome={outcome()} index={index()} />}
+        {(outcome, index) => (
+          <>
+            <RemovedNotice setup={setup} list="outcomes" at={index()} />
+            <Outcome setup={setup} outcome={outcome()} index={index()} />
+          </>
+        )}
       </Each>
-      <Button
-        label="Add outcome"
-        icon={Plus}
-        disabled={full()}
-        tooltip={full() ? `A simulation has at most ${LIMITS.outcomes} outcomes` : undefined}
-        onPress={() => setup.addRow("outcomes", newOutcome())}
-      />
+      <RemovedNotice setup={setup} list="outcomes" at={rows().length} />
+      <View class="flex-row">
+        <Button
+          label="Add outcome"
+          icon={Plus}
+          disabled={full()}
+          tooltip={full() ? `A simulation has at most ${LIMITS.outcomes} outcomes` : undefined}
+          onPress={() => setup.addRow("outcomes", newOutcome())}
+        />
+      </View>
     </Section>
   );
 }

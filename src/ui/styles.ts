@@ -1,10 +1,15 @@
+import { context } from "nsh";
+
 /** Class strings the controls share, so each state looks the same everywhere.
  *
  * Type uses Tailwind's steps, whose sizes `theme.json` sets: `text-xs` 11/14 meta and section headers,
  * `text-sm` 13/16 body, rows and controls (`leading-5` for long reading), `text-base` 15/20 section titles,
  * `text-lg` 17/22 page titles, `text-2xl` 26/32 headline metrics with `tabular-nums`. Secondary text is
- * `text-[12px] leading-[15px]`. Weights are 400, 500 and 600.
+ * `captionText` 12/15, as the runtime takes no step of its own. Weights are 400, 500 and 600.
  */
+
+/** Secondary text, 12/15: the facts under a name, the label beside a value. */
+export const captionText = "text-(length:--text-caption) leading-(--leading-caption)";
 
 /** The keyboard focus, drawn outside the control. */
 export const focusRing = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
@@ -19,6 +24,25 @@ export const popupHidden = "opacity-0";
 /** A row inside a popup. Its corners sit concentric with the popup's. */
 export const popupRow =
   "group h-7 flex-row items-center gap-2 rounded-(--radius-control) px-2 hover:bg-accent focus:bg-accent active:bg-accent-active disabled:opacity-40";
-/** The frame of a text field or a select. */
+/** The frame of a text field or a select, without its fill, which depends on the surface under it. */
 export const fieldFrame =
-  "rounded-(--radius-control) border border-input bg-card transition-colors duration-[120ms] motion-reduce:transition-none disabled:opacity-40";
+  "rounded-(--radius-control) border border-input transition-colors duration-[120ms] motion-reduce:transition-none disabled:opacity-40";
+/** The ring around a text field while it is edited, however the focus got there. */
+const fieldFocus = "focus:outline-[3px] focus:outline-offset-1 focus:outline-ring/50";
+const fieldFocusWithin = "focus-within:outline-[3px] focus-within:outline-offset-1 focus-within:outline-ring/50";
+/** How a text field shows its focus and that something is wrong with it. A wrong one keeps its red line while it is edited. */
+export const fieldState = (wrong: boolean): string =>
+  `${fieldFocus} ${wrong ? "border-destructive" : "focus:border-ring"}`;
+/** The same for a field made of several parts. */
+export const fieldStateWithin = (wrong: boolean): string =>
+  `${fieldFocusWithin} ${wrong ? "border-destructive" : "focus-within:border-ring"}`;
+
+/** What a control lies on: the page, or a sheet or dialog above it, whose fill leaves less room in the dark. */
+export const Surface = context<"page" | "popover">("page");
+/** The fill of a field on the surface the calling component is on. */
+export const fieldFill = (): string => (Surface() === "popover" ? "bg-well" : "bg-card");
+/** The fill of a secondary button on the surface the calling component is on. */
+export const buttonFill = (): string =>
+  Surface() === "popover"
+    ? "bg-raised hover:bg-raised-hover active:bg-raised-active"
+    : "bg-secondary hover:bg-secondary-hover active:bg-secondary-active";

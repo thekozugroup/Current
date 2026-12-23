@@ -1,9 +1,12 @@
-import { Scroll, signal, Text, View } from "nsh";
+import { Text, View, windowSize } from "nsh";
+import { Button as BaseButton } from "nsh/base";
+import { CircleAlert } from "nsh-icon-lucide";
 import type { Estimate } from "../../api/types";
-import { Button, Notice } from "../../ui";
+import { addEndpoint, providers, providersState } from "../../state/providers";
+import { Button, Column, focusRing, Icon, Notice } from "../../ui";
 import type { Setup } from "./setup";
 
-const whole = new Intl.NumberFormat("en-US");
+const whole = new Intl.NumberFormat();
 
 /** Token counts are rough, so they are shown to two digits: 310,000 rather than 308,412. */
 function rough(tokens: number): string {
@@ -15,55 +18,97 @@ function rough(tokens: number): string {
 const cost = ({ calls, promptTokens, completionTokens }: Estimate): string =>
   `About ${whole.format(calls)} model calls and ${rough(promptTokens + completionTokens)} tokens`;
 
+/** The most warnings at once. The rest are counted, and take a place as these are dealt with. */
+const MOST_WARNINGS = 3;
+/** The window height under which the form needs the room more than a second warning does. */
+const SHORT_WINDOW = 640;
+
+function Warnings(props: { warnings: string[] }) {
+  const short = () => windowSize().height < SHORT_WINDOW;
+  const shown = () => props.warnings.slice(0, short() ? 1 : MOST_WARNINGS);
+  const more = () => props.warnings.length - shown().length;
+  return (
+    <View class="gap-1">
+      <Each of={shown()}>
+        {(warning, index) => (
+          <Notice tone="warning" message={warning()}>
+            <If when={more() > 0 && index() === shown().length - 1}>
+              <Text class="text-sm text-subtle-foreground">{`and ${more()} more`}</Text>
+            </If>
+          </Notice>
+        )}
+      </Each>
+    </View>
+  );
+}
+
+/** How many inputs have a problem, and the way to the first of them. */
+function Problems(props: { count: number; onPress: () => void }) {
+  return (
+    <BaseButton
+      accessibilityHint="Goes to the first one"
+      testID="setup-problems"
+      onPress={() => props.onPress()}
+      class={`group min-h-6 max-w-full flex-row items-center gap-2 self-start rounded-(--radius-tick) ${focusRing}`}
+    >
+      <Icon icon={CircleAlert} class="text-destructive" />
+      <Text accessibilityLiveRegion="polite" class="text-sm text-destructive group-hover:underline">
+        {props.count === 1 ? "1 field needs your attention" : `${props.count} fields need your attention`}
+      </Text>
+    </BaseButton>
+  );
+}
+
 /** The bar under the form: what a run will take, what to know before it, and saving and running. */
 export function FormFooter(props: { setup: Setup; onSave: () => void; onRun: () => void }) {
   const { setup } = props;
-  const all = signal(false);
   const warnings = () => setup.estimate()?.warnings ?? [];
-  const shown = () => (all() ? warnings() : warnings().slice(0, 1));
   const problems = () => setup.errorCount();
+  const unconnected = () => providersState() === "ready" && providers().length === 0;
   const line = () => {
     const estimate = setup.estimate();
-    return estimate ? cost(estimate) : "Working out what a run will take…";
+    if (estimate) return cost(estimate);
+    return setup.estimateFailed()
+      ? "The estimate is not available. You can still run."
+      : "Working out what a run will take…";
   };
   return (
-    <View role="region" accessibilityLabel="Estimate and actions" class="border-t border-border bg-background">
-      <View class="mx-auto w-[688px] max-w-full gap-2 px-6 py-3">
+    <View
+      role="region"
+      accessibilityLabel="Estimate and actions"
+      testID="setup-footer"
+      class="border-t border-border bg-background"
+    >
+      <Column class="gap-2 py-3">
         <If when={warnings().length > 0 && problems() === 0}>
-          <Scroll class="max-h-[104px]">
-            <View class="gap-1.5">
-              <Each of={shown()}>{(warning) => <Notice tone="warning" message={warning()} />}</Each>
-            </View>
-          </Scroll>
-          <If when={warnings().length > 1}>
-            <View class="pl-3">
-              <Button
-                look="quiet"
-                label={all() ? "Show fewer" : `Show ${warnings().length - 1} more`}
-                onPress={() => all.set(!all())}
-              />
-            </View>
-          </If>
+          <Warnings warnings={warnings()} />
         </If>
         <View class="min-h-8 flex-row items-center gap-3">
           <View class="min-w-0 flex-1">
-            <If
-              when={problems() > 0}
-              else={
-                <Text testID="setup-estimate" class="text-sm tabular-nums text-muted-foreground">
-                  {line()}
+            <If when={problems() > 0}>
+              <Problems count={problems()} onPress={setup.showFirstProblem} />
+            </If>
+            <If when={problems() === 0 && unconnected()}>
+              <View class="flex-row items-center gap-3">
+                <Text testID="setup-estimate" class="shrink text-sm text-muted-foreground">
+                  Add an endpoint to run this.
                 </Text>
-              }
-            >
-              <Notice
-                live
-                tone="danger"
-                message={problems() === 1 ? "1 field needs your attention" : `${problems()} fields need your attention`}
-              />
+                <Button
+                  size="large"
+                  label="Add endpoint…"
+                  onPress={() => addEndpoint((provider) => setup.chooseProvider(provider.id))}
+                />
+              </View>
+            </If>
+            <If when={problems() === 0 && !unconnected()}>
+              <Text testID="setup-estimate" class="text-sm tabular-nums text-muted-foreground">
+                {line()}
+              </Text>
             </If>
           </View>
           <If when={setup.justSaved() && !setup.dirty()}>
-            <Text accessibilityLiveRegion="polite" class="text-sm text-subtle-foreground">
+            <Icon icon={CircleAlert} class="text-destructive" />
+      <Text accessibilityLiveRegion="polite" class="text-sm text-subtle-foreground">
               Draft saved
             </Text>
           </If>
@@ -77,7 +122,7 @@ export function FormFooter(props: { setup: Setup; onSave: () => void; onRun: () 
             onPress={() => props.onRun()}
           />
         </View>
-      </View>
+      </Column>
     </View>
   );
 }

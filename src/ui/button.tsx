@@ -1,14 +1,13 @@
-import { Text } from "nsh";
+import { Text, type ViewRef } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Icon } from "./icon";
-import { focusRing } from "./styles";
+import { buttonFill, focusRing } from "./styles";
 import { Tooltip } from "./tooltip";
 
 export type ButtonLook = "primary" | "secondary" | "quiet" | "destructive";
 
-const frames: Record<ButtonLook, string> = {
+const frames: Record<Exclude<ButtonLook, "secondary">, string> = {
   primary: "bg-primary hover:bg-primary-hover active:bg-primary-active",
-  secondary: "bg-secondary hover:bg-secondary-hover active:bg-secondary-active",
   quiet: "hover:bg-accent active:bg-accent-active",
   destructive: "bg-destructive hover:bg-destructive-hover active:bg-destructive-hover",
 };
@@ -29,19 +28,29 @@ export function Button(props: {
   busy?: boolean;
   /** 28 points, or 32 for the action a whole page leads to. */
   size?: "regular" | "large";
+  /** What screen readers say where the label needs its row to make sense, such as "Add note to Start date". */
+  spokenLabel?: string;
   /** Shown on hover and keyboard focus, such as why the button is disabled. */
   tooltip?: string;
   testID?: string;
+  ref?: (button: ViewRef) => void;
 }) {
   const look = () => props.look ?? "secondary";
+  const secondary = buttonFill();
+  const frame = () => {
+    const now = look();
+    return now === "secondary" ? secondary : frames[now];
+  };
   return (
     <BaseButton
+      ref={(button: ViewRef) => props.ref?.(button)}
       testID={props.testID}
+      accessibilityLabel={props.spokenLabel}
       onPress={() => props.onPress()}
       disabled={props.disabled || props.busy}
       busy={props.busy}
       tooltip={props.tooltip ? <Tooltip label={props.tooltip} placement="top" /> : undefined}
-      class={`${props.size === "large" ? "h-8" : "h-7"} shrink-0 flex-row items-center justify-center gap-1.5 self-start rounded-(--radius-control) px-3 transition-all duration-[120ms] active:scale-[0.97] disabled:opacity-40 motion-reduce:transition-none motion-reduce:active:scale-100 ${focusRing} ${frames[look()]}`}
+      class={`${props.size === "large" ? "h-8" : "h-7"} shrink-0 flex-row items-center justify-center gap-1.5 rounded-(--radius-control) px-3 transition-[background-color,transform,opacity] duration-[120ms] active:scale-[0.97] disabled:opacity-40 motion-reduce:transition-none motion-reduce:active:scale-100 ${focusRing} ${frame()}`}
     >
       <If when={!!props.icon}>
         <Icon icon={props.icon!} class={inks[look()]} />
@@ -74,7 +83,7 @@ export function IconButton(props: {
       disabled={props.disabled}
       hasPopup={props.hasPopup}
       tooltip={<Tooltip label={props.label} shortcut={props.shortcut} />}
-      class={`group shrink-0 items-center justify-center rounded-(--radius-control) transition-all duration-[120ms] hover:bg-accent active:scale-95 active:bg-accent-active aria-expanded:bg-accent disabled:opacity-40 motion-reduce:transition-none motion-reduce:active:scale-100 ${focusRing} ${props.size === "row" ? "size-6" : "size-7"}`}
+      class={`group shrink-0 items-center justify-center rounded-(--radius-control) transition-[background-color,transform,opacity] duration-[120ms] hover:bg-accent active:scale-95 active:bg-accent-active aria-expanded:bg-accent disabled:opacity-40 motion-reduce:transition-none motion-reduce:active:scale-100 ${focusRing} ${props.size === "row" ? "size-6" : "size-7"}`}
     >
       <Icon icon={props.icon} class="text-muted-foreground group-hover:text-foreground" />
     </BaseButton>

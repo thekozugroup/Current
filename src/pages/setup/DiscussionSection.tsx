@@ -2,7 +2,7 @@ import { Text, View } from "nsh";
 import { Plus } from "nsh-icon-lucide";
 import { Button, FieldLabel, Input, NumberField, RoundTicks, Select } from "../../ui";
 import { errorKey, LIMITS, newEvent, type EventRow } from "./form";
-import { Anchor, RemoveButton, Section } from "./parts";
+import { Anchor, ColumnLabel, RemoveButton, RemovedNotice, Section } from "./parts";
 import type { Setup } from "./setup";
 
 const examples = [
@@ -34,6 +34,7 @@ function Event(props: { setup: Setup; event: EventRow; index: number }) {
             options={choices().map((round) => ({ value: String(round), label: `Round ${round}` }))}
             value={String(props.event.round)}
             error={problem()}
+            ref={setup.input(errorKey("events", id, "round"))}
             onChange={(round) => setup.editRow("events", id, { round: Number(round) })}
           />
         </View>
@@ -43,13 +44,14 @@ function Event(props: { setup: Setup; event: EventRow; index: number }) {
             hideLabel
             lines={2}
             placeholder={examples[props.index % examples.length]}
+            ref={setup.input(errorKey("events", id, "content"))}
             error={setup.error(errorKey("events", id, "content"))}
             value={props.event.content}
             onChange={(content) => setup.editRow("events", id, { content })}
             autoFocus={setup.isAdded(id)}
           />
         </View>
-        <RemoveButton label={`Remove event ${props.index + 1}`} onPress={() => setup.removeRow("events", id)} />
+        <RemoveButton label={`Remove event ${props.index + 1}`} onPress={() => setup.removeRow("events", id, `Event ${props.index + 1}`)} />
       </View>
     </Anchor>
   );
@@ -63,25 +65,21 @@ export function DiscussionSection(props: { setup: Setup }) {
   return (
     <Section title="Discussion" help="In each round people read what others wrote, then post, reply, react or stay quiet.">
       <Anchor at={setup.anchor("rounds")}>
-        <View class="gap-1.5">
-          <FieldLabel label="Rounds" />
-          <View class="flex-row items-center gap-4">
-            <NumberField
-              label="Rounds"
-              hideLabel
-              testID="setup-rounds"
-              {...LIMITS.rounds}
-              value={setup.form().rounds}
-              onChange={(next) => setup.patch({ rounds: next })}
-            />
-            <View accessibilityElementsHidden>
+        <NumberField
+          label="Rounds"
+          testID="setup-rounds"
+          {...LIMITS.rounds}
+          hint="From 0 to 20. With 0 rounds everyone answers once and there is no discussion."
+          ref={setup.input("rounds")}
+          error={setup.error("rounds")}
+          value={setup.form().rounds}
+          onChange={(next) => setup.patch({ rounds: next })}
+          trailing={
+            <View accessibilityElementsHidden class="pl-2">
               <RoundTicks size="page" progress={{ round: 0, totalRounds: Math.min(rounds(), LIMITS.rounds.max) }} />
             </View>
-          </View>
-          <Text class={`text-xs ${setup.error("rounds") ? "text-destructive" : "text-subtle-foreground"}`}>
-            {setup.error("rounds") ?? "From 0 to 20. With 0 rounds everyone answers once and there is no discussion."}
-          </Text>
-        </View>
+          }
+        />
       </Anchor>
       <If
         when={rounds() > 0}
@@ -96,16 +94,34 @@ export function DiscussionSection(props: { setup: Setup }) {
             <FieldLabel label="Events (optional)" />
             <Text class="text-xs text-subtle-foreground">News that reaches everyone at the start of a round.</Text>
           </View>
-          <Each of={rows()} key={(event) => event.id}>
-            {(event, index) => <Event setup={setup} event={event()} index={index()} />}
-          </Each>
-          <Button
-            label="Add event"
-            icon={Plus}
-            disabled={full()}
-            tooltip={full() ? `A simulation has at most ${LIMITS.events} events` : undefined}
-            onPress={() => setup.addRow("events", newEvent(Math.min(rows().at(-1)?.round ?? Math.ceil(rounds() / 2), rounds())))}
-          />
+          <If when={rows().length > 0}>
+            <View class="gap-1.5">
+              <View class="flex-row gap-2">
+                <ColumnLabel label="Round" class="w-[116px]" />
+                <ColumnLabel label="What happens" class="flex-1" />
+              </View>
+              <View class="gap-3">
+                <Each of={rows()} key={(event) => event.id}>
+                  {(event, index) => (
+                    <>
+                      <RemovedNotice setup={setup} list="events" at={index()} />
+                      <Event setup={setup} event={event()} index={index()} />
+                    </>
+                  )}
+                </Each>
+              </View>
+            </View>
+          </If>
+          <RemovedNotice setup={setup} list="events" at={rows().length} />
+          <View class="flex-row">
+            <Button
+              label="Add event"
+              icon={Plus}
+              disabled={full()}
+              tooltip={full() ? `A simulation has at most ${LIMITS.events} events` : undefined}
+              onPress={() => setup.addRow("events", newEvent(Math.min(rows().at(-1)?.round ?? Math.ceil(rounds() / 2), rounds())))}
+            />
+          </View>
         </View>
       </If>
     </Section>

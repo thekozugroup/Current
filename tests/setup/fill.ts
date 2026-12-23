@@ -5,7 +5,7 @@ export const typeInto = (app: App, label: string, text: string): Promise<void> =
 
 /** Fills the form in with a whole scenario, the way someone would. */
 export async function fillScenario(app: App): Promise<void> {
-  await typeInto(app, "Name", "Library closes on Mondays");
+  await typeInto(app, "Name (optional)", "Library closes on Mondays");
   await typeInto(
     app,
     "What do you want to find out?",
@@ -30,7 +30,7 @@ export async function fillScenario(app: App): Promise<void> {
   await typeInto(app, "Name of segment 2", "Retired regulars");
   await typeInto(app, "Description of Retired regulars", "Read the papers there most mornings and meet friends.");
   await app.press("role:button[Add outcome]");
-  await typeInto(app, "Question", "What will you do on Mondays?");
+  await typeInto(app, "Question to ask", "What will you do on Mondays?");
   await typeInto(app, "Option 1", "Come on another day");
   await typeInto(app, "Option 2", "Use another library");
   await app.press("role:button[Add option]");

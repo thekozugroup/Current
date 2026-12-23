@@ -11,14 +11,14 @@ const row = (name: string): string => `role:treeitem[${name}]`;
 
 test("from a first run to a run, a failure, and a copy", async () => {
   const app = await open("../../App.tsx", { platform: "linux", width: 1180, height: 780 });
-  await app.waitFor("role:button[Add endpoint]", { timeout: 20_000 });
+  await app.waitFor("role:button[Add endpoint…]", { timeout: 20_000 });
 
   // An endpoint, with the core's own problems at its fields.
-  await app.press("role:button[Add endpoint]");
-  await app.press("id:endpoint-save");
-  await app.waitFor("text:/endpoint/");
+  await app.press("role:button[Add endpoint…]");
   await app.press("id:endpoint-preset");
   await app.press("role:option[Custom endpoint]");
+  await app.press("id:endpoint-save");
+  await app.waitFor("text:/^Enter a full URL/");
   await app.type("id:endpoint-name", "Nobody home");
   await app.type("id:endpoint-url", "http://127.0.0.1:9/v1");
   await app.press("role:button[Test connection]");

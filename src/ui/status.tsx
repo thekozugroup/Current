@@ -1,44 +1,49 @@
 import { View } from "nsh";
+import { X } from "nsh-icon-lucide";
+import { Icon } from "./icon";
 import { Tooltip } from "./tooltip";
 import type { Progress, SimulationStatus } from "../api/types";
 
-/** What each status is called. */
+/** What each status is called, wherever a person reads it. */
 export const statusNames: Record<SimulationStatus, string> = {
   draft: "Not run yet",
   running: "Running",
   completed: "Completed",
   failed: "Failed",
-  cancelled: "Cancelled",
+  cancelled: "Stopped",
 };
 
-const marks: Record<Exclude<SimulationStatus, "completed">, string> = {
+const marks: Record<Exclude<SimulationStatus, "completed" | "failed">, string> = {
   draft: "size-[7px] rounded-full border border-subtle-foreground",
   running: "size-[7px] rounded-full bg-primary",
-  failed: "size-[7px] rounded-full bg-destructive",
   cancelled: "h-0.5 w-[7px] rounded-full bg-subtle-foreground",
 };
 
 /**
- * A simulation's status as a small mark: hollow before a run, filled for one that failed, a dash for one that
- * was stopped. A completed simulation is the usual case and has none.
+ * A simulation's status as a small mark, each with a shape of its own: hollow before a run, filled during one, a
+ * dash for one that was stopped and a cross for one that failed. A completed simulation is the usual case and has
+ * none. Resting the pointer on a mark says what it means.
  */
 export function StatusDot(props: {
   status: SimulationStatus;
   /** More about the status, on hover, such as why a run failed. */
   detail?: string | null;
 }) {
-  const mark = () => (props.status === "completed" ? null : marks[props.status]);
+  const look = () => (props.status === "completed" || props.status === "failed" ? "" : marks[props.status]);
+  const says = () => (props.detail ? `${statusNames[props.status]}: ${props.detail}` : statusNames[props.status]);
   return (
     <View class="size-[7px] shrink-0 items-center justify-center">
-      <If when={mark()}>
-        {(look) => (
-          <View
-            role="image"
-            accessibilityLabel={props.detail ? `${statusNames[props.status]}: ${props.detail}` : statusNames[props.status]}
-            tooltip={props.detail ? <Tooltip label={props.detail} placement="top" /> : undefined}
-            class={look()}
-          />
-        )}
+      <If when={props.status !== "completed"}>
+        <View
+          role="image"
+          accessibilityLabel={says()}
+          tooltip={<Tooltip label={says()} placement="top" />}
+          class="-m-1 items-center justify-center p-1"
+        >
+          <If when={props.status !== "failed"} else={<Icon icon={X} size={9} class="-m-px text-destructive" />}>
+            <View class={look()} />
+          </If>
+        </View>
       </If>
     </View>
   );

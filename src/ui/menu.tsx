@@ -1,17 +1,34 @@
-import { Text, type JSX } from "nsh";
+import { Text, View, type JSX } from "nsh";
 import { ContextMenu as BaseContextMenu, Menu as BaseMenu, MenuItem, MenuSeparator, Submenu } from "nsh/base";
-import { ChevronRight } from "nsh-icon-lucide";
+import { Check, ChevronRight } from "nsh-icon-lucide";
 import { Icon } from "./icon";
 import { Keycap } from "./keycap";
 import { popupHidden, popupRow, popupSurface } from "./styles";
 
 /** An action of a menu, or a line between groups of them. */
 export type MenuEntry =
-  | { label: string; onSelect: () => void; shortcut?: string; destructive?: boolean; disabled?: boolean }
+  | {
+      label: string;
+      onSelect: () => void;
+      shortcut?: string;
+      destructive?: boolean;
+      disabled?: boolean;
+      /** Set, on or off, for a setting the menu shows: a check mark leads it while on. */
+      checked?: boolean;
+    }
   | { label: string; submenu: MenuEntry[]; disabled?: boolean }
   | "separator";
 
+/** The width of a check mark, which every entry of a menu with a checkable one leaves free. */
+const markColumn = "size-4 shrink-0 items-center justify-center";
+
 function Entries(props: { entries: MenuEntry[] }) {
+  const checkable = () => props.entries.some((one) => typeof one === "object" && "checked" in one && one.checked !== undefined);
+  const column = () => (
+    <If when={checkable()}>
+      <View class={markColumn} />
+    </If>
+  );
   return (
     <Each of={props.entries}>
       {(entry) => {
@@ -24,6 +41,7 @@ function Entries(props: { entries: MenuEntry[] }) {
               disabled={item.disabled}
               trigger={
                 <MenuItem disabled={item.disabled} class={popupRow}>
+                  {column()}
                   <Text class="flex-1 text-sm text-popover-foreground">{item.label}</Text>
                   <Icon icon={ChevronRight} size={14} />
                 </MenuItem>
@@ -38,8 +56,18 @@ function Entries(props: { entries: MenuEntry[] }) {
             destructive={item.destructive}
             disabled={item.disabled}
             onSelect={item.onSelect}
+            checked={item.checked}
+            indicatorClass={item.checked === undefined ? undefined : markColumn}
+            indicator={
+              item.checked === undefined ? undefined : (
+                <View class="opacity-0 group-checked:opacity-100">
+                  <Icon icon={Check} size={14} class="text-popover-foreground" />
+                </View>
+              )
+            }
             class={popupRow}
           >
+            <If when={item.checked === undefined}>{column()}</If>
             <Text
               class="flex-1 text-sm text-popover-foreground group-data-destructive:text-destructive"
               style={{ numberOfLines: 1 }}

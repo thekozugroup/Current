@@ -1,7 +1,7 @@
 import type { InputRef } from "nsh";
 import { Input as BaseInput } from "nsh/base";
 import { Field } from "./field";
-import { fieldFrame } from "./styles";
+import { fieldFill, fieldFrame, fieldState } from "./styles";
 
 /** A labelled text field, on one line or several. `error` replaces `hint` below it. */
 export function Input(props: {
@@ -21,6 +21,8 @@ export function Input(props: {
   selectOnFocus?: boolean;
   /** Hides the label where a heading right above already says it. Screen readers still hear it. */
   hideLabel?: boolean;
+  /** What screen readers call the field where the label needs its row to make sense, such as "Name of factor 2". */
+  spokenLabel?: string;
   /** Turns off the corrections and capitals of prose, for an address, a key or a name of a variable. */
   literal?: boolean;
   /** The field lost the keyboard focus. */
@@ -30,12 +32,13 @@ export function Input(props: {
 }) {
   const lines = () => props.lines ?? 1;
   const multiline = lines() > 1;
+  const fill = fieldFill();
   return (
     <Field label={props.label} hint={props.hint} error={props.error} hideLabel={props.hideLabel}>
       <BaseInput
         ref={(input: InputRef) => props.ref?.(input)}
         testID={props.testID}
-        accessibilityLabel={props.label}
+        accessibilityLabel={props.spokenLabel ?? props.label}
         accessibilityDescription={props.error ?? props.hint}
         value={props.value}
         onChange={({ value }) => props.onChange(value)}
@@ -49,7 +52,7 @@ export function Input(props: {
         masked={props.masked}
         autoFocus={props.autoFocus}
         selectTextOnFocus={props.selectOnFocus}
-        class={`px-2.5 text-sm text-foreground placeholder:text-subtle-foreground focus:border-ring ${fieldFrame} ${multiline ? "py-1.5" : "h-7"} ${props.error ? "border-destructive" : ""}`}
+        class={`px-2.5 text-sm text-foreground placeholder:text-subtle-foreground ${fieldFrame} ${fill} ${multiline ? "py-1.5" : "h-7"} ${fieldState(!!props.error)}`}
         style={multiline ? { height: lines() * 16 + 14 } : undefined}
       />
     </Field>

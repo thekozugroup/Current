@@ -4,8 +4,8 @@ import { normalizeError, request } from "../../api/client";
 import type { Provider } from "../../api/types";
 import { reportError } from "../../state/library";
 import { addEndpoint, editEndpoint, providers, providersError, providersState, refreshProviders } from "../../state/providers";
-import { Button, Dialog, IconButton, Notice, type NoticeTone } from "../../ui";
-import { hostOf, keyState, kindName, testMessage } from "./endpoints";
+import { Button, captionText, Dialog, IconButton, Notice, type NoticeTone } from "../../ui";
+import { hostOf, keyState, kindName, testMessage, WHAT_AN_ENDPOINT_IS } from "./endpoints";
 
 function EndpointRow(props: { provider: Provider; first: boolean; onDelete: () => void }) {
   const testing = signal(false);
@@ -34,12 +34,12 @@ function EndpointRow(props: { provider: Provider; first: boolean; onDelete: () =
           <Text class="text-sm font-medium text-foreground" style={{ numberOfLines: 1 }}>
             {props.provider.name}
           </Text>
-          <Text class="text-[12px] leading-[15px] text-muted-foreground" style={{ numberOfLines: 2 }}>
+          <Text class={`${captionText} text-muted-foreground`} style={{ numberOfLines: 2 }}>
             {facts()}
           </Text>
-          <Text class="text-[12px] leading-[15px] text-subtle-foreground">{keyState(props.provider)}</Text>
+          <Text class={`${captionText} text-subtle-foreground`}>{keyState(props.provider)}</Text>
         </View>
-        <View class="flex-row items-center gap-1">
+        <View class="flex-row items-center gap-2">
           <Button label={testing() ? "Testing…" : "Test"} disabled={testing()} onPress={() => void test()} />
           <Button label="Edit" onPress={() => editEndpoint(props.provider, () => result.set(null))} />
           <IconButton icon={Trash2} label={`Delete ${props.provider.name}`} onPress={() => props.onDelete()} />
@@ -68,10 +68,7 @@ export function EndpointsSettings() {
   };
   return (
     <View class="gap-4">
-      <Text class="text-sm leading-5 text-muted-foreground">
-        An endpoint is the address of a model that plays the people in a simulation: a service such as OpenAI or
-        Anthropic, or a server on your own machine such as Ollama.
-      </Text>
+      <Text class="text-sm leading-5 text-muted-foreground">{WHAT_AN_ENDPOINT_IS}</Text>
       <If when={providersState() === "failed"}>
         <Notice tone="danger" message={providersError()?.message ?? "Your endpoints could not be read."}>
           <Button label="Try again" onPress={() => void refreshProviders()} />
@@ -89,12 +86,14 @@ export function EndpointsSettings() {
           </Each>
         </View>
       </If>
-      <Button
-        label="Add endpoint…"
-        icon={Plus}
-        look={providers().length === 0 ? "primary" : "secondary"}
-        onPress={() => addEndpoint()}
-      />
+      <View class="flex-row">
+        <Button
+          label="Add endpoint…"
+          icon={Plus}
+          look={providers().length === 0 ? "primary" : "secondary"}
+          onPress={() => addEndpoint()}
+        />
+      </View>
       <Dialog
         open={removing() !== null}
         onClose={() => removing.set(null)}

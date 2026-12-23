@@ -30,7 +30,7 @@ export function simulationMenu(simulation: SimulationSummary, place: Place = "pa
       ? []
       : [
           {
-            label: canRun(simulation.status) ? "Edit Setup…" : "Show Setup",
+            label: canRun(simulation.status) ? "Edit Setup" : "Show Setup",
             onSelect: () => openSetup(simulation.id),
           },
         ];

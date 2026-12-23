@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, keymap, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, keymap, signal, untracked, View } from "nsh";
 import { Button as BaseButton, Input, Tree, type TreeItem, type TreeRef } from "nsh/base";
 import { ChevronRight, Ellipsis, Plus } from "nsh-icon-lucide";
 import type { SimulationSummary, Space } from "../api/types";
@@ -6,6 +6,7 @@ import { renameSimulation, renameSpace, simulations, simulationsIn, spaces } fro
 import { openSpaces } from "../state/preferences";
 import { currentSimulation, openNewSimulation, openSimulation, openSpace, route } from "../state/router";
 import { ContextMenu, Icon, IconButton, Menu, rowSurface, RoundTicks, StatusDot } from "../ui";
+import { Cut } from "../viz/Cut";
 import { simulationMenu, spaceMenu } from "./entry-menus";
 import { renamingId, startRenaming, stopRenaming } from "./renaming";
 
@@ -54,9 +55,7 @@ function RowName(props: {
     <If
       when={renamingId() === props.id}
       else={
-        <Text class="mr-1.5 min-w-0 flex-1 text-sm text-foreground group-selected:font-medium" style={{ numberOfLines: 1 }}>
-          {props.name}
-        </Text>
+        <Cut class="mr-1.5 min-w-0 flex-1 text-sm text-foreground group-selected:font-medium">{props.name}</Cut>
       }
     >
       <RenameField

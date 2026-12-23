@@ -1,13 +1,13 @@
-import { Scroll, Text, View, type JSX } from "nsh";
+import { Text, View, type JSX } from "nsh";
 import type { Outcome, Simulation } from "../../api/types";
 import { duplicateAndOpen } from "../../state/simulation-actions";
-import { Button, RoundTicks } from "../../ui";
+import { Button, captionText, Column, PageScroll, RoundTicks } from "../../ui";
 import { Section } from "./parts";
 
 function Entry(props: { label: string; children: JSX.Element }) {
   return (
     <View class="flex-row items-start gap-4">
-      <Text class="w-[132px] pt-0.5 text-[12px] leading-[15px] text-muted-foreground">{props.label}</Text>
+      <Text class={`w-[132px] pt-0.5 text-muted-foreground ${captionText}`}>{props.label}</Text>
       <View class="min-w-0 flex-1 gap-1">{props.children}</View>
     </View>
   );
@@ -32,8 +32,8 @@ export function SetupSummary(props: { simulation: Simulation }) {
   const segments = config.population.segments;
   return (
     <View class="flex-1">
-      <Scroll class="flex-1">
-        <View class="mx-auto w-[688px] max-w-full gap-8 px-6 pb-8 pt-4">
+      <PageScroll>
+        <Column class="gap-8 pb-8 pt-4">
           <Section title="Question">
             <Value text={config.question} />
             <If when={!!config.context}>
@@ -139,10 +139,10 @@ export function SetupSummary(props: { simulation: Simulation }) {
               </Entry>
             </If>
           </Section>
-        </View>
-      </Scroll>
+        </Column>
+      </PageScroll>
       <View class="border-t border-border">
-        <View class="mx-auto min-h-14 w-[688px] max-w-full flex-row items-center gap-4 px-6 py-3">
+        <Column class="min-h-14 flex-row items-center gap-4 py-3">
           <Text class="min-w-0 flex-1 text-sm text-muted-foreground">
             {running()
               ? "The setup of a running simulation cannot be changed."
@@ -154,7 +154,7 @@ export function SetupSummary(props: { simulation: Simulation }) {
             label="Duplicate to change"
             onPress={() => void duplicateAndOpen(props.simulation.id)}
           />
-        </View>
+        </Column>
       </View>
     </View>
   );

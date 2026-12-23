@@ -11,3 +11,13 @@ export function openFake(entry: string, setting: Setting = {}, options: OpenOpti
     storage: { "test.setting": JSON.stringify({ size, ...setting }), ...options.storage },
   });
 }
+
+/** Whether the test drives the headless app. On a platform's own, closing the last window ends the run, and nothing can ask it to quit. */
+export const headless = (app: App): boolean => {
+  try {
+    app.nativeProps("role:window");
+    return true;
+  } catch {
+    return false;
+  }
+};

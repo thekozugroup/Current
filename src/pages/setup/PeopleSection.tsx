@@ -1,8 +1,8 @@
-import { Text, View } from "nsh";
+import { Text, untracked, View } from "nsh";
 import { Plus } from "nsh-icon-lucide";
-import { Button, FieldLabel, Input, Notice, NumberField } from "../../ui";
+import { Button, FieldLabel, FieldMessage, Input, Notice, NumberField } from "../../ui";
 import { errorKey, LIMITS, newSegment, shareTotal, splitEvenly, type SegmentRow } from "./form";
-import { Anchor, RemoveButton, Section } from "./parts";
+import { Anchor, ColumnLabel, RemoveButton, RemovedNotice, Section } from "./parts";
 import type { Setup } from "./setup";
 
 const examples = [
@@ -16,7 +16,7 @@ function Segment(props: { setup: Setup; segment: SegmentRow; index: number }) {
   const { id } = props.segment;
   const called = () => props.segment.name.trim() || `segment ${props.index + 1}`;
   const example = () => examples[props.index % examples.length]!;
-  const problem = (input: string) => setup.error(errorKey("segments", id, input));
+  const key = (input: string) => errorKey("segments", id, input);
   const people = () => setup.estimate()?.segments.find((one) => one.segmentId === id)?.size;
   return (
     <Anchor at={setup.anchor(`segments.${id}`)}>
@@ -27,7 +27,8 @@ function Segment(props: { setup: Setup; segment: SegmentRow; index: number }) {
               label={`Name of segment ${props.index + 1}`}
               hideLabel
               placeholder={example().name}
-              error={problem("name")}
+              ref={setup.input(key("name"))}
+              error={setup.error(key("name"))}
               value={props.segment.name}
               onChange={(name) => setup.editRow("segments", id, { name })}
               autoFocus={setup.isAdded(id)}
@@ -41,7 +42,12 @@ function Segment(props: { setup: Setup; segment: SegmentRow; index: number }) {
             width={68}
             min={0}
             max={100}
-            error={problem("share")}
+            ref={(field) => {
+              setup.input(key("share"))(field);
+              // A wrong total is put right at any share. The first one is as good as another.
+              if (untracked(() => props.index) === 0) setup.input("shares")(field);
+            }}
+            error={setup.error(key("share"))}
             value={props.segment.share}
             onChange={(share) => setup.editRow("segments", id, { share })}
           />
@@ -50,15 +56,16 @@ function Segment(props: { setup: Setup; segment: SegmentRow; index: number }) {
               {people() === undefined ? "" : people() === 1 ? "1 person" : `${people()} people`}
             </Text>
           </View>
-          <RemoveButton label={`Remove ${called()}`} onPress={() => setup.removeRow("segments", id)} />
+          <RemoveButton label={`Remove ${called()}`} onPress={() => setup.removeRow("segments", id, `Segment ${props.index + 1}`)} />
         </View>
         <View class="pr-9">
           <Input
-            label={`Description of ${called()}`}
-            hideLabel
+            label="Description"
+            spokenLabel={`Description of ${called()}`}
             lines={2}
             placeholder={example().description}
-            error={problem("description")}
+            ref={setup.input(key("description"))}
+            error={setup.error(key("description"))}
             value={props.segment.description}
             onChange={(description) => setup.editRow("segments", id, { description })}
           />
@@ -80,6 +87,7 @@ export function PeopleSection(props: { setup: Setup }) {
         <NumberField
           label="Number of people"
           testID="setup-size"
+          ref={setup.input("size")}
           {...LIMITS.people}
           hint="From 4 to 200. More people give steadier numbers and take more model calls."
           error={setup.error("size")}
@@ -87,18 +95,34 @@ export function PeopleSection(props: { setup: Setup }) {
           onChange={(size) => setup.patch({ size })}
         />
       </Anchor>
-      <View class="gap-4">
+      <View class="gap-3">
         <View class="gap-1">
           <FieldLabel label="Segments (optional)" />
           <Text class="text-xs text-subtle-foreground">
             Groups whose views may differ. Without segments, Current makes up a varied general population.
           </Text>
         </View>
-        <Each of={rows()} key={(segment) => segment.id}>
-          {(segment, index) => <Segment setup={setup} segment={segment()} index={index()} />}
-        </Each>
-        <Anchor at={setup.anchor("shares")}>
-          <If when={rows().length > 0}>
+        <If when={rows().length > 0}>
+          <View class="gap-1.5">
+            <View class="flex-row gap-2">
+              <ColumnLabel label="Name" class="flex-1" />
+              <ColumnLabel label="Share" class="w-[184px]" />
+            </View>
+            <View class="gap-4">
+              <Each of={rows()} key={(segment) => segment.id}>
+                {(segment, index) => (
+                  <>
+                    <RemovedNotice setup={setup} list="segments" at={index()} />
+                    <Segment setup={setup} segment={segment()} index={index()} />
+                  </>
+                )}
+              </Each>
+            </View>
+          </View>
+        </If>
+        <RemovedNotice setup={setup} list="segments" at={rows().length} />
+        <If when={rows().length > 0}>
+          <Anchor at={setup.anchor("shares")}>
             <View class="flex-row items-center gap-3 pr-9">
               <View class="min-w-0 flex-1">
                 <If
@@ -114,23 +138,26 @@ export function PeopleSection(props: { setup: Setup }) {
               </View>
               <Button label="Split evenly" onPress={() => setup.patch({ segments: splitEvenly(rows()) })} />
             </View>
-          </If>
-        </Anchor>
-        <View class="flex-row gap-2">
-          <Button
-            label="Add segment"
-            icon={Plus}
-            disabled={full()}
-            tooltip={full() ? `A simulation has at most ${LIMITS.segments} segments` : undefined}
-            onPress={() => setup.addRow("segments", newSegment())}
-          />
-          <Button
-            label={setup.suggesting() ? "Suggesting segments…" : "Suggest segments"}
-            busy={setup.suggesting()}
-            disabled={setup.suggestBlocked() !== null}
-            tooltip={setup.suggestBlocked() ?? "Asks your model for groups that fit the question"}
-            onPress={() => void setup.suggestSegments()}
-          />
+          </Anchor>
+        </If>
+        <View class="gap-1.5">
+          <View class="flex-row gap-2">
+            <Button
+              label="Add segment"
+              icon={Plus}
+              disabled={full()}
+              tooltip={full() ? `A simulation has at most ${LIMITS.segments} segments` : undefined}
+              onPress={() => setup.addRow("segments", newSegment())}
+            />
+            <Button
+              label={setup.suggesting() ? "Suggesting segments…" : "Suggest segments"}
+              busy={setup.suggesting()}
+              disabled={setup.suggestBlocked() !== null}
+              tooltip={setup.suggestBlocked() === null ? "Asks your model for groups that fit the question" : undefined}
+              onPress={() => void setup.suggestSegments()}
+            />
+          </View>
+          <FieldMessage hint={setup.suggestBlocked() ?? undefined} />
         </View>
         <If when={setup.suggestError() !== null}>
           <Notice live tone="danger" message={setup.suggestError() ?? ""} />

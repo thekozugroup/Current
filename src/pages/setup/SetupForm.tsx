@@ -1,4 +1,4 @@
-import { cleanup, effect, resource, Scroll, signal, untracked, View, type ScrollRef } from "nsh";
+import { cleanup, effect, resource, signal, untracked, View, type ScrollRef } from "nsh";
 import { Application, currentWindow } from "nsh/desktop";
 import { type ApiError, normalizeError, request } from "../../api/client";
 import type { Simulation } from "../../api/types";
@@ -6,7 +6,7 @@ import { offerForm } from "../../state/open-form";
 import { providersState, refreshProviders } from "../../state/providers";
 import { simulations } from "../../state/library";
 import { guardNavigation, openSimulation, route } from "../../state/router";
-import { Button, Dialog, EmptyState } from "../../ui";
+import { Button, Column, Dialog, EmptyState, PageScroll } from "../../ui";
 import { DiscussionSection } from "./DiscussionSection";
 import { FormFooter } from "./FormFooter";
 import { AdvancedSection, ModelSection } from "./ModelSections";
@@ -110,13 +110,12 @@ function Editor(props: { saved: Simulation | null; spaceId: string | null }) {
 
   return (
     <View class="flex-1">
-      <Scroll
+      <PageScroll
         testID="setup-form"
-        ref={(view: ScrollRef) => (scroller = view)}
-        onScroll={(event) => (scrolledTo = event.offset.y)}
-        class="flex-1"
+        ref={(view) => (scroller = view)}
+        onScroll={(offset) => (scrolledTo = offset)}
       >
-        <View class="mx-auto w-[688px] max-w-full gap-10 px-6 pb-10 pt-4">
+        <Column class="gap-10 pb-10 pt-4">
           <BasicsSection setup={setup} />
           <QuestionSection setup={setup} />
           <FactorsSection setup={setup} />
@@ -125,13 +124,9 @@ function Editor(props: { saved: Simulation | null; spaceId: string | null }) {
           <DiscussionSection setup={setup} />
           <ModelSection setup={setup} />
           <AdvancedSection setup={setup} />
-        </View>
-      </Scroll>
-      <FormFooter
-        setup={setup}
-        onSave={askToSave}
-        onRun={askToRun}
-      />
+        </Column>
+      </PageScroll>
+      <FormFooter setup={setup} onSave={askToSave} onRun={askToRun} />
       <Dialog
         open={leaving() !== null}
         onClose={() => settle("stay")}
@@ -142,7 +137,6 @@ function Editor(props: { saved: Simulation | null; spaceId: string | null }) {
             : "What you entered is lost if you leave without saving."
         }
         alternative={{ label: "Leave without saving", onPress: () => settle("discard") }}
-        cancel="Stay"
         action="Save draft"
         onAction={() => settle("save")}
       />

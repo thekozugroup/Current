@@ -1,9 +1,9 @@
-import { computed, signal, Text, View } from "nsh";
-import { Combobox } from "nsh/base";
+import { computed, signal, Text, View, type JSX } from "nsh";
+import { Combobox, type ComboboxRef } from "nsh/base";
 import { Check, ChevronsUpDown } from "nsh-icon-lucide";
-import { Field } from "./field";
+import { Field, type Focusable } from "./field";
 import { Icon } from "./icon";
-import { fieldFrame, popupHidden, popupRow, popupSurface } from "./styles";
+import { fieldFill, fieldFrame, fieldStateWithin, popupHidden, popupRow, popupSurface } from "./styles";
 
 /** The most suggestions in the list at once. Typing narrows them down. */
 const MOST_SHOWN = 100;
@@ -22,7 +22,10 @@ export function SuggestField(props: {
   error?: string;
   /** What the list says while there is nothing to suggest. */
   empty: string;
+  /** What sits beside the field, such as the button that reads the suggestions. */
+  trailing?: JSX.Element;
   testID?: string;
+  ref?: (field: Focusable) => void;
 }) {
   /** What is typed since the list opened, or `null` while the field shows its value. */
   const typed = signal<string | null>(null);
@@ -34,16 +37,20 @@ export function SuggestField(props: {
     const own = query || props.value;
     return (own && !known.includes(own) ? [...known, own] : known).map((value) => ({ value, title: value }));
   });
+  const { trailing } = props;
+  const fill = fieldFill();
   const commit = (value: string) => {
     typed.set(null);
     if (value !== props.value) props.onChange(value);
   };
   return (
-    <Field label={props.label} hint={props.hint} error={props.error}>
+    <Field label={props.label} hint={props.hint} error={props.error} trailing={trailing}>
       <Combobox
+        ref={(field: ComboboxRef) => props.ref?.(field)}
         testID={props.testID}
         inputTestID={props.testID ? `${props.testID}-input` : undefined}
         accessibilityLabel={props.label}
+        accessibilityDescription={props.error ?? props.hint}
         items={items()}
         filterable={false}
         value={props.value ? [props.value] : []}
@@ -62,7 +69,7 @@ export function SuggestField(props: {
         popupEndingClass={popupHidden}
         listClass="max-h-[260px]"
         itemClass={popupRow}
-        class={`h-7 flex-row items-center self-stretch pr-1.5 focus-within:border-ring ${fieldFrame} ${props.error ? "border-destructive" : ""}`}
+        class={`h-7 flex-row items-center pr-1.5 ${trailing ? "min-w-0 flex-1" : "self-stretch"} ${fieldFrame} ${fill} ${fieldStateWithin(!!props.error)}`}
         inputClass="h-full min-w-0 flex-1 px-2.5 text-sm text-foreground placeholder:text-subtle-foreground"
         triggerButton={<Icon icon={ChevronsUpDown} size={14} />}
         empty={<Text class="px-2 py-1.5 text-sm text-subtle-foreground">{props.empty}</Text>}

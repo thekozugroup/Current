@@ -1,5 +1,5 @@
 import { describe, expect, test, type App } from "nsh/test";
-import { UNRUNNABLE } from "../fake-core";
+import { UNPRICED, UNRUNNABLE } from "../fake-core";
 import type { Setting } from "../FakeApp";
 import { openFake } from "../open-fake";
 import { fillScenario, typeInto } from "./fill";
@@ -15,7 +15,7 @@ async function newForm(setting: Setting = {}): Promise<App> {
 }
 
 /** Opens the setup of a simulation of City transit from its row's menu. */
-async function editSetup(name: string, item = "Edit Setup…"): Promise<App> {
+async function editSetup(name: string, item = "Edit Setup"): Promise<App> {
   const app = await openFake("../FakeApp.tsx", { endpoints: 1, library: true });
   await app.press("label:Expand City transit");
   await app.press("label:Expand Pricing changes");
@@ -154,9 +154,114 @@ describe("people", () => {
     await app.waitFor("label:Name of segment 3");
     await app.clear("id:setup-size");
     await app.type("id:setup-size", "6");
-    await app.waitFor("role:button[Show 2 more]");
-    await app.press("role:button[Show 2 more]");
+    await app.waitFor("text:/gets 2 people/");
     expect(app.count("text:/gets 2 people/")).toBe(3);
+    expect(app.shows("text:/^and .* more$/")).toBe(false);
+  });
+
+  test("shows three warnings at most, and one where the window is short", async () => {
+    for (const [height, shown] of [[780, 3], [560, 1]] as const) {
+      const app = await newForm({ size: { width: 880, height } });
+      await app.clear("id:setup-size");
+      await app.type("id:setup-size", "5");
+      for (let i = 0; i < 5; i++) await app.press("role:button[Add segment]");
+      await app.waitFor(`text:and ${5 - shown} more`);
+      expect(app.count("text:/gets 1 person/")).toBe(shown);
+      if (height === 560) expect(app.layout("id:setup-footer")!.height).toBeLessThan(98);
+    }
+  });
+});
+
+describe("taking something out", () => {
+  test("can be undone until the list changes again, when it held text", async () => {
+    const app = await newForm();
+    await app.press("role:button[Add outcome]");
+    await app.press("role:button[Add outcome]");
+    // Nothing is written in this one.
+    await app.press("label:Remove outcome 1");
+    expect(app.shows("text:/removed\\.$/")).toBe(false);
+    await typeInto(app, "Question to ask", "Will you renew?");
+    await typeInto(app, "Option 1", "Yes");
+    await app.press("role:button[Add outcome]");
+    await app.press("label:Remove outcome 1");
+    expect(app.shows("text:Outcome 1 removed.")).toBe(true);
+    await app.press("role:button[Undo]");
+    expect(app.shows("text:Outcome 1 removed.")).toBe(false);
+    expect(app.value("label:Question to ask >> nth=0")).toBe("Will you renew?");
+    expect(app.value("label:Option 1 >> nth=0")).toBe("Yes");
+    await app.press("label:Remove outcome 1");
+    await typeInto(app, "Question to ask", "Another");
+    expect(app.shows("role:button[Undo]")).toBe(false);
+  });
+
+  test("brings back a segment with the shares there were", async () => {
+    const app = await newForm();
+    await app.press("role:button[Add segment]");
+    await typeInto(app, "Name of segment 1", "Members");
+    await app.press("role:button[Add segment]");
+    await app.press("label:Remove Members");
+    expect(app.value("label:Share of segment 1 in percent")).toBe("100");
+    await app.press("role:button[Undo]");
+    expect(app.value("label:Share of Members in percent")).toBe("50");
+    expect(app.value("label:Share of segment 2 in percent")).toBe("50");
+  });
+
+  test("brings back a note", async () => {
+    const app = await newForm();
+    await typeInto(app, "Name of factor 1", "Fee");
+    await app.press("role:button[Add note to Fee]");
+    await typeInto(app, "Note on Fee", "Set by the board");
+    await app.press("label:Remove note of Fee");
+    expect(app.shows("role:button[Add note to Fee]")).toBe(true);
+    await app.press("role:button[Undo]");
+    expect(app.value("label:Note on Fee")).toBe("Set by the board");
+  });
+});
+
+describe("the page", () => {
+  test("draws a line under the title bar once it is scrolled", async () => {
+    const app = await newForm();
+    expect(app.shows("id:scroll-edge")).toBe(false);
+    await app.scroll("id:setup-question", 120);
+    await app.waitFor("id:scroll-edge");
+    await app.scroll("id:setup-question", -120);
+    await app.waitFor("id:scroll-edge", { state: "gone" });
+  });
+});
+
+describe("problems", () => {
+  test("give the first input the keyboard focus, and the count goes back to it", async () => {
+    const app = await newForm();
+    await app.press("role:button[Add outcome]");
+    await app.press("id:setup-run");
+    await app.waitFor("text:3 fields need your attention");
+    expect(app.accessibility("id:setup-question")?.description).toBe("Write the question you want answered.");
+    await app.wait(50);
+    await app.keyboard.press("a");
+    expect(app.value("id:setup-question")).toBe("a");
+    await app.waitFor("text:2 fields need your attention");
+    await app.press("id:setup-problems");
+    await app.wait(50);
+    await app.keyboard.press("b");
+    expect(app.value("label:Question to ask")).toBe("b");
+  });
+
+  test("open Advanced while it hides one", async () => {
+    const app = await newForm();
+    await app.press("role:button[Advanced]");
+    await app.clear("label:Temperature");
+    await app.type("label:Temperature", "1.5");
+    await app.press("role:button[Advanced]");
+    await app.waitFor("text:1 field needs your attention");
+    await app.waitFor("text:This endpoint takes a temperature of 1 at most.");
+  });
+
+  test("an estimate that fails says so and does not stand in the way", async () => {
+    const app = await newForm();
+    await typeInto(app, QUESTION, UNPRICED);
+    await app.waitFor("text:The estimate is not available. You can still run.");
+    await app.press("id:setup-run");
+    await app.waitFor("role:tab[Overview]");
   });
 });
 
@@ -178,7 +283,9 @@ describe("the model", () => {
     const app = await newForm({ endpoints: 0 });
     expect(app.shows("text:No endpoints yet. Add one to run a simulation.")).toBe(true);
     await typeInto(app, QUESTION, "Will members renew?");
-    await app.press("role:button[Add endpoint…]");
+    expect(app.texts()).toContain("Add an endpoint to run this.");
+    expect(app.shows("text:To get suggestions, add an endpoint.")).toBe(true);
+    await app.press("id:setup-footer >> role:button[Add endpoint…]");
     await app.press("id:endpoint-preset");
     await app.press("role:option[Ollama]");
     await app.press("role:button[Fetch models]");
@@ -198,7 +305,7 @@ describe("leaving with unsaved changes", () => {
     const app = await newForm();
     await typeInto(app, QUESTION, "Will members renew?");
     await app.press(row("City transit"));
-    await app.press("role:button[Stay]");
+    await app.press("role:dialog >> role:button[Cancel]");
     expect(app.value(`label:${QUESTION}`)).toBe("Will members renew?");
     await app.press("role:button[Settings]");
     await app.press("role:button[Leave without saving]");
@@ -252,6 +359,6 @@ describe("a simulation that has run", () => {
     await app.type("id:setup-name", " again");
     await app.press("role:button[Save draft]");
     await app.waitFor(row("Contactless fares only again"));
-    expect(app.count("label:Cancelled")).toBe(1);
+    expect(app.count("label:Stopped")).toBe(1);
   });
 });

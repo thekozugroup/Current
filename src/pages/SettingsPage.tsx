@@ -1,6 +1,6 @@
-import { Scroll, View } from "nsh";
+import { View } from "nsh";
 import { setSettingsSection, settingsSection, type SettingsSection } from "../state/router";
-import { Tabs, type Option } from "../ui";
+import { Column, PageScroll, Tabs, type Option } from "../ui";
 import { AboutSettings } from "./settings/AboutSettings";
 import { EndpointsSettings } from "./settings/EndpointsSettings";
 import { GeneralSettings } from "./settings/GeneralSettings";
@@ -16,8 +16,8 @@ const sections: Option<SettingsSection>[] = [
 /** The app's settings, one section at a time. */
 export function SettingsPage() {
   return (
-    <Scroll class="flex-1">
-      <View class="mx-auto w-[688px] max-w-full gap-6 px-6 pb-8 pt-4">
+    <PageScroll>
+      <Column class="gap-6 pb-8 pt-4">
         <Tabs label="Settings sections" tabs={sections} value={settingsSection()} onChange={setSettingsSection} />
         <View role="tabpanel">
           <If when={settingsSection() === "endpoints"}>
@@ -33,7 +33,7 @@ export function SettingsPage() {
             <AboutSettings />
           </If>
         </View>
-      </View>
-    </Scroll>
+      </Column>
+    </PageScroll>
   );
 }

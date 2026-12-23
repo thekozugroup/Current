@@ -55,6 +55,9 @@ export const PLAIN = "http://models.example.com:8000/v1";
 /** A run with this question cannot start: the core finds a problem that the form does not look for. */
 export const UNRUNNABLE = "Unrunnable";
 
+/** What a run of this question takes cannot be worked out, though nothing in the form is wrong. */
+export const UNPRICED = "Unpriced";
+
 /** What the core starts with. */
 export interface Scenario {
   /** How many endpoints there are, up to 3. */
@@ -210,6 +213,10 @@ export function fakeCore({ endpoints = 0, library = false }: Scenario = {}): Tra
   const estimate = (draft: ConfigDraft): Estimate => {
     const { population, rounds, activeShare, stabilityCheck } = { ...defaults, ...draft };
     const { size, segments } = population;
+    if (draft.question === UNPRICED) fail({ code: "internal", message: "The core is busy." });
+    if (draft.temperature !== undefined && draft.temperature > 1) {
+      invalid("config.temperature", "This endpoint takes a temperature of 1 at most.");
+    }
     if (size < 4 || size > 200) invalid("config.population.size", "Choose between 4 and 200 people.");
     if (rounds < 0 || rounds > 20) invalid("config.rounds", "Choose between 0 and 20 rounds.");
     const activePerRound = Math.ceil(size * activeShare);

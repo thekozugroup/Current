@@ -20,7 +20,7 @@ describe("a first run", () => {
     const app = await open("./FakeApp.tsx", desktop);
     await app.waitFor("role:button[Load sample space]");
     expect(app.shows("text:No spaces yet")).toBe(true);
-    await app.press("role:button[Add endpoint]");
+    await app.press("role:button[Add endpoint…]");
     await app.waitFor("id:endpoint-preset");
   });
 

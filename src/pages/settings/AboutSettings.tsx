@@ -2,7 +2,7 @@ import { Image, resource, Text, View } from "nsh";
 import { request } from "../../api/client";
 import { WebLink } from "../../ui";
 import appIcon from "../../../assets/icon/hicolor/128x128.png";
-import { REPOSITORY } from "./links";
+import { METRICS_GUIDE, REPOSITORY, REPORT_A_PROBLEM } from "./links";
 
 export function AboutSettings() {
   const info = resource(() => request("app/info"));
@@ -19,12 +19,12 @@ export function AboutSettings() {
         Current runs a simulated population through a scenario and reports what they decided, how they felt and what they
         talked about. Its results describe simulated people. They are not a forecast of what real people will do.
       </Text>
-      <Text class="text-sm leading-5 text-muted-foreground">Free and open source under the MIT licence.</Text>
-      <View class="gap-2.5">
+      <Text class="text-sm leading-5 text-muted-foreground">Free and open source under the MIT License.</Text>
+      <View class="gap-1">
         <WebLink label="Source code" url={REPOSITORY} />
-        <WebLink label="How the numbers are calculated" url={`${REPOSITORY}/blob/main/docs/metrics.md`} />
-        <WebLink label="Report a problem" url={`${REPOSITORY}/issues`} />
-        <WebLink label="Licence" url={`${REPOSITORY}/blob/main/LICENSE`} />
+        <WebLink label="How the numbers are calculated" url={METRICS_GUIDE} />
+        <WebLink label="Report a problem" url={REPORT_A_PROBLEM} />
+        <WebLink label="License" url={`${REPOSITORY}/blob/main/LICENSE`} />
       </View>
     </View>
   );

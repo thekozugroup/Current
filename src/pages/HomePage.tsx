@@ -1,14 +1,10 @@
 import { Image, Text, View } from "nsh";
 import appIcon from "../../assets/icon/hicolor/128x128.png";
-import { isEmpty, libraryState, loadSample, refreshLibrary } from "../state/library";
+import { isEmpty, libraryState, refreshLibrary } from "../state/library";
 import { addEndpoint, providers } from "../state/providers";
-import { openNewSimulation, openSimulation } from "../state/router";
+import { openNewSimulation, openSample } from "../state/router";
 import { Button, EmptyState } from "../ui";
-
-async function openSample(): Promise<void> {
-  const sample = await loadSample();
-  if (sample) openSimulation(sample.simulationId);
-}
+import { ENDPOINT_IN_SHORT } from "./settings/endpoints";
 
 /** The way in for someone who has never opened the app. */
 function FirstRun() {
@@ -18,12 +14,12 @@ function FirstRun() {
       <View class="max-w-[420px] items-center gap-5 pb-11">
         <Image src={appIcon} accessibilityLabel="Current's icon" class="size-16" />
         <Text role="header" class="text-center text-lg font-semibold text-foreground">
-          Ask a simulated population what it would do, and see how opinions move as people talk.
+          Ask a simulated population what it would do, and see how opinions move as people talk
         </Text>
         <View class="flex-row gap-2">
           <If
             when={connected()}
-            else={<Button size="large" label="Add endpoint" look="primary" onPress={() => addEndpoint()} />}
+            else={<Button size="large" label="Add endpoint…" look="primary" onPress={() => addEndpoint()} />}
           >
             <Button size="large" label="New simulation" look="primary" onPress={() => openNewSimulation()} />
           </If>
@@ -32,7 +28,7 @@ function FirstRun() {
         <Text class="text-center text-xs text-subtle-foreground">
           {connected()
             ? "The sample was written by hand and needs no key."
-            : "An endpoint is the model that plays the people.\nThe sample was written by hand and needs no key."}
+            : `${ENDPOINT_IN_SHORT}\nThe sample was written by hand and needs no key.`}
         </Text>
       </View>
     </View>

@@ -131,7 +131,7 @@ describe("messages", () => {
     const config = configFrom(form);
     expect(inputOf("config.factors[0].name", config)).toBe(`factors.${form.factors[1]!.id}.name`);
     expect(inputOf("config.population.size", config)).toBe("size");
-    expect(inputOf("config.population.segments", config)).toBe("segments");
+    expect(inputOf("config.population.segments", config)).toBe("shares");
     expect(inputOf("name", config)).toBe("name");
   });
 

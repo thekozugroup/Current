@@ -1,9 +1,11 @@
 import { Text } from "nsh";
 import { Tab, Tabs as BaseTabs, Toggle, ToggleGroup } from "nsh/base";
 import type { Option } from "./select";
-import { focusRing } from "./styles";
+import { focusRing, Surface } from "./styles";
 
-const track = "flex-row self-start rounded-(--radius) bg-secondary p-0.5";
+/** The groove the choices lie in. On a sheet in the dark it is cut into it, as the sheet is as light as the groove. */
+const track = (): string =>
+  `flex-row self-start rounded-(--radius) bg-secondary p-0.5 ${Surface() === "popover" ? "dark:bg-background" : ""}`;
 const segment = `group h-6 items-center justify-center rounded-(--radius-control) px-3 disabled:opacity-40 ${focusRing}`;
 
 /** Switches between the sections of the page below it. */
@@ -17,7 +19,7 @@ export function Tabs<K extends string>(props: {
     <BaseTabs
       orientation="horizontal"
       accessibilityLabel={props.label}
-      class={track}
+      class={track()}
       indicatorClass="inset-y-0.5 rounded-(--radius-control) bg-segment shadow-sm"
     >
       <Each of={props.tabs} key={(tab) => tab.value}>
@@ -47,7 +49,7 @@ export function SegmentedControl<K extends string>(props: {
   disabled?: boolean;
 }) {
   return (
-    <ToggleGroup axis="horizontal" accessibilityLabel={props.label} disabled={props.disabled} class={track}>
+    <ToggleGroup axis="horizontal" accessibilityLabel={props.label} disabled={props.disabled} class={track()}>
       <Each of={props.options} key={(option) => option.value}>
         {(option) => (
           <Toggle

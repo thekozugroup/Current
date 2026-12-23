@@ -118,6 +118,7 @@ export function ShellDialogs() {
         title={copy().title}
         action={copy().action}
         actionDisabled={!draft().trim()}
+        hasField
         onAction={() => void finishNaming()}
       >
         <Input

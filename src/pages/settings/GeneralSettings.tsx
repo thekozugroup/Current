@@ -1,9 +1,9 @@
-import { resource, View } from "nsh";
+import { platform, resource, View } from "nsh";
 import { normalizeError, request } from "../../api/client";
 import { showInFileManager } from "../../api/native";
-import { loadSample, reportError } from "../../state/library";
+import { reportError } from "../../state/library";
 import { appearance, setAppearance, type Appearance } from "../../state/preferences";
-import { openSimulation } from "../../state/router";
+import { openSample } from "../../state/router";
 import { Button, SegmentedControl, type Option } from "../../ui";
 import { CopyButton, SettingRow } from "./parts";
 
@@ -13,10 +13,9 @@ const appearances: Option<Appearance>[] = [
   { value: "dark", label: "Dark" },
 ];
 
-async function openSample(): Promise<void> {
-  const sample = await loadSample();
-  if (sample) openSimulation(sample.simulationId);
-}
+/** The system's own name for where files are looked at. */
+const SHOW_FOLDER =
+  platform.os === "macos" ? "Show in Finder" : platform.os === "windows" ? "Show in File Explorer" : "Show in file manager";
 
 export function GeneralSettings() {
   const info = resource(() => request("app/info"));
@@ -31,7 +30,7 @@ export function GeneralSettings() {
         <View class="flex-row gap-2">
           <CopyButton text={info()?.dataDir ?? ""} label="Copy path" />
           <Button
-            label="Show in file manager"
+            label={SHOW_FOLDER}
             disabled={!info()}
             onPress={() => {
               const path = info()?.dataDir;

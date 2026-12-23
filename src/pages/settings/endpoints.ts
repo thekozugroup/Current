@@ -1,6 +1,12 @@
 import type { Provider, ProviderTestResult } from "../../api/types";
 import type { NoticeTone } from "../../ui";
 
+/** The one explanation of an endpoint, wherever there is none yet to show. */
+export const WHAT_AN_ENDPOINT_IS =
+  "An endpoint is the address of a model that plays the people in a simulation: a service such as OpenAI or Anthropic, or a server on your own machine such as Ollama.";
+/** The same in one line, for the first page. */
+export const ENDPOINT_IN_SHORT = "An endpoint is the address of a model that plays the people.";
+
 /** The outcome of a connection test in one line. */
 export function testMessage({ ok, latencyMs, model, error }: ProviderTestResult): { tone: NoticeTone; message: string } {
   if (!ok) return { tone: "danger", message: error ?? "The endpoint did not reply." };

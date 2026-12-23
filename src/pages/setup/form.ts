@@ -221,6 +221,21 @@ export function withoutSegment(segments: SegmentRow[], id: string): SegmentRow[]
   return isSplitEvenly(segments) && rest.length > 0 ? splitEvenly(rest) : rest;
 }
 
+type Row = FactorRow | SegmentRow | OutcomeRow | EventRow;
+
+/** Whether a row holds something a person wrote, so that taking it out loses work. */
+export function hasText(row: Row): boolean {
+  const texts =
+    "options" in row
+      ? [row.prompt, row.minLabel, row.maxLabel, ...row.options.map(({ text }) => text)]
+      : "content" in row
+        ? [row.content]
+        : "share" in row
+          ? [row.name, row.description]
+          : [row.name, row.value, row.note ?? ""];
+  return texts.some((text) => text.trim() !== "");
+}
+
 /** Problems by input. An input in a list goes by its row's id, so a message stays with its row. */
 export type FormErrors = Record<string, string>;
 
@@ -232,6 +247,7 @@ const ROW = /^(factors|population\.segments|outcomes|events)\[(\d+)\](?:\.(\w+))
 /** Which input a field of `config` is, by the names of `errorKey` or the plain name of a single input. */
 export function inputOf(field: string, config: SimulationConfig): string {
   const path = field.replace(/^config\./, "");
+  if (path === "population.segments") return "shares";
   const row = ROW.exec(path);
   if (!row) return path.replace(/^population\./, "");
   const list = row[1] === "population.segments" ? "segments" : (row[1] as "factors" | "outcomes" | "events");

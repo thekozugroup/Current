@@ -1,5 +1,5 @@
 import { computed, signal } from "nsh";
-import { simulations, spaces } from "./library";
+import { loadSample, simulations, spaces } from "./library";
 import { openSpaces } from "./preferences";
 import type { SimulationSummary, Space } from "../api/types";
 
@@ -50,6 +50,12 @@ export function openSimulation(simulationId: string): void {
   const now = current();
   expandSpaceOf(simulationId);
   navigate({ page: "simulation", simulationId, tab: now.page === "simulation" ? now.tab : "overview" });
+}
+
+/** Loads the sample space and shows its simulation. */
+export async function openSample(): Promise<void> {
+  const sample = await loadSample();
+  if (sample) openSimulation(sample.simulationId);
 }
 
 export function openSpace(spaceId: string): void {

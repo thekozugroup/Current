@@ -16,21 +16,37 @@ export function FieldMessage(props: { error?: string; hint?: string }) {
   );
 }
 
+/** What a form moves the keyboard focus to, such as the first field with a problem. */
+export interface Focusable {
+  focus: () => void;
+}
+
 /** A control under its label and over its message. */
 export function Field(props: {
   label: string;
   hint?: string;
   error?: string;
+  /** What sits beside the control, on its line, such as a button that fills it. */
+  trailing?: JSX.Element;
   /** Hides the label where a heading right above already says it. The control still needs its own name. */
   hideLabel?: boolean;
   children: JSX.Element;
 }) {
+  // Read once: reading a slot again would make what is in it again.
+  const { trailing } = props;
   return (
     <View class="gap-1.5 self-stretch">
       <If when={!props.hideLabel}>
         <FieldLabel label={props.label} />
       </If>
-      {props.children}
+      {trailing ? (
+        <View class="flex-row items-center gap-2">
+          {props.children}
+          {trailing}
+        </View>
+      ) : (
+        props.children
+      )}
       <FieldMessage error={props.error} hint={props.hint} />
     </View>
   );

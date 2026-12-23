@@ -1,6 +1,7 @@
-import { batch, effect, keymap, platform, signal } from "nsh";
+import { batch, effect, keymap, openUrl, platform, signal } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
 import type { SimulationSummary } from "../api/types";
+import { METRICS_GUIDE, REPORT_A_PROBLEM } from "../pages/settings/links";
 import { openForm } from "../state/open-form";
 import { sidebarVisible } from "../state/preferences";
 import { currentSimulation, openNewSimulation, openSettings, route, setTab } from "../state/router";
@@ -195,6 +196,13 @@ export function installCommands(): void {
         ],
       },
       { label: "Window", submenu: [{ role: "minimize" }, { role: "zoom" }] },
+      {
+        label: "Help",
+        submenu: [
+          { label: "How the Numbers Are Calculated", onSelect: () => void openUrl(METRICS_GUIDE) },
+          { label: "Report a Problem", onSelect: () => void openUrl(REPORT_A_PROBLEM) },
+        ],
+      },
     ]);
   });
 }
