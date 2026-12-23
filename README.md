@@ -21,7 +21,7 @@
 -->
 
 > [!NOTE]
-> Current is in development and has no release yet. The engine and the MCP server are in this repository; the desktop app is being built. The install steps below describe the first release.
+> Current has no release yet. Until the first one, [build it from source](#build-from-source). The install steps below describe the first release.
 
 > [!WARNING]
 > Current's builds are not signed with an Apple or Windows certificate, so macOS and Windows warn you the first time you open the app. The [install steps](#install) show how to open it.
@@ -30,26 +30,32 @@
 
 You write a question, add background and the variables of your scenario, and describe who is in the population. A language model plays each person: they answer on their own, discuss for a number of rounds, then answer again in private. Current compares the two sets of answers and shows where opinion landed, how it moved and why. It runs on your computer and works with any endpoint that speaks the OpenAI chat completions API or the Anthropic Messages API.
 
+Simulations are kept in spaces, which the sidebar lists with their simulations beneath them. A finished simulation has two tabs. **Overview** is a dashboard of its results. **Simulation** shows the inputs that prompted the run, the outcomes you defined, and the graph of people round by round, with what each of them said.
+
 <!-- Screens are added with the first release.
-| New simulation | Agent graph |
+| New simulation | Simulation |
 | --- | --- |
-| ![The form for a new simulation](docs/screenshots/new-simulation.png) | ![The graph of agents in a simulation](docs/screenshots/simulation-graph.png) |
+| ![The form for a new simulation](docs/screenshots/new-simulation.png) | ![The graph of people in a simulation](docs/screenshots/simulation-graph.png) |
 -->
 
 ## What you get from a run
 
-| Result | Why it is there |
+The Overview tab is a grid of widgets. Each widget comes in up to three sizes. You can add, remove, resize and reorder them, and go back to the default layout.
+
+| Widget | Why it is there |
 | --- | --- |
-| Support, neutral and oppose shares, with counts and an interval | Answers "how does this land" and shows how much the sample size can bear |
+| Support | The share of people who support the statement, with counts, an interval and the change since the first answers. Answers "how does this land" and shows how much the sample size can bear |
 | Opinion over rounds | Shows when opinion moved and which event it moved after |
-| Your outcomes | The choices, scales and open questions you defined, answered by every agent |
-| Sentiment and emotion | How the scenario feels, which can differ from whether people accept it |
-| Consensus and polarization | Tells a lukewarm population apart from two camps |
-| Minds changed, beside answer noise | Shows whether discussion did more than asking twice would |
-| Themes with quotes | The reasons behind the numbers |
-| Segments | Who differs from whom |
-| Most engaged voices and voice gap | Whether the people who spoke match the population |
-| Written report and reliability notes | A readable summary, with warnings about weak results |
+| Decisions | The choices, scales and open questions you defined, answered by every person |
+| Sentiment and Tone | How the scenario feels, which can differ from whether people accept it |
+| Agreement | Tells a lukewarm population apart from two camps |
+| Minds changed | Shows whether discussion did more than asking twice would |
+| Core themes | The reasons behind the numbers, with quotes |
+| Segments | Which groups differ from which |
+| Leading voices and Notable posts | Who and what drew the most responses |
+| Activity and Run details | How much people posted, and what the run took in model calls and time |
+| Checks | What was checked about the run and what was found, such as people who gave no clear answer |
+| Report | A written summary with its findings |
 
 The formulas are in [docs/metrics.md](docs/metrics.md). You can also compare two simulations and export a report as Markdown or JSON.
 
@@ -57,9 +63,9 @@ The formulas are in [docs/metrics.md](docs/metrics.md). You can also compare two
 
 1. Current turns your question, background and factors into one statement that people can support or oppose.
 2. It builds the population: the model writes names and short biographies around traits drawn from a seed, and Current links the people in a follow network.
-3. Every agent answers alone. This is the baseline, and by default the question is asked twice to measure answer noise.
-4. In each round, active agents read a feed, then post, reply, agree, disagree or pass. Events you scheduled reach everyone.
-5. Every agent answers again in private.
+3. Every person answers alone. This is the baseline, and by default the question is asked twice to measure answer noise.
+4. In each round, the people who are active read a feed, then post, reply, agree, disagree or pass. Events you scheduled reach everyone.
+5. Every person answers again in private.
 6. Current computes the metrics, and the model names the themes and writes the report.
 
 ## Install
@@ -108,7 +114,7 @@ flatpak install --user ./Current-<version>-linux-x86_64.flatpak
 
 Current needs a model to run a simulation. To look around first, choose **Load sample space** on the first screen. The sample is written by hand and needs no key.
 
-1. Open **Settings** and add a provider.
+1. Open **Settings** and add an endpoint.
 2. Pick a preset (OpenAI, Anthropic, OpenRouter, Ollama, LM Studio and others) or enter your own base URL.
 3. Enter an API key if the endpoint needs one, choose a model and test the connection.
 
@@ -116,7 +122,7 @@ A run makes many model calls, and a paid endpoint charges for them. The form for
 
 ## Use it from an agent
 
-`current-mcp` is an MCP server that lets an agent create simulations, run them, read the results and compare two runs. It uses the same data folder as the app, so a simulation made in one shows up in the other.
+`current-mcp` is an MCP server that lets an agent create simulations, run them, read the results and compare two runs. It uses the same data folder as the app, so a simulation made in one shows up in the other. Keep the app and the server at the same version when they share that folder.
 
 An agent cannot add or change an endpoint or a key: you add endpoints in the app's Settings or with `/path/to/current-mcp providers add`. The server also caps how many runs an agent has going at once and how many requests it can send to your endpoint, for one run and in total, until you raise the limits.
 

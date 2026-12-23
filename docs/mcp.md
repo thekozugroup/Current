@@ -1,7 +1,7 @@
 # MCP server
 
 `current-mcp` lets an agent create and run Current simulations as one step of a larger
-task. A simulation is a population of model-written personas that reads a scenario, talks
+task. A simulation is a population of model-written people that reads a scenario, talks
 it over for a few rounds and is polled before and after. You might use it to see how a
 price change, announcement or policy could be received, or to compare two wordings.
 

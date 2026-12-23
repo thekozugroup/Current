@@ -1,7 +1,7 @@
 # What Current measures
 
-A simulation in Current produces three kinds of data: what each agent said, how each
-agent rated the scenario at fixed points, and how agents reacted to each other. Every
+A simulation in Current produces three kinds of data: what each person said, how each
+person rated the scenario at fixed points, and how people reacted to each other. Every
 number on the Overview is computed from that data in Rust.
 
 The model writes everything that is said, and some of what the numbers are built on:
@@ -18,14 +18,14 @@ posts and answers.
 
 This page defines each metric, gives its formula and says why it is there.
 
-## When agents are measured
+## When people are measured
 
 | Point | Who is asked | What is recorded |
 |---|---|---|
-| Baseline | Every agent, alone, before any discussion | First reaction, stance, sentiment, emotion, confidence, an answer to each choice and scale outcome |
-| Stability check (optional, on by default) | Every agent, alone, a second time | The whole baseline poll again, with nothing changed. The stance is what is compared |
-| Discussion rounds | The agents active in that round | One action (post, reply, agree, disagree or pass) with stance, sentiment and emotion |
-| Final poll | Every agent, alone, after the last round | Stance, sentiment, emotion, confidence and every outcome, open ones included |
+| Baseline | Every person, alone, before any discussion | First reaction, stance, sentiment, emotion, confidence, an answer to each choice and scale outcome |
+| Stability check (optional, on by default) | Every person, alone, a second time | The whole baseline poll again, with nothing changed. The stance is what is compared |
+| Discussion rounds | The people active in that round | One action (post, reply, agree, disagree or pass) with stance, sentiment and emotion |
+| Final poll | Every person, alone, after the last round | Stance, sentiment, emotion, confidence and every outcome, open ones included |
 
 Baseline and final are asked the same way, privately, of everyone. That is what makes
 them comparable. Stance is always measured toward one sentence, the proposition, which
@@ -37,15 +37,15 @@ applied:
 | Case | Final numbers come from |
 |---|---|
 | A simulation with 0 rounds | The baseline. There is no discussion and no final poll, so change from baseline and minds changed are not reported. Open outcomes are asked at the baseline |
-| A simulation with 0 rounds in which fewer than half the agents gave a usable answer | The baseline of those who did. The run is marked as failed |
-| A run in which fewer than half the agents gave a usable answer in the final poll | Each agent's last known view from the discussion. The run is marked as failed, and outcomes that are only measured in the final poll have no result |
+| A simulation with 0 rounds in which fewer than half the people gave a usable answer | The baseline of those who did. The run is marked as failed |
+| A run in which fewer than half the people gave a usable answer in the final poll | Each person's last known view from the discussion. The run is marked as failed, and outcomes that are only measured in the final poll have no result |
 
 An answer is usable when at least one thing in it is clear: the stance, sentiment, emotion,
 confidence, a choice or a scale, or when it has text for an open outcome. An opinion in free
 text alone is not enough. So a run in which no one says clearly where they stand completes
 when their other answers are clear, and shows "no clear answers" for support.
 
-Stance runs from −1 (strongly oppose) to +1 (strongly support). Agents answer with
+Stance runs from −1 (strongly oppose) to +1 (strongly support). People answer with
 labels such as "slightly oppose"; Current maps the labels to numbers. Three bands are
 used throughout:
 
@@ -57,7 +57,7 @@ used throughout:
 
 ## How answers are read
 
-Agents answer in words, and Current reads them with fixed rules, not with a model. An
+People answer in words, and Current reads them with fixed rules, not with a model. An
 answer counts in two cases:
 
 1. It is a copy of one of the allowed values. Capitals, quotes, punctuation and the way an
@@ -101,22 +101,22 @@ how many calls they can add.
 
 | Metric | Definition | Why it is there |
 |---|---|---|
-| Support | Share of agents in the support band in the final poll, with the count, the change from baseline and a 95% interval | The direct answer to "does this land" |
-| Opinion over rounds | Support, neutral and oppose shares after each round, with events marked. An agent that was not active in a round keeps its last stance | Shows when opinion moved and what it moved after |
+| Support | Share of people in the support band in the final poll, with the count, the change from baseline and a 95% interval | The direct answer to "does this land" |
+| Opinion over rounds | Support, neutral and oppose shares after each round, with events marked. A person who was not active in a round keeps their last stance | Shows when opinion moved and what it moved after |
 | Decisions | For each choice outcome, the share picking each option in the final poll and the change from baseline. For each scale outcome, the mean, median and distribution. For each open outcome, the answers grouped | These are the outputs you defined |
 | Sentiment | Mean sentiment from −1 to +1, labelled very negative (≤ −0.6), negative (≤ −0.2), mixed (< 0.2), positive (< 0.6) or very positive | How the scenario feels, which can differ from whether people accept it |
-| Sentiment shares | Share of agents who feel positive (sentiment of +0.2 and above), neutral (between −0.2 and +0.2, without the ends) and negative (−0.2 and below), at the end and in the first answers. The limits are those of the label | Tells a mild mood that everyone shares from strong moods that cancel out |
-| Tone | Share of agents reporting each emotion: enthusiastic, hopeful, curious, neutral, skeptical, anxious, frustrated, angry | Separates, for example, anxious opposition from angry opposition |
+| Sentiment shares | Share of people who feel positive (sentiment of +0.2 and above), neutral (between −0.2 and +0.2, without the ends) and negative (−0.2 and below), at the end and in the first answers. The limits are those of the label | Tells a mild mood that everyone shares from strong moods that cancel out |
+| Tone | Share of people reporting each emotion: enthusiastic, hopeful, curious, neutral, skeptical, anxious, frustrated, angry | Separates, for example, anxious opposition from angry opposition |
 | Consensus | 1 − standard deviation of stance, limited to 0–1. Computed for the final answers, and in the same way for the first answers and after each round | Whether the population holds one view |
 | Polarization | 2 · p₊ · p₋ · (μ₊ − μ₋), where p₊ and p₋ are the support and oppose shares and μ₊ and μ₋ their mean stances. 0 when either side is empty, and no value when no one took a clear position | Tells "everyone is lukewarm" apart from "two camps" |
-| Minds changed | Agents whose band in the final poll differs from their baseline band, divided by agents with a clear stance both times. Not reported without any | How far discussion moved people |
-| Answer noise | Agents whose band differs between the baseline and the stability check | The change you get with no discussion at all. Minds changed means little unless it exceeds this |
-| Core themes | Four to seven themes. Share is the number of distinct agents who wrote about the theme divided by the number who wrote anything. Lean is the mean stance of those agents | The reasons behind the numbers |
-| Segments | Size, support, sentiment and most chosen option for each segment. Segments under 10 agents show counts, not percentages | Who differs |
-| Leading voices | Up to eight agents ranked by 2 × replies received + agreements + 0.5 × disagreements, without what they did to their own posts. An agent's share is that score divided by the scores of all agents, listed or not | Who the conversation formed around. It measures attention, not persuasion |
+| Minds changed | People whose band in the final poll differs from their baseline band, divided by people with a clear stance both times. Not reported without any | How far discussion moved people |
+| Answer noise | People whose band differs between the baseline and the stability check | The change you get with no discussion at all. Minds changed means little unless it exceeds this |
+| Core themes | Four to seven themes. Share is the number of distinct people who wrote about the theme divided by the number who wrote anything. Lean is the mean stance of those people | The reasons behind the numbers |
+| Segments | Size, support, sentiment and most chosen option for each segment. Segments under 10 people show counts, not percentages | Who differs |
+| Leading voices | Up to eight people ranked by 2 × replies received + agreements + 0.5 × disagreements, without what they did to their own posts. A person's share is that score divided by the scores of all people, listed or not | Who the conversation formed around. It measures attention, not persuasion |
 | Notable posts | Up to five posts, see [Notable posts](#notable-posts) | What to read first |
-| Voice gap | Support among agents who posted during discussion minus support among all agents | Whether the loud part of the population differs from the whole |
-| Engagement | Posts, replies and reactions per round, and participation: agents who posted, replied or reacted, divided by the agents who were active in that round | How much the topic matters to this population |
+| Voice gap | Support among people who posted during discussion minus support among all people | Whether the loud part of the population differs from the whole |
+| Engagement | Posts, replies and reactions per round, and participation: people who posted, replied or reacted, divided by the people who were active in that round | How much the topic matters to this population |
 
 ## Notable posts
 
@@ -140,9 +140,9 @@ Headline shares come with a 95% Wilson interval:
 (p + z²/2n ± z · √(p(1 − p)/n + z²/4n²)) / (1 + z²/n),  z = 1.96
 ```
 
-With 24 agents a share of 50% has an interval of about ±19 points. With 100 agents it is
-about ±10. The interval reflects the number of agents only. It says nothing about how
-closely simulated agents match real people.
+With 24 people a share of 50% has an interval of about ±19 points. With 100 people it is
+about ±10. The interval reflects the number of people only. It says nothing about how
+closely simulated people match real people.
 
 ## Comparing two simulations
 
@@ -175,13 +175,13 @@ sizes a simulation uses, which is why it is not used here.
 
 Each result carries a reliability section:
 
-- coverage, which is the number of agents behind the final numbers divided by the number
+- coverage, which is the number of people behind the final numbers divided by the number
   you asked for;
-- the share of steps that failed after every retry. A step is one answer of one agent, one
-  batch of personas and so on, however many calls it took. The poll that gives the result
+- the share of steps that failed after every retry. A step is one answer of one person, the
+  writing of one batch of people and so on, however many calls it took. The poll that gives the result
   has a rate of its own, so a failed poll does not disappear among the steps that worked;
-- mean confidence reported by agents;
-- stance changes that agents gave no reason for, which Current discards and counts;
+- mean confidence reported by people;
+- stance changes that people gave no reason for, which Current discards and counts;
 - answers that stayed unclear after asking twice, see
   [How answers are read](#how-answers-are-read). A warning for the run as a whole comes when
   they are more than 5% of the questions in the private polls, and one for each question
@@ -190,7 +190,7 @@ Each result carries a reliability section:
   copied the example instead of answering. A high share makes the result unusable and
   is flagged;
 - variety warnings: a baseline with almost no spread in stance (standard deviation
-  under 0.15), 95% or more of agents picking the same option, or more than 20% of posts
+  under 0.15), 95% or more of people picking the same option, or more than 20% of posts
   being near copies of earlier posts. The first two are not raised for a question that has a
   warning about missing answers;
 - a warning when minds changed is no larger than answer noise, when coverage is low,
@@ -202,14 +202,14 @@ Each result carries a reliability section:
 Current reports the reactions of simulated people. It does not forecast what real
 people will do.
 
-- Agents are built from short descriptions, not from interviews with real people.
-  Published work finds that such agents reproduce real survey answers less accurately
-  than agents built from long interviews, and that both fall short of how consistently
-  people repeat their own answers (Park et al., "Generative Agent Simulations of 1,000
+- Simulated people are built from short descriptions, not from interviews with real people.
+  Published work finds that such simulated people reproduce real survey answers less accurately
+  than ones built from long interviews, and that both fall short of how consistently
+  real people repeat their own answers (Park et al., "Generative Agent Simulations of 1,000
   People", arXiv:2411.10109).
 - Language models tend to produce less varied answers than real populations, to agree
   with each other more readily than people do, and to be more polite. Current reduces
-  this (private polls, shuffled feeds with posts from outside an agent's network, no
+  this (private polls, shuffled feeds with posts from outside a person's network, no
   visible tallies, randomised option order) but cannot remove it. High consensus is
   flagged as a possible artefact for this reason.
 - Results depend on the model. The same simulation on two models can differ.

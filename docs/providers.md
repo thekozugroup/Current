@@ -1,10 +1,10 @@
-# Providers
+# Endpoints
 
-A provider is one model endpoint: its type, its base URL, a key if it needs one and the models you use. Add providers in **Settings**. A simulation can only use a provider you have added.
+Each model endpoint has a type, a base URL, a key if it needs one and the models you use. Add endpoints in **Settings**. A simulation can only use an endpoint you have added.
 
-## Add a provider
+## Add an endpoint
 
-1. Open **Settings** and add a provider.
+1. Open **Settings** and add an endpoint.
 2. Pick a preset, or pick **Custom endpoint** and choose the type.
 3. Check the base URL.
 4. Enter an API key, or the name of an environment variable that holds it.
@@ -124,11 +124,11 @@ Set the `CURRENT_DATA_DIR` environment variable to use another folder. The MCP s
 
 ## What leaves your computer
 
-A run sends your question, background, factors, events, the generated personas and their posts to the endpoint you chose. With a local server such as Ollama, those requests stay on your computer. Check your provider's data terms before you paste confidential material.
+A run sends your question, background, factors, events, the generated people and their posts to the endpoint you chose. With a local server such as Ollama, those requests stay on your computer. Check the data terms of the service behind your endpoint before you paste confidential material.
 
 ## Timeouts and retries
 
-Each attempt has a limit of 120 seconds by default, adjustable from 5 to 1,800 seconds per provider. Current makes up to four attempts when it meets a rate limit, a server error, a timeout or a lost connection. Requests to `localhost` skip the system proxy.
+Each attempt has a limit of 120 seconds by default, adjustable from 5 to 1,800 seconds per endpoint. Current makes up to four attempts when it meets a rate limit, a server error, a timeout or a lost connection. Requests to `localhost` skip the system proxy.
 
 ## When the test fails
 

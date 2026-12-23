@@ -9,15 +9,16 @@ The first release will contain the following.
 ### Added
 
 - Desktop app for macOS, Windows and Linux, with light and dark appearance.
-- Spaces that group related simulations.
-- Simulations defined by a question, background, factors, population segments, outcomes, timed events and a number of rounds.
-- Providers for OpenAI-compatible endpoints and the Anthropic Messages API, with presets, a connection test and model lists.
-- A simulation engine with a baseline, discussion over a follow network, a private final poll and an optional stability check.
-- Results with support, opinion over rounds, outcomes, sentiment, consensus, polarization, minds changed, themes, segments, engagement, reliability notes and a written report.
-- A view of the agent graph round by round, with each agent's history.
+- Spaces that group related simulations, listed in the sidebar with their simulations beneath them.
+- Simulations defined by a question, background, factors, segments of people, outcomes, timed events and a number of rounds.
+- Endpoints for the OpenAI chat completions API and the Anthropic Messages API, with presets, a connection test and model lists. Keys are saved apart from the database, in a file that only your user account can read on macOS and Linux.
+- A simulation engine with first answers, discussion over a follow network, a private final poll and a check of how much answers change when asked twice.
+- An Overview tab with a dashboard of widgets in three sizes that you can add, remove, resize and reorder: support, opinion over rounds, decisions, sentiment, tone, agreement, minds changed, core themes, segments, leading voices, notable posts, activity, checks, run details and a written report.
+- A Simulation tab with the inputs, the outcomes and the graph of people round by round, with each person's history.
+- Counts of unclear answers and missing replies beside every share, and a warning where they could change a result.
 - Comparison of two simulations, and export as Markdown or JSON.
 - An estimate of model calls before a run.
 - A sample space that works without an API key.
-- `current-mcp`, an MCP server that shares data with the app.
+- `current-mcp`, an MCP server that shares data with the app, with limits on runs and on requests to your endpoint.
 
 [Unreleased]: https://github.com/thekozugroup/Current/commits/main

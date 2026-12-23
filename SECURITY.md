@@ -20,7 +20,7 @@ Include:
 - **API keys.** A key or secret header that reaches the database, a log, an error message, an export or an API response, or that is sent somewhere other than its own endpoint.
 - **Local data.** A way to read, change or delete the database or `secrets.json` that the permissions of your user account should prevent.
 - **MCP server.** A request that does something the tools do not offer, such as reaching files outside the data folder or exposing a key.
-- **Prompt injection.** Text in a question, background, factor, event or agent post that makes Current leak a key, run something or act outside the simulation. Results returned over MCP include text written by models, so treat it as untrusted in the agent that reads it.
+- **Prompt injection.** Text in a question, background, factor, event or post by a simulated person that makes Current leak a key, run something or act outside the simulation. Results returned over MCP include text written by models, so treat it as untrusted in the agent that reads it.
 
 A simulated person saying something wrong, biased or off topic is a quality problem. Report it as a normal issue.
 

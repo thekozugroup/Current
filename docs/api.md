@@ -115,7 +115,7 @@ the plan: one call for each step.
 `secondQuestionCalls` is the most that asking unclear answers again can add, one for each
 person in each poll, one for each person online in a round and one for the brief.
 `maxCalls` in an estimate is the upper bound without retries, whatever the model replies:
-every step asked twice, all personas written twice and everyone online posting in every
+every step asked twice, all people written twice and everyone online posting in every
 round. A request that the endpoint refuses or never answers is sent again up to three times,
 and every one of these counts as a call too.
 
@@ -165,8 +165,8 @@ it. Texts have limits too, in characters and for routes and typed methods alike:
 | Outcome: question / option / scale label | 1,000 / 200 / 100 |
 | Event | 2,000 |
 | `population/suggest`: `question` / `context` / `audience` | 2,000 / 200,000 / 1,000 |
-| Name of a model, anywhere | 200, and 2,000 names in the list of a provider |
-| Provider: name / base URL | 80 / 2,000 |
+| Name of a model, anywhere | 200, and 2,000 names in the list of an endpoint |
+| Endpoint: name / base URL | 80 / 2,000 |
 | Header: name / value | 100 / 8,000, and 32 headers |
 | `apiKey` / `apiKeyEnv` | 8,000 / 64 |
 
@@ -183,8 +183,8 @@ has no final poll and ends with its first answers, which need half of the people
 otherwise it is `failed`, and `finalSource` is `baseline`.
 
 **Failures.** `reliability.failedCallRate` is the share of steps that failed after every
-retry, out of `usage.steps`. A step is one answer of one person, one batch of personas and
-so on, however many calls it took. `reliability.failedPollRate` is the share of people whose
+retry, out of `usage.steps`. A step is one answer of one person, the writing of one batch of people
+and so on, however many calls it took. `reliability.failedPollRate` is the share of people whose
 answer failed in the poll that gives the result, so a poll in which nothing worked reads as
 1 even when the rest of the run was fine. A reply with an unclear answer in it is no failed
 step.
@@ -247,7 +247,7 @@ explain the difference. When a side is not a final poll, it names where the numb
 and it calls a difference variation between runs only for the final polls of two completed
 runs with the same setup.
 
-**Drawing the graph.** `layout` in `simulations/graph` has a position for every agent, from
+**Drawing the graph.** `layout` in `simulations/graph` has a position for every person, from
 0 to 1 in both directions, and their number of followers. People of one segment are
 together. The positions belong to the simulation and never change. They are made for an
 area half as wide again as it is high, such as 900 by 600: at that size no two people are
@@ -270,8 +270,8 @@ shown, a known kind of key is refused. Another long mix of letters and digits ca
 so it is saved, and `warning` says so for as long as it is there. A refused text is not
 repeated in the error and not saved. `baseUrl` takes no user name, password, query or
 fragment. See [Where keys are stored](providers.md#where-keys-are-stored) for what is
-guaranteed and what is not recognised. Saving, changing or deleting a
-provider waits up to 10 seconds for another program that is doing the same, then fails with
+guaranteed and what is not recognised. Saving, changing or deleting an
+endpoint waits up to 10 seconds for another program that is doing the same, then fails with
 `busy`.
 
 **Extra headers.** Every header value is treated like a key: it is kept in `secrets.json`,
@@ -283,12 +283,12 @@ header's name cannot have.
 
 **Where a key goes.** Redirects are not followed, so a key only reaches the address you
 entered. `remoteText` has the address the endpoint pointed to. Plain `http://` is allowed
-for model servers on a local network, and `warning` in a provider and in a test result says
+for model servers on a local network, and `warning` in an endpoint and in a test result says
 what is sent to another machine unencrypted: the key, secret headers or only the prompts. A new base URL keeps the stored key. When
 it names another host, the reply to that change, or to a test of the draft, says in
 `warning` that the stored key goes there from now on. A reply larger than 4 MB is refused.
 
-**Connection tests.** `providers/test` and `providers/models` take a saved provider
+**Connection tests.** `providers/test` and `providers/models` take a saved endpoint
 (`id`), unsaved form values (`draft`), or both, in which case the draft goes on top. A
 failed test is a normal reply with `ok: false`, the reason in `error` and the endpoint's own
 words in `remoteText`.
