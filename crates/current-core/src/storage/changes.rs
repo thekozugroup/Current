@@ -4,11 +4,13 @@
 //! writes to it has to think of this. A caller who sends back the count it knows gets what
 //! changed after it. When nothing did, that takes a single row.
 
-use std::sync::PoisonError;
-
 use rusqlite::{Connection, params_from_iter};
 
-use super::{SIMULATION, Store, read_spaces, simulation_row};
+use super::{
+    Store,
+    simulations::{SIMULATION, simulation_row},
+    spaces::read_spaces,
+};
 use crate::{
     error::ApiError,
     model::{Simulation, Space},
@@ -32,11 +34,7 @@ impl Store {
     /// when something was deleted since.
     pub(crate) fn changes(&self, known: Option<i64>) -> Result<Changes, ApiError> {
         // The database does not know how these ended, so it cannot count that.
-        let unsaved: Vec<String> = (self.missing_ends.lock())
-            .unwrap_or_else(PoisonError::into_inner)
-            .keys()
-            .cloned()
-            .collect();
+        let unsaved = self.ends.ids();
         self.read(|c| {
             let (count, deleted_at): (i64, i64) = c
                 .prepare_cached("SELECT count, deleted_at FROM library")?
@@ -63,7 +61,7 @@ impl Store {
                 },
                 simulations: simulations
                     .into_iter()
-                    .map(|simulation| self.with_end(simulation))
+                    .map(|simulation| self.ends.show(simulation))
                     .collect(),
             })
         })

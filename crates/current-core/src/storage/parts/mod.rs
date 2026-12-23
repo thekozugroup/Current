@@ -6,9 +6,9 @@ use std::fmt::Write as _;
 use rusqlite::{Connection, OptionalExtension, Row, ToSql, params, params_from_iter};
 
 use super::{
-    RunData, Store, from_json,
-    runs::{agent_row, post_row, reaction_row, state_row, theme_row},
-    word,
+    RunData, Store,
+    rows::{from_json, word},
+    run_data::{agent_row, post_row, reaction_row, state_row, theme_row},
 };
 use crate::{
     api::types::{

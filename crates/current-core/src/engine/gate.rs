@@ -111,7 +111,11 @@ impl Gate for RunGate {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{model::SimulationConfig, statement::Origin, storage::RunStart};
+    use crate::{
+        model::SimulationConfig,
+        statement::Origin,
+        storage::{RunStart, TEST_SPACE},
+    };
 
     /// A stopped run counts and sends nothing more, also while the database still has it as
     /// running.
@@ -119,7 +123,7 @@ mod tests {
     fn a_stopped_run_counts_nothing_more() {
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(Store::open(dir.path()).unwrap());
-        store.insert_space("s", "Space", "").unwrap();
+        store.insert_space(&TEST_SPACE).unwrap();
         let config = SimulationConfig::default();
         store
             .insert_simulation("a", "s", "One", &config, &Origin::default())

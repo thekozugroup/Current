@@ -15,7 +15,7 @@ use crate::{
     model::{Population, SimulationConfig, SimulationStatus},
     providers::{ChatReply, ChatRequest, Gate, KeyCheck, ModelClient, Role},
     statement::Origin,
-    storage::{RunStart, Store},
+    storage::{RunStart, Store, TEST_SPACE},
 };
 
 /// Lets `most` requests through in any `window` and refuses the others at once.
@@ -141,7 +141,7 @@ struct Outcome {
 async fn run(concurrency: u32, limit: (usize, Duration), tells: bool) -> Outcome {
     let dir = tempfile::tempdir().unwrap();
     let store = Arc::new(Store::open(dir.path()).unwrap());
-    store.insert_space("s", "Space", "").unwrap();
+    store.insert_space(&TEST_SPACE).unwrap();
     let config = SimulationConfig {
         question: "Should prices rise?".to_owned(),
         population: Population {

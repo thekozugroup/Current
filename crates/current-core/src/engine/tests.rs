@@ -14,7 +14,7 @@ use crate::{
         self, ChatReply, ChatRequest, Endpoint, Gate, KeyCheck, ProviderError, RetryPolicy,
     },
     statement::Origin,
-    storage::RunStart,
+    storage::{RunStart, TEST_SPACE},
 };
 
 /// Breaks off with this message instead of asking anyone.
@@ -37,7 +37,7 @@ impl ModelClient for Broken {
 /// A run that has just started, with the client that `connect` makes for its gate.
 fn run(store: &Arc<Store>, connect: impl FnOnce(Arc<RunGate>) -> Arc<dyn ModelClient>) -> Arc<Run> {
     let config = SimulationConfig::default();
-    store.insert_space("s", "Space", "").unwrap();
+    store.insert_space(&TEST_SPACE).unwrap();
     store
         .insert_simulation("a", "s", "One", &config, &Origin::default())
         .unwrap();

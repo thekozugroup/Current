@@ -9,6 +9,7 @@ use crate::{
     error::ApiError,
     limits,
     model::Space,
+    storage::NewSpace,
     util::new_id,
 };
 
@@ -24,7 +25,11 @@ impl Core {
         let id = new_id();
         let description = request.description.unwrap_or_default();
         check_description(&description)?;
-        self.store.insert_space(&id, &name, description.trim())?;
+        self.store.insert_space(&NewSpace {
+            id: &id,
+            name: &name,
+            description: description.trim(),
+        })?;
         self.store.space(&id)
     }
 

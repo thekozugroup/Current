@@ -417,3 +417,6 @@ fn user_version(connection: &Connection) -> Result<usize, ApiError> {
     let version: u32 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     Ok(version as usize)
 }
+
+#[cfg(test)]
+pub(in crate::storage) mod tests;
