@@ -201,7 +201,7 @@ packaging/linux/package.sh
 
 Pictures of the interface are files of a run, kept for 30 days: `screens-macos-…` from Screens and `screens-linux-…` from the **GTK windows** jobs of CI.
 
-A newer push to `main` does not cancel the run of the one before, so each pushed commit keeps its result. Retry acts after a push, for CI, Screens, Release and Icon, and only when every job that failed had no machine. A run that is still red after that needs a person.
+A newer push to `main` does not cancel the run of the one before, so each pushed commit keeps its result. Retry looks twice an hour for runs that a push started, and acts only when every job that failed had no machine. A run that is still red after that needs a person.
 
 `deny.toml` holds the rules of the audit. A new dependency with a licence that is not on its list fails the Audit workflow. Before you add a licence there, check that it fits an app under the MIT licence, and add it to `packaging/licenses/about.toml` too.
 
