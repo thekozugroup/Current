@@ -252,20 +252,20 @@ pub(crate) fn problems(config: &SimulationConfig, complete: bool) -> Vec<FieldEr
             &factor.name,
             limits::FACTOR_NAME,
             field("name"),
-            "the factor's name",
+            "the factor’s name",
         );
         limit(
             &factor.value,
             limits::FACTOR_VALUE,
             field("value"),
-            "the factor's value",
+            "the factor’s value",
         );
         let note = factor.note.as_deref().unwrap_or_default();
         limit(
             note,
             limits::FACTOR_NOTE,
             field("note"),
-            "the factor's note",
+            "the factor’s note",
         );
     }
     for (i, segment) in c.population.segments.iter().enumerate() {
@@ -274,7 +274,7 @@ pub(crate) fn problems(config: &SimulationConfig, complete: bool) -> Vec<FieldEr
             &segment.name,
             limits::SEGMENT_NAME,
             field("name"),
-            "the segment's name",
+            "the segment’s name",
         );
         let text = &segment.description;
         limit(
@@ -386,7 +386,7 @@ pub(crate) fn problems(config: &SimulationConfig, complete: bool) -> Vec<FieldEr
                             false,
                             field("options"),
                             format!(
-                                "\"{}\" and \"{}\" cannot be told apart in an answer. Reword one of them.",
+                                "“{}” and “{}” cannot be told apart in an answer. Reword one of them.",
                                 show(first),
                                 show(second)
                             ),

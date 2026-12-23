@@ -638,7 +638,7 @@ async fn a_generated_statement_goes_when_its_value_changes() {
     let (id, _, results) = lab.run(small(&lab)).await;
     let issue = &results["reliability"]["issues"][0];
     assert!(
-        issue["message"].as_str().unwrap().contains("\"4.50\""),
+        issue["message"].as_str().unwrap().contains("“4.50”"),
         "{issue}"
     );
 
@@ -832,4 +832,116 @@ async fn every_issue_keeps_the_words_of_the_endpoint_apart() {
             assert_eq!(issue["remoteText"], "Scripted failure", "{issue}");
         }
     }
+}
+
+/// Two runs of 40 people with one factor changed. In both, 20 support the statement. The
+/// others say something that is no position in the first run, and oppose in the second.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_comparison_says_when_the_missing_people_could_explain_it() {
+    let seen: std::sync::Mutex<Vec<String>> = std::sync::Mutex::default();
+    let lab = Lab::scripted(move |ask, mut reply| {
+        if !private(ask) {
+            return reply;
+        }
+        let first_half = {
+            let mut seen = seen.lock().unwrap();
+            let at = seen.iter().position(|person| person == ask.system);
+            at.unwrap_or_else(|| {
+                seen.push(ask.system.to_owned());
+                seen.len() - 1
+            }) % 40
+                < 20
+        };
+        let unsure = ask.user.contains("4.50") || ask.system.contains("4.50");
+        (reply["stance"], reply["q1"]) = if first_half {
+            (json!("support"), json!("Stay"))
+        } else if unsure {
+            let words = json!("I would not support this at that price");
+            (words.clone(), words)
+        } else {
+            (json!("oppose"), json!("Go elsewhere"))
+        };
+        reply
+    })
+    .await;
+    let mut config = lab.config();
+    config["population"] = json!({"size": 40});
+    config["proposition"] = json!("The new price is acceptable.");
+    config["stabilityCheck"] = json!(false);
+    config["events"] = json!([]);
+    config["rounds"] = json!(0);
+    let (a, state, _) = lab.run(config.clone()).await;
+    assert_eq!(state["status"], "completed", "{state}");
+    config["factors"][0]["value"] = json!("3.00");
+    let (b, state, _) = lab.run(config).await;
+    assert_eq!(state["status"], "completed", "{state}");
+
+    let found = lab
+        .call("simulations/compare", json!({"a": a, "b": b}))
+        .await;
+    let support = &found["support"];
+    let sides = [&support["a"], &support["b"]].map(|side| (&side["count"], &side["total"]));
+    assert_eq!(json!(sides), json!([[20, 20], [20, 40]]));
+    assert_eq!(support["delta"], -0.5);
+    assert_eq!(support["clear"], false);
+    assert_eq!(found["caveat"], "missingAnswers");
+    assert_eq!(found["supportResponses"]["a"]["inDoubt"], true);
+    let choice = &found["decisions"][0];
+    assert_eq!(choice["caveat"], "missingAnswers");
+    assert_eq!(choice["options"][0]["change"]["delta"], -0.5);
+    assert_eq!(choice["options"][0]["change"]["clear"], false);
+    let note = found["note"].as_str().unwrap();
+    assert!(
+        note.contains("People without a clear answer could explain the difference in support and in the answers to “What will you do?”."),
+        "{note}"
+    );
+    assert!(!note.contains("larger than chance"), "{note}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_export_calls_the_end_of_a_discussion_what_it_is() {
+    let lab = Lab::scripted(|ask, reply| {
+        if final_poll(ask) {
+            json!({"status": 418})
+        } else {
+            reply
+        }
+    })
+    .await;
+    let (id, _, results) = lab.run(small(&lab)).await;
+    assert_eq!(results["finalSource"], "lastRound");
+    let file = lab
+        .call(
+            "simulations/export",
+            json!({"id": id, "format": "markdown"}),
+        )
+        .await;
+    let text = file["content"].as_str().unwrap();
+    assert!(text.contains("Last known views: 6 asked, "), "{text}");
+    assert!(!text.contains("Answers in the final poll"), "{text}");
+}
+
+/// The model reads its keys in straight marks, a person reads curly ones.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reply_without_a_key_is_told_apart_for_model_and_person() {
+    let lab = Lab::scripted(|ask, reply| {
+        if ask.system.contains("briefing notes") {
+            json!({"proposition": "Prices should go up."})
+        } else {
+            reply
+        }
+    })
+    .await;
+    let mut config = small(&lab);
+    config["proposition"] = json!("Prices should go up.");
+    let (_, _, results) = lab.run(config).await;
+    let issue = &results["reliability"]["issues"][0];
+    let message = issue["message"].as_str().unwrap();
+    assert!(message.contains("the key “brief” is missing"), "{issue}");
+    let seen = lab.model.seen.lock().unwrap();
+    let repair = seen
+        .iter()
+        .filter_map(|body| body["messages"].as_array()?.last()?["content"].as_str())
+        .any(|text| text.contains("the key \"brief\" is missing"));
+    assert!(repair);
 }

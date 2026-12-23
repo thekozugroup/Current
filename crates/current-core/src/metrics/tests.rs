@@ -720,7 +720,7 @@ fn compare_names_what_each_side_measured() {
                 );
             }
             if a.0 != b.0 {
-                let (first, second) = text.split_once("the second run's from").unwrap();
+                let (first, second) = text.split_once("the second run’s from").unwrap();
                 assert!(
                     first.contains(name(a.0)) && second.contains(name(b.0)),
                     "{text}"
@@ -1667,4 +1667,127 @@ fn scales_and_open_questions_are_in_doubt_from_a_tenth_on() {
         }
         assert_eq!(missing(&r).len(), if expected { 2 } else { 0 });
     }
+}
+
+/// Two runs of 40 with one factor changed: 20 of 20 clear positions against 20 of 40.
+#[test]
+fn a_comparison_names_every_difference_the_missing_people_could_explain() {
+    let setup = crate::model::test_simulation();
+    let mut other = setup.clone();
+    other.config.factors = vec![crate::model::Factor {
+        name: "Price".into(),
+        value: "5".into(),
+        ..Default::default()
+    }];
+    let side = |no: usize, unclear: usize| {
+        let mut d = split(20, no, unclear, 0);
+        for s in d.states.iter_mut().filter(|s| s.stage == Stage::Final) {
+            let i: usize = s.agent_id[1..].parse().unwrap();
+            s.stance = match i {
+                0..20 => Some(1.0),
+                _ if i < 20 + no => Some(-1.0),
+                _ => None,
+            };
+        }
+        run(&d)
+    };
+    let (unsure, sure) = (side(0, 20), side(20, 0));
+    let doubt = " People without a clear answer could explain the difference in support and in the answers to “Buy?”.";
+    for (a, b) in [(&unsure, &sure), (&sure, &unsure)] {
+        let found = compare((&setup, a), (&other, b));
+        assert_eq!(found.support.delta.map(f64::abs), Some(0.5));
+        let decision = &found.decisions[0];
+        for (change, caveat) in [
+            (&found.support, found.caveat),
+            (&decision.options[0].change, decision.caveat),
+        ] {
+            // The interval alone would call it a difference.
+            assert!(change.low.unwrap() > 0.0 || change.high.unwrap() < 0.0);
+            assert!(!change.clear);
+            assert_eq!(caveat, Some(ComparisonCaveat::MissingAnswers));
+        }
+        assert!(found.note.contains(doubt), "{}", found.note);
+        assert!(!found.note.contains("larger than chance"));
+    }
+
+    // Whatever else the note has to say.
+    let mut far = other.clone();
+    far.config.question = "Something else?".into();
+    let note =
+        |a: (&crate::Simulation, &Results), b: (&crate::Simulation, &Results)| compare(a, b).note;
+    for text in [
+        note((&setup, &unsure), (&setup, &sure)),
+        note((&setup, &unsure), (&far, &sure)),
+    ] {
+        assert!(text.contains(doubt), "{text}");
+    }
+    let text = note((&setup, &sure), (&other, &sure));
+    assert!(!text.contains("could explain"), "{text}");
+
+    // Only what is in doubt is named, and nothing where there is no difference to explain.
+    let mut positions = split(20, 20, 0, 0);
+    for s in positions
+        .states
+        .iter_mut()
+        .filter(|s| s.stage == Stage::Final)
+    {
+        s.stance = None;
+    }
+    let nobody = run(&positions);
+    let text = note((&setup, &nobody), (&other, &unsure));
+    assert!(
+        text.contains("could explain the difference in the answers to “Buy?”."),
+        "{text}"
+    );
+    let mut answers = split(20, 20, 0, 0);
+    for s in answers
+        .states
+        .iter_mut()
+        .filter(|s| s.stage == Stage::Final)
+    {
+        s.stance = Some(1.0);
+    }
+    let certain = run(&answers);
+    let mut few = answers;
+    for s in (few.states.iter_mut())
+        .filter(|s| s.stage == Stage::Final)
+        .take(4)
+    {
+        s.stance = None;
+    }
+    let text = note((&setup, &run(&few)), (&other, &certain));
+    assert!(
+        text.contains("could explain the difference in support."),
+        "{text}"
+    );
+}
+
+/// Somebody can fail in a round and still have a view from before.
+#[test]
+fn a_person_who_failed_once_is_counted_once() {
+    let mut d = data(&[1.0; 6], &[1.0; 6]);
+    d.states.retain(|s| s.stage != Stage::Final);
+    d.states
+        .retain(|s| s.stage != Stage::Round || s.agent_id != "a0");
+    d.issues.push(Issue {
+        phase: Phase::Rounds,
+        round: Some(1),
+        agent_id: Some("a0".into()),
+        message: "No reply".into(),
+        remote_text: None,
+    });
+    let r = compute("s", SimulationStatus::Cancelled, &d).unwrap();
+    assert_eq!(r.final_source, FinalSource::LastRound);
+    let counts = r.support.responses;
+    assert_eq!((counts.asked, counts.clear, counts.no_reply), (6, 6, 0));
+}
+
+#[test]
+fn a_confidence_alone_is_an_answer() {
+    let mut only = state(0, Stage::Final, 1, 0.0);
+    (only.stance, only.sentiment, only.emotion) = (None, None, None);
+    assert!(usable(&only, false));
+    only.confidence = None;
+    assert!(!usable(&only, false));
+    assert!(usable(&only, true));
 }

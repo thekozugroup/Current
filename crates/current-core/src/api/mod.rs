@@ -43,7 +43,7 @@ macro_rules! routes {
                 })*
                 _ => Err(ApiError::new(
                     ErrorCode::NotFound,
-                    format!("There is no route named \"{route}\"."),
+                    format!("There is no route named “{route}”."),
                 )),
             }
         }
@@ -180,7 +180,7 @@ fn parse<T: DeserializeOwned + Serialize>(body: &str) -> Result<T, ApiError> {
             .and_then(|(_, rest)| rest.split_once('`'))
         {
             Some((field, _)) if text.starts_with("missing field") => {
-                return ApiError::invalid_field(field, format!("\"{field}\" is required."));
+                return ApiError::invalid_field(field, format!("“{field}” is required."));
             }
             _ => format!(
                 "The request body is not valid JSON for this route (line {}, column {}).",
@@ -223,7 +223,7 @@ fn unknown_fields(sent: &Value, known: &Value, path: &str, check: &mut validate:
                         check.require(
                             false,
                             field,
-                            format!("There is no field named \"{shown}\" here. {hint}"),
+                            format!("There is no field named “{shown}” here. {hint}"),
                         );
                     }
                 }

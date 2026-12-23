@@ -191,7 +191,7 @@ impl Http {
             Some(value) => Ok(value),
             None if is_stream(&bytes) => Err((
                 ProviderError::BadReply {
-                    detail: "It streams its replies piece by piece, although Current asks for whole ones. Turn streaming off in the server's settings, or use another endpoint.".to_owned(),
+                    detail: "It streams its replies piece by piece, although Current asks for whole ones. Turn streaming off in the server’s settings, or use another endpoint.".to_owned(),
                 },
                 None,
             )),
@@ -585,7 +585,7 @@ pub(super) fn header_name(name: &str) -> Result<HeaderName, ProviderError> {
     // The name is not repeated: it can be a key that went into the wrong field.
     HeaderName::from_bytes(name.trim().as_bytes()).map_err(|_| {
         ProviderError::Setup(
-            "The name of a header is not valid. Enter it again in the endpoint's settings."
+            "The name of a header is not valid. Enter it again in the endpoint’s settings."
                 .to_owned(),
         )
     })

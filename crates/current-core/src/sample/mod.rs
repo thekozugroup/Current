@@ -210,7 +210,7 @@ fn config() -> SimulationConfig {
             Outcome {
                 id: "trust".to_owned(),
                 kind: OutcomeKind::Scale,
-                prompt: "How much do you trust the co-op's board?".to_owned(),
+                prompt: "How much do you trust the co-op’s board?".to_owned(),
                 scale_min: Some(0.0),
                 scale_max: Some(10.0),
                 min_label: Some("Not at all".to_owned()),
@@ -237,7 +237,7 @@ fn config() -> SimulationConfig {
 
 fn unknown(key: &str) -> ApiError {
     ApiError::internal(format!(
-        "The sample refers to \"{key}\", which does not exist."
+        "The sample refers to “{key}”, which does not exist."
     ))
 }
 

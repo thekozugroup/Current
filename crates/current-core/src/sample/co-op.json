@@ -58,7 +58,7 @@
    },
    "again": -1.0,
    "first": {
-    "text": "I have paid at Vera's lane for eleven years. She asked after my husband when he was ill. A screen will not do that, and I will not pretend it is progress.",
+    "text": "I have paid at Vera’s lane for eleven years. She asked after my husband when he was ill. A screen will not do that, and I will not pretend it is progress.",
     "theme": "contact"
    },
    "final": {
@@ -88,7 +88,7 @@
     "Speaks up now and then",
     "Writes short, blunt sentences"
    ],
-   "bio": "Drove the number 14 for thirty years and watched ticket machines replace conductors. Reads the co-op's annual report and asks questions about it.",
+   "bio": "Drove the number 14 for thirty years and watched ticket machines replace conductors. Reads the co-op’s annual report and asks questions about it.",
    "influence": 0.41,
    "activity": 0.66,
    "start": {
@@ -316,7 +316,7 @@
    },
    "again": -0.67,
    "first": {
-    "text": "On some days the person at the checkout is the only one I speak to. I doubt that shows up in anyone's calculation.",
+    "text": "On some days the person at the checkout is the only one I speak to. I doubt that shows up in anyone’s calculation.",
     "theme": "contact"
    },
    "final": {
@@ -326,7 +326,7 @@
     "confidence": 0.85,
     "choice": "Shop there less",
     "trust": 5,
-    "reason": "The staff will be somewhere in the shop, but that is not the same as a minute's talk at the till."
+    "reason": "The staff will be somewhere in the shop, but that is not the same as a minute’s talk at the till."
    },
    "open": {
     "group": "A staffed lane at all opening hours",
@@ -488,7 +488,7 @@
    },
    "again": 0.0,
    "first": {
-    "text": "I would enjoy a shorter queue. I would not enjoy explaining to my class why Ellen's mother no longer works at the shop.",
+    "text": "I would enjoy a shorter queue. I would not enjoy explaining to my class why Ellen’s mother no longer works at the shop.",
     "theme": "jobs"
    },
    "final": {
@@ -561,7 +561,7 @@
     "Speaks up now and then",
     "Writes carefully and politely"
    ],
-   "bio": "Sits on the parents' committee at the nursery and reads contracts for a living. Uses self-checkout in the city without thinking about it.",
+   "bio": "Sits on the parents’ committee at the nursery and reads contracts for a living. Uses self-checkout in the city without thinking about it.",
    "influence": 0.46,
    "activity": 0.62,
    "start": {
@@ -1034,7 +1034,7 @@
     "Speaks up now and then",
     "Writes short, blunt sentences"
    ],
-   "bio": "Runs the meat counter and is the staff's elected safety contact. Married to a cashier in the same store.",
+   "bio": "Runs the meat counter and is the staff’s elected safety contact. Married to a cashier in the same store.",
    "influence": 0.36,
    "activity": 0.54,
    "start": {
@@ -2014,7 +2014,7 @@
   ]
  ],
  "report": {
-  "headline": "Support recovered once the staff's jobs were safe",
+  "headline": "Support recovered once the staff’s jobs were safe",
   "summary": "The simulated members began doubtful: 10 of 28 supported replacing most staffed checkouts. Support fell to 7 of 28 after two rounds, mostly because no one had said what would happen to the checkout staff. When the board promised no layoffs in round 3, support rose to 13 of 28 in that round and stood at 14 of 28 in the private final poll. The remaining opposition came mainly from older members who rely on a person at the till and from staff who want the promise in writing.",
   "findings": [
    {

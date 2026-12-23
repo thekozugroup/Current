@@ -1483,7 +1483,7 @@ fn finish_reliability(results: &mut Results, asked: &Asked) {
             warn(
                 WarningKind::NearUnanimous,
                 format!(
-                    "Nearly everyone answered \"{}\" to \"{}\". Real groups rarely agree this much.",
+                    "Nearly everyone answered “{}” to “{}”. Real groups rarely agree this much.",
                     clip(&top.option, 60),
                     clip(prompt, 80)
                 ),

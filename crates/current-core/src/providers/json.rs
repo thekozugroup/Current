@@ -9,7 +9,7 @@ use serde_json::Value;
 use super::{ChatRequest, ModelClient, ProviderError, Role, lenient};
 use crate::{
     model::Usage,
-    util::{clip, one_line},
+    util::{clip, curly, one_line},
 };
 
 /// Reply limit for a second try after the first one was cut off.
@@ -146,7 +146,9 @@ pub async fn ask_until_clear<T: Reading>(
         (None, Ok(second)) => Ok(second),
         // Better part of the first reply than nothing.
         (None, Err(reason)) => read_reply(&first.text, true, |value| read(value, Wanted::All))
-            .map_err(|_| AskError::Unusable { reason }),
+            .map_err(|_| AskError::Unusable {
+                reason: curly(&reason),
+            }),
     }
 }
 

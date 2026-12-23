@@ -1,4 +1,5 @@
-//! What Current writes for a person: people see an "endpoint", whatever the code calls it.
+//! What Current writes for a person: people see an "endpoint", whatever the code calls it,
+//! and curly quotation marks.
 #![allow(missing_docs, clippy::unwrap_used, clippy::expect_used)]
 
 mod common;
@@ -202,7 +203,108 @@ async fn people_read_endpoint_and_never_provider() {
         let plain = text.replace("providerId", "").replace("providers/", "");
         assert!(!plain.to_lowercase().contains("provider"), "{text}");
         assert!(!text.contains('!') && !text.contains('\u{2014}'), "{text}");
+        assert!(!text.contains(['"', '\'']), "{text}");
         about_endpoints += usize::from(text.to_lowercase().contains("endpoint"));
     }
     assert!(about_endpoints > 30, "{about_endpoints}");
+}
+
+/// The texts in a source file, as written there. Comments and tests are left out.
+fn literals(source: &str) -> Vec<&str> {
+    let source = source.split("#[cfg(test)]\nmod tests {").next().unwrap();
+    let mut found = Vec::new();
+    let mut at = 0;
+    while let Some(c) = source[at..].chars().next() {
+        let rest = &source[at..];
+        // The end of a text, after which it closes with `mark`.
+        let quoted = |mark: char| {
+            let mut escaped = false;
+            rest[1..].find(|c| {
+                let ends = c == mark && !escaped;
+                escaped = c == '\\' && !escaped;
+                ends
+            })
+        };
+        at += if rest.starts_with("//") {
+            rest.find('\n').unwrap_or(rest.len())
+        } else if let Some(raw) = rest.strip_prefix("r#\"") {
+            let length = raw.find("\"#").unwrap();
+            found.push(&raw[..length]);
+            length + 5
+        } else if c == '"' {
+            let length = quoted('"').unwrap();
+            found.push(&rest[1..=length]);
+            length + 2
+        } else if c == '\'' && (rest.starts_with("'\\") || rest.chars().nth(2) == Some('\'')) {
+            quoted('\'').unwrap() + 2
+        } else {
+            c.len_utf8()
+        };
+    }
+    found
+}
+
+/// Every text in the code is for a person, unless it is known not to be.
+#[test]
+fn quotation_marks_and_apostrophes_are_curly() {
+    // Prompts, code, and lists of what models write.
+    const FILES: [&str; 6] = [
+        "prompts.rs",
+        "migrations.rs",
+        "contract.rs",
+        "matching_lists.rs",
+        "matching_tests.rs",
+        "tests.rs",
+    ];
+    // SQL.
+    const STARTS: [&str; 4] = ["SELECT ", "UPDATE ", "INSERT ", "DELETE "];
+    // What a model is told about its reply, with keys as it has to write them. A person who
+    // gets to read it sees curly marks, see `util::curly`.
+    const FOR_MODELS: [&str; 14] = [
+        "the key ",
+        "the keys ",
+        "it has no keys such as ",
+        "the proposition states a value from the facts",
+        r#"\"{key}\" must be {allowed}"#,
+        r#"fewer than two segments have a \"name\""#,
+        r#"no person in the list has a \"name\""#,
+        r#"no theme has a \"title\""#,
+        r#"no group has a \"label\" and \"answers\""#,
+        r"\nFor every post, give the number",
+        r#"- \"label\": 2 to 7 words"#,
+        "\nName the {wanted} main topics.",
+        "\nWrite a report on how these",
+        r#"\"{}\""#,
+    ];
+    let mut folders = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+    let mut read = 0;
+    let mut straight = Vec::new();
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            if !name.ends_with(".rs") || FILES.contains(&name.as_str()) {
+                continue;
+            }
+            // Git on Windows may check files out with other line ends.
+            let source = std::fs::read_to_string(&path)
+                .unwrap()
+                .replace("\r\n", "\n");
+            for text in literals(&source) {
+                read += 1;
+                let exempt = (STARTS.iter().chain(&FOR_MODELS))
+                    .any(|start| text.starts_with(start))
+                    || text == r#"\"{key}\""#;
+                if text.contains(['"', '\'']) && !exempt {
+                    straight.push(format!("{name}: {text}"));
+                }
+            }
+        }
+    }
+    assert!(read > 1_000, "{read}");
+    assert!(straight.is_empty(), "{straight:#?}");
 }

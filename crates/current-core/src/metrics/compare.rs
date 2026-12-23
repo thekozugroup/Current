@@ -9,8 +9,11 @@ use super::{
 };
 use crate::{
     model::{Factor, Outcome, Simulation, SimulationStatus},
-    util::{one_line, round_to},
+    util::{clip, one_line, round_to},
 };
+
+/// Most characters of a question that the note repeats.
+const PROMPT_IN_NOTE: usize = 100;
 
 /// Compares two finished simulations: `b - a` for support and every shared choice.
 pub fn compare(a: (&Simulation, &Results), b: (&Simulation, &Results)) -> Comparison {
@@ -32,7 +35,7 @@ pub fn compare(a: (&Simulation, &Results), b: (&Simulation, &Results)) -> Compar
         b.1.support.latest.support,
         &support_responses,
     );
-    let decisions = a
+    let decisions: Vec<DecisionDelta> = a
         .1
         .decisions
         .iter()
@@ -95,7 +98,7 @@ pub fn compare(a: (&Simulation, &Results), b: (&Simulation, &Results)) -> Compar
     } else if support.delta.is_none() {
         "One factor differs, but no one took a clear position on one side, so support cannot be compared."
     } else if in_doubt(&support_responses) {
-        "One factor differs, but the people without a clear position could change the support on one side or both, so the difference in support cannot be called clear."
+        "One factor differs, but the difference in support cannot be called clear."
     } else if support.clear {
         "One factor differs, and the difference in support is larger than chance alone would explain."
     } else {
@@ -104,15 +107,18 @@ pub fn compare(a: (&Simulation, &Results), b: (&Simulation, &Results)) -> Compar
     .to_owned();
     if mine.final_source != theirs.final_source {
         note.push_str(&format!(
-            " The first run's numbers come from {}, the second run's from {}.",
+            " The first run’s numbers come from {}, the second run’s from {}.",
             measured(mine),
             measured(theirs)
         ));
     } else if polled != [true, true] {
         note.push_str(&format!(
-            " Both runs' numbers come from {}.",
+            " Both runs’ numbers come from {}.",
             measured(mine)
         ));
+    }
+    if let Some(doubts) = doubts(&support, &support_responses, &decisions) {
+        note.push_str(&doubts);
     }
     match finished {
         [true, true] => {}
@@ -158,6 +164,35 @@ fn same(a: &str, b: &str) -> bool {
 fn in_doubt(responses: &ResponsesPair) -> bool {
     let sides = [responses.a, responses.b];
     sides.into_iter().flatten().any(|side| side.in_doubt)
+}
+
+/// A sentence for every difference that the people without a clear answer could explain.
+fn doubts(
+    support: &ShareDelta,
+    support_responses: &ResponsesPair,
+    decisions: &[DecisionDelta],
+) -> Option<String> {
+    let mut places = Vec::new();
+    if support.delta.is_some() && in_doubt(support_responses) {
+        places.push("in support".to_owned());
+    }
+    let compared =
+        |decision: &&DecisionDelta| decision.options.iter().any(|o| o.change.delta.is_some());
+    for decision in decisions.iter().filter(compared) {
+        if in_doubt(&decision.responses) {
+            let prompt = clip(&one_line(&decision.prompt), PROMPT_IN_NOTE);
+            places.push(format!("in the answers to “{prompt}”"));
+        }
+    }
+    let last = places.pop()?;
+    let list = if places.is_empty() {
+        last
+    } else {
+        format!("{} and {last}", places.join(", "))
+    };
+    Some(format!(
+        " People without a clear answer could explain the difference {list}."
+    ))
 }
 
 fn caveat(responses: &ResponsesPair, partial: bool) -> Option<ComparisonCaveat> {

@@ -138,7 +138,7 @@ pub(crate) fn markdown(simulation: &Simulation, results: &Results) -> String {
 
     let _ = writeln!(out, "## Results\n");
     if !simulation.proposition.is_empty() {
-        let _ = writeln!(out, "Statement: \"{}\"\n", simulation.proposition);
+        let _ = writeln!(out, "Statement: “{}”\n", simulation.proposition);
     }
     let _ = writeln!(out, "| Measure | Result | 95% interval |\n|---|---|---|");
     let bands = &results.support.latest;
@@ -333,7 +333,7 @@ fn voices(out: &mut String, results: &Results) {
     if !results.voices.top.is_empty() {
         let _ = writeln!(
             out,
-            "## Leading voices\n\nWhose posts others responded to. A reply counts 2, an agreement 1 and a disagreement 0.5. The share is out of everyone's total. It measures attention, not persuasion.\n\n| Person | Share | Replies | Agree | Disagree | Stance |\n|---|---|---|---|---|---|"
+            "## Leading voices\n\nWhose posts others responded to. A reply counts 2, an agreement 1 and a disagreement 0.5. The share is out of everyone’s total. It measures attention, not persuasion.\n\n| Person | Share | Replies | Agree | Disagree | Stance |\n|---|---|---|---|---|---|"
         );
         for voice in &results.voices.top {
             let _ = writeln!(

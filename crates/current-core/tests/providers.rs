@@ -357,7 +357,7 @@ async fn a_missing_header_value_is_reported_and_not_sent() {
         .await;
     let text = test["error"].as_str().unwrap();
     assert!(
-        text.contains("\"X-Gateway\" is missing") && text.contains("Enter it again"),
+        text.contains("“X-Gateway” is missing") && text.contains("Enter it again"),
         "{text}"
     );
     let id = lab.create(lab.config()).await;

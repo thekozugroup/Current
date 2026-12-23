@@ -923,7 +923,7 @@ impl Core {
         }
         for factor in origin.outdated(&config.proposition, &config.factors) {
             estimate.warnings.push(format!(
-                "Your statement mentions \"{}\", but \"{}\" has another value now. Change the statement, or clear it to have a new one written.",
+                "Your statement mentions “{}”, but “{}” has another value now. Change the statement, or clear it to have a new one written.",
                 clip(&one_line(&factor.value), 80),
                 clip(&one_line(&factor.name), 80)
             ));
@@ -941,10 +941,7 @@ impl Core {
                 .ok_or_else(|| {
                     ApiError::invalid_field(
                         field,
-                        format!(
-                            "\"{}\" has no finished results to compare.",
-                            simulation.name
-                        ),
+                        format!("“{}” has no finished results to compare.", simulation.name),
                     )
                 })?;
             Ok::<_, ApiError>((simulation, results))
@@ -1254,7 +1251,7 @@ fn endpoint(
                 // earn a confusing answer.
                 None if value == HIDDEN => {
                     return Err(ProviderError::Setup(format!(
-                        "The saved value of the header \"{name}\" is missing. Enter it again in the endpoint's settings."
+                        "The saved value of the header “{name}” is missing. Enter it again in the endpoint’s settings."
                     )));
                 }
                 None => Secret::new(value.clone()),
@@ -1385,7 +1382,7 @@ fn apply(
                 check.require(
                     false,
                     "headers",
-                    "The name of a header looks like a key. Enter the key in the API key field instead, or as the header's value, where it is kept out of the database.",
+                    "The name of a header looks like a key. Enter the key in the API key field instead, or as the header’s value, where it is kept out of the database.",
                 );
                 continue;
             }
@@ -1398,28 +1395,28 @@ fn apply(
                 continue;
             }
             let shown = clip(&name, 60);
-            check.limit(&name, validate::HEADER_NAME, "headers", "the header's name");
+            check.limit(&name, validate::HEADER_NAME, "headers", "the header’s name");
             check.limit(
                 value,
                 validate::HEADER_VALUE,
                 "headers",
-                &format!("the value of the header \"{shown}\""),
+                &format!("the value of the header “{shown}”"),
             );
             check.require(
                 names.insert(name.to_lowercase()),
                 "headers",
-                format!("The header \"{shown}\" is there twice. Capitals make no difference in a header's name. Keep one of them."),
+                format!("The header “{shown}” is there twice. Capitals make no difference in a header’s name. Keep one of them."),
             );
             check.require(
                 reqwest::header::HeaderValue::from_str(value).is_ok(),
                 "headers",
-                format!("The value of the header \"{shown}\" has characters that cannot be sent. Enter it again."),
+                format!("The value of the header “{shown}” has characters that cannot be sent. Enter it again."),
             );
             if !is_secret_header(&name) {
                 check.require(
                     !surely(value),
                     "headers",
-                    format!("The value of the header \"{shown}\" looks like a key, and this header is stored and shown as it is. Enter the key in the API key field instead."),
+                    format!("The value of the header “{shown}” looks like a key, and this header is stored and shown as it is. Enter the key in the API key field instead."),
                 );
                 provider.headers.insert(name, value.to_owned());
                 continue;
@@ -1432,7 +1429,7 @@ fn apply(
             check.require(
                 secret.is_some(),
                 "headers",
-                format!("Enter a value for the header \"{shown}\"."),
+                format!("Enter a value for the header “{shown}”."),
             );
             if let Some(secret) = secret {
                 secrets.headers.insert(name.clone(), secret);
@@ -1466,7 +1463,7 @@ fn apply(
                 "apiKeyEnv",
                 "Enter the name of an environment variable, such as OPENAI_API_KEY: letters, digits and underscores, not starting with a digit.",
             );
-            check.limit(name, validate::VARIABLE, "apiKeyEnv", "the variable's name");
+            check.limit(name, validate::VARIABLE, "apiKeyEnv", "the variable’s name");
         }
         provider.api_key_env = (!name.is_empty()).then(|| name.to_owned());
     }

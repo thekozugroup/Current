@@ -498,7 +498,7 @@ impl Run {
         if let Some(value) = value {
             self.note(
                 Phase::Preparing,
-                format!("The statement contains \"{}\", the value of a factor. Write your own statement before you compare runs with other values.", clip(&value, 80)).into(),
+                format!("The statement contains “{}”, the value of a factor. Write your own statement before you compare runs with other values.", clip(&value, 80)).into(),
             )?;
         }
         self.writer().brief(&proposition, &brief)?;

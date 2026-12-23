@@ -372,6 +372,6 @@ pub(super) fn compare(server: &Server, args: input::Compare) -> Result<Reply, To
             ));
         }
     }
-    text.push_str(&format!("\n\n{}", result.note));
+    text.push_str(&format!("\n\n{}", line(&result.note)));
     reply(text, &result)
 }

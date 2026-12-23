@@ -2565,3 +2565,67 @@ fn version_and_help() {
         assert!(!bad.stderr.is_empty());
     }
 }
+
+/// Two runs of 40 with one factor changed: 20 of 20 clear positions against 20 of 40.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_comparison_says_when_the_missing_people_could_explain_it() {
+    let endpoint = Endpoint::start(Behaviour::default()).await;
+    let (dir, mut client) = setup(&endpoint);
+    let args = with(
+        small("One"),
+        json!({"population": {"size": 40}, "rounds": 0, "events": []}),
+    );
+    let one = id(&client.ok("simulate", args));
+    let two = client.ok(
+        "duplicate_simulation",
+        json!({"id": one, "changes": {"factors": [{"name": "Price", "value": "3.00"}]}}),
+    );
+    let two = id(&two);
+    client.ok("run_simulation", json!({"id": two}));
+
+    let database = rusqlite::Connection::open(dir.path().join("current.db")).unwrap();
+    // Twenty people support it in both. The others are unclear in one run and oppose in two.
+    let say = |run: &str, half: &str, stance: Option<f64>, option: Option<&str>| {
+        let changed = database
+            .execute(
+                &format!(
+                    "UPDATE agent_states SET stance = ?2, answers = coalesce((
+                        SELECT json_object(json_extract(config, '$.outcomes[0].id'), ?3)
+                        FROM simulations WHERE id = ?1 AND ?3 IS NOT NULL), '{{}}')
+                     WHERE agent_id IN (SELECT id FROM agents WHERE simulation_id = ?1
+                        ORDER BY id {half})"
+                ),
+                rusqlite::params![run, stance, option],
+            )
+            .unwrap();
+        assert!(changed >= 20, "{changed}");
+    };
+    let (first, second) = ("LIMIT 20", "LIMIT 20 OFFSET 20");
+    for run in [&one, &two] {
+        say(run, first, Some(1.0), Some("Stay"));
+    }
+    say(&one, second, None, None);
+    say(&two, second, Some(-1.0), Some("Go elsewhere"));
+    let call = client.call("compare_simulations", json!({"a": one, "b": two}));
+    let compared = &call["structuredContent"];
+    assert_eq!(compared["support"]["delta"], -0.5, "{compared}");
+    assert_eq!(compared["support"]["clear"], false);
+    assert_eq!(compared["caveat"], "missingAnswers");
+    let choice = &compared["decisions"][0];
+    assert_eq!(choice["caveat"], "missingAnswers");
+    assert_eq!(choice["options"][0]["change"]["clear"], false);
+    let note = "People without a clear answer could explain the difference in support and in the answers to “What will you do?”.";
+    assert!(
+        compared["note"].as_str().unwrap().contains(note),
+        "{compared}"
+    );
+    let shown = text(&call);
+    assert!(shown.contains(note), "{shown}");
+    for start in ["Support: 100% to 50%", "- Stay: 100% to 50%"] {
+        let line = shown.lines().find(|line| line.starts_with(start));
+        let doubt = ", in doubt because of people without a clear answer";
+        assert!(line.is_some_and(|line| line.ends_with(doubt)), "{shown}");
+    }
+    assert!(!shown.contains("larger than chance"), "{shown}");
+    client.close();
+}

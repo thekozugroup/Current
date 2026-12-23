@@ -167,7 +167,7 @@ impl Store {
                 [] => insert_space(t, id, name, "").map(|()| (id.to_owned(), true)),
                 [only] => Ok((only.clone(), false)),
                 _ => Err(ApiError::conflict(format!(
-                    "Several spaces are named \"{name}\". Use the id of the one you mean."
+                    "Several spaces are named “{name}”. Use the id of the one you mean."
                 ))),
             }
         })

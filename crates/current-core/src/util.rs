@@ -129,6 +129,21 @@ pub(crate) fn quoted(text: &str, max: usize) -> String {
     format!("\"{}\"", clip(&one_line(&text), max))
 }
 
+/// Text written for a model, with the quotation marks and apostrophes people read.
+pub(crate) fn curly(text: &str) -> String {
+    let mut open = false;
+    text.chars()
+        .map(|c| match c {
+            '"' => {
+                open = !open;
+                if open { '“' } else { '”' }
+            }
+            '\'' => '’',
+            other => other,
+        })
+        .collect()
+}
+
 /// Rounds to `places` decimals, and never returns negative zero.
 pub(crate) fn round_to(value: f64, places: i32) -> f64 {
     let factor = 10f64.powi(places);
@@ -284,5 +299,11 @@ mod tests {
         assert_eq!(clip("éééé", 4), "éééé");
         assert_eq!(clip("one two three four", 12), "one two…");
         assert_eq!(clip("éééééééé", 4), "ééé…");
+    }
+
+    #[test]
+    fn quotation_marks_for_people_are_curly() {
+        let text = curly("the keys \"a\" and \"b\" aren't there");
+        assert_eq!(text, "the keys “a” and “b” aren’t there");
     }
 }
