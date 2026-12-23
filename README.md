@@ -70,9 +70,7 @@ Download the file for your system from the [Releases page](https://github.com/th
 
 Current needs macOS 14 or later.
 
-<!-- TODO(orchestrator): confirm asset name, and whether the .dmg is Apple silicon, Intel or universal -->
-
-1. Download the `.dmg` file.
+1. Download `Current-<version>-macos-universal.dmg`. It runs on Apple silicon and Intel Macs.
 2. Open it and drag **Current** into **Applications**.
 3. Open Current. macOS blocks it because the build is not signed. Close the message.
 4. Open **System Settings**, choose **Privacy & Security**, scroll down and click **Open Anyway** next to the note about Current. On macOS 14 you can instead Control-click the app and choose **Open**.
@@ -89,23 +87,19 @@ Only do this for a copy you downloaded from this repository's Releases page.
 
 Current needs Windows 10 (version 1809 or later) or Windows 11.
 
-<!-- TODO(orchestrator): confirm asset name (nsh writes Current-setup.exe when Inno Setup is installed) -->
-
-1. Download the installer (`.exe` or `.msi`).
+1. Download `Current-<version>-windows-x64-setup.exe`. If you would rather not install anything, download the `.zip` instead, unpack it and run `Current.exe`.
 2. Run it. If Windows shows "Windows protected your PC", click **More info**, then **Run anyway**.
 3. Start Current from the Start menu.
 
 ### Linux (Flatpak)
 
-<!-- TODO(orchestrator): confirm asset name, processor architecture and application id -->
-
 1. Install Flatpak with your distribution's package manager. [flatpak.org/setup](https://flatpak.org/setup/) has the steps for each one.
-2. Download the `.flatpak` file.
+2. Download `Current-<version>-linux-x86_64.flatpak` (for 64-bit Intel and AMD processors).
 3. Add Flathub, which provides the GNOME runtime the app needs, then install the file. Run these commands in the folder you downloaded it to, and use the file's actual name:
 
 ```sh
 flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-flatpak install --user ./Current.flatpak
+flatpak install --user ./Current-<version>-linux-x86_64.flatpak
 ```
 
 4. Start Current from your app launcher, or run `flatpak run io.github.thekozugroup.Current`.

@@ -144,7 +144,7 @@ Set `RESVG` to the renderer's path if it is not on your `PATH`.
 
 ## Package the app
 
-Each system packages its own build.
+Each system packages its own build. The commands below make a plain package for trying things out. The downloads of a release are built by the release workflow, which also adds the MCP server, the icon and the license notices: see [releasing.md](releasing.md).
 
 ```sh
 nsh package --target macos --sign -

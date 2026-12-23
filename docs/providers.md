@@ -101,9 +101,7 @@ The database, `current.db`, is in the same folder:
 | Linux | `~/.local/share/current` |
 | Linux, Flatpak | `~/.var/app/io.github.thekozugroup.Current/data/current` |
 
-<!-- TODO(orchestrator): check the Flatpak data folder on an installed bundle -->
-
-Set the `CURRENT_DATA_DIR` environment variable to use another folder. The MCP server also accepts `--data-dir <path>`. The app and the server must use the same folder to see each other's providers and simulations.
+Set the `CURRENT_DATA_DIR` environment variable to use another folder. The MCP server also accepts `--data-dir <path>`. The app and the server must use the same folder to see each other's endpoints and simulations.
 
 ## What leaves your computer
 

@@ -24,7 +24,7 @@
       "height": 44,
       "controlsOffset": {
         "x": 16,
-        "y": 14
+        "y": 15
       }
     },
     "backdrop": "sidebar",
@@ -51,7 +51,7 @@
   },
   "macos": {
     "infoPlist": {
-      "NSLocalNetworkUsageDescription": "Current connects to model servers on your network when you add one as a provider."
+      "NSLocalNetworkUsageDescription": "Current connects to model servers on your network when you add one as an endpoint."
     }
   },
   "store": {
