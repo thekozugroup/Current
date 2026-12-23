@@ -98,6 +98,9 @@ pub(crate) enum Admission {
 /// the only one that counts them.
 const KEEP_CALLS: &str = "json_set(?3, '$.calls', json_extract(usage, '$.calls'))";
 
+/// The error of a run whose process was gone, or looked gone to another one.
+pub const INTERRUPTED: &str = "Interrupted";
+
 impl Store {
     /// Moves a simulation to `running` and clears whatever an earlier run left. The setup
     /// has to be the one that was checked: another process may have changed it since. Only
@@ -196,10 +199,10 @@ impl Store {
             .collect::<Result<_, _>>()?;
         for id in stale.iter().filter(|id| !mine.contains(id)) {
             connection.execute(
-                "UPDATE simulations SET status = 'failed', error = 'Interrupted', run_token = NULL,
+                "UPDATE simulations SET status = 'failed', error = ?4, run_token = NULL,
                     finished_at = ?2, updated_at = ?2
                  WHERE id = ?1 AND status = 'running' AND coalesce(heartbeat_at, 0) < ?3",
-                params![id, now(), limit],
+                params![id, now(), limit, INTERRUPTED],
             )?;
         }
         Ok(())

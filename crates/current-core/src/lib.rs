@@ -35,3 +35,4 @@ pub use metrics::*;
 pub use model::*;
 pub use report::{Finding, Report};
 pub use secrets::Secret;
+pub use storage::INTERRUPTED;

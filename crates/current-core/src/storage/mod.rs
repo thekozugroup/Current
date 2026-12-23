@@ -24,6 +24,7 @@ use crate::{
     util::now,
 };
 
+pub use runs::INTERRUPTED;
 pub(crate) use runs::{Admission, ImportMeta, Pulse, RunData, RunStart, StepRecord, Writer};
 
 /// A run whose heartbeat is older than this has lost its process.
