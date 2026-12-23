@@ -203,6 +203,8 @@ pub struct Behaviour {
     pub broken: Option<String>,
     /// Every third person takes no clear position.
     pub vague: bool,
+    /// Lists its models only to those who send a key.
+    pub guarded: bool,
     /// Answers so many requests in each tenth of a second and refuses the others.
     pub rate: Option<usize>,
     /// States a number in the report that nobody gave it.
@@ -300,6 +302,10 @@ impl Respond for Model {
             return ResponseTemplate::new(500).set_body_json(json!({"error": {"message": "Down"}}));
         }
         if request.url.path().ends_with("/models") {
+            if behaviour.guarded && !request.headers.contains_key("authorization") {
+                return ResponseTemplate::new(401)
+                    .set_body_json(json!({"error": {"message": "Who are you?"}}));
+            }
             return ResponseTemplate::new(200).set_body_json(json!({"data": [{"id": HOSTILE}]}));
         }
         let body: Value = request.body_json().unwrap();

@@ -68,7 +68,7 @@ impl From<SimulationStatus> for Status {
 pub(crate) struct TestProvider {
     /// Endpoint, by id or exact name. Needed when there are several.
     pub provider: Option<String>,
-    /// Defaults to the endpoint’s default model.
+    /// Defaults to the endpoint’s default model, if it has one.
     #[schemars(length(max = limits::MODEL))]
     pub model: Option<String>,
 }
@@ -343,7 +343,7 @@ pub(crate) struct Target {
 pub(crate) struct Duplicate {
     /// Simulation to copy.
     pub id: String,
-    /// Name of the copy. Defaults to the original name with “copy”.
+    /// Defaults to “Copy of” and the original’s name.
     #[schemars(length(max = limits::SIMULATION_NAME))]
     pub name: Option<String>,
     /// What to change in the copy.

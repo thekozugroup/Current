@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use current_core::{KeySource, ProviderProbe, providers::Gate};
+use current_core::{KeySource, ProviderProbe, ProviderStep, ProviderTestResult, providers::Gate};
 
 use super::{Context, Reply, blocking, reply};
 use crate::{
@@ -24,7 +24,19 @@ pub(crate) fn provider_out(provider: current_core::Provider) -> output::Provider
         api_key_env: provider.api_key_env,
         // Names only: a value can be a credential.
         headers: provider.headers.into_keys().collect(),
+        tested_at: provider.tested_at,
+        missing: provider.missing.into_iter().map(word).collect(),
     }
+}
+
+/// What to know before a run on an endpoint that no test has passed.
+pub(super) fn untested(provider: &current_core::Provider) -> Option<String> {
+    provider.missing.contains(&ProviderStep::Test).then(|| {
+        format!(
+            "“{}” has not passed a connection test with its present settings. Call test_provider first.",
+            line(&provider.name)
+        )
+    })
 }
 
 /// How the user adds an endpoint. The agent passes this on.
@@ -44,12 +56,17 @@ pub(super) fn list_providers(server: &Server) -> Result<Reply, ToolError> {
     };
     for p in &providers {
         text.push_str(&format!(
-            "\n- {} ({}, {}, model {}, key: {}), id `{}`",
+            "\n- {} ({}, {}, {}, key: {}, {}), id `{}`",
             line(&p.name),
             word(p.kind),
             p.base_url,
-            line(&p.default_model),
+            match p.default_model.as_str() {
+                "" => "no default model".to_owned(),
+                model => format!("model {}", line(model)),
+            },
             word(p.key_source),
+            (p.tested_at.as_ref())
+                .map_or_else(|| "not tested".to_owned(), |at| format!("tested {at}")),
             p.id
         ));
         if !p.headers.is_empty() {
@@ -62,6 +79,19 @@ pub(super) fn list_providers(server: &Server) -> Result<Reply, ToolError> {
                 ". The variable {name} is not set for this server: the user adds it to the MCP client’s configuration"
             ));
         }
+        if p.missing.contains(&ProviderStep::Model) {
+            text.push_str(
+                ". Without a default model, each simulation needs `model`: ask the user which one",
+            );
+        }
+    }
+    if providers
+        .iter()
+        .any(|p| p.missing.contains(&ProviderStep::Test))
+    {
+        text.push_str(
+            "\n\nNext: Call test_provider for an endpoint that is not tested, before a run on it.",
+        );
     }
     let providers = providers.into_iter().map(provider_out).collect();
     reply(text, &output::Providers { providers })
@@ -80,7 +110,7 @@ pub(super) async fn test_provider(
         .next("Wait for them to answer, then call the tool again."));
     };
     let (closing, cancelled) = (server.closing.clone(), context.ct.clone());
-    let (provider, tested, named, stopped) = blocking(server, move |server| {
+    let (provider, tested, stopped) = blocking(server, move |server| {
         let _permit = permit;
         let provider = find_provider(server, args.provider.as_deref())?;
         let probe = ProviderProbe {
@@ -90,7 +120,6 @@ pub(super) async fn test_provider(
             // For the user to give, in the app: with it a saved key goes to another host.
             send_key_to: None,
         };
-        let named = named(probe.model.as_deref(), &provider);
         let gate = server.ledger.gate(&server.core)?;
         // Leaving this early drops the request.
         let tested = tokio::runtime::Handle::current().block_on(async {
@@ -102,22 +131,24 @@ pub(super) async fn test_provider(
             }
         })?;
         let stopped = (gate.refused()).then(|| server.ledger.after_stopped_test(&server.core));
-        Ok((provider, tested, named, stopped))
+        Ok((provider, tested, stopped))
     })
     .await?;
-    let (model, untrusted_model) = if named {
-        (Some(tested.model), None)
-    } else {
-        (None, Some(tested.model).filter(|model| !model.is_empty()))
-    };
+    let no_model = tested.model.is_empty();
     let mut text = format!(
-        "“{}” with model {}: ",
+        "“{}” {}: ",
         line(&provider.name),
-        model
-            .as_deref()
-            .map_or_else(|| "of the endpoint’s own choice".to_owned(), line)
+        if no_model {
+            "without a model".to_owned()
+        } else {
+            format!("with model {}", line(&tested.model))
+        }
     );
     match &tested.error {
+        None if no_model => text.push_str(&format!(
+            "{}\n\nNext: To test a model as well, ask the user which one and pass it as `model`.",
+            without_model(&tested)
+        )),
         None => text.push_str(&format!("replied in {} ms.", tested.latency_ms)),
         Some(error) => {
             text.push_str(&format!("no usable reply. {error}"));
@@ -126,7 +157,12 @@ pub(super) async fn test_provider(
             }
             let next = stopped.unwrap_or_else(|| {
                 format!(
-                    "Tell the user. Only the user can change an endpoint, in the Current app under Settings or with `{}`.",
+                    "{}Tell the user. Only the user can change an endpoint, in the Current app under Settings or with `{}`.",
+                    if no_model {
+                        "If the user knows the name of a model, test again with it as `model`. "
+                    } else {
+                        ""
+                    },
                     program::command("providers")
                 )
             });
@@ -141,9 +177,9 @@ pub(super) async fn test_provider(
             id: provider.id,
             name: provider.name,
         },
-        model,
-        untrusted_model,
+        model: tested.model,
         ok: tested.ok,
+        key_checked: tested.key_checked,
         latency_ms: tested.latency_ms,
         error: tested.error,
         untrusted_endpoint_text: tested.remote_text,
@@ -152,12 +188,16 @@ pub(super) async fn test_provider(
     reply(text, &result)
 }
 
-/// Whether a person named the model that a test asks. Otherwise it comes from a list that
-/// the endpoint wrote, also when that list was saved with the endpoint.
-pub(crate) fn named(model: Option<&str>, provider: &current_core::Provider) -> bool {
-    [model.unwrap_or_default(), &provider.default_model]
-        .iter()
-        .any(|model| !model.trim().is_empty())
+/// What a test that asked no model has found out.
+pub(crate) fn without_model(tested: &ProviderTestResult) -> String {
+    let found = match tested.key_checked {
+        Some(true) => "The address is right and the key is accepted.",
+        Some(false) => {
+            "The address is right, but the key was not checked. A wrong key shows only when a model is asked."
+        }
+        None => "The address is right. No key is set.",
+    };
+    format!("replied in {} ms. {found}", tested.latency_ms)
 }
 
 fn is_closing() -> ToolError {

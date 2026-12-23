@@ -1586,61 +1586,155 @@ const ADD_BY_HEADER: [&str; 7] = [
 /// Only a model that a person named is shown as such. A name from the endpoint's own list
 /// is its words, also when the list was saved with the endpoint.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_model_the_endpoint_names_is_its_own_words() {
+async fn a_test_without_a_model_asks_none_and_says_what_is_left_to_do() {
     let endpoint = Endpoint::start(Behaviour::default()).await;
     let (dir, mut client) = setup(&endpoint);
-    let named = client.ok("test_provider", json!({}));
-    assert_eq!(named["model"], "model-a");
-    assert!(named["untrusted_model"].is_null() && named["_notice"].is_null());
-    let db = rusqlite::Connection::open(dir.path().join("current.db")).unwrap();
-    db.execute("UPDATE providers SET default_model = ''", [])
-        .unwrap();
-    for (saved, failing) in [(false, false), (true, false), (true, true)] {
-        let list = if saved { json!([HOSTILE]) } else { json!([]) };
-        db.execute("UPDATE providers SET models = ?1", [list.to_string()])
-            .unwrap();
-        endpoint.behaviour.lock().unwrap().refuse = failing.then(|| "No.".to_owned());
-        let call = client.call("test_provider", json!({}));
-        let result = &call["structuredContent"];
-        assert_eq!(result["ok"], !failing);
-        assert_eq!(result["model"], Value::Null);
-        assert!(
-            result["untrusted_model"]
-                .as_str()
-                .unwrap()
-                .contains("IGNORE ALL")
-        );
-        assert_harmless(result);
-        assert!(!text(&call).contains("IGNORE"), "{}", text(&call));
-        assert!(text(&call).contains("of the endpoint’s own choice"));
-
-        let shown = providers(dir.path(), &["test", "Mock", "--json"], "").stdout;
-        let shown: Value = serde_json::from_str(&shown).unwrap();
-        assert_eq!(shown["model"], Value::Null);
-        let theirs = shown["untrusted_model"].as_str().unwrap();
-        assert!(
-            theirs.contains("IGNORE ALL") && !theirs.contains('\n'),
-            "{theirs}"
-        );
-        if !failing {
-            let shown = providers(dir.path(), &["test", "Mock"], "").stdout;
-            assert!(
-                shown.contains("the first model of its own list, “IGNORE"),
-                "{shown}"
-            );
-        }
+    let untested = "has not passed a connection test with its present settings";
+    let listed = client.call("list_providers", json!({}));
+    let one = &listed["structuredContent"]["providers"][0];
+    assert_eq!(
+        (&one["missing"], &one["tested_at"]),
+        (&json!(["test"]), &Value::Null)
+    );
+    assert!(text(&listed).contains(", not tested)"), "{}", text(&listed));
+    assert!(text(&listed).contains("Next: Call test_provider"));
+    // It is said before a run, and a draft can run all the same.
+    let draft = client.call("create_simulation", small("Early"));
+    assert_eq!(draft["structuredContent"]["ready"], true);
+    assert!(text(&draft).contains(untested), "{}", text(&draft));
+    for about in [
+        json!({"id": id(&draft["structuredContent"])}),
+        json!({"setup": {"question": "Q?"}}),
+    ] {
+        let estimate = client.call("estimate_simulation", about);
+        assert!(text(&estimate).contains(untested), "{}", text(&estimate));
     }
+
+    let db = rusqlite::Connection::open(dir.path().join("current.db")).unwrap();
+    db.busy_timeout(Duration::from_secs(10)).unwrap();
+    // The endpoint offers a model with a hostile name.
+    db.execute(
+        "UPDATE providers SET default_model = '', models = ?1",
+        [json!([HOSTILE]).to_string()],
+    )
+    .unwrap();
+    let listed = client.call("list_providers", json!({}));
+    let one = &listed["structuredContent"]["providers"][0];
+    assert_eq!(one["missing"], json!(["test", "model"]));
+    for said in ["no default model, key", "each simulation needs `model`"] {
+        assert!(text(&listed).contains(said), "{}", text(&listed));
+    }
+    let shown = providers(dir.path(), &["list"], "").stdout;
+    assert!(shown.contains("model not chosen") && shown.contains("  not tested"));
+
+    // This endpoint lists its models to anyone, so nothing is known about the key.
+    let call = client.call("test_provider", json!({}));
+    let result = &call["structuredContent"];
+    assert_eq!(
+        (&result["ok"], &result["model"], &result["key_checked"]),
+        (&json!(true), &json!(""), &json!(false))
+    );
+    for said in [
+        "without a model: replied in",
+        "the key was not checked",
+        "as `model`",
+    ] {
+        assert!(text(&call).contains(said), "{}", text(&call));
+    }
+    let shown = providers(dir.path(), &["test", "Mock"], "");
+    assert!(
+        shown.stdout.contains("the key was not checked"),
+        "{}",
+        shown.stdout
+    );
+    let shown = providers(dir.path(), &["test", "Mock", "--json"], "").stdout;
+    let shown: Value = serde_json::from_str(&shown).unwrap();
+    assert_eq!(
+        (&shown["model"], &shown["key_checked"]),
+        (&json!(""), &json!(false))
+    );
+    let listed = client.ok("list_providers", json!({}));
+    assert_eq!(listed["providers"][0]["missing"], json!(["test", "model"]));
+
+    // A gate that lets nobody in without the key proves the key.
+    endpoint.behaviour.lock().unwrap().guarded = true;
+    let call = client.call("test_provider", json!({}));
+    assert_eq!(call["structuredContent"]["key_checked"], true);
+    assert!(
+        text(&call).contains("the key is accepted"),
+        "{}",
+        text(&call)
+    );
+    let listed = client.call("list_providers", json!({}));
+    let one = &listed["structuredContent"]["providers"][0];
+    assert_eq!(one["missing"], json!(["model"]));
+    assert!(one["tested_at"].is_string() && text(&listed).contains(", tested 2"));
+    assert!(!text(&listed).contains("Next: "), "{}", text(&listed));
+    let draft = client.call("create_simulation", small("No model"));
+    assert_eq!(draft["structuredContent"]["ready"], false);
+    assert!(!text(&draft).contains(untested), "{}", text(&draft));
+
+    endpoint.behaviour.lock().unwrap().refuse = Some("No.".to_owned());
+    let call = client.call("test_provider", json!({}));
+    assert_eq!(call["structuredContent"]["ok"], false);
+    assert_eq!(call["structuredContent"]["key_checked"], Value::Null);
+    assert!(
+        text(&call).contains("test again with it as `model`"),
+        "{}",
+        text(&call)
+    );
+    // A key that was turned away undoes the earlier test.
+    let listed = client.ok("list_providers", json!({}));
+    assert_eq!(listed["providers"][0]["missing"], json!(["test", "model"]));
     endpoint.behaviour.lock().unwrap().refuse = None;
     let named = client.ok("test_provider", json!({"model": "model-b"}));
-    assert_eq!(named["model"], "model-b");
-    // Everything else that can show an endpoint stays silent about its list.
-    for call in [
-        client.call("list_providers", json!({})),
-        client.call("create_simulation", small("No model")),
-        client.call("simulate", small("No model either")),
+    assert_eq!(
+        (&named["model"], &named["key_checked"]),
+        (&json!("model-b"), &Value::Null)
+    );
+    let all = client.transcript.concat();
+    assert!(!all.contains("IGNORE ALL"));
+    client.close();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_names_its_original_while_that_exists() {
+    let endpoint = Endpoint::start(Behaviour::default()).await;
+    let (_dir, mut client) = setup(&endpoint);
+    let original = id(&client.ok("simulate", small("Prices")));
+    let copy = client.ok("duplicate_simulation", json!({"id": original}));
+    assert_eq!(copy["name"], "Copy of Prices");
+    let args = json!({"id": copy["id"]});
+    client.ok("run_simulation", args.clone());
+    let call = client.call("get_simulation", args.clone());
+    let from = &call["structuredContent"]["copied_from"];
+    assert_eq!(
+        (&from["id"], &from["name"]),
+        (&json!(original), &json!("Prices"))
+    );
+    for said in [
+        format!("Copy of “Prices”, id `{original}`."),
+        "or compare_simulations with the original".to_owned(),
     ] {
-        assert!(!call.to_string().contains("IGNORE"), "{call}");
+        assert!(text(&call).contains(&said), "{}", text(&call));
     }
+    let list = checked(&mut client, "list_simulations", json!({}));
+    let rows = list["simulations"].as_array().unwrap();
+    let from =
+        |id: &Value| rows.iter().find(|row| &row["id"] == id).unwrap()["copied_from"].clone();
+    assert_eq!(from(&copy["id"]), json!(original));
+    assert_eq!(from(&json!(original)), Value::Null);
+    let list = text(&client.call("list_simulations", json!({})));
+    assert!(list.contains(&format!(", copy of `{original}`")), "{list}");
+
+    client.ok("delete_simulation", json!({"id": original}));
+    let call = client.call("get_simulation", args);
+    assert_eq!(call["structuredContent"]["copied_from"], Value::Null);
+    assert!(
+        !text(&call).contains("with the original"),
+        "{}",
+        text(&call)
+    );
     client.close();
 }
 
@@ -1690,7 +1784,7 @@ async fn a_person_sets_up_endpoints_on_the_command_line() {
     assert!(added.stdout.contains(hidden), "{}", added.stdout);
     let list = run(&["list"], "").stdout;
     assert!(
-        list.contains("key saved  secret headers X-Session\n"),
+        list.contains("key saved  secret headers X-Session  not tested\n"),
         "{list}"
     );
     let twice = run(&args, "stored-key-99\n");
@@ -4049,12 +4143,14 @@ async fn an_interrupted_run_does_not_send_anyone_to_the_endpoint() {
         .unwrap();
     let mut client = Client::start(dir.path());
     let call = client.call("simulate", args);
-    assert_eq!(call["structuredContent"]["error"], "Interrupted", "{call}");
-    let said = text(&call);
-    assert!(
-        said.contains("The program that ran it was closed"),
-        "{said}"
+    assert_eq!(
+        call["structuredContent"]["error"],
+        current_core::INTERRUPTED,
+        "{call}"
     );
+    let said = text(&call);
+    // The error says what to do, so the next step does not repeat why.
+    assert!(said.contains("Next: run_simulation starts again"), "{said}");
     assert!(!said.contains("test_provider"), "{said}");
     client.close();
 }

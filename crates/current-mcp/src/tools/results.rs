@@ -539,7 +539,7 @@ mod tests {
 
     /// The numbers of a run take long to compute, and loading it takes longest of all.
     #[test]
-    fn a_page_of_posts_loads_the_run_once() {
+    fn a_page_of_posts_never_loads_the_whole_run() {
         let dir = tempfile::tempdir().unwrap();
         let core = Core::open(dir.path(), CoreOptions::default()).unwrap();
         let id = core.load_sample().unwrap().simulation_id;
@@ -556,7 +556,7 @@ mod tests {
             let before = core.loads();
             let args = serde_json::json!({"id": id, "author": author, "theme": theme});
             let page = transcript(&server, serde_json::from_value(args).unwrap()).unwrap();
-            assert_eq!(core.loads(), before + 1, "{author:?} {theme:?}");
+            assert_eq!(core.loads(), before, "{author:?} {theme:?}");
             assert!(author.is_none() || page.text.contains(author.as_deref().unwrap()));
         }
     }

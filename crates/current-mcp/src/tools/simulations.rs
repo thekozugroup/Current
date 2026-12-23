@@ -6,14 +6,14 @@ use std::{
 };
 
 use current_core::{
-    ErrorReason, Results, Simulation, SimulationConfig, SimulationCreate, SimulationDuplicate,
-    SimulationStatus, SimulationUpdate,
+    CopiedFrom, ErrorReason, Results, Simulation, SimulationConfig, SimulationCreate,
+    SimulationDuplicate, SimulationStatus, SimulationUpdate,
 };
 use serde_json::{Map, Value};
 
 use super::{
     Reply, count, fitting, more, next_page,
-    providers::find_provider,
+    providers::{find_provider, untested},
     reply,
     setup::{apply, config_from, model_for, problems},
     spaces::{known_space, space_for, space_names},
@@ -26,6 +26,14 @@ use crate::{
     render::{clip, line, percent, word},
     server::Server,
 };
+
+/// The simulation that a copy was made from.
+pub(super) fn original(from: CopiedFrom) -> output::Ref {
+    output::Ref {
+        id: from.id,
+        name: from.name,
+    }
+}
 
 const PAGE: u32 = 25;
 const LARGEST_PAGE: u32 = 100;
@@ -47,12 +55,13 @@ fn simulation_line(s: &output::SimulationRow) -> String {
         .or_else(|| (s.support_total == Some(0)).then(|| ", no clear answers on support".into()))
         .unwrap_or_default();
     format!(
-        "\n- {} / {} ({}{support}), created {}, id `{}`{}",
+        "\n- {} / {} ({}{support}), created {}, id `{}`{}{}",
         line(&s.space.name),
         line(&s.name),
         word(s.status),
         s.created_at,
         s.id,
+        (s.copied_from.as_ref()).map_or_else(String::new, |id| format!(", copy of `{id}`")),
         (s.error.as_ref()).map_or_else(String::new, |error| format!(". {}", line(error)))
     )
 }
@@ -104,6 +113,7 @@ pub(super) fn list_simulations(
             rounds: s.rounds,
             population_size: s.population_size,
             error: s.error.map(|error| clip(&error, QUESTION)),
+            copied_from: s.copied_from.map(|from| from.id),
             created_at: s.created_at,
         })
         .collect();
@@ -165,6 +175,9 @@ fn draft(server: &Server, simulation: &Simulation) -> Result<output::Draft, Tool
     let problems = problems(&estimate);
     let mut warnings = estimate.warnings.clone();
     warnings.extend(over_limit(server, &estimate));
+    if simulation.status != SimulationStatus::Completed {
+        warnings.extend(provider.as_ref().and_then(untested));
+    }
     Ok(output::Draft {
         id: simulation.id.clone(),
         name: simulation.name.clone(),
@@ -678,13 +691,14 @@ fn time(calls: u32, concurrency: u32) -> String {
 }
 
 pub(super) fn estimate(server: &Server, args: input::Estimate) -> Result<Reply, ToolError> {
-    let (id, name, concurrency, estimate) = match (args.id, args.setup) {
+    let (id, name, provider, concurrency, estimate) = match (args.id, args.setup) {
         (Some(id), None) => {
             let simulation = server.core.simulation(&id)?;
             let concurrency = simulation.config.concurrency;
+            let provider = provider_of(server, &simulation.config)?;
             let estimate = server.core.estimate_for(&id, simulation.config)?;
             let name = format!("“{}”", line(&simulation.name));
-            (Some(id), name, concurrency, estimate)
+            (Some(id), name, provider, concurrency, estimate)
         }
         (None, Some(setup)) => {
             // Without an endpoint the numbers are the same. It is one more problem.
@@ -692,13 +706,19 @@ pub(super) fn estimate(server: &Server, args: input::Estimate) -> Result<Reply, 
                 Err(error) if setup.provider.is_some() => return Err(error.inside("setup")),
                 found => found.ok(),
             };
-            let config = config_from(&setup, provider.map(|p| p.id));
+            let config = config_from(&setup, provider.as_ref().map(|p| p.id.clone()));
             let concurrency = config.concurrency;
             let estimate = server
                 .core
                 .estimate(config)
                 .map_err(|error| ToolError::from(error).inside("setup"))?;
-            (None, "This setup".to_owned(), concurrency, estimate)
+            (
+                None,
+                "This setup".to_owned(),
+                provider,
+                concurrency,
+                estimate,
+            )
         }
         _ => {
             return Err(ToolError::field(
@@ -733,7 +753,9 @@ pub(super) fn estimate(server: &Server, args: input::Estimate) -> Result<Reply, 
                 size: s.size,
             })
             .collect(),
-        warnings: estimate.warnings,
+        warnings: (estimate.warnings.into_iter())
+            .chain(provider.as_ref().and_then(untested))
+            .collect(),
         time: time(estimate.calls, concurrency),
     };
     let mut text = format!(

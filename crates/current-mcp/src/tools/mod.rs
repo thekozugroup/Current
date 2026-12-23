@@ -7,7 +7,7 @@ mod setup;
 mod simulations;
 mod spaces;
 
-pub(crate) use providers::{Miss, named, pick, provider_out};
+pub(crate) use providers::{Miss, pick, provider_out, without_model};
 
 use rmcp::{
     RoleServer,
@@ -230,7 +230,7 @@ pub(crate) fn definitions() -> Vec<Tool> {
             "test_provider",
             "Test model endpoint",
             Probe,
-            "Send one small request to a model endpoint, to see whether it replies and how fast. If it fails, tell the user what it said: only the user can change an endpoint. Runs at most 2 tests at a time.",
+            "Send a small request to a model endpoint, to see whether it replies and how fast. Without a model, checks only the address and the key. If it fails, tell the user: only the user can change an endpoint. Runs at most 2 tests at a time.",
             takes::<i::TestProvider>(),
         )
         .with_raw_output_schema(gives::<o::TestedProvider>()),

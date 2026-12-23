@@ -274,7 +274,7 @@ async fn a_run_that_another_program_touched_costs_all_that_was_set_aside() {
                     db.execute("UPDATE simulations SET heartbeat_at = 1", [])
                         .unwrap();
                     let look = json!({"id": draft["id"], "wait_seconds": 0});
-                    other.ok("get_simulation", look)["error"] == "Interrupted"
+                    other.ok("get_simulation", look)["error"] == current_core::INTERRUPTED
                 });
             }
             _ => {
@@ -325,28 +325,21 @@ async fn a_test_costs_what_it_sent() {
     till.client
         .fail("test_provider", json!({"provider": "Nobody"}));
     assert_eq!(till.check("refused tests"), 0);
-    // Without a model it asks for the list first.
+    // Without a model it asks for the list, with the key and without, and no model.
     let db = rusqlite::Connection::open(till.dir.path().join("current.db")).unwrap();
     db.execute("UPDATE providers SET default_model = ''", [])
         .unwrap();
     till.client.ok("test_provider", json!({}));
-    assert_eq!(till.check("the list and the question"), 2);
+    assert_eq!(till.check("the two lists"), 2);
     till.client.ok("test_provider", json!({"model": "m"}));
     assert_eq!(till.check("the question"), 3);
-    // One is left, which is enough for the list only.
-    let call = till.client.call("test_provider", json!({}));
-    let stopped = &call["structuredContent"];
-    assert_eq!(stopped["ok"], false);
-    // The limit is the reason, so there is nothing to change about the endpoint.
-    let advice = text(&call);
-    assert!(advice.contains("Next: Ask the user to raise the limit with --max-total-calls"));
-    assert!(!advice.contains("change an endpoint"), "{advice}");
-    let error = stopped["error"].as_str().unwrap();
-    assert!(
-        error.contains("Nothing is left of the 4 requests"),
-        "{error}"
+    // One is left, which is enough for the address and not for the key.
+    let checked = till.client.ok("test_provider", json!({}));
+    assert_eq!(
+        (&checked["ok"], &checked["key_checked"]),
+        (&json!(true), &json!(false))
     );
-    assert_eq!(till.check("the list"), 4);
+    assert_eq!(till.check("the last list"), 4);
     let message = till.client.fail("test_provider", json!({}));
     assert!(message.contains("0 of the 4 requests"), "{message}");
     assert_eq!(till.check("nothing"), 4);

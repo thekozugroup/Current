@@ -427,12 +427,20 @@ fn list(core: &Core) -> Result<Answer, String> {
     }
     for p in &providers {
         text.push_str(&format!(
-            "{}\n  {}  model {}  key {}{}\n",
+            "{}\n  {}  model {}  key {}{}  {}\n",
             p.name,
             p.base_url,
-            p.default_model,
+            match p.default_model.as_str() {
+                "" => "not chosen",
+                model => model,
+            },
             key_text(p),
-            headers_text("  ", p)
+            headers_text("  ", p),
+            if p.tested_at.is_some() {
+                "tested"
+            } else {
+                "not tested"
+            }
         ));
     }
     let list = providers
@@ -520,23 +528,18 @@ fn test(core: &Core, provider: &Provider) -> Result<Answer, String> {
     // The endpoint's own words can hold control codes that a terminal would obey.
     let said = tested.remote_text.as_deref().map(render::line);
     let model = render::line(&tested.model);
-    let (model, untrusted_model) = if crate::tools::named(None, provider) {
-        (Some(model), None)
-    } else {
-        (None, Some(model).filter(|model| !model.is_empty()))
-    };
-    let asked = match (&model, &untrusted_model) {
-        (Some(model), _) => format!("model {model}"),
-        (None, Some(listed)) => format!("the first model of its own list, “{listed}”"),
-        (None, None) => "no model".to_owned(),
-    };
     let quote = said
         .as_ref()
         .map(|said| format!(" It said: “{said}”"))
         .unwrap_or_default();
     let mut text = match &tested.error {
+        None if model.is_empty() => format!(
+            "“{}” {}",
+            provider.name,
+            crate::tools::without_model(&tested)
+        ),
         None => format!(
-            "“{}” replied in {} ms with {asked}.",
+            "“{}” replied in {} ms with model {model}.",
             provider.name, tested.latency_ms
         ),
         Some(error) => format!("“{}” did not work: {error}{quote}", provider.name),
@@ -550,7 +553,7 @@ fn test(core: &Core, provider: &Provider) -> Result<Answer, String> {
         text,
         json: json!({
             "name": provider.name, "ok": tested.ok, "model": model,
-            "untrusted_model": untrusted_model,
+            "key_checked": tested.key_checked,
             "latency_ms": tested.latency_ms, "error": tested.error,
             "untrusted_endpoint_text": said, "warning": warning
         }),

@@ -52,8 +52,12 @@ pub(crate) struct Provider {
     /// `stored` (saved in the app), `env` (read from a variable) or `none`.
     pub key_source: String,
     pub api_key_env: Option<String>,
-    /// Names of the extra headers. Values are not returned.
+    /// Names of the extra headers.
     pub headers: Vec<String>,
+    /// When a test last passed with these settings, or null.
+    pub tested_at: Option<String>,
+    /// What is still to do: `test`, `model` (choose a default model).
+    pub missing: Vec<String>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -61,19 +65,18 @@ pub(crate) struct Providers {
     pub providers: Vec<Provider>,
 }
 
-/// Reply of an endpoint to one small request.
+// Reply of an endpoint to one small request.
 #[derive(Debug, Serialize, JsonSchema)]
 pub(crate) struct TestedProvider {
     pub provider: Ref,
-    /// Null when no person named it, see `untrusted_model`.
-    pub model: Option<String>,
-    /// The endpoint’s first model, when none is named or default.
-    pub untrusted_model: Option<String>,
-    /// Whether the model replied.
+    /// Empty when no model was asked.
+    pub model: String,
+    /// Whether the model replied, or without one, the endpoint.
     pub ok: bool,
-    /// Time to the reply in milliseconds.
+    /// Without a model: whether the key is accepted. false: not checked. Null: no key.
+    pub key_checked: Option<bool>,
     pub latency_ms: u32,
-    /// What went wrong. Null when it worked.
+    /// Null when it worked.
     pub error: Option<String>,
     /// What the endpoint said about the error.
     pub untrusted_endpoint_text: Option<String>,
@@ -98,16 +101,17 @@ pub(crate) struct SimulationRow {
     pub support_in_doubt: Option<bool>,
     /// Why it failed, or why the end of a running one is not saved.
     pub error: Option<String>,
+    /// Id of the original, if any.
+    pub copied_from: Option<String>,
     pub created_at: String,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
 pub(crate) struct Simulations {
-    /// Simulations that match, over all pages.
+    /// Over all pages.
     pub total: u32,
     /// `offset` for the next page. Null on the last one.
     pub next_offset: Option<u32>,
-    /// Newest first.
     pub simulations: Vec<SimulationRow>,
 }
 
@@ -122,9 +126,9 @@ pub(crate) struct Problem {
 // What a run costs.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub(crate) struct Cost {
-    /// Planned requests to the endpoint.
+    /// Planned requests.
     pub calls: u32,
-    /// Most it can send, retries included. Limits count this, and the run ends there.
+    /// The most it can send. Limits count this.
     pub max_calls: u32,
     /// Tokens sent, roughly.
     pub prompt_tokens: u64,
@@ -141,7 +145,7 @@ pub(crate) struct Draft {
     pub status: Status,
     /// Goes up with every change.
     pub revision: u32,
-    /// Whether it can run. When false, fix `problems` with `update_simulation`.
+    /// If false, fix `problems`.
     pub ready: bool,
     pub problems: Vec<Problem>,
     pub provider: Option<Ref>,
@@ -150,7 +154,7 @@ pub(crate) struct Draft {
     pub population_size: u32,
     pub rounds: u32,
     pub estimate: Cost,
-    /// Things to know before running, such as a segment without people.
+    /// Things to know before a run.
     pub warnings: Vec<String>,
 }
 
@@ -158,10 +162,8 @@ pub(crate) struct Draft {
 pub(crate) struct Created {
     #[serde(flatten)]
     pub draft: Draft,
-    /// True when the space did not exist and was created.
     pub space_created: bool,
-    /// True when the idempotency key was used before: this is that simulation, and the
-    /// other arguments were ignored.
+    /// The idempotency key was used before: this is that simulation.
     pub existed: bool,
 }
 
@@ -197,11 +199,10 @@ pub(crate) struct Estimate {
     pub id: Option<String>,
     #[serde(flatten)]
     pub cost: Cost,
-    /// Calls by step.
     pub breakdown: Map<String, Value>,
     /// Most `max_calls` of one run.
     pub run_limit: u32,
-    /// Requests this server may still send in total.
+    /// What this server may still send.
     pub total_left: u32,
     /// Requests set aside for runs going on.
     pub total_set_aside: u32,
@@ -298,6 +299,8 @@ pub(crate) struct SimulationDetail {
     pub id: String,
     pub name: String,
     pub space: Ref,
+    /// The simulation this is a copy of, while that exists.
+    pub copied_from: Option<Ref>,
     pub status: Status,
     pub finished: bool,
     pub progress: Progress,

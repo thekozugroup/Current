@@ -11,7 +11,7 @@ use super::{
     reply,
     setup::{SHORT, config_from, config_out, problems},
     simulations::{
-        KEEP, cost, earlier, make, problem_lines, provider_of, run_again, run_data, undo,
+        KEEP, cost, earlier, make, original, problem_lines, provider_of, run_again, run_data, undo,
         warning_lines,
     },
     spaces::space_names,
@@ -213,10 +213,7 @@ fn run_reply(server: &Server, followed: &Followed) -> Result<Reply, ToolError> {
         )),
         SimulationStatus::Draft => Some("Call run_simulation to run it.".to_owned()),
         SimulationStatus::Failed if simulation.error_reason == Some(ErrorReason::Interrupted) => {
-            Some(format!(
-                "The program that ran it was closed, or the computer slept. {}",
-                again()
-            ))
+            Some(again())
         }
         SimulationStatus::Failed => Some(format!(
             "Check the endpoint with test_provider. {}",
@@ -507,6 +504,9 @@ fn detail(server: &Server, state: &RunState, with_setup: bool) -> Result<Reply, 
         SimulationStatus::Draft => "Call run_simulation to run it.".to_owned(),
         SimulationStatus::Running if unsaved => UNSAVED.to_owned(),
         SimulationStatus::Running => format!("{WAIT_MORE} {MAY_PAUSE}"),
+        SimulationStatus::Completed if simulation.copied_from.is_some() => {
+            "Call get_results, or compare_simulations with the original.".to_owned()
+        }
         SimulationStatus::Completed => "Call get_results.".to_owned(),
         SimulationStatus::Failed | SimulationStatus::Cancelled => format!(
             "get_results shows what was collected. {}",
@@ -524,6 +524,13 @@ fn detail(server: &Server, state: &RunState, with_setup: bool) -> Result<Reply, 
         word(status),
         simulation.id,
     );
+    if let Some(from) = &simulation.copied_from {
+        text.push_str(&format!(
+            "\nCopy of “{}”, id `{}`.",
+            line(&from.name),
+            from.id
+        ));
+    }
     if status == SimulationStatus::Running && !unsaved {
         text.push_str(&format!(
             "\nProgress: {} ({:.0}%).",
@@ -552,6 +559,7 @@ fn detail(server: &Server, state: &RunState, with_setup: bool) -> Result<Reply, 
         (!model.is_empty()).then_some(model)
     });
     let result = output::SimulationDetail {
+        copied_from: simulation.copied_from.clone().map(original),
         space: space_of(server, &simulation)?,
         status: status.into(),
         finished: !matches!(
