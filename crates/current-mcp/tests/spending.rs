@@ -45,12 +45,20 @@ impl Till {
         }
     }
 
-    /// What the server says it has used. The setup it asks about is not saved, so this
-    /// changes nothing else.
-    fn used(&mut self) -> usize {
+    /// What an estimate says. The setup it is about is not saved, so this changes nothing.
+    fn estimate(&mut self) -> Value {
         let setup = json!({"setup": {"question": "Q?"}});
-        let estimate = self.client.ok("estimate_simulation", setup);
-        self.total - number(&estimate["total_left"])
+        self.client.ok("estimate_simulation", setup)
+    }
+
+    /// What the server says it has used.
+    fn used(&mut self) -> usize {
+        self.total - number(&self.estimate()["total_left"])
+    }
+
+    /// What it keeps for runs that are going on.
+    fn set_aside(&mut self) -> usize {
+        number(&self.estimate()["total_set_aside"])
     }
 
     /// Compares that with what arrived at the endpoint, and returns it.
@@ -80,6 +88,15 @@ impl Till {
 
     fn behave(&self, change: impl FnOnce(&mut Behaviour)) {
         change(&mut self.endpoint.behaviour.lock().unwrap());
+    }
+}
+
+/// Waits for something that takes as long as the computer is busy.
+fn until(what: &str, mut done: impl FnMut() -> bool) {
+    let started = Instant::now();
+    while !done() {
+        assert!(started.elapsed() < Duration::from_secs(120), "{what}");
+        thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -236,33 +253,38 @@ async fn a_loop_of_starts_and_cancels_ends_at_the_total() {
 /// aside, because the number is gone or not its own.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_run_that_another_program_touched_costs_all_that_was_set_aside() {
+    // So slow that the run is still going when the other program gets to it, however busy
+    // the computer is: each round takes at least one reply.
     let slow = Behaviour {
-        delay: 60,
+        delay: 500,
         ..Behaviour::default()
     };
     for what in ["deleted", "changed", "run again", "interrupted"] {
-        let mut till = Till::open(5_000, slow.clone()).await;
+        let mut till = Till::open(20_000, slow.clone()).await;
         let mut other = Client::start(till.dir.path());
-        let draft = till.client.ok("create_simulation", many_at_once(what));
+        let long = with(many_at_once(what), json!({"rounds": 20}));
+        let draft = till.client.ok("create_simulation", long);
         let most = number(&draft["estimate"]["max_calls"]);
         let id = json!({"id": draft["id"]});
         let run = json!({"id": draft["id"], "wait_seconds": 0});
         till.client.ok("run_simulation", run);
-        thread::sleep(Duration::from_millis(400));
+        until("the run sends requests", || till.endpoint.calls() > 5);
         let mut theirs = 0;
         match what {
             "deleted" => {
                 other.ok("delete_simulation", id.clone());
             }
             "interrupted" => {
-                // As after a long sleep of the computer.
+                // As after a long sleep of the computer. Again when the run reported in
+                // between.
                 let db = rusqlite::Connection::open(till.dir.path().join("current.db")).unwrap();
                 db.busy_timeout(Duration::from_secs(10)).unwrap();
-                db.execute("UPDATE simulations SET heartbeat_at = 1", [])
-                    .unwrap();
-                other.ok("list_simulations", json!({}));
-                let state = other.ok("get_simulation", id.clone());
-                assert_eq!(state["error"], "Interrupted", "{state}");
+                until("the run is interrupted", || {
+                    db.execute("UPDATE simulations SET heartbeat_at = 1", [])
+                        .unwrap();
+                    let look = json!({"id": draft["id"], "wait_seconds": 0});
+                    other.ok("get_simulation", look)["error"] == "Interrupted"
+                });
             }
             _ => {
                 other.ok("cancel_simulation", id.clone());
@@ -270,21 +292,34 @@ async fn a_run_that_another_program_touched_costs_all_that_was_set_aside() {
                     let change = json!({"id": draft["id"], "rounds": 1, "discard_previous": true});
                     other.ok("update_simulation", change);
                 } else {
+                    // Their run has to end, so it gets its replies at once.
+                    till.behave(|now| now.delay = 0);
                     let again = json!({"id": draft["id"], "discard_previous": true});
-                    let done = other.ok("run_simulation", again);
+                    other.ok("run_simulation", again);
+                    let mut done = Value::Null;
+                    until("their run ends", || {
+                        done = other.ok("get_simulation", id.clone());
+                        done["finished"] == true
+                    });
                     theirs = number(&done["usage"]["calls"]);
                 }
             }
         }
-        thread::sleep(Duration::from_millis(400));
+        till.behave(|now| now.delay = 60);
+        until("the first run has ended", || till.set_aside() == 0);
+        // Nothing goes on that nobody counts.
+        let mut before = 0;
+        until("requests stop", || {
+            let now = till.endpoint.calls();
+            let same = now == before;
+            before = now;
+            thread::sleep(Duration::from_millis(700));
+            same && till.endpoint.calls() == now
+        });
         let arrived = till.endpoint.calls() - theirs;
         assert!(arrived > 5, "{what}: {arrived}");
         assert_eq!(till.used(), most, "{what}");
         assert!(arrived <= most, "{what}: {arrived} of {most}");
-        // Nothing goes on that nobody counts.
-        let before = till.endpoint.calls();
-        thread::sleep(Duration::from_millis(300));
-        assert_eq!(till.endpoint.calls(), before, "{what}");
         other.close();
         till.client.close();
     }
