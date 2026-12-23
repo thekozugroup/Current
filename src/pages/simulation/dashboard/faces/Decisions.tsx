@@ -1,0 +1,180 @@
+import { Text, View } from "nsh";
+import type { Decision, Responses } from "../../../../api/types";
+import { captionText } from "../../../../ui";
+import { Cut, textWidth } from "../../../../viz/Cut";
+import { counted, leftOutOf, leftOutText, percent, plain, scaleRange, signed } from "../../../../viz/format";
+import { hasLeftOut, LeftOutLine } from "../../../../viz/LeftOut";
+import { divide, planRows, usedHeight, wantedHeight } from "../../../../viz/share-rows";
+import { type FaceProps, FigureFace, Foot, Nothing, ShareList, SplitFace } from "../parts";
+import { answersOf, isFirstOnly, isMissing, meanOf, readDecision } from "../readings";
+
+const asItems = (decision: Decision) =>
+  answersOf(decision).map(({ name, share }) => ({ name, share: share.share, value: `${percent(share.share)} · ${share.count}` }));
+
+/** At most five options, and what is left of them as one more. */
+function withOther(decision: Decision): { name: string; share: number; value: string }[] {
+  const answers = answersOf(decision);
+  if (answers.length <= 6) return asItems(decision);
+  const other = answers.slice(5);
+  const count = other.reduce((sum, { share }) => sum + share.count, 0);
+  const share = other.reduce((sum, one) => sum + one.share.share, 0);
+  return [...asItems(decision).slice(0, 5), { name: "Other", share, value: `${percent(share)} · ${count}` }];
+}
+
+/** How many people gave each answer on a scale, without its numbers. */
+function ScaleBars(props: { decision: Extract<Decision, { kind: "scale" }>; height: number }) {
+  const most = () => Math.max(1, ...props.decision.distribution.map((bin) => bin.count));
+  return (
+    <View
+      role="image"
+      accessibilityLabel={props.decision.distribution.filter((bin) => bin.count > 0).map((bin) => `${plain(bin.from)}: ${bin.count}`).join(", ")}
+      class="gap-1"
+    >
+      <View class="flex-row items-end gap-0.5 border-b border-tick" style={{ height: props.height }}>
+        <Each of={props.decision.distribution} key={(_, index) => index}>
+          {(bin) => <View class="flex-1 rounded-t-(--radius-tick) bg-subtle-foreground" style={{ height: (bin().count / most()) * (props.height - 1) }} />}
+        </Each>
+      </View>
+      <View class="flex-row justify-between gap-3">
+        <Cut class={`${captionText} min-w-0 shrink tabular-nums text-muted-foreground`}>{plain(props.decision.min)}</Cut>
+        <Cut class={`${captionText} min-w-0 shrink tabular-nums text-muted-foreground`}>{plain(props.decision.max)}</Cut>
+      </View>
+    </View>
+  );
+}
+
+/** The room for who is missing beside a question, which takes the rest of the line. */
+const leftOutWidth = (responses: Responses): number =>
+  24 + Math.ceil(textWidth(responses.inDoubt ? leftOutOf(responses) : leftOutText(responses), 12) * 1.08);
+
+type Scale = Extract<Decision, { kind: "scale" }>;
+
+/** One outcome of the large widget: its question and what people answered. */
+function DecisionPart(props: { decision: Decision; running: boolean; width: number; height: number }) {
+  const reading = () => readDecision(props.decision, props.running);
+  const missing = () => {
+    const now = reading();
+    return isMissing(now) ? now.missing : null;
+  };
+  return (
+    <View style={{ gap: PROMPT_GAP }}>
+      <View class="flex-row items-center gap-3">
+        <Cut class={`min-w-0 flex-1 ${captionText} text-muted-foreground`}>{`${isFirstOnly(props.decision) ? "First answers: " : ""}${props.decision.prompt}`}</Cut>
+        <If when={missing() === null && hasLeftOut(reading().responses)}>
+          <View style={{ width: leftOutWidth(reading().responses!) }}>
+            <LeftOutLine responses={reading().responses} form={reading().responses!.inDoubt ? "count" : "parts"} />
+          </View>
+        </If>
+      </View>
+      <If when={missing() === null} else={<Text class="text-sm text-foreground">{missing()!}</Text>}>
+        <If when={props.decision.kind !== "scale"} else={<ScaleLine decision={props.decision as Scale} />}>
+          <If
+            when={answersOf(props.decision).length > 0}
+            else={<Text class="text-sm text-foreground">{`${props.decision.kind === "open" ? props.decision.answered : 0} answers in people's own words`}</Text>}
+          >
+            <ShareList items={asItems(props.decision)} width={props.width} height={props.height} />
+          </If>
+        </If>
+      </If>
+    </View>
+  );
+}
+
+/** Where the mean lies between the ends of a scale. */
+function ScaleLine(props: { decision: Extract<Decision, { kind: "scale" }> }) {
+  const mean = () => meanOf(props.decision)!;
+  const at = () => (mean() - props.decision.min) / Math.max(1e-9, props.decision.max - props.decision.min);
+  return (
+    <View class="h-4 flex-row items-center gap-2.5">
+      <Cut class="min-w-0 flex-1 text-sm tabular-nums text-foreground">{`${plain(mean())} ${scaleRange(props.decision)} on average`}</Cut>
+      <View accessibilityElementsHidden class="h-2 w-16 justify-center">
+        <View class="h-px bg-track" />
+        <View class="absolute top-0 size-2 rounded-full bg-foreground" style={{ left: `${at() * 87.5}%` }} />
+      </View>
+      <Text class={`${captionText} w-[58px] text-right tabular-nums text-foreground`}>
+        {props.decision.change === null ? "" : signed(props.decision.change, 1)}
+      </Text>
+    </View>
+  );
+}
+
+const SHOWN_OUTCOMES = 4;
+const PART_GAP = 14;
+const PROMPT = 15;
+const PROMPT_GAP = 6;
+const LINE = 16;
+
+/** The height of each outcome's answers when together they have `height`. */
+function heightsFor(decisions: readonly Decision[], width: number, height: number): number[] {
+  const wanted = decisions.map((decision) => Math.max(LINE, wantedHeight(answersOf(decision).length)));
+  const room = height - decisions.length * (PROMPT + PROMPT_GAP) - PART_GAP * (decisions.length - 1);
+  const given = divide(wanted, room);
+  // Rows do not always fill what they are given, so what is left goes to the first question that leaves answers out.
+  const plans = decisions.map((decision, index) => planRows(asItems(decision), width, given[index]));
+  const taken = plans.map((plan) => Math.max(LINE, usedHeight(plan)));
+  const short = plans.findIndex(({ rest }) => rest > 0);
+  if (short < 0) return given;
+  taken[short] = given[short];
+  const left = room - taken.reduce((sum, one) => sum + one, 0);
+  return taken.map((one, index) => (index === short ? one + Math.max(0, left) : one));
+}
+
+export function DecisionsFace(props: FaceProps) {
+  const running = () => props.simulation.status === "running";
+  const all = () => props.results.decisions;
+  if (props.widget.outcome === null) {
+    const shown = () => all().slice(0, SHOWN_OUTCOMES);
+    const rest = () => all().length - shown().length;
+    const heights = () => heightsFor(shown(), props.room.width, props.room.height - (rest() > 0 ? 24 : 0));
+    return (
+      <If
+        when={all().length > 0}
+        else={<Nothing>No outcomes were defined for this simulation</Nothing>}
+      >
+        <View class="flex-1 justify-between">
+          <View style={{ gap: PART_GAP }}>
+            <Each of={shown()} key={(decision) => decision.outcomeId}>
+              {(decision, index) => <DecisionPart decision={decision()} running={running()} width={props.room.width} height={heights()[index()]} />}
+            </Each>
+          </View>
+          <If when={rest() > 0}>
+            <Foot>{`and ${counted(rest(), "more outcome", "more outcomes")}`}</Foot>
+          </If>
+        </View>
+      </If>
+    );
+  }
+  const decision = () => all()[props.widget.outcome!];
+  const reading = () => readDecision(decision(), running());
+  const lines = () => (isFirstOnly(decision()) ? 1 : 0) + (hasLeftOut(reading().responses) ? 1 : 0);
+  return (
+    <If
+      when={!isMissing(reading()) && decision().kind !== "scale"}
+      else={
+        <SplitFace {...props}>
+          {({ height }) => (
+            <If when={decision().kind === "scale"}>
+              <ScaleBars decision={decision() as Extract<Decision, { kind: "scale" }>} height={height - 26} />
+            </If>
+          )}
+        </SplitFace>
+      }
+    >
+      <View class="flex-1 justify-between">
+        <If
+          when={answersOf(decision()).length > 0}
+          else={<FigureFace {...props} width={props.room.width} />}
+        >
+          <ShareList items={withOther(decision())} width={props.room.width} height={props.room.height - lines() * 19} />
+          <View class="gap-0.5">
+            <If when={isFirstOnly(decision())}>
+              <Foot>First answers</Foot>
+            </If>
+            <LeftOutLine responses={reading().responses} form="parts" />
+          </View>
+        </If>
+      </View>
+    </If>
+  );
+}
+

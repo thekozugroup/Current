@@ -1,12 +1,15 @@
 import { expect, test } from "nsh/test";
-import type { Bands, GraphNode, Share, SimulationSummary } from "../../src/api/types";
-import { outcomeLine } from "../../src/pages/simulation/graph/InputsOutputs";
-import { latestPair } from "../../src/pages/space/Compare";
-import { bandCenters, nearest, spreadLabels, stretches } from "../../src/viz/chart-geometry";
+import type { Bands, GraphNode, OpinionPoint, Responses, Share, SimulationSummary } from "../../src/api/types";
+import { inputLines } from "../../src/pages/simulation/graph/InputsOutputs";
+import { latestPair, verdict } from "../../src/pages/space/Compare";
+import { phaseParts } from "../../src/shell/ContentPane";
+import { axisLabels, bandCenters, nearest, spreadLabels, stretches } from "../../src/viz/chart-geometry";
 import {
   bandOf, changeText, counted, dayText, duration, intervalText, percent, plain, scaleRange, shareText, signed, signedPoints,
 } from "../../src/viz/format";
-import { fitted, frameOf, neighbour, nodeAt, onCanvas, placeNames, shortName, zoomAround } from "../../src/viz/graph-geometry";
+import { arrange, fitted, frameOf, neighbour, nodeAt, onCanvas, placeNames, shortName, zoomAround } from "../../src/viz/graph-geometry";
+import { divide, planRows } from "../../src/viz/share-rows";
+import { fakeSimulation } from "./fake-results";
 
 const share = (count: number, total: number, low = 0, high = 1): Share => ({ count, total, share: count / total, low, high });
 
@@ -27,7 +30,7 @@ test("scores have a sign, two decimals and a real minus, and zero has none", () 
 });
 
 test("numbers of a scale, counts, times and days read as a person would write them", () => {
-  expect([6.84, 7, -2.96].map(plain)).toEqual(["6.8", "7", "−3"]);
+  expect([6.84, 7, -2.96].map((value) => plain(value))).toEqual(["6.8", "7", "−3"]);
   expect(scaleRange({ min: 0, max: 10 })).toBe("of 10");
   expect(scaleRange({ min: -3, max: 3 })).toBe("from −3 to 3");
   expect(counted(1, "reply", "replies")).toBe("1 reply");
@@ -38,17 +41,30 @@ test("numbers of a scale, counts, times and days read as a person would write th
   expect(dayText("2025-12-10T12:00:00Z", now)).toBe("10 Dec 2025");
 });
 
-test("an outcome in one line says ties, answers without groups, and nothing without a final result", () => {
-  const option = (name: string, count: number | null) => ({ option: name, latest: count === null ? null : share(count, 10), baseline: share(1, 10), change: null });
-  const choice = (...options: ReturnType<typeof option>[]) =>
-    outcomeLine({ kind: "choice", outcomeId: "o", prompt: "", options, top: null, segments: [], responses: null, baselineResponses: null });
-  expect(choice(option("Stay", 7), option("Leave", 3))).toBe("Stay, 70% · 7 of 10");
-  expect(choice(option("Stay", 5), option("Leave", 5))).toBe("Tied: Stay and Leave, 50% · 5 of 10 each");
-  expect(choice(option("Stay", null))).toBe(null);
-  expect(outcomeLine(undefined)).toBe(null);
-  const open = (answered: number) => outcomeLine({ kind: "open", outcomeId: "o", prompt: "", answered, groups: [], ungrouped: [], responses: null, baselineResponses: null });
-  expect(open(1)).toBe("1 answer");
-  expect(open(0)).toBe(null);
+test("the inputs are one line for each kind, and only the question and the statement may take two", () => {
+  const simulation = fakeSimulation();
+  expect(inputLines(simulation).map(({ label, lines }) => `${label} ${lines}`)).toEqual([
+    "Question 2", "Statement 2", "Background 1", "Factors 1", "People 1", "Events 1", "Model 1",
+  ]);
+  const bare = { ...simulation, proposition: "", config: { ...simulation.config, context: "", factors: [], events: [] } };
+  expect(inputLines(bare).map(({ label }) => label)).toEqual(["Question", "People", "Model"]);
+});
+
+test("a comparison says whether chance could have made the difference, and when answers are missing", () => {
+  const counted: Responses = { asked: 24, clear: 24, unclear: 0, noReply: 0, inDoubt: false };
+  const some: Responses = { asked: 24, clear: 13, unclear: 11, noReply: 0, inDoubt: true };
+  expect(verdict({ clear: true }, { a: counted, b: counted }, null)).toBe("The difference is larger than chance alone would usually give");
+  expect(verdict({ clear: false }, { a: counted, b: counted }, null)).toBe("The difference could be chance");
+  expect(verdict({ clear: false }, { a: counted, b: counted }, "partialRun")).toBe("The difference could be chance. At least one of the runs did not finish");
+  const few: Responses = { asked: 24, clear: 23, unclear: 1, noReply: 0, inDoubt: false };
+  expect(verdict({ clear: true }, { a: counted, b: few }, null)).toBe("The difference is larger than chance alone would usually give, counting clear answers only");
+  expect(verdict({ clear: false }, { a: counted, b: some }, "missingAnswers")).toBe("Too many answers are missing to call this a clear difference");
+});
+
+test("a phase is parted before its last count, which a narrow toolbar never cuts", () => {
+  expect(phaseParts("Collecting first answers, 9 of 28")).toEqual({ words: "Collecting first answers", count: ", 9 of 28" });
+  expect(phaseParts("Round 2 of 6, reading posts, 14 of 1,200")).toEqual({ words: "Round 2 of 6, reading posts", count: ", 14 of 1,200" });
+  expect(phaseParts("Preparing the scenario")).toEqual({ words: "Preparing the scenario", count: "" });
 });
 
 test("the comparison starts with the two newest runs, the newest as what the change led to", () => {
@@ -75,8 +91,8 @@ test("the graph finds people under the pointer and next to each other", () => {
   const at = onCanvas(nodes[1], frame);
   expect(nodeAt(nodes, frame, { x: at.x + 4, y: at.y }, 12)?.agentId).toBe("b");
   expect(nodeAt(nodes, frame, { x: at.x + 60, y: at.y }, 12)).toBe(null);
-  expect(neighbour(nodes, nodes[0], "right")?.agentId).toBe("b");
-  expect(neighbour(nodes, nodes[0], "left")).toBe(null);
+  expect(neighbour(nodes, nodes[0], "right", 1.5)?.agentId).toBe("b");
+  expect(neighbour(nodes, nodes[0], "left", 1.5)).toBe(null);
 });
 
 test("zooming keeps what is under the pointer where it is, and never shows less than everything", () => {
@@ -88,17 +104,69 @@ test("zooming keeps what is under the pointer where it is, and never shows less 
   expect(zoomAround(fitted, size, at, 0.1).scale).toBe(1);
 });
 
-test("segment names never touch, and long ones are cut", () => {
-  const name = (text: string, x: number) => ({ text, width: 80, x, top: 100, bottom: 160 });
-  const placed = placeNames([name("one", 200), name("two", 210), name("three", 220)], 600);
-  for (const [index, one] of placed.entries()) {
-    for (const other of placed.slice(index + 1)) {
-      expect(Math.abs(one.y - other.y) >= 15 || Math.abs(one.x - other.x) >= 80).toBe(true);
-    }
+test("the layout fills the pane, whatever its shape, and marks do not cover each other", () => {
+  const crowd = Array.from({ length: 28 }, (_, index) => node(`p${index}`, 0.45 + (index % 4) * 0.03, 0.4 + (index % 5) * 0.05));
+  for (const size of [{ width: 616, height: 400 }, { width: 1200, height: 380 }, { width: 420, height: 700 }]) {
+    const laid = arrange([...crowd, node("left", 0, 0), node("right", 1, 1)], size, () => 6);
+    const at = laid.map((one) => onCanvas(one, frameOf(size, fitted)));
+    at.forEach((one, index) => {
+      expect(one.x >= 0 && one.x <= size.width && one.y >= 0 && one.y <= size.height).toBe(true);
+      for (const other of at.slice(index + 1)) expect(Math.hypot(one.x - other.x, one.y - other.y) >= 14).toBe(true);
+    });
+    expect(Math.max(...at.map(({ x }) => x)) - Math.min(...at.map(({ x }) => x)) >= size.width - 80).toBe(true);
   }
-  expect(placed.length).toBe(3);
-  expect(placeNames([name("edge", 5)], 600)[0].x).toBe(48);
+  expect(arrange([], { width: 600, height: 400 }, () => 6)).toEqual([]);
+});
+
+test("a segment's name is beside its own people, covers nobody, and is left out where there is no place", () => {
+  const size = { width: 600, height: 400 };
+  const mark = (group: string, x: number, y: number) => ({ group, x, y, radius: 7 });
+  const people = [mark("a", 150, 150), mark("a", 170, 190), mark("b", 160, 120), mark("b", 400, 300), mark("b", 430, 280)];
+  const names = [{ group: "a", text: "One", width: 60 }, { group: "b", text: "Two", width: 60 }];
+  const placed = placeNames(names, people, size);
+  expect(placed.length).toBe(2);
+  for (const { x, y, group } of placed) {
+    const away = (one: (typeof people)[number]) => Math.hypot(Math.max(0, Math.abs(one.x - x) - 30), Math.max(0, y - 11 - one.y, one.y - y - 4));
+    for (const one of people) expect(away(one) >= one.radius).toBe(true);
+    expect([...people].sort((a, b) => away(a) - away(b))[0].group).toBe(group);
+  }
+  const packed = Array.from({ length: 400 }, (_, index) => mark(index === 210 ? "a" : "b", (index % 25) * 24, Math.floor(index / 25) * 24));
+  expect(placeNames([names[0]], packed, size)).toEqual([]);
   expect(shortName("Visitors from the nearby towns and villages").length <= 28).toBe(true);
+});
+
+test("the axis names the first round as one and goes on at a regular step", () => {
+  const point = (stage: OpinionPoint["stage"], round: number) => ({ stage, round }) as OpinionPoint;
+  const run = (rounds: number) => [point("baseline", 0), ...Array.from({ length: rounds }, (_, index) => point("round", index + 1)), point("final", rounds)];
+  const labels = (rounds: number, width: number) => {
+    const points = run(rounds);
+    return axisLabels(points, points.map((_, index) => (index / (points.length - 1)) * width), [0, width], (text) => text.length * 6).map(({ text }) => text);
+  };
+  expect(labels(3, 600)).toEqual(["First answers", "Round 1", "2", "3", "Final poll"]);
+  for (const [rounds, width] of [[6, 270], [10, 270], [20, 500]] as const) {
+    const shown = labels(rounds, width);
+    expect([shown[0].split(" ")[0], shown.at(-1)!.split(" ")[0]]).toEqual(["First", "Final"]);
+    expect(shown[1].startsWith("Round ")).toBe(true);
+    const numbers = shown.slice(1, -1).map((text) => Number(text.replace("Round ", "")));
+    expect(numbers.length >= 2).toBe(true);
+    expect(new Set(numbers.slice(1).map((round, index) => round - numbers[index])).size <= 1).toBe(true);
+  }
+});
+
+test("rows of shares give a name the room it needs before a bar", () => {
+  const long = { name: "Someone standing by to help at the machines", value: "43% \u00b7 12" };
+  const short = { name: "Yes", value: "57% \u00b7 16" };
+  expect(planRows([short, short], 300, 100).forms).toEqual(["tall", "tall"]);
+  expect(planRows([long, short], 300, 100).forms).toEqual(["stacked", "stacked"]);
+  const tight = planRows([long, short, short, short, short], 300, 84);
+  expect(tight.forms[0]).toBe("stacked");
+  expect(tight.forms.length + tight.rest).toBe(5);
+  // After the first, a name too long for its line takes a second one instead of being cut.
+  const cramped = planRows([short, { ...long, value: "39% \u00b7 11" }, short], 210, 92);
+  expect(cramped.forms).toEqual(["tall", "wrapped", "bare"]);
+  // With a little less height the bar goes before a name does.
+  expect(planRows([short, { ...long, value: "39% \u00b7 11" }, short], 210, 87)).toEqual({ ...cramped, forms: ["bare", "wrapped", "bare"] });
+  expect(divide([20, 200, 60], 180)).toEqual([20, 100, 60]);
 });
 
 test("a point without a value parts the line in two", () => {

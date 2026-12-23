@@ -1,14 +1,16 @@
 import { Text, View, type JSX } from "nsh";
 import type { Results, Simulation } from "../../../api/types";
 import { exportSimulation } from "../../../state/simulation-actions";
-import { Dialog } from "../../../ui";
+import { captionText, Dialog } from "../../../ui";
 import { Decisions } from "../overview/Decisions";
 import { Absent } from "../overview/Detail";
 import { Activity, Segments, Voices } from "../overview/Groups";
-import { Agreement, Changed, Posts, RunDetails, Sentiment, Support } from "../overview/Measures";
+import { Agreement } from "../overview/Agreement";
+import { Checks } from "../overview/Checks";
+import { Changed, Posts, RunDetails, Sentiment, Support } from "../overview/Measures";
 import { Opinion } from "../overview/Opinion";
 import { Themes, Tone } from "../overview/Themes";
-import { ReportText, Trust } from "../overview/Trust";
+import { ReportText } from "../overview/Report";
 import type { RunStore } from "../run-store";
 import { kindName, type Widget, type WidgetKind } from "./layout";
 import { asOf, reasonFor } from "./readings";
@@ -18,9 +20,9 @@ const measures: Record<WidgetKind, string> = {
   support:
     "The share of people whose view of the statement is above +0.2 on a scale from \u22121, strongly oppose, to +1, strongly support. Everyone is asked alone, before the discussion and after it. The interval reflects the number of people only.",
   sentiment:
-    "The mean of how people feel about the scenario, from \u22121 to +1. It can differ from whether they accept it. Up to \u22120.6 reads as very negative, up to \u22120.2 as negative, under 0.2 as mixed, under 0.6 as positive, and above that as very positive.",
+    "The mean of how people feel about the scenario, from \u22121 to +1. It can differ from whether they accept it. Up to \u22120.6 reads as very negative, up to \u22120.2 as negative, under 0.2 as mixed, under 0.6 as positive, and above that as very positive. One person counts as positive from +0.2 and as negative from \u22120.2.",
   agreement:
-    "Agreement is 1 minus the standard deviation of people's views, between 0 and 1. Polarization grows when many people support the statement, many oppose it and they stand far apart, so it tells a lukewarm population from two camps.",
+    "Agreement is 1 minus the standard deviation of people's views, which run from \u22121 to +1. Polarization grows when many people support the statement, many oppose it and they stand far apart, so it tells two camps from many people in the middle.",
   changed:
     "The people whose view in the final poll is another one than in their first answers, out of those who gave both. Answer noise is how many gave another view when they were asked twice with no discussion in between.",
   opinion:
@@ -30,13 +32,14 @@ const measures: Record<WidgetKind, string> = {
   themes:
     "The share of a theme is the number of different people who wrote about it, out of everyone who wrote anything. Its lean is the mean view of those people. The model names the themes. The counts are made from the posts.",
   tone: "The share of people who reported each emotion as their main one.",
-  segments: "The size, support and sentiment of each group in the population.",
+  segments: "The size, support and sentiment of each group of people.",
   voices:
-    "People in order of twice the replies they received, plus agreements, plus half of the disagreements. It measures attention, not persuasion.",
-  posts: "Posts in order of twice the replies they received, plus agreements, plus half of the disagreements.",
+    "Each response a person received is weighted: a reply counts 2, an agreement 1 and a disagreement a half. The share is that sum out of the same sum for everyone. It measures attention, not persuasion.",
+  posts: 
+    "First the posts with the most replies, the most agreement and the most disagreement, then those with the most responses, where a reply counts 2, an agreement 1 and a disagreement a half. Each post is listed once. What people answered to their own posts does not count.",
   activity: "Posts, replies and reactions in each round. Participation is how many of the people active in a round did any of these.",
   trust:
-    "Good means that no check found a problem. Fair means that at least one did. Low means that answers are missing or that the model did not answer what it was asked.",
+    "Every check looks at how the run went: who answered, how steady the answers were and whether the model did what it was asked. None of them can tell whether real people would answer the same.",
   report: "The model writes the report from the numbers and posts of this simulation. It does not change any number.",
   run: "Calls and tokens as the endpoint reported them. The estimate is made from the setup before a run.",
 };
@@ -53,7 +56,7 @@ function Content(props: {
   const missing = () => reasonFor(props.widget.kind, props.simulation, props.results);
   const { kind } = props.widget;
   const content: Record<WidgetKind, () => JSX.Element> = {
-    support: () => <Support results={props.results} />,
+    support: () => <Support results={props.results} statement={props.simulation.proposition} />,
     sentiment: () => <Sentiment results={props.results} />,
     agreement: () => <Agreement results={props.results} />,
     changed: () => <Changed results={props.results} run={props.run} missing={missing()} onShowPerson={props.onShowPerson} />,
@@ -63,12 +66,9 @@ function Content(props: {
     tone: () => <Tone results={props.results} />,
     segments: () => <Segments results={props.results} />,
     voices: () => <Voices results={props.results} missing={missing()} onShowPerson={props.onShowPerson} />,
-    posts: () => {
-      props.run.needNotable();
-      return <Posts posts={props.run.notable()} missing={missing()} onShowPerson={props.onShowPerson} />;
-    },
+    posts: () => <Posts posts={props.results.notablePosts} missing={missing()} onShowPerson={props.onShowPerson} />,
     activity: () => <Activity results={props.results} missing={missing()} />,
-    trust: () => <Trust results={props.results} sample={props.simulation.sample} />,
+    trust: () => <Checks results={props.results} simulation={props.simulation} />,
     report: () => (
       <If when={props.results.report !== null} else={<Absent>{missing()}</Absent>}>
         <ReportText report={props.results.report!} sample={props.simulation.sample} />
@@ -122,8 +122,8 @@ export function WidgetDetail(props: {
                 onShowPerson={props.onShowPerson}
               />
             </If>
-            <View class="gap-1 border-t border-border pt-4">
-              <Text role="header" class="text-[12px] font-semibold leading-[15px] text-muted-foreground">How this is measured</Text>
+            <View class="gap-1">
+              <Text role="header" class={`${captionText} font-semibold text-muted-foreground`}>How this is measured</Text>
               <Text class="select-text text-sm leading-5 text-muted-foreground">{measures[widget().kind]}</Text>
             </View>
           </View>

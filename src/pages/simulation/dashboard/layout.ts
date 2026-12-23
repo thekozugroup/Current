@@ -27,18 +27,18 @@ interface KindFacts {
 
 const facts: Record<WidgetKind, KindFacts> = {
   support: { name: "Support", sizes: ["small", "medium"], about: "The share of people who support the statement." },
-  sentiment: { name: "Sentiment", sizes: ["small", "medium"], about: "How people feel about it, from negative to positive." },
-  agreement: { name: "Agreement", sizes: ["small", "medium"], about: "Whether people hold one view or several." },
+  sentiment: { name: "Sentiment", sizes: ["small", "medium", "large"], about: "How people feel about it, from negative to positive." },
+  agreement: { name: "Agreement", sizes: ["small", "medium"], about: "How close people's views are to each other." },
   changed: { name: "Minds changed", sizes: ["small", "medium", "large"], about: "How many people ended with another view than they began with." },
   opinion: { name: "Opinion over rounds", sizes: ["medium", "large"], about: "When opinion moved, and what it moved after." },
   decisions: { name: "Decisions", sizes: ["small", "medium"], about: "The answers to one of the outcomes you defined." },
   themes: { name: "Core themes", sizes: ["small", "medium", "large"], about: "The reasons people gave, from their posts." },
   tone: { name: "Tone", sizes: ["small", "medium"], about: "The emotions people reported." },
-  segments: { name: "Segments", sizes: ["small", "medium", "large"], about: "How the groups of the population differ." },
-  voices: { name: "Who the discussion formed around", sizes: ["small", "medium", "large"], about: "The people others reacted to most." },
+  segments: { name: "Segments", sizes: ["small", "medium", "large"], about: "How the groups of people differ." },
+  voices: { name: "Leading voices", sizes: ["small", "medium", "large"], about: "The people others answered and reacted to most." },
   posts: { name: "Notable posts", sizes: ["medium", "large"], about: "The posts that drew the most reactions." },
   activity: { name: "Activity", sizes: ["small", "medium"], about: "How much people posted and replied." },
-  trust: { name: "How far to trust this", sizes: ["small", "medium", "large"], about: "What stands behind the numbers, and what to be careful about." },
+  trust: { name: "Checks", sizes: ["small", "medium", "large"], about: "What was checked about the run, and what was found." },
   report: { name: "Report", sizes: ["medium", "large"], about: "The written summary and its findings." },
   run: { name: "Run details", sizes: ["small", "medium"], about: "The model, the calls and the time the run took." },
 };
@@ -64,6 +64,7 @@ export const widgetId = ({ kind, outcome }: Pick<Widget, "kind" | "outcome">): s
 
 const widget = (kind: WidgetKind, size: WidgetSize): Widget => ({ kind, size, outcome: null });
 
+/** The arrangement nobody has changed. For the numbers of columns it would leave holes in, there is another below. */
 export const defaultLayout: readonly Widget[] = [
   widget("support", "small"),
   widget("sentiment", "small"),
@@ -81,6 +82,64 @@ export const defaultLayout: readonly Widget[] = [
   widget("activity", "small"),
   widget("run", "small"),
 ];
+
+/** The default where the plain one leaves holes: the same widgets, in the sizes and the order that fill the grid. */
+const fittedDefaults = (): Record<number, readonly Widget[]> => ({
+  3: [
+    widget("support", "medium"), widget("sentiment", "small"), widget("opinion", "large"), widget("agreement", "small"),
+    widget("changed", "small"), widget("decisions", "large"), widget("tone", "small"), widget("trust", "small"),
+    widget("themes", "medium"), widget("segments", "small"), widget("report", "large"), widget("voices", "small"),
+    widget("activity", "small"), widget("posts", "medium"), widget("run", "small"),
+  ],
+  5: [
+    widget("support", "medium"), widget("sentiment", "small"), widget("opinion", "large"), widget("changed", "medium"),
+    widget("agreement", "small"), widget("decisions", "large"), widget("tone", "small"), widget("themes", "medium"),
+    widget("trust", "small"), widget("segments", "medium"), widget("report", "large"), widget("activity", "small"),
+    widget("voices", "medium"), widget("run", "small"), widget("posts", "medium"),
+  ],
+  6: withSizes(["activity", "run"]),
+  7: moveWidget(defaultLayout, "report", "voices", "before"),
+  8: withSizes(["activity", "run", "tone", "trust"]),
+});
+
+/** The plain default with some of its small widgets medium. */
+function withSizes(medium: readonly WidgetKind[]): Widget[] {
+  return defaultLayout.map((one) => (medium.includes(one.kind) ? { ...one, size: "medium" } : one));
+}
+
+/** At most this many widgets take another size to close holes. */
+const RESIZED = 3;
+
+/**
+ * The arrangement for `columns` columns while nobody has made one of their own. The widgets of the `spare` kinds are
+ * drawn small, as they have nothing to show. A few of the others then take their other size where that closes the holes.
+ */
+export function defaultFor(columns: number, spare: readonly WidgetKind[] = []): Widget[] {
+  const start = [...(fittedDefaults()[columns] ?? defaultLayout)];
+  if (spare.length === 0) return start;
+  const holes = (layout: readonly Widget[]): number => {
+    const sizes = layout.map(({ kind, size }) => (spare.includes(kind) ? "small" : size));
+    const units = sizes.reduce((sum, size) => sum + spanOf(size).columns * spanOf(size).rows, 0);
+    return place(sizes, columns).rows * columns - units;
+  };
+  const others: Partial<Record<WidgetSize, WidgetSize>> = { small: "medium", medium: "small" };
+  let best = start;
+  let least = holes(start);
+  const change = (layout: Widget[], from: number, left: number): void => {
+    for (let at = from; at < layout.length && least > 0; at++) {
+      const { kind, size } = layout[at];
+      const other = others[size];
+      if (!other || spare.includes(kind) || !sizesOf(layout[at]).includes(other)) continue;
+      const next = layout.map((one, index) => (index === at ? { ...one, size: other } : one));
+      const free = holes(next);
+      if (free < least) [best, least] = [next, free];
+      if (left > 1) change(next, at + 1, left - 1);
+    }
+  };
+  // Fewer changes first.
+  for (let count = 1; count <= RESIZED && least > 0; count++) change(start, 0, count);
+  return best;
+}
 
 /* Placement */
 
@@ -187,20 +246,20 @@ function readWidget(stored: unknown): Widget | null {
   return sizesOf(read).includes(size as WidgetSize) ? { ...read, size: size as WidgetSize } : null;
 }
 
-/** The layout a stored text holds, without what this version cannot show. The default when nothing is left. */
-export function readLayout(text: string | null): Widget[] {
+/** The layout a stored text holds, without what this version cannot show. `null`, for the default, when nothing is left. */
+export function readLayout(text: string | null): Widget[] | null {
   let stored: unknown;
   try {
     stored = JSON.parse(text ?? "");
   } catch {
-    return [...defaultLayout];
+    return null;
   }
   const { version, widgets } = (stored ?? {}) as { version?: unknown; widgets?: unknown };
-  if (version !== VERSION || !Array.isArray(widgets)) return [...defaultLayout];
+  if (version !== VERSION || !Array.isArray(widgets)) return null;
   const layout = widgets.reduce<Widget[]>((kept, entry) => {
     const read = readWidget(entry);
     return read ? addWidget(kept, read) : kept;
   }, []);
   // An empty dashboard can only have been stored on purpose.
-  return layout.length > 0 || widgets.length === 0 ? layout : [...defaultLayout];
+  return layout.length > 0 || widgets.length === 0 ? layout : null;
 }

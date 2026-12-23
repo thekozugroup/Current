@@ -1,4 +1,5 @@
 import { Text, View } from "nsh";
+import { captionText } from "../../../ui";
 import type { Band, MindsChanged } from "../../../api/types";
 import { bandNames, bandOrder } from "../../../viz/format";
 import { BandMark } from "../../../viz/marks";
@@ -9,12 +10,12 @@ export function FlowTable(props: { minds: MindsChanged }) {
   return (
     <View role="table" accessibilityLabel="Views in the first answers, by row, and the latest, by column">
       <View class="flex-row items-center border-b border-border pb-1">
-        <Text class="flex-1 text-[12px] leading-[15px] text-muted-foreground">First answers</Text>
+        <Text class={`${captionText} flex-1 text-muted-foreground`}>First answers</Text>
         <Each of={[...bandOrder]} key={(band) => band}>
           {(band) => (
             <View class="w-[66px] flex-row items-center justify-end gap-1">
               <BandMark band={band()} size={8} />
-              <Text class="text-[12px] leading-[15px] text-muted-foreground">{bandNames[band()]}</Text>
+              <Text class={`${captionText} text-muted-foreground`}>{bandNames[band()]}</Text>
             </View>
           )}
         </Each>

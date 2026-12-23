@@ -1,14 +1,12 @@
 import { computed, signal, Text, View } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
-import { AgentGraph, GraphLegend } from "../../../viz/AgentGraph";
+import { AgentGraph, GraphLegend, linesShown } from "../../../viz/AgentGraph";
 import type { RunStore } from "../run-store";
 import { bandOpen, setBandOpen } from "./band-open";
 import { Inspector } from "./Inspector";
 import { InputsOutputs } from "./InputsOutputs";
 import { Scrubber } from "./Scrubber";
 
-/** What the graph keeps for itself, with the scrubber, when the inputs above it are long. */
-const GRAPH_HEIGHT = 404;
 /** In a lower pane the inputs start collapsed, so the graph has room. */
 const LOW_PANE = 660;
 const INSPECTOR = { initial: 320, min: 280, max: 400 };
@@ -33,8 +31,8 @@ export function GraphTab(props: { run: RunStore }) {
     if (graph() === null) return "";
     const status = run().simulation()?.status;
     return status === "failed" || status === "cancelled"
-      ? "The run ended before the population was built."
-      : "The graph appears when the population is built.";
+      ? "The run ended before the people were created."
+      : "The graph appears when the people are created.";
   };
   return (
     <View class="flex-1" onLayout={({ bounds }) => height.set(bounds.size.height)}>
@@ -44,7 +42,6 @@ export function GraphTab(props: { run: RunStore }) {
           results={run().results()}
           open={open()}
           onOpenChange={setBandOpen}
-          maxHeight={Math.max(140, height() - GRAPH_HEIGHT)}
         />
       </If>
       <If
@@ -67,6 +64,7 @@ export function GraphTab(props: { run: RunStore }) {
                 />
                 <View class="absolute left-4 right-4 top-3" style={{ pointerEvents: "none" }}>
                   <GraphLegend
+                    lines={linesShown(graph()!, frames()[run().frame()] ?? null, run().person())}
                     crowded={graph()!.agents.length > 120 && run().person() === null}
                     unclear={(frames()[run().frame()]?.states ?? []).some(({ stance }) => stance === null)}
                   />

@@ -36,7 +36,7 @@ export function ActivityChart(props: { rounds: RoundActivity[] }) {
                         {kind().of(round()) > 0 ? String(kind().of(round())) : ""}
                       </Text>
                       <View
-                        class="w-3 max-w-full rounded-t-[3px] bg-subtle-foreground"
+                        class="w-3 max-w-full rounded-t-(--radius-tick) bg-subtle-foreground"
                         style={{ height: (kind().of(round()) / most()) * HEIGHT }}
                       />
                     </View>

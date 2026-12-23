@@ -1,36 +1,77 @@
 import { Canvas, Text, token, View, type CanvasRenderingContext2D } from "nsh";
+import { captionText } from "../ui";
 import type { Band } from "../api/types";
 import { bandOf, type Position, positionNames, positionOf } from "./format";
 
 export const bandColor = (band: Band): string => token(`data-${band}`);
 
+/** Type on a canvas, which takes no class. `size` is one of the theme's steps in points, 11 for `text-xs`. */
+export const canvasFont = (size: number, weight = 400): string => `${weight} ${size}px system-ui`;
+
 /** Draws the mark of someone without a clear view: a question mark, unlike any of the shapes of a view. */
 export function drawUnclear(cx: CanvasRenderingContext2D, x: number, y: number, size: number): void {
   cx.fillStyle = token("muted-foreground");
-  cx.font = `700 ${size}px system-ui`;
+  cx.font = canvasFont(size, 700);
   cx.textAlign = "center";
   cx.textBaseline = "middle";
   cx.fillText("?", x, y);
 }
 
-/** Draws a view's mark for lists and legends: a triangle up, a dash, a triangle down or a question mark. */
-function drawMark(cx: CanvasRenderingContext2D, band: Position, size: number): void {
-  if (band === "unclear") return drawUnclear(cx, size / 2, size / 2 + 0.5, size + 3);
-  cx.fillStyle = bandColor(band);
-  cx.beginPath();
-  if (band === "neutral") {
-    cx.rect(1, size / 2 - 1.25, size - 2, 2.5);
-  } else {
-    const [base, tip] = band === "support" ? [size - 1.5, 1] : [1.5, size - 1];
-    cx.moveTo(0.5, base);
-    cx.lineTo(size - 0.5, base);
-    cx.lineTo(size / 2, tip);
-    cx.closePath();
+/**
+ * Draws a view's shape around a point, the same wherever a view is shown: a filled circle for support, a ring for
+ * neutral, a filled diamond for oppose and a question mark without a clear view. `surface` is the colour behind it,
+ * which keeps it apart from lines and neighbours in the graph.
+ */
+export function drawView(
+  cx: CanvasRenderingContext2D,
+  view: Position,
+  { x, y }: { x: number; y: number },
+  radius: number,
+  surface?: string,
+): void {
+  if (view === "unclear") {
+    if (surface) {
+      cx.fillStyle = surface;
+      cx.beginPath();
+      cx.arc(x, y, radius + 1.5, 0, Math.PI * 2);
+      cx.fill();
+    }
+    return drawUnclear(cx, x, y + 0.5, Math.max(12, radius * 2.2));
   }
-  cx.fill();
+  const line = Math.max(1.75, radius * 0.3);
+  cx.beginPath();
+  if (view === "oppose") {
+    const reach = radius * 1.2;
+    cx.moveTo(x, y - reach);
+    cx.lineTo(x + reach, y);
+    cx.lineTo(x, y + reach);
+    cx.lineTo(x - reach, y);
+    cx.closePath();
+  } else {
+    cx.arc(x, y, radius, 0, Math.PI * 2);
+  }
+  if (surface) {
+    cx.strokeStyle = surface;
+    cx.lineWidth = 3;
+    cx.stroke();
+  }
+  if (view !== "neutral") {
+    cx.fillStyle = bandColor(view);
+    cx.fill();
+    return;
+  }
+  if (surface) {
+    cx.fillStyle = surface;
+    cx.fill();
+  }
+  cx.strokeStyle = bandColor("neutral");
+  cx.lineWidth = line;
+  cx.beginPath();
+  cx.arc(x, y, radius - line / 2, 0, Math.PI * 2);
+  cx.stroke();
 }
 
-/** A view's mark. Give it `label` where no word beside it says which view it is. */
+/** A view's mark in lists, tables and legends. Give it `label` where no word beside it says which view it is. */
 export function BandMark(props: { band: Position; label?: string; size?: number }) {
   const size = () => props.size ?? 9;
   return (
@@ -40,7 +81,8 @@ export function BandMark(props: { band: Position; label?: string; size?: number 
       accessibilityElementsHidden={!props.label}
       class="shrink-0"
       style={{ width: size(), height: size() }}
-      draw={(cx) => drawMark(cx, props.band, size())}
+      // A diamond reaches further than a circle of the same area.
+      draw={(cx) => drawView(cx, props.band, { x: size() / 2, y: size() / 2 }, props.band === "oppose" ? size() / 2.4 : size() / 2 - 0.5)}
     />
   );
 }
@@ -90,7 +132,7 @@ const leanNames: Record<Band, string> = { support: "Leans support", neutral: "Mi
 /** Where the people behind a theme stand on average: a dot on a line from oppose to support. */
 export function LeanTrack(props: { lean: number | null }) {
   return (
-    <If when={props.lean !== null} else={<Text class="text-[12px] leading-[15px] text-muted-foreground">No views to tell where it leans</Text>}>
+    <If when={props.lean !== null} else={<Text class={`${captionText} text-muted-foreground`}>No views to tell where it leans</Text>}>
       <View class="flex-row items-center gap-2.5">
         <View accessibilityElementsHidden class="h-2 w-20 justify-center">
           <View class="h-px bg-track" />
@@ -100,7 +142,7 @@ export function LeanTrack(props: { lean: number | null }) {
             style={{ left: `${((props.lean! + 1) / 2) * 90}%` }}
           />
         </View>
-        <Text class="text-[12px] leading-[15px] text-muted-foreground">{leanNames[bandOf(props.lean!)]}</Text>
+        <Text class={`${captionText} text-muted-foreground`}>{leanNames[bandOf(props.lean!)]}</Text>
       </View>
     </If>
   );

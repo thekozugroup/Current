@@ -1,14 +1,19 @@
 /** What each widget says in a few words, from the results. */
-import type { Band, Decision, MindsChanged, Results, SegmentResult, Share, Simulation, WarningKind } from "../../../api/types";
+import type { Band, Decision, MindsChanged, Responses, Results, SegmentResult, Share, Simulation, Warning } from "../../../api/types";
 import {
-  bandNames, counted, duration, emotionNames, finalSourceNotes, intervalText, isEmpty, nobodyAnswered, nobodyFelt, ofTotal, percent,
+  bandNames, counted, duration, emotionNames, finalSourceNotes, intervalText, isEmpty, leftOut, leftOutSentence, leftOutText, nobodyAnswered, nobodyFelt, ofTotal, percent,
   plain, pointName, scaleRange, signed,
   whole, decimal,
 } from "../../../viz/format";
-import type { Widget, WidgetKind } from "./layout";
+import type { Widget, WidgetKind, WidgetSize } from "./layout";
+
+/** Who is not in a widget's figure. `inDoubt` tells whether they could change what it says. */
+interface Behind {
+  responses?: Responses | null;
+}
 
 /** A widget's figure and the words around it. */
-export interface Reading {
+export interface Reading extends Behind {
   figure: string;
   /** A word beside the figure. */
   unit?: string;
@@ -21,11 +26,29 @@ export interface Reading {
 }
 
 /** Why a widget has no figure, in place of one. */
-export interface Missing {
+export interface Missing extends Behind {
   missing: string;
 }
 
+/** A score of how people feel, which may be missing. */
+export const feeling = (score: number | null): string => (score === null ? "None" : signed(score));
+
+/** An agreement score, which may be missing. */
+export const agreementText = (score: number | null): string => (score === null ? "None" : decimal(score, 2));
+
 export const isMissing = (reading: Reading | Missing): reading is Missing => "missing" in reading;
+
+/** The core's words on a question of the last poll that too many people are missing from. `null` is the statement itself. */
+export const doubtAbout = ({ reliability }: Results, outcomeId: string | null): Warning | undefined =>
+  reliability.warnings.find((warning) => warning.kind === "missingAnswers" && warning.outcomeId === outcomeId);
+
+/** A reading with the people who are missing from it, who also have a place in what is told on hover. */
+function behind<T extends Reading | Missing>(reading: T, responses: Responses | null): T {
+  if (!responses || leftOut(responses) === 0) return reading;
+  if (isMissing(reading)) return { ...reading, missing: `${reading.missing}: ${leftOutText(responses)}`, responses };
+  const tooltip = [reading.tooltip, leftOutSentence(responses)].filter(Boolean).join(". ");
+  return { ...reading, tooltip, responses };
+}
 
 /** Up to which point the numbers of an unfinished run go, or `null` for a finished one. */
 export function asOf(simulation: Simulation, results: Results | null): string | null {
@@ -50,15 +73,19 @@ const firstShown: Record<WidgetKind, string> = {
   changed: "After round 1",
   themes: "When the run finishes",
   report: "When the run finishes",
-  run: "When the run starts",
+  run: "No model calls counted yet",
 };
 
 /** Why a widget is empty: when it will not be, or what kept it from having something. */
 export function reasonFor(kind: WidgetKind, simulation: Simulation, results: Results | null): string {
   if (simulation.status === "running") return firstShown[kind];
+  if (simulation.status === "draft") return "After the run";
   const missing = results?.reliability.warnings.find((warning) => warning.kind === "missingAnalysis");
-  if ((kind === "themes" || kind === "report") && missing) return missing.message;
+  if (kind === "themes" && missing) return "The model did not return usable themes";
+  if (kind === "report" && missing) return "The model did not return a usable report";
+  if (kind === "changed" && results && simulation.config.rounds > 0 && results.opinion.length > 1) return "Nobody gave a clear view both before and after";
   if (kind === "tone" && results) return nobodyFelt;
+  if (kind === "posts" && results && results.engagement.rounds.length > 0) return "No post drew a reply or a reaction";
   if (simulation.config.rounds === 0) return "There was no discussion";
   if (simulation.status === "completed") return "There was nothing to count";
   const { round } = simulation.progress;
@@ -87,11 +114,8 @@ export function widestGap(segments: readonly SegmentResult[]): { most: SegmentRe
   return most && least && most.bands.support.share > least.bands.support.share ? { most, least } : null;
 }
 
-/** How much of all replies and reactions one score stands for. Both weigh them alike: see `docs/metrics.md`. */
-export function attentionShare(score: number, { engagement }: Results): number {
-  const total = engagement.rounds.reduce((sum, round) => sum + 2 * round.replies + round.agrees + 0.5 * round.disagrees, 0);
-  return total === 0 ? 0 : Math.min(1, score / total);
-}
+/** What the figure of a leading voice is. */
+export const weightedShare = "Share of responses, weighted";
 
 /* Decisions */
 
@@ -121,10 +145,21 @@ export const meanOf = (decision: Extract<Decision, { kind: "scale" }>): number |
 
 /** What came of one outcome. */
 export function readDecision(decision: Decision, running: boolean): Reading | Missing {
+  const responses = isFirstOnly(decision) ? decision.baselineResponses : decision.responses;
+  return behind(figureOf(decision, running), responses);
+}
+
+/** Why an outcome has no figure. People who were asked and gave no clear answer did answer. */
+const noFigure = (decision: Decision, running: boolean): Missing => {
+  if (running) return { missing: "When the run finishes" };
+  return { missing: decision.responses && decision.responses.asked > 0 ? nobodyAnswered : "Nobody answered this in a final poll" };
+};
+
+function figureOf(decision: Decision, running: boolean): Reading | Missing {
   const first = isFirstOnly(decision) ? "First answers" : null;
   if (decision.kind === "scale") {
     const mean = meanOf(decision);
-    if (mean === null) return { missing: running ? "When the run finishes" : "Nobody answered this in a final poll" };
+    if (mean === null) return noFigure(decision, running);
     const change = decision.change === null || Math.abs(decision.change) < 0.05 ? null : `${signed(decision.change, 1)} since the first answers`;
     return {
       figure: plain(mean),
@@ -139,43 +174,80 @@ export function readDecision(decision: Decision, running: boolean): Reading | Mi
     if (decision.kind === "open" && decision.answered > 0) {
       return { figure: String(decision.answered), unit: "answers", meaning: "In people's own words", note: "Not grouped", tooltip: decision.prompt };
     }
-    return { missing: running ? "When the run finishes" : "Nobody answered this in a final poll" };
+    return noFigure(decision, running);
   }
   const tied = second !== undefined && second.share.count === top.share.count;
   return {
     figure: percent(top.share.share),
+    unit: ofTotal(top.share),
     meaning: tied ? `${top.name}, tied with ${second.name}` : top.name,
-    note: [ofTotal(top.share), first?.toLowerCase()].filter(Boolean).join(", "),
+    note: first ?? "",
     tooltip: `${decision.prompt} ${intervalText(top.share)}`,
   };
 }
 
 /* Trust */
 
-/** Warnings that say the numbers may be about something else than what was asked. */
-const severe: readonly WarningKind[] = ["lowCoverage", "copiedExample", "incomplete", "failedCalls"];
+/** What to know about the method itself, whatever was found. */
+export const limitOfMethod = "Simulated people, not a forecast";
+/** The same where a line has room for two words. */
+const limitInShort = "Not a forecast";
+/** Said in place of any finding about the example, which no model wrote. */
+export const sampleUnchecked = "Example data. Nothing was checked.";
 
-export function readTrust({ reliability }: Results): { word: "Good" | "Fair" | "Low"; reason: string } {
-  const { warnings, answered, planned } = reliability;
-  if (warnings.length === 0) return { word: "Good", reason: `${answered} of ${planned} answered, and no check found a problem` };
-  const worst = warnings.find(({ kind }) => severe.includes(kind));
-  return { word: worst ? "Low" : "Fair", reason: (worst ?? warnings[0]).message };
+/** What the checks found, in numbers. It is no verdict on the result: nothing here can tell whether real people would answer the same. */
+export function readChecks({ sample, status }: Simulation, results: Results, size: WidgetSize): Reading | Missing {
+  if (sample) return { missing: sampleUnchecked };
+  const { warnings, answered, planned } = results.reliability;
+  const noise = results.mindsChanged?.noise;
+  const running = status === "running";
+  const complete = !running && answered === planned;
+  const fact =
+    complete && noise && noise.count > 0
+      ? `${ofTotal(noise)} changed when asked twice`
+      : `${answered} of ${planned} answered${running ? " so far" : ""}`;
+  return {
+    figure: warnings.length === 0 ? "No" : whole(warnings.length),
+    unit: warnings.length === 1 ? "warning" : "warnings",
+    meaning: fact,
+    note: size === "small" ? limitInShort : limitOfMethod,
+    tooltip: running ? `${fact}. The other checks follow when the run finishes` : fact,
+  };
 }
 
 export interface Check {
   name: string;
+  /** The name where a line is too short to tell one question from another. */
+  short?: string;
   value: string;
   why: string;
 }
 
+/** How many clear answers are behind each question that somebody is missing from, the one that misses most first. */
+function clearAnswers({ support, decisions }: Results): Check[] {
+  const questions = [
+    { name: "Clear views of the statement", short: "Statement", responses: support.responses },
+    ...decisions.map(({ prompt, responses }) => ({ name: `Clear answers to \u201c${prompt}\u201d`, short: prompt, responses })),
+  ].flatMap(({ name, short, responses }) => (responses && responses.asked > 0 ? [{ name, short, responses }] : []));
+  const missing = questions.filter(({ responses }) => leftOut(responses) > 0);
+  if (questions.length > 0 && missing.length === 0) {
+    return [{ name: "Left out of a number", value: "Nobody", why: "Every question got a clear answer from everyone who was asked." }];
+  }
+  return missing
+    .sort((a, b) => leftOut(b.responses) / b.responses.asked - leftOut(a.responses) / a.responses.asked)
+    .map(({ name, short, responses }) => ({ name, short, value: `${responses.clear} of ${responses.asked}`, why: `Left out: ${leftOutText(responses)}.` }));
+}
+
 /** What was checked about a run, the most telling first. */
-export function checksOf({ reliability, mindsChanged, finalSource }: Results, sample: boolean): Check[] {
+export function checksOf(results: Results): Check[] {
+  const { reliability, mindsChanged, finalSource } = results;
   const { answered, planned, meanConfidence, failedCallRate, failedPollRate, repeatedPosts, unclearAnswers, copiedExamples, keptStances, baselineSpread } =
     reliability;
   const checks: Check[] = [
-    { name: "Answered", value: `${answered} of ${planned}`, why: "People who did not answer are not in any share." },
+    { name: "Answered", value: `${answered} of ${planned}`, why: "People who gave at least one clear answer." },
+    ...clearAnswers(results),
   ];
-  if (!sample && failedPollRate !== null) {
+  if (failedPollRate !== null) {
     checks.push({ name: "Failed in the last poll", value: percent(failedPollRate), why: "People whose answer to the poll behind these numbers failed." });
   }
   if (mindsChanged?.noise) {
@@ -195,7 +267,7 @@ export function checksOf({ reliability, mindsChanged, finalSource }: Results, sa
   if (copiedExamples > 0) {
     checks.push({ name: "Copies of the example", value: String(copiedExamples), why: "The model repeated the format it was shown instead of answering." });
   }
-  if (!sample) checks.push({ name: "Failed steps", value: percent(failedCallRate), why: "Answers and other steps that failed after every retry." });
+  checks.push({ name: "Failed steps", value: percent(failedCallRate), why: "Answers and other steps that failed after every retry." });
   if (finalSource !== "poll") checks.push({ name: "Final poll", value: "None", why: finalSourceNotes[finalSource] ?? "" });
   return checks;
 }
@@ -204,18 +276,22 @@ export function checksOf({ reliability, mindsChanged, finalSource }: Results, sa
 
 const tokensOf = ({ usage }: Simulation): string => `${whole(usage.promptTokens + usage.completionTokens)} tokens`;
 
+/** Why support has no change to tell. */
+const noChange = ({ opinion }: Results): string => (opinion.length < 2 ? "The first answers" : "No clear first answers to compare with");
+
 function read(widget: Widget, simulation: Simulation, results: Results): Reading | Missing | null {
   const now = asOf(simulation, results);
   switch (widget.kind) {
     case "support": {
-      const { latest, change } = results.support;
-      if (isEmpty(latest.support)) return { missing: nobodyAnswered };
-      return {
+      const { latest, change, responses } = results.support;
+      if (isEmpty(latest.support)) return behind({ missing: nobodyAnswered }, responses);
+      const reading = {
         figure: percent(latest.support.share),
         meaning: ofTotal(latest.support),
-        note: now ?? (change === null ? "The first answers" : sinceFirst(change)),
+        note: now ?? (change === null ? noChange(results) : sinceFirst(change)),
         tooltip: intervalText(latest.support),
       };
+      return behind(reading, responses);
     }
     case "sentiment": {
       const { mean, baselineMean, label } = results.sentiment;
@@ -223,7 +299,7 @@ function read(widget: Widget, simulation: Simulation, results: Results): Reading
       return {
         figure: signed(mean),
         meaning: label ?? "",
-        note: now ?? (results.support.change === null ? "The first answers" : baselineMean === null ? "Unknown in the first answers" : `${signed(baselineMean)} in the first answers`),
+        note: now ?? (results.opinion.length < 2 ? "The first answers" : baselineMean === null ? "Unknown in the first answers" : `${signed(baselineMean)} in the first answers`),
         tooltip: "On a scale from \u22121 to +1",
       };
     }
@@ -239,7 +315,7 @@ function read(widget: Widget, simulation: Simulation, results: Results): Reading
       return {
         figure: String(changed.count),
         unit: `of ${changed.total}`,
-        meaning: `${percent(changed.share)} changed their view`,
+        meaning: `${percent(changed.share)} of people`,
         note: now ?? (noise ? `${noise.count} changed when asked twice` : "Since the first answers"),
         tooltip: intervalText(changed),
       };
@@ -287,9 +363,9 @@ function read(widget: Widget, simulation: Simulation, results: Results): Reading
       const [top] = results.voices.top;
       if (!top) return null;
       return {
-        figure: percent(attentionShare(top.score, results)),
+        figure: percent(top.share),
         meaning: top.name,
-        note: now ?? "Share of the attention",
+        note: now ?? weightedShare,
         tooltip: `${counted(top.replies, "reply", "replies")}, ${counted(top.agrees, "agreement", "agreements")}, ${counted(top.disagrees, "disagreement", "disagreements")}`,
       };
     }
@@ -307,8 +383,7 @@ function read(widget: Widget, simulation: Simulation, results: Results): Reading
       };
     }
     case "trust": {
-      const { word, reason } = readTrust(results);
-      return { figure: word, meaning: "", note: reason };
+      return readChecks(simulation, results, widget.size);
     }
     case "posts":
     case "report":
@@ -316,6 +391,16 @@ function read(widget: Widget, simulation: Simulation, results: Results): Reading
       return null;
   }
 }
+
+const moodNames = { positive: "Positive", neutral: "Neutral", negative: "Negative" } as const;
+const moods = ["positive", "neutral", "negative"] as const;
+
+/** How many people feel positive, neutral and negative now, and felt so in the first answers. */
+export const moodsOf = ({ sentiment }: Results): { name: string; latest: Share; first: Share | null }[] =>
+  moods.flatMap((mood) => {
+    const latest = sentiment[mood];
+    return latest ? [{ name: moodNames[mood], latest, first: sentiment.baseline?.[mood] ?? null }] : [];
+  });
 
 /** The emotions people reported, the most common first. */
 export const tonesOf = ({ sentiment }: Results) =>
@@ -330,14 +415,23 @@ export function readingOf(widget: Widget, simulation: Simulation, results: Resul
     return { figure: whole(calls), unit: calls === 1 ? "call" : "calls", meaning: tokensOf(simulation), note: duration(durationMs) };
   }
   if (widget.kind === "segments" && results && results.segments.length < 2) {
-    return { missing: "This population is not divided into segments" };
+    return { missing: "The people are not divided into segments" };
   }
   if (widget.kind === "decisions" && results) {
     const decision = results.decisions[widget.outcome ?? 0];
-    if (!decision) return { missing: "No outcomes were defined" };
+    if (!decision) return { missing: "No outcomes were defined for this simulation" };
     return readDecision(decision, simulation.status === "running");
   }
   return (results && read(widget, simulation, results)) ?? { missing: reasonFor(widget.kind, simulation, results) };
+}
+
+/** Whether a widget has nothing to say about this simulation and never will, so that one sentence in a small one is enough. */
+export function isSpare(widget: Widget, simulation: Simulation, results: Results): boolean {
+  if (simulation.status === "running") return false;
+  if (widget.kind === "report") return results.report === null;
+  if (widget.kind === "posts") return results.notablePosts.length === 0;
+  if (widget.kind === "decisions" && widget.outcome === null) return results.decisions.length === 0;
+  return isMissing(readingOf(widget, simulation, results));
 }
 
 const ordinals = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"];
@@ -348,6 +442,8 @@ export const noOutcome = (outcome: number): string => `This simulation has no ${
 /** A widget's figure in words, for screen readers. */
 export function spoken(reading: Reading | Missing): string {
   if (isMissing(reading)) return reading.missing;
-  return [`${reading.figure}${reading.unit ? ` ${reading.unit}` : ""}`, reading.meaning, reading.note].filter(Boolean).join(", ");
+  const { figure, unit, meaning, note, responses } = reading;
+  const missing = responses ? `${responses.inDoubt ? "Be careful. " : ""}${leftOutSentence(responses)}` : "";
+  return [`${figure}${unit ? ` ${unit}` : ""}`, meaning, note, missing].filter(Boolean).join(", ");
 }
 

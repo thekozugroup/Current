@@ -1,39 +1,15 @@
-import { cleanup, keymap, signal, Text, View, type ViewRef } from "nsh";
+import { cleanup, signal, Text, View, type ViewRef } from "nsh";
 import type { Results, Simulation } from "../../../api/types";
-import { Button, Dialog } from "../../../ui";
+import { Button } from "../../../ui";
 import type { RunStore } from "../run-store";
 import { Gallery } from "./Gallery";
-import { columnsFor, GAP, isPresent, place, spanOf, type Widget, widgetId } from "./layout";
-import { canRedo, canUndo, editing, layout, redo, resetLayout, setEditing, undo } from "./layout-store";
+import { columnsFor, defaultLayout, GAP, isPresent, place, spanOf, type Widget, widgetId } from "./layout";
+import { editing, followSpare, layout, setColumns, setEditing } from "./layout-store";
+import { isSpare } from "./readings";
 import { WidgetCard } from "./WidgetCard";
 import { WidgetDetail } from "./WidgetDetail";
 
-/** The keys of edit mode, bound while it is on. */
-function EditKeys(props: { enabled: () => boolean }) {
-  const when = (act: () => void) => () => {
-    if (props.enabled()) act();
-  };
-  keymap.bind("mod+z", when(undo), { when: "notEditing" });
-  keymap.bind("shift+mod+z", when(redo), { when: "notEditing" });
-  keymap.bind("escape", when(() => setEditing(false)), { when: "notEditing" });
-  return <></>;
-}
-
-function EditBar(props: { onReset: () => void }) {
-  return (
-    <View class="flex-row items-center gap-2">
-      <Text class="min-w-0 flex-1 text-[12px] leading-[15px] text-muted-foreground">
-        Drag widgets to move them. The same arrangement is used for every simulation.
-      </Text>
-      <Button label="Undo" look="quiet" disabled={!canUndo()} onPress={undo} />
-      <Button label="Redo" look="quiet" disabled={!canRedo()} onPress={redo} />
-      <Button label="Reset to default" onPress={() => props.onReset()} />
-      <Button label="Done" look="primary" onPress={() => setEditing(false)} />
-    </View>
-  );
-}
-
-/** The widgets of a simulation on a grid of squares, and what it takes to arrange them. */
+/** The widgets of a simulation on a grid of squares, and those that can be added to it. */
 export function Dashboard(props: {
   simulation: Simulation;
   results: Results | null;
@@ -43,7 +19,6 @@ export function Dashboard(props: {
 }) {
   const width = signal(0);
   const opened = signal<Widget | null>(null);
-  const resetting = signal(false);
   /** A widget that was added and has yet to be brought into view. */
   let added: string | null = null;
   cleanup(() => {
@@ -51,8 +26,22 @@ export function Dashboard(props: {
     if (editing()) setTimeout(() => setEditing(false), 0);
   });
 
+  /** Whether one sentence is all a widget has here, which a small one has room for. */
+  const isEmptyHere = (widget: Widget) =>
+    props.results !== null &&
+    isPresent(widget, props.results.decisions.length) &&
+    isSpare(widget, props.simulation, props.results);
+  // The default closes the holes that these leave. A signal is not written while a page is being drawn.
+  let unfollow: (() => void) | null = null;
+  const start = setTimeout(() => (unfollow = followSpare(() => defaultLayout.filter(isEmptyHere).map(({ kind }) => kind))), 0);
+  cleanup(() => {
+    clearTimeout(start);
+    setTimeout(() => unfollow?.(), 0);
+  });
   const shown = () =>
-    (layout() ?? []).filter((widget) => editing() || props.results === null || isPresent(widget, props.results.decisions.length));
+    (layout() ?? [])
+      .filter((widget) => editing() || props.results === null || isPresent(widget, props.results.decisions.length))
+      .map((widget): Widget => (isEmptyHere(widget) ? { ...widget, size: "small" } : widget));
   const grid = () => {
     const { columns, unit } = columnsFor(width());
     const { places, rows } = place(shown().map(({ size }) => size), columns);
@@ -78,11 +67,11 @@ export function Dashboard(props: {
   };
   return (
     <View class="gap-4">
-      <If when={editing()}>
-        <EditKeys enabled={() => opened() === null && !resetting()} />
-        <EditBar onReset={() => resetting.set(true)} />
-      </If>
-      <View testID="widget-grid" style={{ height: grid().height }} onLayout={({ bounds }) => width.set(bounds.size.width)}>
+      <View testID="widget-grid" style={{ height: grid().height }} onLayout={({ bounds }) => {
+          width.set(bounds.size.width);
+          setColumns(columnsFor(bounds.size.width).columns);
+        }}
+      >
         <If when={width() > 0}>
           {/* What a widget draws follows from its size, so one that takes another size is drawn anew. */}
           <Each of={shown()} key={(widget) => `${widgetId(widget)}/${widget.size}`}>
@@ -121,17 +110,6 @@ export function Dashboard(props: {
         onClose={() => opened.set(null)}
         onShowPosts={props.onShowPosts}
         onShowPerson={props.onShowPerson}
-      />
-      <Dialog
-        open={resetting()}
-        onClose={() => resetting.set(false)}
-        title="Reset the widgets?"
-        message="The current arrangement will be replaced by the default one, in every simulation."
-        action="Reset"
-        onAction={() => {
-          resetting.set(false);
-          resetLayout();
-        }}
       />
     </View>
   );

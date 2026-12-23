@@ -67,7 +67,7 @@ for (const colorScheme of schemes) {
     await app.press("role:treeitem[Harbour district]");
     await openRun(app, "Statement only");
     await app.waitFor("text:/^No outcomes were defined/");
-    await app.waitFor("text:This population is not divided into segments");
+    await app.waitFor("text:The people are not divided into segments");
     await shootOverview(app, `dash-no-outcomes-${colorScheme}`, 2, 620);
     await app.press("role:treeitem[Harbour district]");
     await openRun(app, "Without analysis");
@@ -76,7 +76,7 @@ for (const colorScheme of schemes) {
     await app.press("role:treeitem[Harbour district]");
     await openRun(app, "Nobody answered");
     for (const widget of ["support", "agreement", "changed", "opinion", "segments"]) {
-      await app.waitFor(`id:open-${widget} >> text:Nobody gave a usable answer`);
+      await app.waitFor(`id:open-${widget} >> text:/^Nobody gave a clear/`);
     }
     for (const widget of ["sentiment", "tone"]) await app.waitFor(`id:open-${widget} >> text:Nobody said how they feel`);
     await shootOverview(app, `dash-nobody-answered-${colorScheme}`, 2, 620);
@@ -130,7 +130,7 @@ for (const colorScheme of schemes) {
     ];
     const app = await openResults({ runs }, { colorScheme });
     await openRun(app, "Starting", "Simulation");
-    await app.waitFor("text:The graph appears when the population is built.");
+    await app.waitFor("text:The graph appears when the people are created.");
     await shoot(app, `results-graph-empty-${colorScheme}`);
     for (const name of ["Asking", "Halfway", "Crowd"]) {
       await app.press("role:treeitem[Harbour district]");
@@ -152,13 +152,13 @@ for (const colorScheme of schemes) {
       { name: "Two free buses", people: 24, drift: 0.7 },
     ];
     const app = await openResults({ runs }, { colorScheme });
-    await app.waitFor("text:Too small to tell apart at this sample size");
+    await app.waitFor("text:The difference could be chance");
     await shoot(app, `results-space-unclear-${colorScheme}`);
     await app.press("id:compare-a");
     await choose(app, "role:option[Close the street all week]");
     await app.press("id:compare-b");
     await choose(app, "role:option[Close the street at weekends]");
-    await app.waitFor("text:Larger than its interval");
+    await app.waitFor("text:The difference is larger than chance alone would usually give");
     await app.wait(300);
     await shoot(app, `results-space-clear-${colorScheme}`);
     await app.scroll("id:space-page", 600);

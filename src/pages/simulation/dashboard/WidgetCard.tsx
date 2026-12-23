@@ -2,22 +2,21 @@ import { signal, Text, View, type ViewRef } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Ellipsis, Minus } from "nsh-icon-lucide";
 import type { Results, Simulation } from "../../../api/types";
-import { ContextMenu, Icon, Menu, type MenuEntry, Tooltip } from "../../../ui";
+import { captionText, ContextMenu, Icon, Menu, type MenuEntry, Tooltip } from "../../../ui";
 import { focusRing } from "../../../ui/styles";
+import { Cut } from "../../../viz/Cut";
+import { leftOutSentence } from "../../../viz/format";
 import type { RunStore } from "../run-store";
 import { Face } from "./faces";
 import { isPresent, kindName, moveWidget, removeWidget, resizeWidget, sizeNames, sizesOf, type Widget, widgetId } from "./layout";
 import { changeLayout, editing, layout, setEditing } from "./layout-store";
-import { PADDING, TITLE_GAP, TITLE_HEIGHT } from "./parts";
-import { isMissing, noOutcome, readingOf, spoken } from "./readings";
-import { Cut } from "../../../viz/Cut";
+import { PADDING, TITLE_GAP, TITLE_HEIGHT, widgetCorner } from "./parts";
+import { isMissing, noOutcome, readDecision, readingOf, spoken } from "./readings";
 
 /** What a widget is called on the dashboard: one that shows a single outcome has that outcome's question. */
 export function titleOf(widget: Widget, results: Results | null): string {
   const decision = widget.kind === "decisions" && widget.outcome !== null ? results?.decisions[widget.outcome] : undefined;
-  if (decision) return decision.prompt;
-  // The full name does not fit into one unit.
-  return widget.kind === "voices" && widget.size === "small" ? "Leading voice" : kindName(widget.kind);
+  return decision?.prompt ?? kindName(widget.kind);
 }
 
 /** Everything that can be done with a widget. */
@@ -114,14 +113,14 @@ export function WidgetCard(props: {
           </If>
           <BaseButton
             testID={`open-${id}`}
-            accessibilityLabel={`${title()}, ${absent() ? noOutcome(props.widget.outcome!) : spokenFor(props.widget, reading())}`}
+            accessibilityLabel={`${title()}, ${absent() ? noOutcome(props.widget.outcome!) : spokenFor(props.widget, reading(), props.simulation, props.results)}`}
             disabled={editing()}
             onPress={() => props.onOpen()}
             tooltip={tooltip() ? <Tooltip label={tooltip()!} placement="top" /> : undefined}
-            class={`flex-1 rounded-[16px] border border-border bg-card hover:border-tick ${editing() ? "border-tick" : ""} ${focusRing}`}
+            class={`flex-1 ${widgetCorner} border border-border bg-card hover:border-tick ${editing() ? "border-tick" : ""} ${focusRing}`}
             style={{ padding: PADDING, gap: TITLE_GAP }}
           >
-            <Cut class="text-[12px] font-semibold leading-[15px] text-muted-foreground">{title()}</Cut>
+            <Cut class={`${captionText} font-semibold text-muted-foreground`}>{title()}</Cut>
             <If
               when={absent()}
               else={
@@ -129,7 +128,7 @@ export function WidgetCard(props: {
               }
             >
               <View class="flex-1 justify-end opacity-60">
-                <Text class="text-sm leading-[18px] text-muted-foreground">{noOutcome(props.widget.outcome!)}</Text>
+                <Text class="text-sm text-muted-foreground">{noOutcome(props.widget.outcome!)}</Text>
               </View>
             </If>
           </BaseButton>
@@ -156,7 +155,14 @@ export function WidgetCard(props: {
   );
 }
 
-const spokenFor = (widget: Widget, reading: ReturnType<typeof readingOf>): string =>
-  widget.kind === "report" || widget.kind === "posts" || (widget.kind === "decisions" && widget.outcome === null)
-    ? "open for more"
-    : spoken(reading);
+/** What a widget says when it is not seen. */
+function spokenFor(widget: Widget, reading: ReturnType<typeof readingOf>, simulation: Simulation, results: Results | null): string {
+  if (widget.kind === "report" || widget.kind === "posts") return "open for more";
+  if (widget.kind !== "decisions" || widget.outcome !== null) return spoken(reading);
+  // The questions that somebody is missing from are the ones to hear about before opening it.
+  const missing = (results?.decisions ?? []).flatMap((decision) => {
+    const one = readDecision(decision, simulation.status === "running");
+    return one.responses ? [`${one.responses.inDoubt ? "Be careful. " : ""}${decision.prompt} ${leftOutSentence(one.responses)}`] : [];
+  });
+  return ["open for more", ...missing].join(". ");
+}

@@ -1,10 +1,11 @@
 import { View } from "nsh";
 import { setTab } from "../../../state/router";
-import { Dashboard } from "../dashboard/Dashboard";
 import { PageScroll } from "../../../ui";
+import { Dashboard } from "../dashboard/Dashboard";
+import { EditBar } from "../dashboard/EditBar";
 import type { RunStore } from "../run-store";
 import { Header, HeaderSkeleton } from "./Header";
-import { Ended, Running } from "./RunState";
+import { Doubts, Ended, Running } from "./RunState";
 
 /** What came of a simulation: its question, how its run stands, and a dashboard of its numbers. */
 export function Overview(props: { run: RunStore }) {
@@ -23,28 +24,32 @@ export function Overview(props: { run: RunStore }) {
     setTab("simulation");
   };
   return (
-    <PageScroll testID="overview">
-      <View class="@container w-full gap-4 px-6 pb-6 pt-5">
-        <If when={simulation() !== null} else={<HeaderSkeleton />}>
-          <Header simulation={simulation()!} />
-          <If when={running()}>
-            <Running simulation={simulation()!} plannedCalls={props.run.plannedCalls()} partial={results() !== null} />
+    <View class="min-h-0 flex-1">
+      <EditBar />
+      <PageScroll testID="overview">
+        <View class="@container w-full gap-4 px-6 pb-6 pt-5">
+          <If when={simulation() !== null} else={<HeaderSkeleton />}>
+            <Header simulation={simulation()!} />
+            <If when={running()}>
+              <Running simulation={simulation()!} plannedCalls={props.run.plannedCalls()} partial={results() !== null} />
+            </If>
+            <If when={ended()}>
+              <Ended simulation={simulation()!} partial={results() !== null} />
+            </If>
+            <Doubts results={results()} />
+            {/* A run that ended without a single answer has nothing for a dashboard. */}
+            <If when={results() !== null || running()}>
+              <Dashboard
+                simulation={simulation()!}
+                results={results()}
+                run={props.run}
+                onShowPosts={showPosts}
+                onShowPerson={showPerson}
+              />
+            </If>
           </If>
-          <If when={ended()}>
-            <Ended simulation={simulation()!} partial={results() !== null} />
-          </If>
-          {/* A run that ended without a single answer has nothing for a dashboard. */}
-          <If when={results() !== null || running()}>
-            <Dashboard
-              simulation={simulation()!}
-              results={results()}
-              run={props.run}
-              onShowPosts={showPosts}
-              onShowPerson={showPerson}
-            />
-          </If>
-        </If>
-      </View>
-    </PageScroll>
+        </View>
+      </PageScroll>
+    </View>
   );
 }

@@ -1,7 +1,11 @@
-import { locale } from "nsh";
 import type { Band, Emotion, FinalSource, Phase, Responses, Share, Stage } from "../api/types";
+import { decimal, people, percent, plain, whole } from "../ui/numbers";
 
-const minus = "\u2212";
+export { changeText, counted, decimal, people, percent, plain, signed, signedPoints, whole } from "../ui/numbers";
+
+/** "3", "3 and 5", "3, 5 and 7". */
+export const inList = (items: readonly string[]): string =>
+  items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 
 /** What each view is called on screen. */
 export const bandNames: Record<Band, string> = { support: "Support", neutral: "Neutral", oppose: "Oppose" };
@@ -20,19 +24,6 @@ export const positionNames: Record<Position, string> = { ...bandNames, unclear: 
 /** What someone's stance says. Without one they answered, and never took a clear position. */
 export const positionOf = (stance: number | null): Position => (stance === null ? "unclear" : bandOf(stance));
 
-/** A whole number as the system writes it: "1,234". */
-export const whole = (value: number): string => new Intl.NumberFormat(locale()).format(value);
-
-/** A number with as many decimals as asked for, as the system writes it: "0.53". */
-export const decimal = (value: number, digits: number): string =>
-  new Intl.NumberFormat(locale(), { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
-
-/** "1 person", "3 people". */
-export const counted = (count: number, one: string, many: string): string =>
-  `${whole(count)} ${count === 1 ? one : many}`;
-export const people = (count: number): string => counted(count, "person", "people");
-
-export const percent = (share: number): string => `${Math.round(share * 100)}%`;
 export const ofTotal = (share: Share): string => `${share.count} of ${share.total}`;
 /** Whether a share is one of nobody, which is no share at all. */
 export const isEmpty = (share: Share): boolean => share.total === 0;
@@ -42,7 +33,7 @@ export const nobodyAnswered = "Nobody gave a clear answer";
 export const nobodyFelt = "Nobody said how they feel";
 /** "54% · 15 of 28". */
 export const shareText = (share: Share): string =>
-  isEmpty(share) ? "No answers" : `${percent(share.share)} · ${ofTotal(share)}`;
+  isEmpty(share) ? "No clear answers" : `${percent(share.share)} · ${ofTotal(share)}`;
 /** "95% interval 36–71%". */
 export const intervalText = (share: Share): string =>
   `95% interval ${Math.round(share.low * 100)}–${Math.round(share.high * 100)}%`;
@@ -54,39 +45,17 @@ export const leftOut = ({ unclear, noReply }: Responses): number => unclear + no
 /** "11 unclear, 1 no reply". Only for a question that somebody is missing from. */
 export const leftOutText = ({ unclear, noReply }: Responses): string =>
   [unclear > 0 ? `${whole(unclear)} unclear` : "", noReply > 0 ? `${whole(noReply)} no reply` : ""].filter(Boolean).join(", ");
-/** The same in a sentence of its own. */
+/** "11 of 24 left out". */
+export const leftOutOf = (responses: Responses): string => `${whole(leftOut(responses))} of ${whole(responses.asked)} left out`;
+/** Who is missing, in sentences. */
 export function leftOutSentence(responses: Responses): string {
   const { asked, unclear, noReply } = responses;
   const why = [
     unclear > 0 ? `${whole(unclear)} gave no clear answer` : "",
     noReply > 0 ? `${whole(noReply)} did not reply` : "",
   ].filter(Boolean).join(" and ");
-  return `Not counted: ${whole(leftOut(responses))} of the ${people(asked)} asked. ${why}.`;
+  return `Left out: ${whole(leftOut(responses))} of the ${people(asked)} asked. ${why}.`;
 }
-
-const withSign = (value: number, text: string): string => (value === 0 ? text : `${value > 0 ? "+" : minus}${text}`);
-
-/** A score with its sign and two decimals: "+0.12". */
-export function signed(score: number, digits = 2): string {
-  const rounded = Number(score.toFixed(digits));
-  return withSign(rounded, decimal(Math.abs(rounded), digits));
-}
-
-/** A difference between two shares in whole points: "+12", "−9", "0". */
-export function signedPoints(delta: number): string {
-  const points = Math.round(delta * 100);
-  return withSign(points, String(Math.abs(points)));
-}
-
-/** A change in share, in words: "+18 points", "No change". */
-export function changeText(delta: number): string {
-  const points = Math.round(delta * 100);
-  if (points === 0) return "No change";
-  return `${signedPoints(delta)} ${Math.abs(points) === 1 ? "point" : "points"}`;
-}
-
-/** A plain number of a scale: "6.8", "7". */
-export const plain = (value: number): string => new Intl.NumberFormat(locale(), { maximumFractionDigits: 1 }).format(value).replace(/^-/, minus);
 
 /** What a mean is out of. On a scale that goes below zero, "of 3" would say the wrong thing. */
 export const scaleRange = ({ min, max }: { min: number; max: number }): string =>

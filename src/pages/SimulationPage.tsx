@@ -33,7 +33,7 @@ function OpenSimulation(props: { simulation: SimulationSummary }) {
             }
           >
             <EmptyState title="This simulation could not be read" message={run.error()?.message ?? ""}>
-              <Button label="Read it again" onPress={run.reload} />
+              <Button label="Try again" onPress={run.reload} />
             </EmptyState>
           </If>
         }

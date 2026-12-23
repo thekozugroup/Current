@@ -1,9 +1,9 @@
 import { Canvas, signal, Text, token, View, type CanvasRenderingContext2D } from "nsh";
 import type { Band, Bands, OpinionPoint } from "../api/types";
-import { focusRing } from "../ui/styles";
-import { bandCenters, fittingLabels, nearest, opinionSummary, pointSummary, spreadLabels, stretches } from "./chart-geometry";
-import { bandNames, bandOrder, isEmpty, nobodyAnswered, pointName, shareText } from "./format";
-import { BandMark, bandColor } from "./marks";
+import { captionText, focusRing } from "../ui/styles";
+import { axisLabels, bandCenters, nearest, opinionSummary, pointSummary, spreadLabels, stretches } from "./chart-geometry";
+import { bandNames, bandOrder, inList, isEmpty, nobodyAnswered, pointName, shareText } from "./format";
+import { BandMark, bandColor, canvasFont } from "./marks";
 import { Cut } from "./Cut";
 
 const PLOT_HEIGHT = 200;
@@ -15,7 +15,6 @@ const LABEL_GAP = 34;
 
 const xOf = (index: number, count: number, width: number): number =>
   LEFT + (index / Math.max(1, count - 1)) * (width - LEFT - RIGHT);
-const axisName = (point: OpinionPoint): string => (point.stage === "round" ? String(point.round) : pointName(point));
 
 /** How far to each side a point stands out that has no answers next to it. */
 const ALONE = 4;
@@ -171,7 +170,7 @@ export function OpinionChart(props: {
             const points = props.points;
             const x = points.map((_, index) => xOf(index, points.length, size.width));
             const y = (share: number) => share * plot();
-            cx.font = "11px system-ui";
+            cx.font = canvasFont(11);
             cx.textBaseline = "middle";
 
             drawBands(cx, points, x, plot(), props.surface ?? "background");
@@ -203,17 +202,11 @@ export function OpinionChart(props: {
               cx.fill();
             });
 
-            const boxes = points.map((point, index) => {
-              const wide = cx.measureText(axisName(point)).width;
-              const center = Math.min(Math.max(x[index], LEFT + wide / 2 - 1), size.width - wide / 2);
-              return { center: index === 0 || index === points.length - 1 ? center : x[index], width: wide };
-            });
-            const fits = fittingLabels(boxes, 8);
             cx.textAlign = "center";
             cx.fillStyle = token("subtle-foreground");
-            points.forEach((point, index) => {
-              if (fits[index]) cx.fillText(axisName(point), boxes[index].center, plot() + 22);
-            });
+            for (const { text, center } of axisLabels(points, x, [LEFT - 1, size.width], (text) => cx.measureText(text).width)) {
+              cx.fillText(text, center, plot() + 22);
+            }
           }}
         />
         <Canvas
@@ -241,6 +234,21 @@ export function OpinionChart(props: {
   );
 }
 
+/** What the dots on the axis stand for: "News in rounds 3 and 5". Draws nothing for a run without news. */
+export function EventNote(props: { points: OpinionPoint[] }) {
+  const rounds = () => props.points.filter(({ events }) => events.length > 0).map(({ round }) => String(round));
+  return (
+    <If when={rounds().length > 0}>
+      <View class="flex-row items-center gap-1.5">
+        <View class="size-[7px] rounded-full bg-foreground" />
+        <Cut class={`${captionText} min-w-0 flex-1 text-muted-foreground`}>
+          {`News in ${rounds().length === 1 ? "round" : "rounds"} ${inList(rounds())}`}
+        </Cut>
+      </View>
+    </If>
+  );
+}
+
 const bandFills: Record<Band, string> = {
   support: "bg-data-support",
   neutral: "bg-data-neutral",
@@ -254,7 +262,7 @@ export function BandBar(props: { bands: Bands; class?: string }) {
     <View accessibilityElementsHidden class={`flex-row gap-0.5 ${props.class ?? "h-7"}`}>
       <Each of={shown()} key={(band) => band}>
         {(band) => (
-          <View class={`rounded-[3px] ${bandFills[band()]}`} style={{ flexGrow: props.bands[band()].count, flexBasis: 0 }} />
+          <View class={`rounded-(--radius-tick) ${bandFills[band()]}`} style={{ flexGrow: props.bands[band()].count, flexBasis: 0 }} />
         )}
       </Each>
     </View>

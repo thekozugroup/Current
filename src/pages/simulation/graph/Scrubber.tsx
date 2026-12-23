@@ -10,6 +10,9 @@ import { Cut } from "../../../viz/Cut";
 /** How long the player stays at each point, in milliseconds. */
 const STEP_TIME = 1_200;
 
+/** How wide the place of a point is to the pointer. Only with more points than the bar has room for is it less. */
+const MARK = 20;
+
 /** Moves through the run: play, or go to one of its points. */
 export function Scrubber(props: { frames: GraphFrame[]; frame: number; onSelect: (index: number) => void }) {
   const playing = signal(false);
@@ -65,7 +68,8 @@ export function Scrubber(props: { frames: GraphFrame[]; frame: number; onSelect:
           if (key === "Home") go(0);
           if (key === "End") go(last());
         }}
-        class={`flex-row items-center rounded-(--radius-tick) ${focusRing}`}
+        class={`min-w-0 flex-row items-center rounded-(--radius-tick) ${focusRing}`}
+        style={{ flexGrow: 0, flexShrink: 1, flexBasis: props.frames.length * MARK }}
       >
         <Each of={props.frames} key={(frame) => `${frame.stage}-${frame.round}`}>
           {(frame, index) => (
@@ -73,10 +77,10 @@ export function Scrubber(props: { frames: GraphFrame[]; frame: number; onSelect:
               onPress={() => go(index())}
               focusable={false}
               testID={`frame-${index()}`}
-              class="group h-7 w-3 items-center justify-center"
+              class="group h-7 min-w-0 flex-1 items-center justify-center"
             >
               <View
-                class={`w-[3px] rounded-[1px] transition-all duration-[120ms] group-hover:h-4 motion-reduce:transition-none ${index() === props.frame ? "h-4.5" : "h-3"} ${index() <= props.frame ? "bg-primary" : "bg-tick"}`}
+                class={`w-[3px] rounded-full transition-all duration-[120ms] group-hover:h-4 motion-reduce:transition-none ${index() === props.frame ? "h-4.5" : "h-3"} ${index() <= props.frame ? "bg-primary" : "bg-tick"}`}
               />
               <If when={frame().events.length > 0}>
                 <View class="absolute bottom-0 size-1 rounded-full bg-foreground" />

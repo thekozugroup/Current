@@ -3,7 +3,7 @@ import type { Graph, GraphFrame, GraphNode, Interaction, InteractionKind } from 
 import { focusRingInside } from "../ui/styles";
 import { type Position, positionNames, positionOf } from "./format";
 import {
-  clustersOf,
+  arrange,
   fitted,
   frameOf,
   neighbour,
@@ -18,7 +18,7 @@ import {
   type Point,
   type Size,
 } from "./graph-geometry";
-import { bandColor, drawUnclear } from "./marks";
+import { BandMark, canvasFont, drawView } from "./marks";
 
 /** Above this many people all follow lines at once say nothing, so they wait for a selected person. */
 const FOLLOWS_LIMIT = 120;
@@ -26,50 +26,61 @@ const FOLLOWS_LIMIT = 120;
 const arrows: Record<string, Direction> = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
 /** How far from a node the pointer still means it. */
 const REACH = 14;
+/** How long a line in the legend is. */
+const SAMPLE = 24;
 
-/** Draws a person's view: a filled circle, a hollow ring, a filled diamond, or a question mark without a clear view. */
-export function drawPerson(cx: CanvasRenderingContext2D, band: Position | null, { x, y }: Point, radius: number): void {
-  if (band === null) {
-    cx.fillStyle = token("tick");
-    cx.beginPath();
-    cx.arc(x, y, 2.5, 0, Math.PI * 2);
-    cx.fill();
-    return;
-  }
-  if (band === "unclear") {
-    cx.fillStyle = token("background");
-    cx.beginPath();
-    cx.arc(x, y, radius + 1.5, 0, Math.PI * 2);
-    cx.fill();
-    return drawUnclear(cx, x, y + 0.5, Math.max(12, radius * 2.2));
-  }
-  // The background's colour around each node keeps it apart from lines and neighbours.
-  cx.strokeStyle = token("background");
-  cx.lineWidth = 3;
+/** Draws a person's view, or a dot while they have none. */
+function drawPerson(cx: CanvasRenderingContext2D, view: Position | null, at: Point, radius: number): void {
+  if (view !== null) return drawView(cx, view, at, radius, token("background"));
+  cx.fillStyle = token("tick");
   cx.beginPath();
-  if (band === "oppose") {
-    const reach = radius * 1.2;
-    cx.moveTo(x, y - reach);
-    cx.lineTo(x + reach, y);
-    cx.lineTo(x, y + reach);
-    cx.lineTo(x - reach, y);
-    cx.closePath();
-  } else {
-    cx.arc(x, y, radius, 0, Math.PI * 2);
-  }
-  cx.stroke();
-  cx.fillStyle = band === "neutral" ? token("background") : bandColor(band);
+  cx.arc(at.x, at.y, 2.5, 0, Math.PI * 2);
   cx.fill();
-  if (band !== "neutral") return;
-  cx.strokeStyle = bandColor("neutral");
-  cx.lineWidth = 2;
-  cx.beginPath();
-  cx.arc(x, y, radius - 1, 0, Math.PI * 2);
-  cx.stroke();
 }
 
-const actionColor = (kind: InteractionKind): string =>
-  ({ reply: token("subtle-foreground"), agree: token("data-support"), disagree: token("data-oppose") })[kind];
+/** The kinds of line between people: who follows whom, and what they did in a round. */
+export type LineKind = "follow" | InteractionKind;
+type LineColor = "track" | "subtle-foreground" | "data-support" | "data-oppose";
+/** Every kind differs from the others in more than its colour, and only what was done in a round has an arrow. */
+const lineStyles: Record<LineKind, { name: string; color: LineColor; width: number; dash: number[] }> = {
+  follow: { name: "Follows", color: "track", width: 1, dash: [] },
+  reply: { name: "Replies to", color: "subtle-foreground", width: 2, dash: [] },
+  agree: { name: "Agrees with", color: "data-support", width: 2, dash: [2, 3] },
+  disagree: { name: "Disagrees with", color: "data-oppose", width: 2, dash: [7, 4] },
+};
+const lineOrder: LineKind[] = ["follow", "reply", "agree", "disagree"];
+
+function useLine(cx: CanvasRenderingContext2D, kind: LineKind): void {
+  const { color, width, dash } = lineStyles[kind];
+  cx.strokeStyle = token(color);
+  cx.lineWidth = width;
+  cx.setLineDash(dash);
+}
+
+/** Draws the arrow of a line from `a` to `b`, a little past its middle and clear of both ends. */
+function drawHead(cx: CanvasRenderingContext2D, kind: LineKind, a: Point, b: Point): void {
+  const angle = Math.atan2(b.y - a.y, b.x - a.x);
+  const tip = { x: a.x + (b.x - a.x) * 0.55, y: a.y + (b.y - a.y) * 0.55 };
+  cx.fillStyle = token(lineStyles[kind].color);
+  cx.beginPath();
+  cx.moveTo(tip.x + Math.cos(angle) * 4.5, tip.y + Math.sin(angle) * 4.5);
+  cx.lineTo(tip.x + Math.cos(angle + 2.4) * 5, tip.y + Math.sin(angle + 2.4) * 5);
+  cx.lineTo(tip.x + Math.cos(angle - 2.4) * 5, tip.y + Math.sin(angle - 2.4) * 5);
+  cx.closePath();
+  cx.fill();
+}
+
+const isCrowded = (graph: Graph): boolean => graph.agents.length > FOLLOWS_LIMIT;
+
+/** The kinds of line on screen: a frame without replies has none to explain. */
+export function linesShown(graph: Graph, frame: GraphFrame | null, selected: string | null): LineKind[] {
+  const follows = isCrowded(graph)
+    ? selected !== null && graph.follows.some(({ followerId, followeeId }) => followerId === selected || followeeId === selected)
+    : graph.follows.length > 0;
+  return lineOrder.filter((kind) =>
+    kind === "follow" ? follows : (frame?.interactions ?? []).some((action) => action.kind === kind),
+  );
+}
 
 /** The people of a simulation at one point of its run: who follows whom, and what they did to each other. */
 export function AgentGraph(props: {
@@ -82,13 +93,12 @@ export function AgentGraph(props: {
   const view = signal(fitted);
   const hovered = signal<string | null>(null);
 
-  const nodes = computed(() => new Map(props.graph.layout.map((node) => [node.agentId, node])));
+  const radii = computed(() => radiusScale(props.graph.layout));
+  const layout = computed(() => arrange(props.graph.layout, size(), radii()));
+  const nodes = computed(() => new Map(layout().map((node) => [node.agentId, node])));
   const agents = computed(() => new Map(props.graph.agents.map((agent) => [agent.id, agent])));
   const stances = computed(() => new Map((props.frame?.states ?? []).map((state) => [state.agentId, state.stance])));
-  const radii = computed(() => radiusScale(props.graph.layout));
-  const clusters = computed(() => clustersOf(props.graph.layout, (id) => agents().get(id)?.segmentId ?? null));
   const place = () => frameOf(size(), view());
-  const crowded = () => props.graph.agents.length > FOLLOWS_LIMIT;
 
   const bandFor = (agentId: string): Position | null => {
     const stance = stances().get(agentId);
@@ -106,7 +116,7 @@ export function AgentGraph(props: {
 
   const move = (direction: Direction): void => {
     const from = props.selected === null ? undefined : nodes().get(props.selected);
-    const next = from ? neighbour(props.graph.layout, from, direction) : props.graph.layout[0];
+    const next = from ? neighbour(layout(), from, direction, place().width / place().height) : layout()[0];
     if (next) props.onSelect(next.agentId);
   };
   const zoom = (factor: number, at?: Point): void =>
@@ -154,7 +164,7 @@ export function AgentGraph(props: {
         if (key === "0") view.set(fitted);
       }}
       onMouseMove={({ position }) =>
-        hovered.set(nodeAt(props.graph.layout, place(), position, REACH)?.agentId ?? null)
+        hovered.set(nodeAt(layout(), place(), position, REACH)?.agentId ?? null)
       }
       onMouseLeave={() => hovered.set(null)}
       onWheel={(e) => {
@@ -164,7 +174,7 @@ export function AgentGraph(props: {
       onPress={(e) => {
         if (dragged) return;
         if ((e.clickCount ?? 1) === 2) view.set(fitted);
-        else props.onSelect(nodeAt(props.graph.layout, place(), e.position, REACH)?.agentId ?? null);
+        else props.onSelect(nodeAt(layout(), place(), e.position, REACH)?.agentId ?? null);
       }}
       {...drag.panHandlers}
     >
@@ -172,12 +182,11 @@ export function AgentGraph(props: {
         class="absolute inset-0"
         style={{ pointerEvents: "none" }}
         draw={(cx) => {
-          if (crowded()) return;
+          if (isCrowded(props.graph)) return;
           const frame = place();
-          cx.strokeStyle = token("border");
-          cx.lineWidth = 1;
-          // Many lines over each other would turn into a surface.
-          cx.globalAlpha = Math.min(1, Math.max(0.35, 260 / props.graph.follows.length));
+          useLine(cx, "follow");
+          // Many lines over each other would turn into a surface, and those of a selected person stand out.
+          cx.globalAlpha = Math.min(0.7, Math.max(0.3, 60 / props.graph.follows.length)) * (props.selected === null ? 1 : 0.4);
           cx.beginPath();
           for (const { followerId, followeeId } of props.graph.follows) lineBetween(cx, followerId, followeeId, frame);
           cx.stroke();
@@ -190,8 +199,8 @@ export function AgentGraph(props: {
           const chosen = props.selected;
           if (chosen === null) return;
           const frame = place();
-          cx.strokeStyle = token("track");
-          cx.lineWidth = 1;
+          useLine(cx, "follow");
+          cx.lineWidth = 1.5;
           cx.beginPath();
           for (const { followerId, followeeId } of props.graph.follows) {
             if (followerId === chosen || followeeId === chosen) lineBetween(cx, followerId, followeeId, frame);
@@ -205,10 +214,8 @@ export function AgentGraph(props: {
         draw={(cx) => {
           const frame = place();
           const interactions: Interaction[] = props.frame?.interactions ?? [];
-          cx.lineWidth = 1.75;
           for (const kind of ["reply", "agree", "disagree"] as const) {
-            cx.strokeStyle = actionColor(kind);
-            cx.setLineDash(kind === "disagree" ? [5, 4] : []);
+            useLine(cx, kind);
             cx.beginPath();
             for (const action of interactions) {
               if (action.kind === kind) lineBetween(cx, action.fromId, action.toId, frame);
@@ -216,22 +223,11 @@ export function AgentGraph(props: {
             cx.stroke();
           }
           cx.setLineDash([]);
-          // A head at the middle of the line points to the author, clear of both ends.
+          // The arrow points to the author.
           for (const action of interactions) {
             const from = nodes().get(action.fromId);
             const to = nodes().get(action.toId);
-            if (!from || !to) continue;
-            const a = onCanvas(from, frame);
-            const b = onCanvas(to, frame);
-            const angle = Math.atan2(b.y - a.y, b.x - a.x);
-            const tip = { x: a.x + (b.x - a.x) * 0.55, y: a.y + (b.y - a.y) * 0.55 };
-            cx.fillStyle = actionColor(action.kind);
-            cx.beginPath();
-            cx.moveTo(tip.x + Math.cos(angle) * 4, tip.y + Math.sin(angle) * 4);
-            cx.lineTo(tip.x + Math.cos(angle + 2.4) * 4.5, tip.y + Math.sin(angle + 2.4) * 4.5);
-            cx.lineTo(tip.x + Math.cos(angle - 2.4) * 4.5, tip.y + Math.sin(angle - 2.4) * 4.5);
-            cx.closePath();
-            cx.fill();
+            if (from && to) drawHead(cx, action.kind, onCanvas(from, frame), onCanvas(to, frame));
           }
         }}
       />
@@ -241,22 +237,23 @@ export function AgentGraph(props: {
         draw={(cx) => {
           const frame = place();
           const radius = radii();
-          for (const node of props.graph.layout) {
-            drawPerson(cx, bandFor(node.agentId), onCanvas(node, frame), radius(node.followers));
-          }
-          cx.font = "500 11px system-ui";
+          const people = layout().map((node) => ({
+            agentId: node.agentId,
+            ...onCanvas(node, frame),
+            radius: radius(node.followers) * 1.2,
+            group: agents().get(node.agentId)?.segmentId ?? null,
+          }));
+          for (const { agentId, x, y, radius: reach } of people) drawPerson(cx, bandFor(agentId), { x, y }, reach / 1.2);
+          cx.font = canvasFont(11, 500);
           cx.textAlign = "center";
           cx.textBaseline = "alphabetic";
           const names = placeNames(
-            props.graph.segments.flatMap(({ id, name }) => {
-              const cluster = clusters().get(id);
-              if (!cluster) return [];
-              const top = onCanvas({ x: cluster.x, y: cluster.top }, frame);
-              const bottom = onCanvas({ x: cluster.x, y: cluster.bottom }, frame);
+            props.graph.segments.map(({ id, name }) => {
               const text = shortName(name);
-              return [{ text, width: cx.measureText(text).width, x: top.x, top: top.y - 14, bottom: bottom.y + 22 }];
+              return { group: id, text, width: cx.measureText(text).width };
             }),
-            size().width,
+            people,
+            size(),
           );
           for (const { text, x, y } of names) {
             cx.strokeStyle = token("background");
@@ -304,46 +301,37 @@ export function AgentGraph(props: {
   );
 }
 
-/** What the shapes and lines of the graph mean. */
-export function GraphLegend(props: { crowded: boolean; unclear: boolean }) {
-  const lines: { kind: InteractionKind; name: string }[] = [
-    { kind: "reply", name: "Replies to" },
-    { kind: "agree", name: "Agrees with" },
-    { kind: "disagree", name: "Disagrees with" },
-  ];
+/** What the shapes and lines on screen mean. */
+export function GraphLegend(props: { lines: LineKind[]; crowded: boolean; unclear: boolean }) {
   // Most runs have nobody without a clear view, and a mark for nobody would only raise a question.
   const positions = (): Position[] => ["support", "neutral", "oppose", ...(props.unclear ? ["unclear" as const] : [])];
   return (
-    <View class="flex-row flex-wrap gap-x-3 gap-y-1" style={{ pointerEvents: "none" }}>
+    <View testID="graph-legend" class="flex-row flex-wrap gap-x-3 gap-y-1" style={{ pointerEvents: "none" }}>
       <Each of={positions()} key={(band) => band}>
         {(band) => (
           <View class="flex-row items-center gap-1.5">
-            <Canvas
-              accessibilityElementsHidden
-              style={{ width: 12, height: 12 }}
-              draw={(cx) => drawPerson(cx, band(), { x: 6, y: 6 }, 4.5)}
-            />
+            <BandMark band={band()} size={10} />
             <Text class="text-xs text-muted-foreground">{positionNames[band()]}</Text>
           </View>
         )}
       </Each>
-      <Each of={lines} key={(line) => line.kind}>
-        {(line) => (
+      <Each of={props.lines} key={(kind) => kind}>
+        {(kind) => (
           <View class="flex-row items-center gap-1.5">
             <Canvas
               accessibilityElementsHidden
-              style={{ width: 18, height: 12 }}
+              style={{ width: SAMPLE, height: 12 }}
               draw={(cx) => {
-                cx.strokeStyle = actionColor(line().kind);
-                cx.lineWidth = 1.75;
-                cx.setLineDash(line().kind === "disagree" ? [5, 4] : []);
+                const [a, b] = [{ x: 0, y: 6 }, { x: SAMPLE, y: 6 }];
+                useLine(cx, kind());
                 cx.beginPath();
-                cx.moveTo(0, 6);
-                cx.lineTo(18, 6);
+                cx.moveTo(a.x, a.y);
+                cx.lineTo(b.x, b.y);
                 cx.stroke();
+                if (kind() !== "follow") drawHead(cx, kind(), a, b);
               }}
             />
-            <Text class="text-xs text-muted-foreground">{line().name}</Text>
+            <Text class="text-xs text-muted-foreground">{lineStyles[kind()].name}</Text>
           </View>
         )}
       </Each>

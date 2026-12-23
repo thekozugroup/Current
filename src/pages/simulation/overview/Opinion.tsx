@@ -77,14 +77,14 @@ export function Opinion(props: { results: Results }) {
         </If>
       }
     >
-      <Detail action={
-          <View class="-mr-3">
-            <Button
-              label={asTable() ? "Show as chart" : "Show as table"}
-              look="quiet"
-              onPress={() => asTable.set(!asTable())}
-            />
-          </View>
+      <Detail
+        action={
+          <Button
+            label={asTable() ? "Show as chart" : "Show as table"}
+            look="quiet"
+            flush="end"
+            onPress={() => asTable.set(!asTable())}
+          />
         }
       >
         <If when={asTable()} else={<OpinionChart points={points()} />}>

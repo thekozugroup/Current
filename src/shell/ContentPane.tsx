@@ -1,16 +1,17 @@
-import { View } from "nsh";
+import { effect, keymap, Text, View } from "nsh";
 import { titleBar } from "nsh/desktop";
-import { ChevronRight, CopyPlus, Ellipsis, Share } from "nsh-icon-lucide";
+import { ChevronLeft, ChevronRight, CopyPlus, Ellipsis, Share } from "nsh-icon-lucide";
 import type { SimulationSummary, Space } from "../api/types";
 import { HomePage } from "../pages/HomePage";
 import { NewSimulationPage } from "../pages/NewSimulationPage";
 import { SettingsPage } from "../pages/SettingsPage";
 import { SimulationPage } from "../pages/SimulationPage";
+import { setEditing } from "../pages/simulation/dashboard/layout-store";
 import { liveRun } from "../pages/simulation/run-store";
 import { SpacePage } from "../pages/SpacePage";
 import { simulations } from "../state/library";
 import { sidebarVisible } from "../state/preferences";
-import { route, selectedSimulation, selectedSpace, setTab, type SimulationTab } from "../state/router";
+import { currentSimulation, openSimulation, route, selectedSimulation, selectedSpace, setTab, type SimulationTab } from "../state/router";
 import {
   canExport,
   canStop,
@@ -18,7 +19,7 @@ import {
   exportSimulation,
   stopSimulation,
 } from "../state/simulation-actions";
-import { Button, Icon, IconButton, Menu, RoundTicks, Tabs, type MenuEntry, type Option } from "../ui";
+import { Button, captionText, Icon, IconButton, Menu, type MenuEntry, type Option, RoundTicks, Tabs } from "../ui";
 import { askToRun } from "./dialogs";
 import { simulationMenu, spaceMenu } from "./entry-menus";
 import { TitleBarRow, WindowActions } from "./TitleBarRow";
@@ -50,9 +51,38 @@ const parentSpace = (): Space | null => (selectedSimulation() ? selectedSpace() 
 
 function pageMenu(): MenuEntry[] {
   const simulation = selectedSimulation();
-  if (simulation) return simulationMenu(simulation);
+  if (simulation) {
+    const now = route();
+    // A dashboard has widgets to arrange as soon as there are numbers for them.
+    const arranges = now.page === "simulation" && now.tab === "overview" && simulation.status !== "draft" && (simulation.headline !== null || simulation.status === "running");
+    const edit: MenuEntry[] = arranges ? [{ label: "Edit Widgets", onSelect: () => setEditing(true) }, "separator"] : [];
+    return [...edit, ...simulationMenu(simulation)];
+  }
   const space = selectedSpace();
   return route().page === "space" && space ? spaceMenu(space) : [];
+}
+
+/** The simulation whose setup is on screen, when it has a page of its own to go back to. */
+function setupOf(): SimulationSummary | null {
+  const now = route();
+  const simulation = now.page === "new-simulation" ? currentSimulation() : null;
+  return simulation && simulation.status !== "draft" ? simulation : null;
+}
+
+/** The way from a simulation's setup back to its page, to the tab it was opened from. */
+function BackButton(props: { simulation: SimulationSummary; tab: () => SimulationTab }) {
+  const back = () => {
+    openSimulation(props.simulation.id);
+    setTab(props.tab());
+  };
+  keymap.bind("escape", back, { when: "notEditing" });
+  return <IconButton icon={ChevronLeft} label="Back to results" testID="back-to-results" onPress={back} />;
+}
+
+/** A phase as the engine tells it, parted before its last count so that a narrow bar can shorten the words alone. */
+export function phaseParts(message: string): { words: string; count: string } {
+  const at = message.search(/, [\d.,\u202f\u00a0 ]+ of [\d.,\u202f\u00a0 ]+$/);
+  return at < 0 ? { words: message, count: "" } : { words: message.slice(0, at), count: message.slice(at) };
 }
 
 const exportMenu = (id: string): MenuEntry[] => [
@@ -70,8 +100,10 @@ function SimulationActions(props: { simulation: SimulationSummary; tab: Simulati
         <If when={props.tab === "simulation"}>
           <View class="min-w-0 shrink flex-row items-center gap-2 pr-1">
             <RoundTicks progress={run().progress} />
-            <Cut
-              class="hidden min-w-0 shrink text-[12px] leading-[15px] tabular-nums text-muted-foreground @[760px]/toolbar:flex">{run().progress.message}</Cut>
+            <View testID="toolbar-phase" class="hidden min-w-0 shrink flex-row @[760px]/toolbar:flex">
+              <Cut class={`${captionText} min-w-0 shrink text-muted-foreground`}>{phaseParts(run().progress.message).words}</Cut>
+              <Text class={`${captionText} shrink-0 tabular-nums text-muted-foreground`}>{phaseParts(run().progress.message).count}</Text>
+            </View>
           </View>
         </If>
         <Button label="Stop" onPress={() => void stopSimulation(props.simulation.id)} />
@@ -82,7 +114,7 @@ function SimulationActions(props: { simulation: SimulationSummary; tab: Simulati
       <If when={run().status === "completed"}>
         <IconButton
           icon={CopyPlus}
-          label="Duplicate to change something"
+          label="Duplicate"
           onPress={() => void duplicateAndOpen(props.simulation.id)}
         />
       </If>
@@ -106,13 +138,24 @@ function Toolbar() {
     const now = route();
     return now.page === "simulation" ? now.tab : null;
   };
+  /** The tab a simulation was last on, which its setup leads back to. */
+  let lastTab: SimulationTab = "overview";
+  effect(() => {
+    const now = tab();
+    if (now !== null) lastTab = now;
+  });
   return (
     <TitleBarRow class="@container/toolbar gap-3">
       <View class="min-w-0 flex-1 flex-row items-center">
         <If when={!sidebarVisible.get()}>
           <WindowActions />
         </If>
-        <View class={`min-w-0 shrink flex-row items-center gap-1.5 ${sidebarVisible.get() ? "pl-6" : "pl-3"}`}>
+        <If when={setupOf() !== null}>
+          <View class={sidebarVisible.get() ? "pl-3" : "pl-1"}>
+            <BackButton simulation={setupOf()!} tab={() => lastTab} />
+          </View>
+        </If>
+        <View class={`min-w-0 shrink flex-row items-center gap-1.5 ${setupOf() !== null ? "pl-1.5" : sidebarVisible.get() ? "pl-6" : "pl-3"}`}>
           <If when={parentSpace() !== null}>
             <Cut
               class="hidden max-w-[140px] shrink-0 text-sm text-subtle-foreground @[980px]/toolbar:flex">{parentSpace()!.name}</Cut>

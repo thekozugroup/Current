@@ -21,14 +21,14 @@ export const fitted: ViewState = { scale: 1, x: 0, y: 0 };
 const MARGIN = 32;
 /** The legend and the name of the highest segment lie above the people. */
 const TOP = 56;
-/** The engine lays people out on a sheet three wide and two high. */
-const ASPECT = 3 / 2;
+/** What stays free between two marks. */
+const APART = 4;
 const MAX_SCALE = 6;
 
-/** The largest three by two frame inside `size`, moved and scaled by `view`. */
+/** The room for people inside `size`, moved and scaled by `view`. */
 export function frameOf(size: Size, view: ViewState): Frame {
-  const width = Math.max(1, Math.min(size.width - MARGIN * 2, (size.height - MARGIN - TOP) * ASPECT));
-  const height = width / ASPECT;
+  const width = Math.max(1, size.width - MARGIN * 2);
+  const height = Math.max(1, size.height - MARGIN - TOP);
   return {
     x: (size.width - width * view.scale) / 2 + view.x,
     y: (size.height + TOP - MARGIN - height * view.scale) / 2 + view.y,
@@ -41,6 +41,51 @@ export const onCanvas = (at: Point, frame: Frame): Point => ({
   x: frame.x + at.x * frame.width,
   y: frame.y + at.y * frame.height,
 });
+
+/** Each axis of the layout from 0 to 1, unless everyone is at about the same place on it. */
+function filled(values: readonly number[]): number[] {
+  const low = Math.min(...values);
+  const range = Math.max(...values) - low;
+  return range < 0.2 ? [...values] : values.map((value) => (value - low) / range);
+}
+
+/**
+ * The layout stretched over the room there is in `size`, with marks that would cover each other moved apart. Who is
+ * near whom stays as the engine placed them.
+ */
+export function arrange(nodes: readonly GraphNode[], size: Size, radiusOf: (followers: number) => number): GraphNode[] {
+  if (nodes.length === 0 || size.width === 0) return [...nodes];
+  const { width, height } = frameOf(size, fitted);
+  const across = filled(nodes.map(({ x }) => x));
+  const down = filled(nodes.map(({ y }) => y));
+  const at = nodes.map((node, index) => ({ x: across[index] * width, y: down[index] * height, radius: radiusOf(node.followers) * 1.2 }));
+  // Each round looks at every pair, so a crowd gets fewer of them.
+  const rounds = Math.min(80, Math.ceil(4_000_000 / (nodes.length * nodes.length)));
+  for (let round = 0, moved = true; moved && round < rounds; round++) {
+    moved = false;
+    for (let one = 0; one < at.length; one++) {
+      for (let other = one + 1; other < at.length; other++) {
+        const [a, b] = [at[one], at[other]];
+        const wanted = a.radius + b.radius + APART;
+        let [dx, dy] = [b.x - a.x, b.y - a.y];
+        if (Math.abs(dx) >= wanted || Math.abs(dy) >= wanted) continue;
+        let distance = Math.hypot(dx, dy);
+        if (distance >= wanted - 0.01) continue;
+        if (distance < 0.01) {
+          // Two at one point part in a direction of their own.
+          [dx, dy, distance] = [Math.cos(one * 2.4 + other), Math.sin(one * 2.4 + other), 1];
+        }
+        const gap = Math.hypot(b.x - a.x, b.y - a.y);
+        const push = (wanted - gap) / 2 / distance;
+        const kept = (value: number, limit: number) => Math.min(limit, Math.max(0, value));
+        [a.x, a.y] = [kept(a.x - dx * push, width), kept(a.y - dy * push, height)];
+        [b.x, b.y] = [kept(b.x + dx * push, width), kept(b.y + dy * push, height)];
+        moved = true;
+      }
+    }
+  }
+  return nodes.map((node, index) => ({ ...node, x: at[index].x / width, y: at[index].y / height }));
+}
 
 /** Zooms by `factor`, keeping what is under `at` in its place. */
 export function zoomAround(view: ViewState, size: Size, at: Point, factor: number): ViewState {
@@ -78,13 +123,13 @@ const steps: Record<Direction, Point> = {
   down: { x: 0, y: 1 },
 };
 
-/** The next node in a direction from `from`: near, and more ahead than aside. */
-export function neighbour(nodes: readonly GraphNode[], from: GraphNode, direction: Direction): GraphNode | null {
+/** The next node in a direction from `from`: near, and more ahead than aside. `aspect` is the width of the frame by its height. */
+export function neighbour(nodes: readonly GraphNode[], from: GraphNode, direction: Direction, aspect: number): GraphNode | null {
   const step = steps[direction];
   let best: GraphNode | null = null;
   let least = Infinity;
   for (const node of nodes) {
-    const x = (node.x - from.x) * ASPECT;
+    const x = (node.x - from.x) * aspect;
     const y = node.y - from.y;
     const ahead = x * step.x + y * step.y;
     if (ahead <= 1e-6) continue;
@@ -107,58 +152,77 @@ export function radiusScale(nodes: readonly GraphNode[]): (followers: number) =>
   return (followers) => (followers >= high && high > middle ? large : followers >= middle && middle > 0 ? medium : small);
 }
 
-/** Where the people of a segment are: their middle, and the highest and lowest of them. */
-export interface Cluster {
-  x: number;
-  top: number;
-  bottom: number;
-}
-
-export function clustersOf(
-  nodes: readonly GraphNode[],
-  segmentOf: (agentId: string) => string | null,
-): Map<string, Cluster> {
-  const groups = new Map<string, GraphNode[]>();
-  for (const node of nodes) {
-    const segment = segmentOf(node.agentId);
-    if (segment !== null) groups.set(segment, [...(groups.get(segment) ?? []), node]);
-  }
-  return new Map(
-    [...groups].map(([segment, members]) => [
-      segment,
-      {
-        x: members.reduce((sum, node) => sum + node.x, 0) / members.length,
-        top: Math.min(...members.map((node) => node.y)),
-        bottom: Math.max(...members.map((node) => node.y)),
-      },
-    ]),
-  );
-}
-
 const LONGEST_NAME = 28;
 export const shortName = (name: string): string =>
   name.length <= LONGEST_NAME ? name : `${name.slice(0, LONGEST_NAME - 1).trimEnd()}\u2026`;
 
-const NAME_HEIGHT = 15;
+/** How far the letters of a name reach over and under its baseline. */
+const ABOVE = 11;
+const BELOW = 4;
+const LINE = 15;
+/** The legend lies over this. */
+const LEGEND = 40;
+
+/** A mark on the canvas and the segment its person is in. */
+export interface Mark extends Point {
+  radius: number;
+  group: string | null;
+}
 
 /**
- * Puts each name over its people, or under them, or a line further away, wherever it touches no name placed
- * before it. A name with no free place is left out: the pointer on a person still tells their segment.
+ * Puts the name of each segment beside its people: over, under or next to all of them, or else next to one of them. It
+ * takes the first place where the name covers nobody and no other name and where the person nearest to it is one of its
+ * own. A name without such a place is left out: the pointer on a person still tells their segment.
  */
 export function placeNames(
-  names: readonly { text: string; width: number; x: number; top: number; bottom: number }[],
-  width: number,
-): (Point & { text: string })[] {
-  const placed: { text: string; x: number; y: number; width: number }[] = [];
-  for (const name of names) {
-    const half = name.width / 2;
-    const x = Math.min(Math.max(name.x, half + 8), Math.max(half + 8, width - half - 8));
-    const free = [name.top, name.bottom, name.top - NAME_HEIGHT, name.bottom + NAME_HEIGHT].find((y) =>
-      placed.every(
-        (other) => Math.abs(other.y - y) >= NAME_HEIGHT || Math.abs(other.x - x) >= half + other.width / 2 + 8,
-      ),
-    );
-    if (free !== undefined) placed.push({ text: name.text, x, y: free, width: name.width });
+  names: readonly { group: string; text: string; width: number }[],
+  people: readonly Mark[],
+  size: Size,
+): (Point & { group: string; text: string })[] {
+  const placed: (Point & { group: string; text: string; width: number })[] = [];
+  const distance = (at: Point, width: number, to: Point): number =>
+    Math.hypot(Math.max(0, Math.abs(to.x - at.x) - width / 2), Math.max(0, at.y - ABOVE - to.y, to.y - at.y - BELOW));
+  for (const { group, text, width } of names) {
+    const own = people.filter((one) => one.group === group);
+    if (own.length === 0) continue;
+    const middle = own.reduce((sum, { x }) => sum + x, 0) / own.length;
+    const level = own.reduce((sum, { y }) => sum + y, 0) / own.length;
+    const over = (y: number, radius: number) => y - radius - 7;
+    const under = (y: number, radius: number) => y + radius + 5 + ABOVE;
+    const top = Math.min(...own.map(({ y, radius }) => over(y, radius)));
+    const bottom = Math.max(...own.map(({ y, radius }) => under(y, radius)));
+    const left = Math.min(...own.map(({ x, radius }) => x - radius)) - width / 2 - 8;
+    const right = Math.max(...own.map(({ x, radius }) => x + radius)) + width / 2 + 8;
+    const outer = [...own].sort((a, b) => Math.hypot(b.x - middle, b.y - level) - Math.hypot(a.x - middle, a.y - level));
+    const places: Point[] = [
+      ...[top, bottom, top - LINE, bottom + LINE].flatMap((y) => [0, -30, 30, -60, 60].map((aside) => ({ x: middle + aside, y }))),
+      { x: left, y: level },
+      { x: right, y: level },
+      ...outer.flatMap(({ x, y, radius }) => [
+        { x, y: over(y, radius) },
+        { x, y: under(y, radius) },
+        { x: x - radius - 8 - width / 2, y: y + 4 },
+        { x: x + radius + 8 + width / 2, y: y + 4 },
+      ]),
+    ];
+    const free = places.find((at) => {
+      if (at.x - width / 2 < 8 || at.x + width / 2 > size.width - 8) return false;
+      if (at.y - ABOVE < LEGEND || at.y + BELOW > size.height - 4) return false;
+      const touches = placed.some((other) => Math.abs(other.y - at.y) < LINE && Math.abs(other.x - at.x) < (width + other.width) / 2 + 8);
+      if (touches) return false;
+      let nearest: Mark | null = null;
+      let least = Infinity;
+      for (const one of people) {
+        const away = distance(at, width, one);
+        if (away < one.radius + 2) return false;
+        if (away - one.radius < least) {
+          least = away - one.radius;
+          nearest = one;
+        }
+      }
+      return nearest?.group === group;
+    });
+    if (free) placed.push({ group, text, width, ...free });
   }
-  return placed.map(({ text, x, y }) => ({ text, x, y }));
+  return placed.map(({ group, text, x, y }) => ({ group, text, x, y }));
 }

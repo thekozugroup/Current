@@ -2,7 +2,7 @@ import { Canvas, Text, token, View } from "nsh";
 import type { AgentState } from "../api/types";
 import { stretches } from "./chart-geometry";
 import { bandOf, pointName, positionNames, positionOf } from "./format";
-import { bandColor, drawUnclear } from "./marks";
+import { drawUnclear, drawView } from "./marks";
 
 const HEIGHT = 72;
 /** The line under the plot for the points without a clear view. */
@@ -49,10 +49,7 @@ export function StanceLine(props: { states: AgentState[]; current: number }) {
             if (stance === null) {
               drawUnclear(cx, x(index), y(null), 12);
             } else {
-              cx.fillStyle = bandColor(bandOf(stance));
-              cx.beginPath();
-              cx.arc(x(index), y(stance), index === props.current ? 4.5 : 3, 0, Math.PI * 2);
-              cx.fill();
+              drawView(cx, bandOf(stance), { x: x(index), y: y(stance) }, index === props.current ? 4.5 : 3.5, token("background"));
             }
             if (index !== props.current) return;
             cx.strokeStyle = token("foreground");

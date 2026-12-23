@@ -1,20 +1,21 @@
 import { Text, View } from "nsh";
-import type { SimulationSummary } from "../../api/types";
+import type { Responses, SimulationSummary } from "../../api/types";
 import { openSimulation } from "../../state/router";
 import { RoundTicks, StatusDot, statusNames } from "../../ui";
 import { Cell, DataTable, HeadCell, TableLine, TableLink, WideCell } from "../../viz/DataTable";
-import { dayText, isEmpty, shareText, signedPoints } from "../../viz/format";
+import { changeText, dayText, isEmpty, shareText } from "../../viz/format";
 import { Bar } from "../../viz/marks";
 import { Cut } from "../../viz/Cut";
+import { LeftOutLine } from "../../viz/LeftOut";
 
 const support = "w-[104px] @[860px]:w-[170px]";
-const change = "w-[52px]";
+const change = "w-[78px]";
 const sentiment = "hidden w-[100px] pl-1 @[860px]:flex";
 const choice = "hidden w-[120px] @[860px]:flex";
 const people = "w-[48px]";
 const rounds = "w-[48px]";
 /** As wide as the columns from Support to Top choice with the gaps between them. */
-const state = "w-[168px] @[860px]:w-[478px]";
+const state = "w-[194px] @[860px]:w-[504px]";
 const finished = "w-[68px] pl-2";
 
 /** The end of a row whose simulation has no numbers yet: how far it is, or why there are none. */
@@ -34,6 +35,11 @@ function State(props: { simulation: SimulationSummary }) {
   );
 }
 
+/** Who is missing from the number above it. */
+function Missing(props: { responses: Responses | null }) {
+  return <LeftOutLine responses={props.responses} form="count" />;
+}
+
 function Numbers(props: { simulation: SimulationSummary }) {
   const headline = () => props.simulation.headline!;
   return (
@@ -42,13 +48,21 @@ function Numbers(props: { simulation: SimulationSummary }) {
         <If when={!isEmpty(headline().support)}>
           <Bar share={headline().support.share} class="hidden w-14 @[860px]:flex" />
         </If>
-        <Text class="text-sm tabular-nums text-foreground">{shareText(headline().support)}</Text>
+        <View class="min-w-0 flex-1">
+          <Text class="text-sm tabular-nums text-foreground">{shareText(headline().support)}</Text>
+          <Missing responses={headline().supportResponses} />
+        </View>
       </WideCell>
       <Cell class={change} align="right">
-        {headline().supportChange === null ? "" : signedPoints(headline().supportChange!)}
+        {headline().supportChange === null ? "" : changeText(headline().supportChange!)}
       </Cell>
       <Cell class={sentiment}>{headline().sentimentLabel ?? "None"}</Cell>
-      <Cell class={choice}>{headline().topDecision?.option ?? ""}</Cell>
+      <WideCell class={choice}>
+        <View class="min-w-0 flex-1">
+          <Text class="text-sm text-foreground">{headline().topDecision?.option ?? ""}</Text>
+          <Missing responses={headline().topDecisionResponses} />
+        </View>
+      </WideCell>
     </>
   );
 }

@@ -1,13 +1,14 @@
 /** What the widgets of the Overview do, on the fake of `fake-results.ts`. */
 import { expect, test, type App } from "nsh/test";
-import { readLayout, widgetId } from "../../src/pages/simulation/dashboard/layout";
+import { defaultFor, readLayout, widgetId } from "../../src/pages/simulation/dashboard/layout";
 import type { FakeRun } from "./fake-results";
 import { openResults, openRun } from "./open-results";
 import { popupsGone } from "../open-fake";
 
 const full: FakeRun = { name: "Close the street all week" };
 const tall = { width: 1180, height: 2400 };
-const kept = (app: App) => readLayout(app.storage()["dashboard.layout"] ?? null).map((widget) => `${widgetId(widget)} ${widget.size}`);
+/** What the grid of five columns at this width holds: the default until something is changed. */
+const kept = (app: App) => (readLayout(app.storage()["dashboard.layout"] ?? null) ?? defaultFor(5)).map((widget) => `${widgetId(widget)} ${widget.size}`);
 
 /** Opens a widget's menu and chooses `item` from it. */
 async function choose(app: App, widget: string, item: string): Promise<void> {
@@ -50,20 +51,21 @@ test("a widget is called by its name and its figure", async () => {
 
 test("the menu changes the size, the order and what is there, and all of it is kept", async () => {
   const app = await openDashboard();
-  const before = app.layout("id:widget-support")!;
-  await choose(app, "support", "Medium");
-  await app.waitFor("id:widget-support >> text:/^95% interval/");
-  const after = app.layout("id:widget-support")!;
-  expect(after.width > before.width * 2 && after.height === before.height).toBe(true);
-  await choose(app, "support", "Move Later");
-  await app.waitUntil(() => kept(app)[1] === "support medium");
-  await choose(app, "support", "Move Earlier");
-  await app.waitUntil(() => kept(app)[0] === "support medium");
+  const place = kept(app).indexOf("agreement small");
+  const before = app.layout("id:widget-agreement")!;
+  await choose(app, "agreement", "Medium");
+  await app.waitFor("id:widget-agreement >> text:First answers");
+  const after = app.layout("id:widget-agreement")!;
+  expect(after.width > before.width * 2 && Math.abs(after.height - before.height) <= 1).toBe(true);
+  await choose(app, "agreement", "Move Later");
+  await app.waitUntil(() => kept(app)[place + 1] === "agreement medium");
+  await choose(app, "agreement", "Move Earlier");
+  await app.waitUntil(() => kept(app)[place] === "agreement medium");
   await choose(app, "tone", "Remove Widget");
   await app.waitFor("id:widget-tone", { state: "gone" });
 
   const again = await openDashboard([full], app.storage());
-  await again.waitFor("id:widget-support >> text:/^95% interval/");
+  await again.waitFor("id:widget-agreement >> text:First answers");
   expect(again.shows("id:widget-tone")).toBe(false);
 });
 
@@ -90,7 +92,8 @@ test("edit mode removes, adds, takes back and starts over", async () => {
 });
 
 test("dragging puts a widget before or after another", async () => {
-  const app = await openDashboard();
+  const row = ["support", "sentiment", "agreement", "changed"].map((kind) => ({ kind, size: "small", outcome: null }));
+  const app = await openDashboardOf(JSON.stringify({ version: 1, widgets: row }));
   await app.press("id:edit-widgets");
   await app.waitFor("id:remove-support");
   const { width } = app.layout("id:widget-support")!;

@@ -1,10 +1,14 @@
 import { Text, View, type JSX } from "nsh";
-import type { Results, Simulation } from "../../../api/types";
-import { Bar } from "../../../viz/marks";
+import type { OpinionPoint, Results, Simulation } from "../../../api/types";
+import { captionText } from "../../../ui";
+import { Cut, textWidth } from "../../../viz/Cut";
+import { pointName, type Position } from "../../../viz/format";
+import { Caution, hasLeftOut, LeftOutLine } from "../../../viz/LeftOut";
+import { Bar, BandMark } from "../../../viz/marks";
+import { BAR_WIDTH, planRows, ROW_GAP, type RowForm } from "../../../viz/share-rows";
 import type { RunStore } from "../run-store";
 import type { Widget } from "./layout";
 import { isMissing, readingOf } from "./readings";
-import { Cut } from "../../../viz/Cut";
 
 /** What a widget draws from. `room` is what is left for it under the title. */
 export interface FaceProps {
@@ -20,27 +24,56 @@ export const PADDING = 16;
 export const TITLE_HEIGHT = 15;
 export const TITLE_GAP = 8;
 /** How wide the figure's column of a medium widget is. */
-const FIGURE_COLUMN = 124;
+const FIGURE_COLUMN = 140;
 const COLUMN_GAP = 20;
+
+/** The one figure of a widget. */
+export const figureText = "text-(length:--text-figure) font-semibold leading-(--leading-figure) tabular-nums text-foreground";
+/** The corner of a widget and of what stands in for one. */
+export const widgetCorner = "rounded-(--radius-widget)";
 
 /** The one line under a list or a chart. */
 export function Foot(props: { children: string }) {
-  return (
-    <Cut class="text-[12px] leading-[15px] tabular-nums text-muted-foreground">{props.children}</Cut>
-  );
+  return <Cut class={`${captionText} tabular-nums text-muted-foreground`}>{props.children}</Cut>;
 }
 
-/** Why there is nothing, in place of the figure. */
-export function Nothing(props: { children: string }) {
+/** The first and the last value of a line over the run, under its ends. */
+export function LineEnds(props: { points: OpinionPoint[]; text: (point: OpinionPoint) => string }) {
   return (
-    <View class="flex-1 justify-end">
-      <Cut class="text-sm leading-[18px] text-muted-foreground" lines={6}>{props.children}</Cut>
+    <View class="flex-row justify-between gap-2">
+      <Each of={[props.points[0], props.points.at(-1)!]} key={(_, index) => index}>
+        {(point, index) => (
+          <View class={index() === 0 ? "" : "items-end"}>
+            <Text class={`${captionText} font-medium tabular-nums text-foreground`}>{props.text(point())}</Text>
+            <Text class={`${captionText} text-muted-foreground`}>{pointName(point())}</Text>
+          </View>
+        )}
+      </Each>
     </View>
   );
 }
 
-/** One figure at the top and what it says at the bottom, so that figures and words line up along a row of widgets. */
-export function FigureFace(props: Pick<FaceProps, "widget" | "simulation" | "run"> & { results: Results | null }) {
+/** Why there is nothing, in place of the figure. */
+export function Nothing(props: { children: string; caution?: string }) {
+  return (
+    <View class="flex-1 justify-end gap-1.5">
+      <If when={!!props.caution}>
+        <Caution>{props.caution!}</Caution>
+      </If>
+      <Cut class="text-sm text-muted-foreground" lines={6}>{props.children}</Cut>
+    </View>
+  );
+}
+
+/** The words under a figure have room for one line of 16 points and two of 15, with 2 points between them. */
+const WORDS_HEIGHT = 50;
+const WORD_LINES = 3;
+
+/**
+ * One figure at the top and what it says at the bottom. Figure, meaning and note have the same place in every widget, so
+ * that they line up along a row.
+ */
+export function FigureFace(props: Pick<FaceProps, "widget" | "simulation" | "run"> & { results: Results | null; width: number }) {
   const reading = () => readingOf(props.widget, props.simulation, props.results);
   const shown = () => {
     const now = reading();
@@ -50,27 +83,32 @@ export function FigureFace(props: Pick<FaceProps, "widget" | "simulation" | "run
     const now = reading();
     return isMissing(now) ? now.missing : "";
   };
+  const doubt = () => !!reading().responses?.inDoubt;
+  /** How many of the lines the meaning and the note take. Who is missing comes before a long name, and that before a note. */
+  const lines = () => {
+    const { meaning, note, responses } = shown()!;
+    const free = WORD_LINES - (hasLeftOut(responses) ? 1 : 0);
+    const long = textWidth(meaning, 13) * 1.02 > props.width;
+    const first = meaning === "" ? 0 : Math.min(long ? 2 : 1, free - (note === "" ? 0 : 1));
+    return { meaning: first, note: note === "" ? 0 : free - first };
+  };
   return (
-    <If when={shown() !== null} else={<Nothing>{missing()}</Nothing>}>
+    <If when={shown() !== null} else={<Nothing caution={doubt() ? "No result" : undefined}>{missing()}</Nothing>}>
       <View class="flex-1 justify-between">
-        <Text
-          class="text-[32px] font-semibold leading-[36px] tabular-nums text-foreground"
-          adjustsFontSizeToFit
-          style={{ numberOfLines: 1 }}
-        >
+        <Text class={figureText} adjustsFontSizeToFit style={{ numberOfLines: 1 }}>
           {shown()!.figure}
           <If when={!!shown()!.unit}>
             <Text class="text-sm font-normal text-muted-foreground">{` ${shown()!.unit}`}</Text>
           </If>
         </Text>
-        <View class="gap-0.5">
-          <If when={shown()!.meaning !== ""}>
-            <Cut class="text-sm font-medium leading-4 tabular-nums text-foreground" lines={2}>{shown()!.meaning}</Cut>
+        <View class="gap-0.5" style={{ height: WORDS_HEIGHT }}>
+          <If when={lines().meaning > 0}>
+            <Cut class="text-sm font-medium tabular-nums text-foreground" lines={lines().meaning}>{shown()!.meaning}</Cut>
           </If>
-          <If when={shown()!.note !== ""}>
-            <Cut
-              class="text-[12px] leading-[15px] tabular-nums text-muted-foreground" lines={shown()!.meaning === "" ? 4 : 2}>{shown()!.note}</Cut>
+          <If when={lines().note > 0}>
+            <Cut class={`${captionText} tabular-nums text-muted-foreground`} lines={lines().note}>{shown()!.note}</Cut>
           </If>
+          <LeftOutLine responses={shown()!.responses} form={props.widget.size === "small" ? "count" : "parts"} />
         </View>
       </View>
     </If>
@@ -84,7 +122,13 @@ export function SplitFace(props: FaceProps & { children: (room: FaceProps["room"
   return (
     <View class="flex-1 flex-row" style={{ gap: COLUMN_GAP }}>
       <View style={missing() ? { flexGrow: 1, flexBasis: 0 } : { width: FIGURE_COLUMN }}>
-        <FigureFace widget={props.widget} simulation={props.simulation} results={props.results} run={props.run} />
+        <FigureFace
+          widget={props.widget}
+          simulation={props.simulation}
+          results={props.results}
+          run={props.run}
+          width={missing() ? props.room.width : FIGURE_COLUMN}
+        />
       </View>
       <If when={!missing()}>
         <View class="min-w-0 flex-1 justify-end">{props.children(room())}</View>
@@ -97,60 +141,59 @@ export interface ShareItem {
   name: string;
   share: number;
   value: string;
+  /** Which way its people lean, drawn before the name. */
+  mark?: { position: Position; label: string };
 }
 
-const TALL_ROW = 27;
-const LOW_ROW = 16;
-const TALL_GAP = 9;
-const LOW_GAP = 5;
-const REST_LINE = 15;
-
-/** How many rows of `row` points, `gap` apart, fit into `height`. */
-const fitting = (height: number, row: number, gap: number): number => Math.max(1, Math.floor((height + gap) / (row + gap)));
-
-/** Shares as bars: each under its name when there is room for it, else beside it. Says how many did not fit. */
-export function ShareList(props: { items: ShareItem[]; height: number; limit?: number }) {
-  const plan = () => {
-    const wanted = Math.min(props.limit ?? Infinity, props.items.length);
-    // A list that is cut on purpose is longer than what is wanted of it.
-    const rest = props.items.length > wanted;
-    const height = props.height - (rest ? REST_LINE + LOW_GAP : 0);
-    if (fitting(height, TALL_ROW, TALL_GAP) >= wanted) return { tall: true, count: wanted };
-    if (fitting(height, LOW_ROW, LOW_GAP) >= wanted) return { tall: false, count: wanted };
-    return { tall: false, count: fitting(props.height - REST_LINE - LOW_GAP, LOW_ROW, LOW_GAP) };
-  };
-  const items = () => props.items.slice(0, plan().count);
-  // One width for all values, so that the bars of a list start at one line.
-  const valueWidth = () => Math.max(30, ...items().map(({ value }) => Math.ceil(value.length * 6.8)));
-  const rest = () => props.items.length - plan().count;
+function ShareRow(props: { item: ShareItem; form: RowForm; valueWidth: number }) {
+  const wrapped = () => props.form === "wrapped";
+  const name = () => (
+    <View class="min-w-0 flex-1 flex-row items-center gap-2">
+      <If when={!!props.item.mark}>
+        <BandMark band={props.item.mark!.position} label={props.item.mark!.label} />
+      </If>
+      <Cut class={`min-w-0 flex-1 text-sm text-foreground ${wrapped() ? "leading-4" : ""}`} lines={wrapped() ? 2 : 1}>{props.item.name}</Cut>
+    </View>
+  );
+  const value = () => (
+    <Text class={`${captionText} text-right tabular-nums text-muted-foreground`} style={{ width: props.valueWidth, numberOfLines: 1 }}>
+      {props.item.value}
+    </Text>
+  );
+  const own = () => props.form === "stacked";
+  const oneLine = () => props.form === "low" || props.form === "bare" || wrapped();
   return (
-    <View style={{ gap: plan().tall ? TALL_GAP : LOW_GAP }}>
-      <Each of={items()} key={(item) => item.name}>
-        {(item) => (
-          <If
-            when={plan().tall}
-            else={
-              <View class="h-4 flex-row items-center gap-2.5">
-                <Cut class="min-w-0 flex-1 text-sm text-foreground">{item().name}</Cut>
-                <Bar share={item().share} class="w-14" />
-                <Text class="text-right text-[12px] leading-4 tabular-nums text-muted-foreground" style={{ width: valueWidth(), numberOfLines: 1 }}>
-                  {item().value}
-                </Text>
-              </View>
-            }
-          >
-            <View class="gap-[5px]">
-              <View class="flex-row items-baseline gap-3">
-                <Cut class="min-w-0 flex-1 text-sm text-foreground">{item().name}</Cut>
-                <Text class="text-[12px] leading-4 tabular-nums text-muted-foreground">{item().value}</Text>
-              </View>
-              <Bar share={item().share} class="self-stretch" />
-            </View>
-          </If>
-        )}
+    <View class={own() ? "gap-0.5" : "gap-1.5"}>
+      <View class={`${wrapped() ? "h-8 items-start" : "h-4 items-center"} flex-row gap-2.5`}>
+        {name()}
+        <If when={props.form === "low"}>
+          <View style={{ width: BAR_WIDTH }}>
+            <Bar share={props.item.share} class="self-stretch" />
+          </View>
+        </If>
+        <If when={!own()}>{value()}</If>
+      </View>
+      <If when={!oneLine()}>
+        <View class={`flex-row items-center gap-2.5 ${own() ? "h-4" : ""}`}>
+          <Bar share={props.item.share} />
+          <If when={own()}>{value()}</If>
+        </View>
+      </If>
+    </View>
+  );
+}
+
+/** Shares as rows, with a bar wherever a name leaves the room for one. Says how many did not fit. */
+export function ShareList(props: { items: ShareItem[]; width: number; height: number }) {
+  const plan = () =>
+    planRows(props.items.map(({ name, value, mark }) => ({ name, value, marked: !!mark })), props.width, props.height);
+  return (
+    <View style={{ gap: ROW_GAP }}>
+      <Each of={props.items.slice(0, plan().forms.length)} key={(item) => item.name}>
+        {(item, index) => <ShareRow item={item()} form={plan().forms[index()]} valueWidth={plan().valueWidth} />}
       </Each>
-      <If when={rest() > 0}>
-        <Foot>{`and ${rest()} more`}</Foot>
+      <If when={plan().rest > 0}>
+        <Foot>{`and ${plan().rest} more`}</Foot>
       </If>
     </View>
   );

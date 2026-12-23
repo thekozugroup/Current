@@ -25,7 +25,7 @@ export function Histogram(props: { bins: Bin[]; minLabel: string; maxLabel: stri
               </Text>
               <View class="justify-end self-stretch border-b border-tick" style={{ height: HEIGHT }}>
                 <View
-                  class="rounded-t-[3px] bg-subtle-foreground"
+                  class="rounded-t-(--radius-tick) bg-subtle-foreground"
                   style={{ height: (bin().count / most()) * (HEIGHT - 1) }}
                 />
               </View>

@@ -1,31 +1,10 @@
 import { batch, cleanup, effect, signal, untracked } from "nsh";
 import { type ApiError, normalizeError, request } from "../../api/client";
-import type { Graph, PostView, Results, RunState, Simulation } from "../../api/types";
+import type { Graph, Results, RunState, Simulation } from "../../api/types";
 import { simulations } from "../../state/library";
 
 /** How long after an answer the progress of a run is asked for again, in milliseconds. */
 const POLL_INTERVAL = 1_000;
-
-/** How many posts one request brings, at most what the core allows. */
-const POSTS_PER_REQUEST = 1_000;
-/** How many of the posts that drew the most are kept. */
-const NOTABLE = 10;
-
-/** What a post drew, weighed as the attention people got is: see `docs/metrics.md`. */
-const drew = ({ replies, agrees, disagrees }: PostView): number => 2 * replies + agrees + 0.5 * disagrees;
-
-/** The posts that drew the most, first the ones that drew more. */
-async function readNotable(id: string): Promise<PostView[]> {
-  const drawing: PostView[] = [];
-  let [offset, total] = [0, 1];
-  while (offset < total) {
-    const page = await request("simulations/posts", { id, offset, limit: POSTS_PER_REQUEST });
-    drawing.push(...page.posts.filter((post) => drew(post) > 0));
-    total = page.posts.length === 0 ? 0 : page.total;
-    offset += page.posts.length;
-  }
-  return drawing.sort((a, b) => drew(b) - drew(a) || a.seq - b.seq).slice(0, NOTABLE);
-}
 
 /** What the inspector lists: everything said at the selected point, or one theme's posts of the whole run. */
 export type ThemeFilter = string | null;
@@ -38,8 +17,6 @@ export interface RunStore {
   /** `null` until the first answers are in. */
   results: () => Results | null;
   graph: () => Graph | null;
-  /** The posts that drew the most replies and reactions, or `null` until they have been read. */
-  notable: () => PostView[] | null;
   /** How many model calls the run takes in all, as far as can be told beforehand. */
   plannedCalls: () => number | null;
   /** Why the page could not be read. */
@@ -47,8 +24,6 @@ export interface RunStore {
   reload: () => void;
   /** Reads the graph and keeps it up to date from now on. */
   needGraph: () => void;
-  /** The same for the notable posts. */
-  needNotable: () => void;
 
   /** The point of the run on screen, an index into the graph's frames. */
   frame: () => number;
@@ -71,7 +46,6 @@ export function createRunStore(id: string): RunStore {
   const simulation = signal<Simulation | null>(null);
   const results = signal<Results | null>(null);
   const graph = signal<Graph | null>(null);
-  const notable = signal<PostView[] | null>(null);
   const plannedCalls = signal<number | null>(null);
   const error = signal<ApiError | null>(null);
   const pickedFrame = signal<number | null>(null);
@@ -80,7 +54,6 @@ export function createRunStore(id: string): RunStore {
 
   let closed = false;
   let graphNeeded = false;
-  let notableNeeded = false;
   let timer: number | undefined;
   /** The read whose answers count. A later one makes the answers of those before it stale. */
   let current = 0;
@@ -119,11 +92,10 @@ export function createRunStore(id: string): RunStore {
   async function readAll(): Promise<void> {
     const read = ++current;
     try {
-      const [nextSimulation, nextResults, nextGraph, nextNotable] = await Promise.all([
+      const [nextSimulation, nextResults, nextGraph] = await Promise.all([
         request("simulations/get", { id }),
         request("simulations/results", { id }),
         graphNeeded ? request("simulations/graph", { id }) : null,
-        notableNeeded ? readNotable(id) : null,
       ]);
       if (closed || read !== current) return;
       const { status, progress, usage, headline, remoteText } = nextSimulation;
@@ -131,7 +103,6 @@ export function createRunStore(id: string): RunStore {
         simulation.set(nextSimulation);
         results.set(nextResults);
         if (nextGraph) graph.set(nextGraph);
-        if (nextNotable) notable.set(nextNotable);
         openRun.set({ id, status, progress, usage, headline, error: nextSimulation.error, remoteText });
         error.set(null);
       });
@@ -175,18 +146,12 @@ export function createRunStore(id: string): RunStore {
     simulation,
     results,
     graph,
-    notable,
     plannedCalls,
     error,
     reload: () => void readAll(),
     needGraph: () => {
       if (graphNeeded) return;
       graphNeeded = true;
-      void untracked(readAll);
-    },
-    needNotable: () => {
-      if (notableNeeded) return;
-      notableNeeded = true;
       void untracked(readAll);
     },
     frame: () => Math.max(0, Math.min(pickedFrame() ?? lastFrame(), lastFrame())),

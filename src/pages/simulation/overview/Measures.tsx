@@ -1,9 +1,9 @@
 import { Text, View } from "nsh";
-import type { PostView, Results, Simulation } from "../../../api/types";
-import { Button } from "../../../ui";
+import type { NotablePost, Results, Simulation } from "../../../api/types";
+import { Button, captionText } from "../../../ui";
 import {
   bandNames, bandOf, duration, intervalText, isEmpty, nobodyAnswered, nobodyFelt, ofTotal, percent, pointName, roundName, shareText, signed,
-  whole, decimal,
+  whole,
 } from "../../../viz/format";
 import { StanceMark } from "../../../viz/marks";
 import { StackedBar } from "../../../viz/OpinionChart";
@@ -11,11 +11,12 @@ import { ScoreLine } from "../../../viz/ScoreLine";
 import { Cell, DataTable, HeadCell, TableLine } from "../../../viz/DataTable";
 import { providers } from "../../../state/providers";
 import type { RunStore } from "../run-store";
-import { drewText } from "../dashboard/drew";
+import { drewText, reasonName } from "../dashboard/drew";
 import { furthest } from "../dashboard/furthest";
-import { sinceFirst } from "../dashboard/readings";
+import { doubtAbout, moodsOf, sinceFirst } from "../dashboard/readings";
 import { FlowTable } from "./Flows";
 import { Absent, Detail, EndpointWords, Part } from "./Detail";
+import { Doubt, ResponseCounts, supportOfEveryone, UnclearMeaning } from "./Responses";
 
 function Lines(props: { lines: string[] }) {
   return (
@@ -28,7 +29,7 @@ function Lines(props: { lines: string[] }) {
 }
 
 /** Support, first and last, with its interval. */
-export function Support(props: { results: Results }) {
+export function Support(props: { results: Results; statement: string }) {
   const support = () => props.results.support;
   const last = () => props.results.opinion.at(-1);
   const barLabel = (name: string, bands: Results["support"]["latest"]) =>
@@ -36,6 +37,10 @@ export function Support(props: { results: Results }) {
   return (
     <Detail>
       <View class="gap-6">
+        <If when={props.statement !== ""}>
+          <Text class="max-w-[640px] select-text text-sm leading-5 text-foreground">{`Statement: \u201c${props.statement}\u201d`}</Text>
+        </If>
+        <Doubt warning={doubtAbout(props.results, null)} ofEveryone={supportOfEveryone(support().latest, support().responses)} />
         <If when={props.results.opinion.length > 1}>
           <Part title="First answers">
             <StackedBar bands={support().baseline} label={barLabel("First answers", support().baseline)} />
@@ -52,6 +57,10 @@ export function Support(props: { results: Results }) {
             ...(support().change === null ? [] : [`${sinceFirst(support().change!)}.`]),
           ]}
         />
+        <Part title="Who is behind this">
+          <ResponseCounts last={support().responses} first={support().baselineResponses} source={props.results.finalSource} />
+          <UnclearMeaning as="a position on the statement" />
+        </Part>
       </View>
     </Detail>
   );
@@ -62,6 +71,7 @@ export function Sentiment(props: { results: Results }) {
   const now = () => props.results.sentiment;
   const feeling = (score: number | null) => (score === null ? "None" : signed(score));
   const points = () => props.results.opinion;
+  const compared = () => points().length > 1 && now().baseline !== null;
   return (
     <Detail>
       <View class="gap-5">
@@ -70,6 +80,28 @@ export function Sentiment(props: { results: Results }) {
             {signed(now().mean!)}
             <Text class="text-sm font-normal text-muted-foreground">{` ${(now().label ?? "").toLowerCase()}`}</Text>
           </Text>
+        </If>
+        <If when={moodsOf(props.results).length > 0}>
+          <DataTable label="How people feel">
+            <TableLine head>
+              <HeadCell class="flex-1">People who feel</HeadCell>
+              <If when={compared()}>
+                <HeadCell class="w-[132px]" align="right">First answers</HeadCell>
+              </If>
+              <HeadCell class="w-[132px]" align="right">{points().length > 1 ? pointName(points().at(-1)!) : "First answers"}</HeadCell>
+            </TableLine>
+            <Each of={moodsOf(props.results)} key={({ name }) => name}>
+              {(mood) => (
+                <TableLine>
+                  <Cell class="flex-1">{mood().name}</Cell>
+                  <If when={compared()}>
+                    <Cell class="w-[132px]" align="right">{shareText(mood().first!)}</Cell>
+                  </If>
+                  <Cell class="w-[132px]" align="right">{shareText(mood().latest)}</Cell>
+                </TableLine>
+              )}
+            </Each>
+          </DataTable>
         </If>
         <If when={points().length > 1 && points().some((point) => point.meanSentiment !== null)}>
           <ScoreLine
@@ -97,29 +129,6 @@ export function Sentiment(props: { results: Results }) {
   );
 }
 
-const scoreLine = (name: string, { score, label }: Results["consensus"]): string =>
-  score === null ? `${name}: ${label.toLowerCase()}.` : `${name}: ${decimal(score, 2)}, ${label.toLowerCase()}.`;
-
-/** Whether people agree, and whether those who do not are two camps. */
-export function Agreement(props: { results: Results }) {
-  const lines = () => {
-    const { consensus, polarization } = props.results;
-    return [
-      scoreLine("Agreement", consensus),
-      ...(consensus.note ? [consensus.note] : []),
-      scoreLine("Polarization", polarization),
-      ...(polarization.note ? [polarization.note] : []),
-    ];
-  };
-  return (
-    <If when={props.results.consensus.score !== null} else={<Absent>{`${nobodyAnswered}.`}</Absent>}>
-      <Detail>
-        <Lines lines={lines()} />
-      </Detail>
-    </If>
-  );
-}
-
 /** Who went from which view to which, and who went furthest. */
 export function Changed(props: { results: Results; run: RunStore; missing: string; onShowPerson: (agentId: string) => void }) {
   props.run.needGraph();
@@ -143,8 +152,8 @@ export function Changed(props: { results: Results; run: RunStore; missing: strin
                 <Each of={moved()} key={(person) => person.id}>
                   {(person) => (
                     <TableLine>
-                      <View class="-ml-3 min-w-0 flex-1 items-start">
-                        <Button label={person().name} look="quiet" onPress={() => props.onShowPerson(person().id)} />
+                      <View class="min-w-0 flex-1 items-start">
+                        <Button label={person().name} look="quiet" flush="start" onPress={() => props.onShowPerson(person().id)} />
                       </View>
                       <Stance value={person().from} />
                       <Text class="text-sm text-muted-foreground">to</Text>
@@ -171,21 +180,24 @@ function Stance(props: { value: number }) {
   );
 }
 
-/** The posts others answered and reacted to most. */
-export function Posts(props: { posts: PostView[] | null; missing: string; onShowPerson: (agentId: string) => void }) {
+/** The posts others responded to most, and what each stands out in. */
+export function Posts(props: { posts: NotablePost[]; missing: string; onShowPerson: (agentId: string) => void }) {
   return (
-    <If when={(props.posts?.length ?? 0) > 0} else={<Absent>{props.missing}</Absent>}>
+    <If when={props.posts.length > 0} else={<Absent>{props.missing}</Absent>}>
       <View>
-        <Each of={props.posts ?? []} key={(post) => post.id}>
+        <Each of={props.posts} key={(post) => post.postId}>
           {(post, index) => (
             <View class={`gap-1.5 py-4 ${index() === 0 ? "pt-0" : "border-t border-border"}`}>
-              <Text class="select-text text-sm leading-5 text-foreground">{`\u201c${post().content}\u201d`}</Text>
+              <If when={reasonName(post()) !== null}>
+                <Text class={`${captionText} font-semibold text-muted-foreground`}>{reasonName(post())!}</Text>
+              </If>
+              <Text class="select-text text-sm leading-5 text-foreground">{`\u201c${post().text}\u201d`}</Text>
               <View class="flex-row items-center gap-1.5">
                 <StanceMark stance={post().stance} />
-                <Text class="min-w-0 flex-1 text-[12px] leading-[15px] tabular-nums text-muted-foreground">
+                <Text class={`${captionText} min-w-0 flex-1 tabular-nums text-muted-foreground`}>
                   {`${post().agentName}, ${post().occupation.toLowerCase()}, ${roundName(post().round)} · ${drewText(post())}`}
                 </Text>
-                <Button label="Show person" look="quiet" onPress={() => props.onShowPerson(post().agentId)} />
+                <Button label="Show person" look="quiet" flush="end" onPress={() => props.onShowPerson(post().agentId)} />
               </View>
             </View>
           )}

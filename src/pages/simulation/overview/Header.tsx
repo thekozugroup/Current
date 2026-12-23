@@ -26,7 +26,7 @@ export function Header(props: { simulation: Simulation }) {
         {props.simulation.config.question}
       </Cut>
       <If when={props.simulation.proposition !== ""}>
-        <Cut class="max-w-[760px] select-text text-sm leading-[18px] text-muted-foreground" lines={2}>{`Statement measured: \u201c${props.simulation.proposition}\u201d`}</Cut>
+        <Cut class="max-w-[760px] select-text text-sm text-muted-foreground" lines={2}>{`Statement measured: \u201c${props.simulation.proposition}\u201d`}</Cut>
       </If>
       <Text class="pt-0.5 text-xs text-subtle-foreground">{metaLine(props.simulation)}</Text>
     </View>

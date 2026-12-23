@@ -1,6 +1,6 @@
 import { Text, View } from "nsh";
 import type { Results } from "../../../api/types";
-import { Button } from "../../../ui";
+import { Button, captionText } from "../../../ui";
 import { counted, emotionNames, ofTotal, shareText } from "../../../viz/format";
 import { Bar, LeanTrack } from "../../../viz/marks";
 import { Absent, Entry, QuoteText, Detail } from "./Detail";
@@ -23,15 +23,15 @@ export function Themes(props: { results: Results; running: boolean; onShowPosts:
                 <View class="flex-row flex-wrap items-center gap-x-8 gap-y-2">
                   <View class="flex-row items-center gap-2.5">
                     <Bar share={theme().authors.share} class="w-20" />
-                    <Text class="text-[12px] leading-[15px] tabular-nums text-muted-foreground">
+                    <Text class={`${captionText} tabular-nums text-muted-foreground`}>
                       {`${ofTotal(theme().authors)} people who posted`}
                     </Text>
                   </View>
                   <LeanTrack lean={theme().lean} />
                 </View>
                 <Each of={theme().quotes.slice(0, 1)}>{(quote) => <QuoteText quote={quote()} />}</Each>
-                <View class="-ml-3 items-start">
-                  <Button label={`Show ${counted(theme().posts, "post", "posts")}`} look="quiet" onPress={() => props.onShowPosts(theme().id)} />
+                <View class="items-start">
+                  <Button label={`Show ${counted(theme().posts, "post", "posts")}`} look="quiet" flush="start" onPress={() => props.onShowPosts(theme().id)} />
                 </View>
               </Entry>
             )}

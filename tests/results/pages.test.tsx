@@ -171,13 +171,13 @@ test("the comparison says whether a difference is clear", async () => {
     { name: "Buses", people: 24, drift: 0.7 },
   ];
   const app = await openResults({ runs });
-  await app.waitFor("text:Too small to tell apart at this sample size");
+  await app.waitFor("text:The difference could be chance");
   await app.press("id:compare-a");
   await choose(app, "role:option[Week]");
   await app.waitFor("role:option[Week]", { state: "gone" });
   await app.press("id:compare-b");
   await choose(app, "role:option[Weekends]");
-  await app.waitFor("text:Larger than its interval");
+  await app.waitFor("text:The difference is larger than chance alone would usually give");
 });
 
 test("a space with one finished run has nothing to compare", async () => {
@@ -199,17 +199,17 @@ test("a failed run keeps the endpoint's own words apart from the reason", async 
 
 test("a run nobody answered shows no made up numbers, in the widgets, their details and the table", async () => {
   const app = await openResults({ runs: [{ name: "Silent", silent: true }] });
-  await app.waitFor("text:No answers");
+  await app.waitFor("text:No clear answers");
   await openRun(app, "Silent");
-  await app.waitFor("id:open-support >> text:Nobody gave a usable answer");
+  await app.waitFor("id:open-support >> text:/^Nobody gave a clear answer/");
   for (const [widget, text] of [
-    ["support", "Nobody gave a usable answer."],
+    ["support", "Nobody gave a clear answer."],
     ["sentiment", "Nobody said how they feel."],
-    ["agreement", "Nobody gave a usable answer."],
-    ["changed", "Nobody gave a usable answer."],
+    ["agreement", "Nobody gave a clear answer."],
+    ["changed", "Nobody gave a clear view both before and after"],
     ["themes", "No views to tell where it leans"],
     ["segments", "None"],
-    ["decisions-all", "Nobody answered this in a final poll, so there is no final result."],
+    ["decisions-all", "Nobody gave a clear answer, so there is no final result."],
     ["trust", "Nobody said how sure they are."],
   ]) {
     await app.press(`id:open-${widget}`);

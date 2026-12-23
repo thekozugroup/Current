@@ -1,9 +1,10 @@
 import { cleanup, computed, effect, signal, Text, View, type JSX } from "nsh";
 import { type ApiError, normalizeError, request } from "../../api/client";
-import type { Comparison, FactorDifference, ShareDelta, SimulationSummary } from "../../api/types";
-import { Select } from "../../ui";
-import { changeText, ofTotal, percent, shareText, signedPoints } from "../../viz/format";
+import type { Comparison, ComparisonCaveat, FactorDifference, Responses, ResponsesPair, ShareDelta, SimulationSummary } from "../../api/types";
+import { captionText, Select } from "../../ui";
+import { changeText, inList, isEmpty, leftOutOf, leftOutText, ofTotal, percent, shareText, signedPoints } from "../../viz/format";
 import { Cell, DataTable, HeadCell, TableLine } from "../../viz/DataTable";
+import { Caution, hasLeftOut } from "../../viz/LeftOut";
 
 const factorLine = ({ name, a, b }: FactorDifference): string => `${name}: ${a ?? "not set"} \u2192 ${b ?? "not set"}`;
 /** Two shares can only be told apart when somebody is behind both. */
@@ -11,8 +12,24 @@ const comparable = ({ delta, low, high }: ShareDelta): { delta: number; low: num
   delta === null || low === null || high === null ? null : { delta, low, high };
 const interval = ({ low, high }: { low: number; high: number }): string => `interval ${signedPoints(low)} to ${signedPoints(high)}`;
 const noDifference = "No clear answers to compare";
-const verdict = ({ clear }: ShareDelta): string =>
-  clear ? "Larger than its interval" : "Too small to tell apart at this sample size";
+const sidesOf = ({ a, b }: ResponsesPair): Responses[] => [a, b].filter(hasLeftOut);
+/**
+ * Whether chance could have made the difference, and what else speaks against taking it as it is. The interval only
+ * knows the clear answers, which is said when some are missing.
+ */
+export function verdict({ clear }: Pick<ShareDelta, "clear">, responses: ResponsesPair, caveat: ComparisonCaveat | null): string {
+  if (caveat === "missingAnswers") return caveats.missingAnswers;
+  const found = clear ? "The difference is larger than chance alone would usually give" : "The difference could be chance";
+  const counting = sidesOf(responses).length > 0 ? `${found}, counting clear answers only` : found;
+  return caveat === null ? counting : `${counting}. ${caveats[caveat]}`;
+}
+/** Why a difference cannot be taken as it is. */
+const caveats: Record<ComparisonCaveat, string> = {
+  missingAnswers: "Too many answers are missing to call this a clear difference",
+  partialRun: "At least one of the runs did not finish",
+};
+/** An option's share on one side: "54% \u00b7 13 of 24". */
+const sideText = (share: ShareDelta["a"]): string => (isEmpty(share) ? "None clear" : `${percent(share.share)} \u00b7 ${ofTotal(share)}`);
 
 /** The newest finished simulation comes last, as the one a change led to. */
 export function latestPair(completed: readonly SimulationSummary[]): [string, string] | null {
@@ -23,7 +40,7 @@ export function latestPair(completed: readonly SimulationSummary[]): [string, st
 function Part(props: { title: string; children: JSX.Element }) {
   return (
     <View class="flex-row gap-4">
-      <Text class="w-28 shrink-0 text-[12px] leading-5 text-muted-foreground">{props.title}</Text>
+      <Text class={`${captionText} w-28 shrink-0 text-muted-foreground`}>{props.title}</Text>
       <View class="min-w-0 flex-1 gap-1">{props.children}</View>
     </View>
   );
@@ -31,6 +48,31 @@ function Part(props: { title: string; children: JSX.Element }) {
 
 function Line(props: { children: JSX.Element }) {
   return <Text class="select-text text-sm leading-5 text-foreground">{props.children}</Text>;
+}
+
+/** Who is missing on each side, or that a run has no such counts. A caution where they could change a side. */
+function LeftOutSides(props: { responses: ResponsesPair; from: string; to: string }) {
+  const text = () => {
+    const { a, b } = props.responses;
+    const side = (responses: Responses | null, name: string) =>
+      hasLeftOut(responses) ? [`${leftOutOf(responses)} in \u201c${name}\u201d (${leftOutText(responses)})`] : [];
+    const missing = [...side(a, props.from), ...side(b, props.to)];
+    const uncounted = [...(a === null ? [props.from] : []), ...(b === null ? [props.to] : [])].map((name) => `\u201c${name}\u201d`);
+    return [
+      missing.length > 0 ? `${missing.join(", ")}. The real difference may be another.` : "",
+      uncounted.length > 0 ? `Missing answers were not recorded in ${inList(uncounted)}.` : "",
+    ].filter(Boolean).join(" ");
+  };
+  return (
+    <If when={text() !== ""}>
+      <If
+        when={sidesOf(props.responses).some(({ inDoubt }) => inDoubt)}
+        else={<Text class={`${captionText} tabular-nums text-muted-foreground`}>{text()}</Text>}
+      >
+        <Caution lines={4}>{text()}</Caution>
+      </If>
+    </If>
+  );
 }
 
 /** Two simulations side by side: what was changed, and whether the difference is more than chance. */
@@ -101,14 +143,15 @@ export function Compare(props: { completed: SimulationSummary[] }) {
       <If when={comparison() !== null}>
         <View class="max-w-[760px] gap-5" testID="comparison">
           <View class="gap-1">
-            <Text class="text-[12px] leading-[15px] text-muted-foreground">Difference in support</Text>
+            <Text class={`${captionText} text-muted-foreground`}>Difference in support</Text>
             <Text class="text-2xl font-semibold tabular-nums text-foreground">{comparable(support()) ? changeText(comparable(support())!.delta) : noDifference}</Text>
             <If when={comparable(support()) !== null}>
-              <Text class="text-sm font-medium text-foreground">{verdict(support())}</Text>
+              <Text class="text-sm font-medium text-foreground">{verdict(support(), comparison()!.supportResponses, comparison()!.caveat)}</Text>
             </If>
             <Text class="text-sm tabular-nums leading-5 text-muted-foreground">
               {`${shareText(support().a)} in \u201c${nameOf(comparison()!.a)}\u201d, ${shareText(support().b)} in \u201c${nameOf(comparison()!.b)}\u201d${comparable(support()) ? `, 95% ${interval(comparable(support())!)}` : ""}`}
             </Text>
+            <LeftOutSides responses={comparison()!.supportResponses} from={nameOf(comparison()!.a)} to={nameOf(comparison()!.b)} />
           </View>
           <View class="gap-3">
             <Part title="Changed factors">
@@ -130,22 +173,26 @@ export function Compare(props: { completed: SimulationSummary[] }) {
           <Each of={comparison()!.decisions} key={(decision) => decision.prompt}>
             {(decision) => (
               <View class="gap-1">
-                <Text class="text-sm font-semibold leading-[18px] text-foreground">{decision().prompt}</Text>
+                <Text class="text-sm font-semibold text-foreground">{decision().prompt}</Text>
+                <If when={decision().caveat !== null}>
+                  <Text class="text-sm font-medium text-foreground">{caveats[decision().caveat!]}</Text>
+                </If>
+                <LeftOutSides responses={decision().responses} from={nameOf(comparison()!.a)} to={nameOf(comparison()!.b)} />
                 <DataTable label={decision().prompt}>
                   <TableLine head>
                     <HeadCell class="flex-1">Option</HeadCell>
                     <HeadCell class="w-[104px]">From</HeadCell>
                     <HeadCell class="w-[104px]">To</HeadCell>
-                    <HeadCell class="w-[196px]">Difference in points</HeadCell>
+                    <HeadCell class="w-[196px]">Difference</HeadCell>
                   </TableLine>
                   <Each of={decision().options} key={(option) => option.option}>
                     {(option) => (
                       <TableLine>
                         <Cell class="min-w-0 flex-1">{option().option}</Cell>
-                        <Cell class="w-[104px]">{`${percent(option().change.a.share)} · ${ofTotal(option().change.a)}`}</Cell>
-                        <Cell class="w-[104px]">{`${percent(option().change.b.share)} · ${ofTotal(option().change.b)}`}</Cell>
+                        <Cell class="w-[104px]">{sideText(option().change.a)}</Cell>
+                        <Cell class="w-[104px]">{sideText(option().change.b)}</Cell>
                         <Cell class="w-[196px]" muted={!option().change.clear}>
-                          {comparable(option().change) ? `${signedPoints(option().change.delta!)}, ${interval(comparable(option().change)!)}` : noDifference}
+                          {comparable(option().change) ? `${changeText(option().change.delta!)}, ${interval(comparable(option().change)!)}` : noDifference}
                         </Cell>
                       </TableLine>
                     )}

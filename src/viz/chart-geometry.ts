@@ -23,17 +23,56 @@ export function bandCenters(bands: Bands): number[] {
   });
 }
 
-/** Which labels of a row fit without touching: the first and the last always, the others from the left. */
-export function fittingLabels(boxes: readonly { center: number; width: number }[], gap: number): boolean[] {
-  const last = boxes.length - 1;
-  let end = -Infinity;
-  const lastStart = last > 0 ? boxes[last].center - boxes[last].width / 2 : Infinity;
-  return boxes.map(({ center, width }, at) => {
-    const start = center - width / 2;
-    const fits = at === 0 || at === last || (start >= end + gap && center + width / 2 <= lastStart - gap);
-    if (fits) end = center + width / 2;
-    return fits;
-  });
+const LABEL_SPACE = 8;
+const steps = [1, 2, 3, 4, 5, 10, 20, 50];
+
+/** A label of an axis: the point it is for, its words and the middle of them. */
+export interface AxisLabel {
+  index: number;
+  text: string;
+  center: number;
+}
+
+/**
+ * The labels under the points of a run: its ends by name, and rounds at a regular step, the first of them as "Round 2"
+ * so that the numbers after it can be read as rounds. `x` is where each point is, and the labels stay between `left`
+ * and `right`.
+ */
+export function axisLabels(
+  points: readonly OpinionPoint[],
+  x: readonly number[],
+  [left, right]: readonly [number, number],
+  widthOf: (text: string) => number,
+): AxisLabel[] {
+  const inside = (index: number, text: string): AxisLabel => {
+    const half = widthOf(text) / 2;
+    return { index, text, center: Math.min(Math.max(x[index], left + half), right - half) };
+  };
+  const apart = (a: AxisLabel, b: AxisLabel) =>
+    Math.abs(b.center - a.center) >= (widthOf(a.text) + widthOf(b.text)) / 2 + LABEL_SPACE;
+  const ends = (short: boolean): AxisLabel[] =>
+    points.flatMap((point, index) =>
+      point.stage === "round" ? [] : [inside(index, short ? pointName(point).split(" ")[0] : pointName(point))],
+    );
+  const rounds = points.flatMap(({ stage, round }, index) => (stage === "round" ? [{ round, index }] : []));
+
+  for (const step of steps) {
+    for (const short of [false, true]) {
+      for (let start = 0; start < Math.min(step, rounds.length); start++) {
+        const named = ends(short);
+        const numbers = rounds
+          .filter((_, at) => at >= start && (at - start) % step === 0)
+          .map(({ round, index }, at) => inside(index, at === 0 ? `Round ${round}` : String(round)));
+        const last = points.at(-1)?.stage === "round" ? undefined : named.at(-1);
+        // The last number gives way to the name of the end.
+        if (last && numbers.length > 1 && !apart(numbers.at(-1)!, last)) numbers.pop();
+        const labels = [...named, ...numbers].sort((a, b) => a.index - b.index);
+        if (labels.every((label, at) => at === 0 || apart(labels[at - 1], label))) return labels;
+      }
+    }
+  }
+  const named = ends(true);
+  return named.every((label, at) => at === 0 || apart(named[at - 1], label)) ? named : named.slice(0, 1);
 }
 
 /** The point of `xs` nearest to `x`. */
@@ -49,7 +88,7 @@ const inWords: Record<Band, string> = { support: "supported", neutral: "were neu
 
 /** One point's three shares in words. */
 export const pointSummary = (point: OpinionPoint): string =>
-  isEmpty(point.bands.support) ? `${pointName(point)}: no answers` : `${pointName(point)}: ${bandOrder
+  isEmpty(point.bands.support) ? `${pointName(point)}: no clear answers` : `${pointName(point)}: ${bandOrder
     .map((band) => `${percent(point.bands[band].share)} (${ofTotal(point.bands[band])}) ${inWords[band]} it`)
     .join(", ")}`;
 

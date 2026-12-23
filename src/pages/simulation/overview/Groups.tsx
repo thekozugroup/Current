@@ -1,35 +1,36 @@
 import { Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
+import { captionText } from "../../../ui";
 import type { Results, SegmentResult, VoiceGap } from "../../../api/types";
 import { ActivityChart } from "../../../viz/ActivityChart";
-import { counted, ofTotal, percent, shareText, signed, signedPoints } from "../../../viz/format";
+import { changeText, counted, ofTotal, percent, shareText, signed } from "../../../viz/format";
 import { Bar, StanceMark } from "../../../viz/marks";
 import { focusRing } from "../../../ui/styles";
 import { Cell, DataTable, HeadCell, TableLine, WideCell } from "../../../viz/DataTable";
+import { weightedShare } from "../dashboard/readings";
 import { Absent, Detail } from "./Detail";
 
 const supportOf = (segment: SegmentResult): string =>
   segment.countsOnly ? ofTotal(segment.bands.support) : shareText(segment.bands.support);
 
 const changeOf = ({ countsOnly, supportChange }: SegmentResult): string =>
-  countsOnly || supportChange === null ? "" : signedPoints(supportChange);
+  countsOnly || supportChange === null ? "" : changeText(supportChange);
 
-/** How the groups of the population differ. */
+/** How the groups of people differ. */
 export function Segments(props: { results: Results }) {
   const small = () => props.results.segments.some((segment) => segment.countsOnly);
   const changes = () => props.results.segments.some((segment) => changeOf(segment) !== "");
   const choices = () => props.results.segments.some((segment) => segment.topDecision !== null);
   return (
-    <If when={props.results.segments.length > 1} else={<Absent>This population is not divided into segments.</Absent>}>
-      <Detail note={small() ? "Segments under 10 people show counts only: a percentage would say more than so few answers can." : undefined}
-      >
+    <If when={props.results.segments.length > 1} else={<Absent>The people are not divided into segments.</Absent>}>
+      <Detail note={small() ? "Segments under 10 people show counts only: a percentage would say more than so few answers can." : undefined}>
         <DataTable label="Segments">
           <TableLine head>
             <HeadCell class="flex-1">Segment</HeadCell>
             <HeadCell class="w-[52px]" align="right">People</HeadCell>
             <HeadCell class="w-[124px] pl-3 @[760px]:w-[212px]">Support</HeadCell>
             <If when={changes()}>
-              <HeadCell class="w-[52px]" align="right">Change</HeadCell>
+              <HeadCell class="w-[84px]" align="right">Change</HeadCell>
             </If>
             <HeadCell class="w-[64px]" align="right">Sentiment</HeadCell>
             <If when={choices()}>
@@ -48,7 +49,7 @@ export function Segments(props: { results: Results }) {
                   </If>
                 </WideCell>
                 <If when={changes()}>
-                  <Cell class="w-[52px]" align="right">{changeOf(segment())}</Cell>
+                  <Cell class="w-[84px]" align="right">{changeOf(segment())}</Cell>
                 </If>
                 <Cell class="w-[64px]" align="right">{segment().sentiment === null ? "None" : signed(segment().sentiment!)}</Cell>
                 <If when={choices()}>
@@ -75,9 +76,9 @@ export function Voices(props: { results: Results; missing: string; onShowPerson:
   const segmentName = (id: string | null) => props.results.segments.find((segment) => segment.id === id)?.name;
   return (
     <If when={props.results.voices.top.length > 0} else={<Absent>{props.missing}</Absent>}>
-      <Detail note="Measures attention, not persuasion.">
-        <DataTable label="Who the discussion formed around">
-          <Each of={props.results.voices.top.slice(0, 5)} key={(voice) => voice.agentId}>
+      <Detail note={`${weightedShare}. It measures attention, not persuasion.`}>
+        <DataTable label="Leading voices">
+          <Each of={props.results.voices.top} key={(voice) => voice.agentId}>
             {(voice) => (
               <TableLine>
                 <View class="size-[9px]">
@@ -91,16 +92,19 @@ export function Voices(props: { results: Results; missing: string; onShowPerson:
                   >
                     <Text class="text-sm font-medium text-foreground group-hover:underline">{voice().name}</Text>
                   </BaseButton>
-                  <Text class="text-[12px] leading-[15px] text-muted-foreground">
+                  <Text class={`${captionText} text-muted-foreground`}>
                     {[voice().occupation, segmentName(voice().segmentId)].filter(Boolean).join(" · ")}
                   </Text>
                 </View>
-                <Text class="shrink-0 text-[12px] leading-[15px] tabular-nums text-muted-foreground">
+                <Text class={`${captionText} shrink-0 tabular-nums text-muted-foreground`}>
                   {[
                     counted(voice().replies, "reply", "replies"),
                     counted(voice().agrees, "agreement", "agreements"),
                     counted(voice().disagrees, "disagreement", "disagreements"),
                   ].join(" · ")}
+                </Text>
+                <Text class="w-10 shrink-0 text-right text-sm font-medium tabular-nums text-foreground">
+                  {percent(voice().share)}
                 </Text>
               </TableLine>
             )}

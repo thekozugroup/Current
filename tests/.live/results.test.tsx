@@ -19,12 +19,32 @@ async function openSample(colorScheme: "light" | "dark"): Promise<App> {
 }
 const pointOf = (app: App) => app.accessibility("id:frame-name")?.name;
 
+test("the sample grades nothing, leaves nobody out, and its leading answers and themes are read without the pointer", async () => {
+  const app = await openSample("light");
+  await app.waitFor("id:open-trust >> text:Example data. Nothing was checked.");
+  await app.waitFor("id:open-agreement >> text:/agreement$|views$|^Divided$/");
+  expect(app.count("text:/left out|unclear|no reply/")).toBe(0);
+  expect(app.count("id:open-themes >> text:/^and \\d+ more$/")).toBe(0);
+  const readable = [
+    "id:open-decisions-all >> text:Someone standing by to help at the machines",
+    ...[0, 1, 2].map((nth) => `id:open-themes >> text:/^[A-Z].{8,}/ >> nth=${nth}`),
+  ];
+  for (const selector of readable) {
+    await app.hover(selector);
+    const name = app.accessibility(selector)!.name!;
+    const shown = app.texts().filter((text) => text === name).length;
+    // A tooltip with the whole text would show it once more.
+    await app.wait(1_200);
+    expect(`${name}: ${app.texts().filter((text) => text === name).length - shown} tooltips`).toBe(`${name}: 0 tooltips`);
+  }
+}, 60_000);
+
 for (const colorScheme of ["light", "dark"] as const) {
   for (const size of [{ width: 880, height: 1660 }, { width: 1600, height: 1100 }]) {
     test(`the sample at ${size.width}, ${colorScheme}`, async () => {
       const app = await openSample(colorScheme);
       await app.setViewport(size.width, size.height);
-      await app.waitFor("id:open-posts >> text:/repl(y|ies), \\d+ reactions?$/");
+      await app.waitFor("id:open-posts >> text:/: most (replies|agreement|disagreement), \\d+$/");
       await app.wait(300);
       await shoot(app, `results-dash-sample-${size.width}-${colorScheme}`);
     }, 60_000);
@@ -39,7 +59,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     ];
     for (const widget of widgets) expect(app.count(`id:widget-${widget}`)).toBe(1);
     await app.waitFor("id:open-support >> text:14 of 28");
-    await app.waitFor("id:open-posts >> text:/repl(y|ies), \\d+ reactions?$/");
+    await app.waitFor("id:open-posts >> text:/: most (replies|agreement|disagreement), \\d+$/");
     await app.scroll("id:overview", 1200);
     await app.wait(300);
     await shoot(app, `results-dash-sample-${colorScheme}-2`);
@@ -54,7 +74,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     }
     await app.press("role:tab[Simulation]");
     await app.waitFor("id:scrubber");
-    await app.waitFor("text:/^28 people · /");
+    await app.waitFor("id:inputs-outputs >> text:/^28 people in /");
     await app.wait(400);
     await shoot(app, `results-sample-${colorScheme}-graph`);
     // The first answers, six rounds and the final poll.

@@ -1,5 +1,6 @@
 import { Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
+import { captionText } from "../../../ui";
 import type { PostView } from "../../../api/types";
 import { focusRing } from "../../../ui/styles";
 import { counted, roundName } from "../../../viz/format";
@@ -33,7 +34,7 @@ export function PostRow(props: {
         <StanceMark stance={props.post.stance} />
         <If
           when={!!props.onSelectAuthor}
-          else={<Text class="text-[12px] leading-[15px] text-muted-foreground">{sentenceCase(roundName(props.post.round))}</Text>}
+          else={<Text class={`${captionText} text-muted-foreground`}>{sentenceCase(roundName(props.post.round))}</Text>}
         >
           <BaseButton
             accessibilityLabel={`Show ${props.post.agentName}`}
@@ -46,7 +47,7 @@ export function PostRow(props: {
         </If>
       </View>
       <If when={props.post.parent !== null}>
-        <Cut class="text-[12px] leading-[15px] text-subtle-foreground">{`To ${props.post.parent!.agentName}: ${props.post.parent!.excerpt}`}</Cut>
+        <Cut class={`${captionText} text-subtle-foreground`}>{`To ${props.post.parent!.agentName}: ${props.post.parent!.excerpt}`}</Cut>
       </If>
       <Text class="select-text text-sm leading-5 text-foreground">{props.post.content}</Text>
       <If when={footer() !== "" && (!!props.onSelectAuthor || received(props.post) !== "")}>

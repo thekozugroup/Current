@@ -1,9 +1,11 @@
 import { Text, View } from "nsh";
 import type { Decision, Results } from "../../../api/types";
-import { changeText, isEmpty, percent, plain, scaleRange, shareText, signed } from "../../../viz/format";
+import { changeText, isEmpty, nobodyAnswered, percent, plain, scaleRange, shareText, signed } from "../../../viz/format";
 import { Histogram } from "../../../viz/Histogram";
 import { Bar, ChangeMark } from "../../../viz/marks";
+import { doubtAbout } from "../dashboard/readings";
 import { Absent, Entry, QuoteText, Detail } from "./Detail";
+import { Doubt, ResponseCounts, topOfEveryone, UnclearMeaning } from "./Responses";
 
 type Choice = Extract<Decision, { kind: "choice" }>;
 type Scale = Extract<Decision, { kind: "scale" }>;
@@ -12,8 +14,11 @@ type Open = Extract<Decision, { kind: "open" }>;
 const quotesPerGroup = 2;
 
 /** Why an outcome has no final result. */
-const pending = (running: boolean): string =>
-  running ? "Appears when the run finishes." : "Nobody answered this in a final poll, so there is no final result.";
+const pending = (running: boolean, { responses }: Decision): string => {
+  if (running) return "Appears when the run finishes.";
+  if (responses && responses.asked > 0) return `${nobodyAnswered}, so there is no final result.`;
+  return "Nobody answered this in a final poll, so there is no final result.";
+};
 
 function ChoiceResult(props: { decision: Choice; running: boolean }) {
   const final = () => props.decision.options.some((option) => option.latest !== null);
@@ -23,10 +28,10 @@ function ChoiceResult(props: { decision: Choice; running: boolean }) {
       .sort((a, b) => b.shown.share - a.shown.share);
   const answered = () => options().some(({ shown }) => !isEmpty(shown));
   return (
-    <If when={answered()} else={<Absent>{pending(props.running)}</Absent>}>
+    <If when={answered()} else={<Absent>{pending(props.running, props.decision)}</Absent>}>
       <View class="gap-2.5">
         <If when={!final()}>
-          <Absent>{`${pending(props.running)} These are the first answers.`}</Absent>
+          <Absent>{`${pending(props.running, props.decision)} These are the first answers.`}</Absent>
         </If>
         <Each of={options()} key={(option) => option.option}>
           {(option) => (
@@ -51,7 +56,7 @@ function ChoiceResult(props: { decision: Choice; running: boolean }) {
 }
 
 const scaleChange = (change: number): string =>
-  Math.abs(change) < 0.05 ? "No change from first answers" : `${signed(change, 1)} from first answers`;
+  Math.abs(change) < 0.05 ? "No change since the first answers" : `${signed(change, 1)} since the first answers`;
 
 function ScaleResult(props: { decision: Scale; running: boolean }) {
   const end = (value: number, label: string | null) => (label ? `${plain(value)}, ${label.toLowerCase()}` : plain(value));
@@ -61,8 +66,8 @@ function ScaleResult(props: { decision: Scale; running: boolean }) {
       else={
         <Absent>
           {props.decision.baselineMean === null
-            ? pending(props.running)
-            : `${pending(props.running)} The mean of the first answers was ${plain(props.decision.baselineMean)} ${scaleRange(props.decision)}.`}
+            ? pending(props.running, props.decision)
+            : `${pending(props.running, props.decision)} The mean of the first answers was ${plain(props.decision.baselineMean)} ${scaleRange(props.decision)}.`}
         </Absent>
       }
     >
@@ -99,7 +104,7 @@ function ScaleResult(props: { decision: Scale; running: boolean }) {
 function OpenResult(props: { decision: Open; running: boolean }) {
   const loose = () => props.decision.ungrouped.slice(0, quotesPerGroup);
   return (
-    <If when={props.decision.answered > 0} else={<Absent>{pending(props.running)}</Absent>}>
+    <If when={props.decision.answered > 0} else={<Absent>{pending(props.running, props.decision)}</Absent>}>
       <View class="gap-5">
         <Each of={props.decision.groups} key={(group) => group.label}>
           {(group) => (
@@ -136,7 +141,7 @@ export function Decisions(props: { results: Results; running: boolean; outcome: 
   return (
     <If
       when={shown().length > 0}
-      else={<Absent>No outcomes were defined. In a copy of this simulation, add them under Outcomes in its setup.</Absent>}
+      else={<Absent>No outcomes were defined. To add some, duplicate this simulation.</Absent>}
     >
       <Detail>
         <View class="-mb-5">
@@ -152,10 +157,15 @@ export function Decisions(props: { results: Results; running: boolean; outcome: 
                 <If when={decision().kind === "open"}>
                   <OpenResult decision={decision() as Open} running={props.running} />
                 </If>
+                <Doubt warning={doubtAbout(props.results, decision().outcomeId)} ofEveryone={topOfEveryone(decision())} />
+                <ResponseCounts last={decision().responses} first={decision().baselineResponses} source={props.results.finalSource} />
               </Entry>
             )}
           </Each>
         </View>
+        <If when={shown().some(({ responses, baselineResponses }) => responses !== null || baselineResponses !== null)}>
+          <UnclearMeaning as="one of the options or a number on the scale" />
+        </If>
       </Detail>
     </If>
   );

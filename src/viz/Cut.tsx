@@ -9,6 +9,10 @@ function widthOf(character: string): number {
   return /[A-Z0-9+]/.test(character) ? 0.67 : 0.58;
 }
 
+/** About how wide a text is at a type size. The runtime measures only what is drawn. */
+export const textWidth = (text: string, size: number): number =>
+  [...text.trim()].reduce((sum, character) => sum + widthOf(character) * size, 0);
+
 /**
  * Whether a line was cut. Its `text` is all there was left to show, also when only a part of it was drawn, so
  * a line that is drawn much narrower than its text would be was cut.
@@ -17,19 +21,18 @@ export function isCut({ text, bounds, capHeight }: TextLayoutLine): boolean {
   const { width, height } = bounds.size;
   // Capitals of the system fonts are 0.73 em high.
   const size = capHeight > 0 ? capHeight / 0.73 : height / 1.3;
-  const needed = [...text.trim()].reduce((sum, character) => sum + widthOf(character) * size, 0);
-  return needed > width * 1.06;
+  return textWidth(text, size) > width * 1.06;
 }
 
-/** Text of at most `lines` lines. When that cuts it, resting the pointer on it shows all of it. */
-export function Cut(props: { children: string; class?: string; lines?: number; role?: "header"; testID?: string }) {
+/** Text of at most `lines` lines, which takes `grow` parts of a row when given. When that cuts it, resting the pointer on it shows all of it. */
+export function Cut(props: { children: string; class?: string; lines?: number; grow?: number; role?: "header"; testID?: string }) {
   const cut = signal(false);
   return (
     <Text
       role={props.role}
       testID={props.testID}
       class={props.class}
-      style={{ numberOfLines: props.lines ?? 1 }}
+      style={{ numberOfLines: props.lines ?? 1, ...(props.grow ? { flexGrow: props.grow, flexBasis: 0 } : {}) }}
       tooltip={cut() ? <Tooltip label={props.children} placement="top" /> : undefined}
       onTextLayout={({ lines }) => {
         const last = lines.at(-1);

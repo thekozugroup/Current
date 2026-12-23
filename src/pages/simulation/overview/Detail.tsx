@@ -1,4 +1,5 @@
 import { Text, View, type JSX } from "nsh";
+import { captionText } from "../../../ui";
 import type { Quote } from "../../../api/types";
 import { roundName } from "../../../viz/format";
 import { StanceMark } from "../../../viz/marks";
@@ -9,7 +10,7 @@ export function Detail(props: { note?: string; action?: JSX.Element; children: J
     <View class="gap-3">
       <If when={!!props.note || !!props.action}>
         <View class="flex-row items-center justify-between gap-4">
-          <Text class="min-w-0 flex-1 text-[12px] leading-[15px] text-muted-foreground">{props.note ?? ""}</Text>
+          <Text class={`${captionText} min-w-0 flex-1 text-muted-foreground`}>{props.note ?? ""}</Text>
           {props.action}
         </View>
       </If>
@@ -35,7 +36,7 @@ export function Entry(props: { title: string; detail?: string; first: boolean; a
   return (
     <View class={`gap-x-10 gap-y-3 py-5 @[760px]:flex-row ${props.first ? "pt-1" : "border-t border-border"}`}>
       <View class="gap-1 @[760px]:w-[300px]">
-        <Text class="text-sm font-semibold leading-[18px] text-foreground">{props.title}</Text>
+        <Text class="text-sm font-semibold text-foreground">{props.title}</Text>
         <If when={!!props.detail}>
           <Text class="text-sm leading-5 text-muted-foreground">{props.detail!}</Text>
         </If>
@@ -70,8 +71,8 @@ export function EndpointWords(props: { text: string | null }) {
   return (
     <If when={!!props.text}>
       <View testID="endpoint-words" class="max-w-[640px] gap-0.5 border-l border-border pl-3">
-        <Text class="text-[12px] leading-[15px] text-muted-foreground">The endpoint answered:</Text>
-        <Text class="select-text text-[12px] leading-[17px] text-muted-foreground">{`\u201c${props.text}\u201d`}</Text>
+        <Text class={`${captionText} text-muted-foreground`}>The endpoint answered:</Text>
+        <Text class={`${captionText} select-text text-muted-foreground`}>{`\u201c${props.text}\u201d`}</Text>
       </View>
     </If>
   );

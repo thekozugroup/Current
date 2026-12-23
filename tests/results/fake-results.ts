@@ -19,13 +19,18 @@ import type {
   Graph,
   GraphFrame,
   Headline,
+  Moods,
+  NotablePost,
+  NotableReason,
   Outcome,
   Phase,
   PostView,
   Progress,
   Quote,
   Responses,
+  ResponsesPair,
   Results,
+  Score,
   RouteName,
   Routes,
   RunState,
@@ -39,6 +44,7 @@ import type {
   Stage,
   ThemeResult,
   Usage,
+  Warning,
 } from "../../src/api/types";
 import { fakeCore } from "../fake-core";
 
@@ -64,6 +70,8 @@ export interface FakeRun {
   unclear?: Unclear;
   /** Set for a run stored before the core counted who is missing: those counts are `null`. */
   uncounted?: boolean;
+  /** Whether it is the example that was written by hand. */
+  sample?: boolean;
   /** How many progress requests a running simulation takes for each step. It stands still without this. */
   pace?: number;
 }
@@ -167,14 +175,65 @@ const outcomeList: Outcome[] = [
 const news = "The council publishes traffic counts from a trial week.";
 const proposition = "Harbour Street should be closed to cars.";
 
-/** Who is behind a share, of everyone who was asked. */
-const responsesOf = (asked: number, clear: number, noReply = 0): Responses => ({ asked, clear, unclear: asked - clear - noReply, noReply });
-/** The core's rule and words for a question whose missing people could change its reading. */
-function missingAnswers(responses: Responses, gap: number, about: string, outcomeId: string | null) {
-  const missing = responses.asked - responses.clear;
-  if (missing === 0 || (missing < responses.asked * 0.1 && missing < gap)) return [];
-  const message = `${missing} of ${responses.asked} people gave no clear answer ${about}. They are left out of the shares, so the real split may differ.`;
-  return [{ kind: "missingAnswers" as const, message, outcomeId }];
+/**
+ * Who is behind a share, of everyone who was asked. As in the core, a question is in doubt when a tenth of them are
+ * missing, or as many as lie between the two counts that are compared.
+ */
+function responsesOf(asked: number, clear: number, noReply = 0, gap = Infinity): Responses {
+  const missing = asked - clear;
+  return { asked, clear, unclear: missing - noReply, noReply, inDoubt: missing > 0 && (missing * 10 >= asked || missing >= gap) };
+}
+/** How far the first count is ahead of the second. */
+function leadOf(counts: number[]): number {
+  const [first, second] = [...counts].sort((a, b) => b - a);
+  return second === undefined ? Infinity : first - second;
+}
+/** The core's words for every question of the last poll whose missing people could change its reading. */
+function missingAnswers({ support, decisions }: Pick<Results, "support" | "decisions">): Warning[] {
+  const warning = ({ asked, clear }: Responses, about: string, outcomeId: string | null, kept = "shares, so the real split may differ"): Warning => ({
+    kind: "missingAnswers",
+    message: `${asked - clear} of ${asked} people gave no clear answer ${about}. They are left out of the ${kept}.`,
+    outcomeId,
+  });
+  return [
+    ...(support.responses.inDoubt ? [warning(support.responses, "on whether they support the statement", null)] : []),
+    ...decisions.flatMap(({ kind, prompt, outcomeId, responses }) =>
+      responses?.inDoubt
+        ? [warning(responses, `to \u201c${prompt}\u201d`, outcomeId, kind === "scale" ? "mean, so the real one may differ" : undefined)]
+        : [],
+    ),
+  ];
+}
+
+/** People by how they feel, with the limits of the core's label. */
+function moodsOf(states: AgentState[]): Moods | null {
+  const felt = states.map(({ sentiment }) => sentiment).filter((sentiment) => sentiment !== null);
+  if (felt.length === 0) return null;
+  const share = (is: (sentiment: number) => boolean) => shareOf(felt.filter(is).length, felt.length);
+  return { positive: share((one) => one >= 0.2), neutral: share((one) => Math.abs(one) < 0.2), negative: share((one) => one <= -0.2) };
+}
+
+const scoreOf = ({ replies, agrees, disagrees }: Pick<PostView, "replies" | "agrees" | "disagrees">): number => replies * 2 + agrees + disagrees / 2;
+
+/** The posts that drew the most, each once, for the first reason that holds. */
+function notableOf(posts: PostView[]): NotablePost[] {
+  const ranked = posts.filter((post) => scoreOf(post) > 0).sort((a, b) => scoreOf(b) - scoreOf(a) || a.seq - b.seq);
+  const found = new Map<PostView, NotableReason>();
+  const reasons: [NotableReason, (post: PostView) => number][] = [
+    ["mostReplies", ({ replies }) => replies],
+    ["mostAgreement", ({ agrees }) => agrees],
+    ["mostDisagreement", ({ disagrees }) => disagrees],
+  ];
+  for (const [reason, count] of reasons) {
+    const most = Math.max(0, ...ranked.map(count));
+    const holders = ranked.filter((post) => most > 0 && count(post) === most);
+    const post = holders.find((one) => !found.has(one));
+    if (post) found.set(post, reason);
+  }
+  for (const post of ranked) if (found.size < 5 && !found.has(post)) found.set(post, "nextByScore");
+  return [...found].map(([{ id, agentId, agentName, occupation, round, content, stance, replies, agrees, disagrees }, reason]) => ({
+    postId: id, reason, agentId, agentName, occupation, round, text: content, stance, replies, agrees, disagrees,
+  }));
 }
 
 /** The whole run, of which a simulation shows what it has reached. */
@@ -345,7 +404,7 @@ const quotesOf = (posts: PostView[], count: number): Quote[] =>
     .slice(0, count)
     .map(({ agentId, agentName, content, id, round, stance }) => ({ agentId, agentName, text: content, postId: id, round, stance }));
 
-const noScore = { score: null, label: "No clear answers", note: null };
+const noScore: Score = { score: null, label: "No clear answers", note: null };
 
 /** The same results had nobody given a clear answer: what the core reports as `null`, and shares of nobody. */
 function withoutAnswers(results: Results): Results {
@@ -354,21 +413,23 @@ function withoutAnswers(results: Results): Results {
   const { planned } = results.reliability;
   const allMissing = responsesOf(planned, 0, planned);
   const missing = { responses: allMissing, baselineResponses: allMissing };
+  const support = { latest: none, baseline: none, change: null, responses: allMissing, baselineResponses: allMissing };
+  const decisions = results.decisions.map((decision): Decision => {
+    if (decision.kind === "choice") {
+      const options = decision.options.map(({ option }) => ({ option, baseline: nobody, latest: nobody, change: null }));
+      return { ...decision, ...missing, options, top: null, segments: [] };
+    }
+    if (decision.kind === "open") return { ...decision, responses: allMissing, answered: 0, groups: [], ungrouped: [] };
+    const distribution = decision.distribution.map((bin) => ({ ...bin, count: 0 }));
+    return { ...decision, ...missing, answered: 0, mean: null, median: null, baselineMean: null, change: null, distribution, segments: [] };
+  });
   return {
     ...results,
     answered: 0,
-    support: { latest: none, baseline: none, change: null, responses: allMissing, baselineResponses: allMissing },
-    opinion: results.opinion.map((point) => ({ ...point, bands: none, meanSentiment: null })),
-    decisions: results.decisions.map((decision): Decision => {
-      if (decision.kind === "choice") {
-        const options = decision.options.map(({ option }) => ({ option, baseline: nobody, latest: nobody, change: null }));
-        return { ...decision, ...missing, options, top: null, segments: [] };
-      }
-      if (decision.kind === "open") return { ...decision, responses: allMissing, answered: 0, groups: [], ungrouped: [] };
-      const distribution = decision.distribution.map((bin) => ({ ...bin, count: 0 }));
-      return { ...decision, ...missing, answered: 0, mean: null, median: null, baselineMean: null, change: null, distribution, segments: [] };
-    }),
-    sentiment: { mean: null, baselineMean: null, label: null, emotions: results.sentiment.emotions.map((one) => ({ ...one, share: nobody })) },
+    support,
+    decisions,
+    opinion: results.opinion.map((point) => ({ ...point, bands: none, meanSentiment: null, consensus: noScore })),
+    sentiment: { mean: null, baselineMean: null, label: null, positive: null, neutral: null, negative: null, baseline: null, emotions: results.sentiment.emotions.map((one) => ({ ...one, share: nobody })) },
     consensus: noScore,
     polarization: noScore,
     mindsChanged: null,
@@ -385,6 +446,7 @@ function withoutAnswers(results: Results): Results {
       warnings: [
         ...results.reliability.warnings,
         { kind: "lowCoverage", message: `Only 0 of ${planned} people gave a clear answer, so these numbers say very little.`, outcomeId: null },
+        ...missingAnswers({ support, decisions }),
       ],
     },
   };
@@ -421,6 +483,7 @@ class Run {
       analysis: true,
       pace: 0,
       silent: false,
+      sample: false,
       unclear: {},
       uncounted: false,
       ...run,
@@ -557,7 +620,7 @@ class Run {
       brief: "",
       providerName: draft ? null : "OpenAI",
       model: draft ? null : "gpt-5-mini",
-      sample: false,
+      sample: this.run.sample ?? false,
       externalKey: null,
       createdAt: now,
       updatedAt: now,
@@ -576,7 +639,9 @@ class Run {
     const answersOf = (states: AgentState[]) => states.map((state) => state.answers[outcomeId]);
     const compared = last !== null && last !== first;
     const known = (states: AgentState[]) => states.filter((state) => state.answers[outcomeId] !== undefined).length;
-    const behind = (states: AgentState[] | null) => (states && !this.run.uncounted ? responsesOf(states.length, known(states)) : null);
+    const lead = (states: AgentState[]) =>
+      outcome.kind === "choice" ? leadOf(outcome.options.map((option) => answersOf(states).filter((one) => one === option).length)) : Infinity;
+    const behind = (states: AgentState[] | null) => (states && !this.run.uncounted ? responsesOf(states.length, known(states), 0, lead(states)) : null);
     const responses = behind(last);
     const baselineResponses = behind(first);
     const bySegment = (answer: (states: AgentState[]) => { counts: number[]; mean: number | null }) =>
@@ -676,7 +741,10 @@ class Run {
     const noise = shareOf(Math.round(both.length * 0.1), both.length);
     const detectable = moved / both.length > noise.high;
     const noReply = this.run.unclear.noReply ?? 0;
-    const behind = (states: AgentState[]) => responsesOf(states.length, states.filter(({ stance }) => stance !== null).length, noReply);
+    const behind = (states: AgentState[]) => {
+      const { support, oppose } = bandsOf(stancesOf(states));
+      return responsesOf(states.length, support.total, noReply, Math.abs(support.count - oppose.count));
+    };
     const completed = this.status === "completed";
     const analysis = completed && this.run.analysis;
     const sentiment = mean(last.states.map((state) => state.sentiment ?? 0));
@@ -690,11 +758,24 @@ class Run {
         name: agent.name,
         occupation: agent.occupation,
         segmentId: agent.segmentId,
-        score: received.replies * 2 + received.agrees + received.disagrees / 2,
+        score: scoreOf(received),
         ...received,
         stance: last.states[index].stance,
       };
     });
+    const allScores = voices.reduce((sum, { score }) => sum + score, 0);
+    const topVoices = voices
+      .filter(({ score }) => score > 0)
+      .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
+      .slice(0, 8)
+      .map((voice) => ({ ...voice, share: voice.score / allScores }));
+    // The people come a little closer to each other at every point.
+    const consensusAt = (index: number): Score => {
+      if (isNobody(bandsOf(stancesOf(reached[index].states)))) return noScore;
+      const score = 0.41 - 0.02 * (reached.length - 1 - index);
+      return { score, label: score < 0.4 ? "Divided" : "Mixed views", note: null };
+    };
+    const moods = moodsOf(last.states);
     const rounds = reached
       .filter((point) => point.stage === "round")
       .map(({ round, states }) => {
@@ -728,40 +809,38 @@ class Run {
       warnings.push({ kind: "incomplete", message: "The run did not finish, so these numbers are partial.", outcomeId: null });
     }
     const decisions = this.world.outcomes.map((outcome) => this.decision(outcome, first, final));
-    if (!this.run.silent) {
-      const { support, oppose } = latest;
-      warnings.push(...missingAnswers(behind(last.states), Math.abs(support.count - oppose.count), "on whether they support the statement", null));
-      for (const decision of decisions) {
-        if (decision.kind !== "choice" || !decision.responses) continue;
-        const [most, second] = decision.options.map(({ latest }) => latest?.count ?? 0).sort((a, b) => b - a);
-        warnings.push(...missingAnswers(decision.responses, most - (second ?? 0), `to \u201c${decision.prompt}\u201d`, decision.outcomeId));
-      }
-    }
+    const support = { latest, baseline, change, responses: behind(last.states), baselineResponses: behind(first) };
+    if (!this.run.silent) warnings.push(...missingAnswers({ support, decisions }));
     return {
       simulationId: this.id,
       status: this.status,
       finalSource: final && all.length > 1 ? "poll" : last.stage === "round" ? "lastRound" : "baseline",
       answered: agents.length,
-      support: { latest, baseline, change, responses: behind(last.states), baselineResponses: behind(first) },
-      opinion: reached.map(({ stage, round, events, states }) => ({
+      support,
+      opinion: reached.map(({ stage, round, events, states }, index) => ({
         stage,
         round,
         label: stage,
         events,
         bands: bandsOf(stancesOf(states)),
         meanSentiment: mean(states.map((state) => state.sentiment ?? 0)),
+        consensus: consensusAt(index),
       })),
       decisions,
       sentiment: {
         mean: sentiment,
         baselineMean: mean(first.map((state) => state.sentiment ?? 0)),
         label: sentiment >= 0.2 ? "Positive" : sentiment <= -0.2 ? "Negative" : "Mixed",
+        positive: moods && moods.positive,
+        neutral: moods && moods.neutral,
+        negative: moods && moods.negative,
+        baseline: moodsOf(first),
         emotions: emotions.map((emotion) => ({
           emotion,
           share: shareOf(last.states.filter((state) => state.emotion === emotion).length, agents.length),
         })),
       },
-      consensus: isNobody(latest) ? noScore : { score: 0.41, label: "Mixed views", note: null },
+      consensus: consensusAt(reached.length - 1),
       polarization: isNobody(latest) ? noScore : { score: 0.58, label: "High", note: null },
       mindsChanged:
         reached.length < 2 || both.length === 0
@@ -800,7 +879,8 @@ class Run {
           countsOnly: after.support.total < 5,
         };
       }),
-      voices: { top: rounds.length > 0 ? voices.sort((a, b) => b.score - a.score).slice(0, 5) : [], gap: null },
+      voices: { top: topVoices, gap: null },
+      notablePosts: notableOf(posts),
       engagement: {
         posts: posts.filter((post) => post.kind === "post").length,
         replies: posts.filter((post) => post.kind === "reply").length,
@@ -913,17 +993,22 @@ class Run {
   }
 }
 
-function difference(a: Share, b: Share): ShareDelta {
+const inDoubt = ({ a, b }: ResponsesPair): boolean => !!a?.inDoubt || !!b?.inDoubt;
+
+function difference(a: Share, b: Share, behind: ResponsesPair): ShareDelta {
   if (a.total === 0 || b.total === 0) return { a, b, delta: null, low: null, high: null, clear: false };
   const delta = b.share - a.share;
   const low = delta - Math.hypot(b.share - b.low, a.high - a.share);
   const high = delta + Math.hypot(b.high - b.share, a.share - a.low);
-  return { a, b, delta, low, high, clear: low > 0 || high < 0 };
+  return { a, b, delta, low, high, clear: !inDoubt(behind) && (low > 0 || high < 0) };
 }
 
 function compare(a: Run, b: Run): Comparison {
   const [first, second] = [a.results()!, b.results()!];
-  const support = difference(first.support.latest.support, second.support.latest.support);
+  const supportResponses = { a: a.run.uncounted ? null : first.support.responses, b: b.run.uncounted ? null : second.support.responses };
+  const support = difference(first.support.latest.support, second.support.latest.support, supportResponses);
+  const partial = a.status !== "completed" || b.status !== "completed";
+  const caveatOf = (responses: ResponsesPair) => (inDoubt(responses) ? "missingAnswers" : partial ? "partialRun" : null);
   return {
     a: a.id,
     b: b.id,
@@ -931,21 +1016,28 @@ function compare(a: Run, b: Run): Comparison {
     otherDifferences: a.run.people === b.run.people ? [] : ["Number of people"],
     seeds: { a: 1, b: 2 },
     support,
-    supportResponses: { a: a.run.uncounted ? null : first.support.responses, b: b.run.uncounted ? null : second.support.responses },
+    supportResponses,
+    caveat: caveatOf(supportResponses),
     decisions: first.decisions.flatMap((decision, index) => {
       const other = second.decisions[index];
       if (decision.kind !== "choice" || other?.kind !== "choice") return [];
+      const responses = { a: decision.responses, b: other.responses };
       const options = decision.options.map(({ option, latest }, at) => ({
         option,
-        change: difference(latest!, other.options[at].latest!),
+        change: difference(latest!, other.options[at].latest!, responses),
       }));
-      return [{ prompt: decision.prompt, options, responses: { a: decision.responses, b: other.responses } }];
+      return [{ prompt: decision.prompt, options, responses, caveat: caveatOf(responses) }];
     }),
-    note: support.clear
-      ? "The changed factor goes with a difference that chance alone would rarely give."
-      : "Run both with more people to tell a small difference from chance.",
+    note: inDoubt(supportResponses)
+      ? "One factor differs, but the people without a clear position could change the support on one side or both, so the difference in support cannot be called clear."
+      : support.clear
+        ? "One factor differs, and the difference in support is larger than chance alone would explain."
+        : "One factor differs, and the difference in support is small enough to be chance.",
   };
 }
+
+/** A simulation as the core returns it. */
+export const fakeSimulation = (run: FakeRun = { name: "One" }): Simulation => new Run(run, 0, "space-results").simulation();
 
 /** Enough for the table, a comparison, and every way a run can stand. */
 export const usualRuns: FakeRun[] = [

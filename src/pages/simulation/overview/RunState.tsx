@@ -1,8 +1,8 @@
 import { Text, View } from "nsh";
 import { CircleAlert } from "nsh-icon-lucide";
-import type { Simulation } from "../../../api/types";
-import { Icon, RoundTicks } from "../../../ui";
-import { duration, phaseNames } from "../../../viz/format";
+import type { Results, Simulation } from "../../../api/types";
+import { captionText, Icon, Notice, RoundTicks } from "../../../ui";
+import { counted, duration, phaseNames } from "../../../viz/format";
 import { EndpointWords } from "./Detail";
 
 /** How far a run is, over the numbers it has so far. */
@@ -10,6 +10,7 @@ export function Running(props: { simulation: Simulation; plannedCalls: number | 
   const progress = () => props.simulation.progress;
   const calls = () => {
     const { calls: made, durationMs } = props.simulation.usage;
+    if (made === 0) return "No model calls counted yet";
     const planned = props.plannedCalls === null ? "" : ` of about ${Math.max(props.plannedCalls, made)}`;
     return `${made}${planned} model calls · ${duration(durationMs)}`;
   };
@@ -34,12 +35,34 @@ export function Running(props: { simulation: Simulation; plannedCalls: number | 
           style={{ width: `${progress().fraction * 100}%` }}
         />
       </View>
-      <Text class="text-[12px] leading-[15px] text-muted-foreground">
+      <Text class={`${captionText} text-muted-foreground`}>
         {props.partial
           ? "The numbers below are partial. They change until the run finishes."
           : "The first numbers appear when everyone has given a first answer."}
       </Text>
     </View>
+  );
+}
+
+const SHOWN_DOUBTS = 3;
+
+/** The questions whose missing answers could change what the numbers below say, in the core's words. */
+export function Doubts(props: { results: Results | null }) {
+  const doubts = () => (props.results?.reliability.warnings ?? []).filter(({ kind }) => kind === "missingAnswers");
+  const rest = () => doubts().length - SHOWN_DOUBTS;
+  return (
+    <If when={doubts().length > 0}>
+      <View class="gap-2" testID="doubts">
+        <Each of={doubts().slice(0, SHOWN_DOUBTS)} key={(warning) => warning.outcomeId ?? "statement"}>
+          {(warning) => <Notice tone="warning" message={warning().message} />}
+        </Each>
+        <If when={rest() > 0}>
+          <Text class="pl-6 text-sm text-muted-foreground">
+            {`${counted(rest(), "more question has", "more questions have")} missing answers. Checks lists them.`}
+          </Text>
+        </If>
+      </View>
+    </If>
   );
 }
 

@@ -2,7 +2,7 @@ import { cleanup, effect, Scroll, signal, Text, View, type JSX } from "nsh";
 import { X } from "nsh-icon-lucide";
 import { type ApiError, normalizeError, request } from "../../../api/client";
 import type { AgentDetail, GraphFrame } from "../../../api/types";
-import { IconButton } from "../../../ui";
+import { captionText, IconButton } from "../../../ui";
 import { counted, people } from "../../../viz/format";
 import { StanceLine } from "../../../viz/StanceLine";
 import { PostRow } from "./PostRow";
@@ -77,14 +77,14 @@ export function PersonDetails(props: {
         <Scroll class="flex-1">
           <View class="gap-5 pb-6">
             <View class="gap-2 px-4">
-              <Text class="text-[12px] leading-4 text-muted-foreground">{facts()}</Text>
+              <Text class={`${captionText} text-muted-foreground`}>{facts()}</Text>
               <Text class="select-text text-sm leading-5 text-foreground">{detail()!.agent.bio}</Text>
               <If when={detail()!.agent.traits.length > 0}>
-                <Text class="text-[12px] leading-4 text-muted-foreground">
+                <Text class={`${captionText} text-muted-foreground`}>
                   {`Traits: ${detail()!.agent.traits.join(", ")}`}
                 </Text>
               </If>
-              <Text class="text-[12px] leading-4 tabular-nums text-muted-foreground">
+              <Text class={`${captionText} tabular-nums text-muted-foreground`}>
                 {`Follows ${people(detail()!.following.length)} · ${counted(detail()!.followers.length, "follower", "followers")}`}
               </Text>
             </View>
@@ -98,7 +98,7 @@ export function PersonDetails(props: {
                 <Each of={detail()!.openAnswers} key={(answer) => answer.outcomeId}>
                   {(answer) => (
                     <View class="gap-0.5">
-                      <Text class="text-[12px] leading-4 text-muted-foreground">{answer().prompt}</Text>
+                      <Text class={`${captionText} text-muted-foreground`}>{answer().prompt}</Text>
                       <Text class="select-text text-sm leading-5 text-foreground">{answer().text}</Text>
                     </View>
                   )}
