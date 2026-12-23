@@ -1,14 +1,16 @@
 //! Model endpoints. Tools can list and test them. Only a person can add or change one,
 //! in the app or with `current-mcp providers`, because an endpoint receives an API key.
 
+use std::sync::Arc;
+
 use current_core::ProviderProbe;
 
 use super::{Context, Reply, blocking, reply, word};
 use crate::{
     error::ToolError,
-    input, output,
-    render::{full_error, line, quoted},
-    server::Server,
+    input, output, program,
+    render::{line, quoted},
+    server::{Server, TESTS},
 };
 
 pub(crate) fn provider_out(provider: current_core::Provider) -> output::Provider {
@@ -26,14 +28,10 @@ pub(crate) fn provider_out(provider: current_core::Provider) -> output::Provider
 }
 
 /// How the user adds an endpoint. The agent passes this on.
-fn how_to_add(server: &Server) -> String {
-    let folder = server
-        .data_dir
-        .as_ref()
-        .map(|dir| format!(" --data-dir \"{dir}\""))
-        .unwrap_or_default();
+fn how_to_add() -> String {
     format!(
-        "Ask the user to add one in the Current app under Settings, or with `current-mcp providers add{folder}` in a terminal. You cannot do this yourself, because an endpoint receives the user's API key."
+        "Ask the user to add one in the Current app under Settings, or with `{}` in a terminal. You cannot do this yourself, because an endpoint receives the user's API key.",
+        program::command("providers add")
     )
 }
 
@@ -45,7 +43,7 @@ pub(super) fn list_providers(server: &Server) -> Result<Reply, ToolError> {
         .map(provider_out)
         .collect();
     let mut text = if providers.is_empty() {
-        format!("No model endpoint is set up. {}", how_to_add(server))
+        format!("No model endpoint is set up. {}", how_to_add())
     } else {
         "Model endpoints:".to_owned()
     };
@@ -73,50 +71,89 @@ pub(super) async fn test_provider(
     args: input::TestProvider,
     context: &Context,
 ) -> Result<Reply, ToolError> {
+    // Refused and not queued: whoever sends hundreds would hold every thread otherwise.
+    let Ok(permit) = Arc::clone(&server.testing).try_acquire_owned() else {
+        return Err(ToolError::new(format!(
+            "No request was sent: {TESTS} tests are going on, which is as many as this server does at once."
+        ))
+        .next("Wait for them to answer, then call the tool again."));
+    };
+    let (closing, cancelled) = (server.closing.clone(), context.ct.clone());
     let test = blocking(server, move |server| {
+        let _permit = permit;
         let provider = find_provider(server, args.provider.as_deref())?;
         let probe = ProviderProbe {
             id: Some(provider.id.clone()),
             draft: None,
             model: args.model,
         };
-        let tested =
-            tokio::runtime::Handle::current().block_on(server.core.test_provider(probe))?;
-        Ok((provider, tested))
+        server.ledger.count_one(&server.core)?;
+        let named = [probe.model.as_deref(), Some(&provider.default_model)]
+            .into_iter()
+            .flatten()
+            .any(|model| !model.trim().is_empty())
+            || !provider.models.is_empty();
+        // Leaving this early drops the request.
+        let tested = tokio::runtime::Handle::current().block_on(async {
+            tokio::select! {
+                biased;
+                () = closing.cancelled() => Err(is_closing()),
+                () = cancelled.cancelled() => Err(ToolError::new("The request was cancelled.")),
+                tested = server.core.test_provider(probe) => Ok(tested?),
+            }
+        })?;
+        Ok((provider, tested, named))
     });
-    let (provider, tested) = tokio::select! {
-        () = server.closing.cancelled() => return Err(ToolError::new("This server is closing.")),
-        () = context.ct.cancelled() => return Err(ToolError::new("The request was cancelled.")),
+    let (provider, tested, named) = tokio::select! {
+        () = server.closing.cancelled() => return Err(is_closing()),
         done = test => done?,
     };
+    let (model, untrusted_model) = if named {
+        (Some(tested.model), None)
+    } else {
+        (None, Some(tested.model).filter(|model| !model.is_empty()))
+    };
+    let mut text = format!(
+        "\"{}\" with model {}: ",
+        line(&provider.name),
+        model
+            .as_deref()
+            .map_or_else(|| "of the endpoint's own choice".to_owned(), line)
+    );
+    match &tested.error {
+        None => text.push_str(&format!("replied in {} ms.", tested.latency_ms)),
+        Some(error) => {
+            text.push_str(&format!("no usable reply. {error}"));
+            if let Some(said) = &tested.remote_text {
+                text.push_str(&format!("\n\n{}", quoted([said])));
+            }
+            text.push_str(&format!(
+                "\n\nNext: Tell the user. Only the user can change an endpoint, in the Current app under Settings or with `{}`.",
+                program::command("providers")
+            ));
+        }
+    }
+    if let Some(warning) = &tested.warning {
+        text.push_str(&format!("\n\nWarning: {}", line(warning)));
+    }
     let result = output::TestedProvider {
         provider: output::Ref {
             id: provider.id,
             name: provider.name,
         },
-        model: tested.model,
+        model,
+        untrusted_model,
         ok: tested.ok,
         latency_ms: tested.latency_ms,
-        untrusted_text: tested.error.iter().map(|_| "error".to_owned()).collect(),
-        error: full_error(tested.error.as_deref(), tested.remote_text.as_deref()),
+        error: tested.error,
+        untrusted_endpoint_text: tested.remote_text,
         warning: tested.warning,
     };
-    let mut text = format!(
-        "\"{}\" with model {}: ",
-        line(&result.provider.name),
-        line(&result.model)
-    );
-    match &result.error {
-        None => text.push_str(&format!("replied in {} ms.", result.latency_ms)),
-        Some(error) => text.push_str(&format!(
-            "no usable reply.\n\n{}\n\nNext: Tell the user. Only the user can change an endpoint, in the Current app under Settings or with `current-mcp providers`.",
-            quoted([error])
-        )),
-    }
-    if let Some(warning) = &result.warning {
-        text.push_str(&format!("\n\nWarning: {}", line(warning)));
-    }
     reply(text, &result)
+}
+
+fn is_closing() -> ToolError {
+    ToolError::new("This server is closing.")
 }
 
 /// Finds a provider by id or exact name, or takes the only one.
@@ -130,7 +167,7 @@ pub(super) fn find_provider(
         .map(|p| format!("\"{}\"", line(&p.name)))
         .collect::<Vec<_>>()
         .join(", ");
-    let none = || ToolError::new("No model endpoint is set up.").next(how_to_add(server));
+    let none = || ToolError::new("No model endpoint is set up.").next(how_to_add());
     if providers.is_empty() {
         return Err(none());
     }
@@ -139,7 +176,7 @@ pub(super) fn find_provider(
             1 => providers.pop().ok_or_else(none),
             _ => Err(ToolError::field(
                 "provider",
-                format!("Several providers are set up. Choose one: {names}."),
+                format!("Several endpoints are set up. Choose one: {names}."),
             )),
         };
     };
@@ -151,11 +188,11 @@ pub(super) fn find_provider(
         1 => providers.pop().ok_or_else(none),
         0 => Err(ToolError::field(
             "provider",
-            format!("There is no provider with this id or name. Providers: {names}."),
+            format!("There is no endpoint with this id or name. Endpoints: {names}."),
         )),
         _ => Err(ToolError::field(
             "provider",
-            "Several providers have this name. Use the id from list_providers.",
+            "Several endpoints have this name. Use the id from list_providers.",
         )),
     }
 }

@@ -1,12 +1,11 @@
-//! Turning tool arguments into the core's setup and back, and checking whether it can run.
+//! Turning tool arguments into the core's setup and back.
 
-use std::collections::HashSet;
-
-use current_core::{OutcomeKind, Simulation, SimulationConfig};
+use current_core::{Simulation, SimulationConfig};
 
 use super::providers::find_provider;
 use crate::{
-    error::ToolError,
+    cli::has_the_shape_of_a_key,
+    error::{ToolError, tool_field},
     input, output,
     render::{clip, line},
     server::Server,
@@ -93,143 +92,15 @@ pub(super) fn model_for(
     }
 }
 
-/// Everything that would stop a run of this setup before it starts, by argument name.
-///
-/// The core makes the same checks when a run starts, but has no way to ask for them
-/// before. A case missing here is still refused there.
-pub(super) fn problems(
-    config: &SimulationConfig,
-    provider: Option<&current_core::Provider>,
-) -> Vec<output::Problem> {
-    let mut found = Vec::new();
-    let mut add = |bad: bool, argument: String, message: &str| {
-        if bad {
-            found.push(output::Problem {
-                argument,
-                message: message.to_owned(),
-            });
-        }
-    };
-    let blank = |text: &str| text.trim().is_empty();
-    add(
-        blank(&config.question),
-        "question".to_owned(),
-        "Write the question you want answered.",
-    );
-    match provider {
-        None => add(
-            true,
-            "provider".to_owned(),
-            "Choose an endpoint from list_providers.",
-        ),
-        Some(_) => add(
-            model_for(config, provider).is_empty(),
-            "model".to_owned(),
-            "Name a model. The endpoint has no default model.",
-        ),
-    }
-    for (i, factor) in config.factors.iter().enumerate() {
-        add(
-            blank(&factor.name),
-            format!("factors[{i}].name"),
-            "Name this factor or remove it.",
-        );
-        add(
-            blank(&factor.value),
-            format!("factors[{i}].value"),
-            "Enter a value for this factor or remove it.",
-        );
-    }
-    let segments = &config.population.segments;
-    let mut names = HashSet::new();
-    for (i, segment) in segments.iter().enumerate() {
-        let name = segment.name.trim().to_lowercase();
-        let argument = format!("population.segments[{i}].name");
-        if name.is_empty() {
-            add(true, argument, "Name this segment or remove it.");
-        } else {
-            add(
-                !names.insert(name),
-                argument,
-                "Give each segment a different name.",
-            );
-        }
-    }
-    add(
-        !segments.is_empty() && segments.iter().all(|segment| segment.share <= 0.0),
-        "population.segments".to_owned(),
-        "Give at least one segment a share above 0.",
-    );
-    for (i, outcome) in config.outcomes.iter().enumerate() {
-        let at = |name: &str| format!("outcomes[{i}].{name}");
-        add(
-            blank(&outcome.prompt),
-            at("prompt"),
-            "Write the question for this outcome or remove it.",
-        );
-        match outcome.kind {
-            OutcomeKind::Choice => {
-                add(
-                    !(2..=10).contains(&outcome.options.len()),
-                    at("options"),
-                    "Add between 2 and 10 options.",
-                );
-                let mut seen = HashSet::new();
-                add(
-                    outcome.options.iter().any(|option| blank(option)),
-                    at("options"),
-                    "Give every option its own text.",
-                );
-                add(
-                    !outcome
-                        .options
-                        .iter()
-                        .filter(|option| !blank(option))
-                        .all(|option| seen.insert(plain(option))),
-                    at("options"),
-                    "Two options cannot be told apart in an answer. Reword one of them.",
-                );
-            }
-            OutcomeKind::Scale => {
-                let (min, max) = (
-                    outcome.scale_min.unwrap_or(0.0),
-                    outcome.scale_max.unwrap_or(10.0),
-                );
-                add(
-                    !(min.is_finite() && max.is_finite() && min < max),
-                    at("scale_max"),
-                    "Set the highest value above the lowest.",
-                );
-            }
-            OutcomeKind::Open => {}
-        }
-    }
-    for (i, event) in config.events.iter().enumerate() {
-        add(
-            blank(&event.content),
-            format!("events[{i}].content"),
-            "Write what happens or remove this event.",
-        );
-        let message = if config.rounds == 0 {
-            "Events need at least one round. Add rounds or remove this event.".to_owned()
-        } else {
-            format!("Choose a round between 1 and {}.", config.rounds)
-        };
-        add(
-            !(1..=config.rounds).contains(&event.round),
-            format!("events[{i}].round"),
-            &message,
-        );
-    }
-    found
-}
-
-/// An option as the core compares it, as far as that is certain.
-fn plain(option: &str) -> String {
-    line(option)
-        .to_lowercase()
-        .trim_end_matches(['.', ',', ';', '!'])
-        .to_owned()
+/// What would keep a setup from running, by argument name.
+pub(super) fn problems(estimate: &current_core::Estimate) -> Vec<output::Problem> {
+    let problems = estimate.problems.iter();
+    problems
+        .map(|problem| output::Problem {
+            argument: tool_field(&problem.field),
+            message: problem.message.clone(),
+        })
+        .collect()
 }
 
 /// Applies the changes to a setup and says what each one did. Errors name the arguments
@@ -264,7 +135,11 @@ pub(super) fn apply(
         if config.factors.len() == count {
             return Err(ToolError::field(
                 "remove_factors",
-                format!("There is no factor named \"{}\".", show(name)),
+                if has_the_shape_of_a_key(name) {
+                    "One of these names is not the name of a factor.".to_owned()
+                } else {
+                    format!("There is no factor named \"{}\".", show(name))
+                },
             ));
         }
         changed.push(format!("Removed the factor {}", show(name)));
@@ -316,7 +191,7 @@ pub(super) fn apply(
     if let Some(wanted) = &changes.provider {
         let provider = find_provider(server, Some(wanted))?;
         if config.provider_id.as_deref() != Some(provider.id.as_str()) {
-            changed.push(format!("Provider: {}", show(&provider.name)));
+            changed.push(format!("Endpoint: {}", show(&provider.name)));
             config.provider_id = Some(provider.id);
             // Another endpoint rarely has a model of the same name.
             config.model.clear();
@@ -400,7 +275,7 @@ pub(super) fn config_out(simulation: &Simulation) -> output::Config {
     };
     let mut out = output::Config {
         question: cut(&config.question, LONG),
-        proposition: cut(statement, SHORT),
+        untrusted_proposition: cut(statement, SHORT),
         context: cut(&config.context, LONG),
         factors: Vec::new(),
         population: output::Population {

@@ -6,7 +6,9 @@
 mod cli;
 mod error;
 mod input;
+mod ledger;
 mod output;
+mod program;
 mod render;
 mod schema;
 mod server;
@@ -19,7 +21,7 @@ use current_core::{Core, CoreOptions};
 use rmcp::{ServiceExt, service::ServerInitializeError};
 use tokio::io::DuplexStream;
 
-use crate::server::{Limits, Server};
+use crate::{ledger::Limits, server::Server};
 
 const HELP: &str = "\
 current-mcp: the MCP server of Current. It speaks MCP over stdio and is started by an
@@ -35,8 +37,11 @@ Options:
                              the server must use the same one to see each other's work.
                              Defaults to the app's folder.
   --max-concurrent-runs <n>  Runs this server may have going at once. Defaults to 2.
-  --max-calls-per-run <n>    Model calls one run may be expected to make. Defaults to
-                             1500. Larger runs are refused.
+  --max-calls-per-run <n>    Most model calls one run can take, counting a second question
+                             after every answer. Defaults to 1500. Larger runs are
+                             refused.
+  --max-total-calls <n>      Model calls of all runs and endpoint tests of this server
+                             together, until it is started again. Defaults to 10000.
   --version                  Print the version
   --help                     Print this help
 
@@ -44,6 +49,7 @@ Environment, used when the option is not given:
   CURRENT_DATA_DIR           Same as --data-dir
   CURRENT_MCP_MAX_RUNS       Same as --max-concurrent-runs
   CURRENT_MCP_MAX_CALLS      Same as --max-calls-per-run
+  CURRENT_MCP_MAX_TOTAL_CALLS  Same as --max-total-calls
   CURRENT_MCP_LOG            Detail of the log on stderr: error, warn (default), info, debug
 ";
 
@@ -77,7 +83,7 @@ fn parse_args(
 ) -> Result<Command, String> {
     let mut args = args.into_iter();
     let mut data_dir = None;
-    let (mut runs, mut calls) = (None, None);
+    let (mut runs, mut calls, mut total) = (None, None, None);
     while let Some(arg) = args.next() {
         let Some(text) = arg.to_str() else {
             return Err("An argument is not valid Unicode text.".to_owned());
@@ -105,20 +111,27 @@ fn parse_args(
                 let folder = value().ok_or("--data-dir needs a folder path after it.")?;
                 data_dir = Some(folder.into());
             }
-            "--max-concurrent-runs" | "--max-calls-per-run" => {
+            "--max-concurrent-runs" | "--max-calls-per-run" | "--max-total-calls" => {
                 let value = value().unwrap_or_default();
                 let number = limit(flag, &value.to_string_lossy())?;
-                let target = if flag == "--max-calls-per-run" {
-                    &mut calls
-                } else {
-                    &mut runs
+                let target = match flag {
+                    "--max-concurrent-runs" => &mut runs,
+                    "--max-calls-per-run" => &mut calls,
+                    _ => &mut total,
                 };
                 *target = Some(number);
             }
+            // It could be a key that was pasted in the wrong place.
+            _ if flag.starts_with('-') && !cli::looks_like_a_key(flag) => {
+                return Err(format!(
+                    "Unknown option \"{flag}\". See {}.",
+                    program::command("--help")
+                ));
+            }
             _ => {
                 return Err(format!(
-                    "Unknown argument \"{}\". Run current-mcp --help.",
-                    render::clip(flag, 40)
+                    "There is an argument this program does not know. See {}.",
+                    program::command("--help")
                 ));
             }
         }
@@ -130,19 +143,16 @@ fn parse_args(
             .transpose()
     };
     let defaults = Limits::default();
-    let runs = match runs {
-        None => from_env("CURRENT_MCP_MAX_RUNS")?,
-        given => given,
-    };
-    let calls = match calls {
-        None => from_env("CURRENT_MCP_MAX_CALLS")?,
-        given => given,
+    let one = |given: Option<u32>, name: &str, default: u32| match given {
+        Some(given) => Ok::<_, String>(given),
+        None => Ok(from_env(name)?.unwrap_or(default)),
     };
     Ok(Command::Serve {
         data_dir,
         limits: Limits {
-            runs: runs.unwrap_or(defaults.runs),
-            calls: calls.unwrap_or(defaults.calls),
+            runs: one(runs, "CURRENT_MCP_MAX_RUNS", defaults.runs)?,
+            calls: one(calls, "CURRENT_MCP_MAX_CALLS", defaults.calls)?,
+            total: one(total, "CURRENT_MCP_MAX_TOTAL_CALLS", defaults.total)?,
         },
     })
 }
@@ -194,13 +204,14 @@ fn open(data_dir: Option<PathBuf>) -> Result<Arc<Core>, current_core::ApiError> 
 
 fn serve(data_dir: Option<PathBuf>, limits: Limits) -> ExitCode {
     tracing_to_stderr();
-    // Named in messages that tell the user how to add an endpoint.
-    let named_dir = data_dir
-        .as_ref()
-        .map(|dir| dir.to_string_lossy().into_owned())
-        .or_else(|| std::env::var("CURRENT_DATA_DIR").ok())
-        .filter(|dir| !dir.is_empty())
-        .map(Arc::from);
+    let named_dir = data_dir.clone().or_else(|| {
+        std::env::var_os("CURRENT_DATA_DIR")
+            .filter(|dir| !dir.is_empty())
+            .map(PathBuf::from)
+    });
+    if let Some(dir) = named_dir {
+        program::use_data_dir(&dir);
+    }
     let core = match open(data_dir) {
         Ok(core) => core,
         Err(error) => {
@@ -219,7 +230,7 @@ fn serve(data_dir: Option<PathBuf>, limits: Limits) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let code = runtime.block_on(session(Server::new(core, limits, named_dir)));
+    let code = runtime.block_on(session(Server::new(core, limits)));
     // A read from stdin cannot be interrupted, so do not wait for it.
     runtime.shutdown_background();
     code
@@ -246,14 +257,8 @@ async fn session(server: Server) -> ExitCode {
     };
     server.closing.cancelled().await;
     // Runs stop first and at once: each second more is another paid request. Calls that
-    // wait for a run return by themselves as soon as `closing` is set.
-    let stopping = server.clone();
-    if tokio::task::spawn_blocking(move || stopping.shutdown())
-        .await
-        .is_err()
-    {
-        tracing::error!("The runs of this server could not be stopped.");
-    }
+    // wait for a run or an endpoint return by themselves as soon as `closing` is set.
+    server.shutdown().await;
     stdio.tasks.stop_reading();
     let code = match tokio::time::timeout(LAST_REPLIES, serving).await {
         Ok(Ok(code)) => code,
@@ -317,18 +322,21 @@ mod tests {
         parse_args(args.iter().map(OsString::from), |_| None)
     }
 
-    fn serving(data_dir: Option<&str>, runs: u32, calls: u32) -> Result<Command, String> {
+    fn serving(
+        data_dir: Option<&str>,
+        (runs, calls, total): (u32, u32, u32),
+    ) -> Result<Command, String> {
         Ok(Command::Serve {
             data_dir: data_dir.map(PathBuf::from),
-            limits: Limits { runs, calls },
+            limits: Limits { runs, calls, total },
         })
     }
 
     #[test]
     fn flags() {
-        assert_eq!(parse(&[]), serving(None, 2, 1500));
+        assert_eq!(parse(&[]), serving(None, (2, 1500, 10_000)));
         for args in [&["--data-dir", "/x"][..], &["--data-dir=/x"]] {
-            assert_eq!(parse(args), serving(Some("/x"), 2, 1500));
+            assert_eq!(parse(args), serving(Some("/x"), (2, 1500, 10_000)));
         }
         assert_eq!(parse(&["--version"]), Ok(Command::Version));
         assert_eq!(parse(&["--help"]), Ok(Command::Help));
@@ -344,17 +352,41 @@ mod tests {
     }
 
     #[test]
+    fn a_pasted_key_is_not_repeated() {
+        for key in [
+            "sk-proj-abcdefghijklmnop",
+            "-sk-proj-abcdefghijklmnop",
+            "--sk-proj-abc=defghijklmnop",
+            "AKfjq3Lm9Zt2Qv8Xc4Bn7Ds1",
+            "short",
+        ] {
+            let message = parse(&[key]).unwrap_err();
+            for start in [key, &key[..5]] {
+                assert!(!message.contains(start), "{message}");
+            }
+        }
+        assert!(parse(&["--port=1"]).unwrap_err().contains("\"--port\""));
+    }
+
+    #[test]
     fn limits_come_from_flags_then_from_the_environment() {
         let env = |name: &str| match name {
             "CURRENT_MCP_MAX_RUNS" => Some("5".to_owned()),
             "CURRENT_MCP_MAX_CALLS" => Some("900".to_owned()),
+            "CURRENT_MCP_MAX_TOTAL_CALLS" => Some("7000".to_owned()),
             _ => None,
         };
         let parse_with = |args: &[&str]| parse_args(args.iter().map(OsString::from), env);
-        assert_eq!(parse_with(&[]), serving(None, 5, 900));
+        assert_eq!(parse_with(&[]), serving(None, (5, 900, 7000)));
         assert_eq!(
-            parse_with(&["--max-concurrent-runs", "1", "--max-calls-per-run=80"]),
-            serving(None, 1, 80)
+            parse_with(&[
+                "--max-concurrent-runs",
+                "1",
+                "--max-calls-per-run=80",
+                "--max-total-calls",
+                "90"
+            ]),
+            serving(None, (1, 80, 90))
         );
         for bad in ["0", "-1", "many", ""] {
             assert!(parse(&["--max-calls-per-run", bad]).is_err(), "{bad}");

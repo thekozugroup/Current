@@ -10,17 +10,16 @@ use super::{
     providers::find_provider,
     reply,
     setup::{config_from, config_out, problems},
-    simulations::{
-        check_cost, cost, earlier, make, problem_lines, provider_of, run_data, undo, warning_lines,
-    },
+    simulations::{cost, earlier, make, problem_lines, provider_of, run_data, undo, warning_lines},
     spaces::space_names,
     word,
 };
 use crate::{
     error::ToolError,
     input::{self, DEFAULT_WAIT, MAX_WAIT},
+    ledger::{already_completed, already_running},
     output,
-    render::{self, full_error, line, quoted},
+    render::{self, line, quoted},
     server::Server,
 };
 
@@ -54,12 +53,13 @@ pub(super) fn usage_out(usage: &current_core::Usage) -> output::Usage {
 
 pub(super) fn cost_text(estimate: &output::Cost, usage: &output::Usage) -> String {
     format!(
-        "Used {} model calls ({} failed), {} tokens sent and {} received. Estimated: {} calls, {} sent, {} received.",
+        "Used {} model calls ({} failed), {} tokens sent and {} received. Estimated: {} calls ({} at most), {} sent, {} received.",
         usage.calls,
         usage.failed_calls,
         usage.prompt_tokens,
         usage.completion_tokens,
         estimate.calls,
+        estimate.max_calls,
         estimate.prompt_tokens,
         estimate.completion_tokens
     )
@@ -122,7 +122,7 @@ async fn follow(
     };
     tokio::select! {
         biased;
-        () = server.closing.cancelled() => Err(ToolError::new(if server.is_mine(id) {
+        () = server.closing.cancelled() => Err(ToolError::new(if server.ledger.has(id) {
             "This server is closing, so it stopped the run. What was collected is kept."
         } else {
             "This server is closing. The run goes on in the program that started it."
@@ -162,21 +162,10 @@ fn run_reply(server: &Server, followed: &Followed) -> Result<Reply, ToolError> {
             .results(&state.id)?
             .map(|results| render::summary(&simulation, &results))
     };
-    let error = full_error(
-        simulation.error.as_deref(),
-        simulation.remote_text.as_deref(),
-    );
-    let mut untrusted_text = summary
-        .as_ref()
-        .map(|_| render::untrusted("summary."))
-        .unwrap_or_default();
-    if error.is_some() {
-        untrusted_text.push("error".to_owned());
-    }
     let next = match status {
         SimulationStatus::Running => Some(format!(
             "{WAIT_MORE}{}",
-            if server.is_mine(&state.id) {
+            if server.ledger.has(&state.id) {
                 " The run stops if this server is closed."
             } else {
                 ""
@@ -196,12 +185,12 @@ fn run_reply(server: &Server, followed: &Followed) -> Result<Reply, ToolError> {
         finished: !matches!(status, SimulationStatus::Running | SimulationStatus::Draft),
         existed: *existed,
         progress: progress_out(state),
-        error,
+        error: simulation.error.clone(),
+        untrusted_endpoint_text: simulation.remote_text.clone(),
         estimate: cost(&estimate),
         usage: usage_out(&simulation.usage),
         setup_warnings: estimate.warnings,
         summary,
-        untrusted_text,
         next,
     };
     let name = line(&result.name);
@@ -217,14 +206,17 @@ fn run_reply(server: &Server, followed: &Followed) -> Result<Reply, ToolError> {
         ""
     };
     if status == SimulationStatus::Failed {
-        let quote = result.error.clone().unwrap_or_default();
         let structured = reply("", &result)?.structured;
-        return Err(ToolError::new(format!(
-            "{before}The run of \"{name}\" (id `{id}`) failed.{notes}"
+        let error = result.error.as_deref().unwrap_or_default();
+        let failed = ToolError::new(format!(
+            "{before}The run of \"{name}\" (id `{id}`) failed. {error}{notes}"
         ))
-        .quote(quote)
         .next(result.next.unwrap_or_default())
-        .structured(structured));
+        .structured(structured);
+        return Err(match result.untrusted_endpoint_text {
+            Some(said) => failed.quote(said),
+            None => failed,
+        });
     }
     let body = match (&result.summary, waited) {
         (_, waited) if running => {
@@ -254,34 +246,15 @@ fn run_reply(server: &Server, followed: &Followed) -> Result<Reply, ToolError> {
     reply(format!("{before}{body}{notes}{next}"), &result)
 }
 
-/// Checks and starts a run of a simulation that exists.
+/// Starts a run of a simulation that exists. The engine starts it only if it is still the
+/// setup that was read here, fits the limits and can run.
 fn begin(server: &Server, id: &str, discard: bool) -> Result<RunState, ToolError> {
     let simulation = server.core.simulation(id)?;
     match simulation.status {
-        SimulationStatus::Completed => {
-            return Err(
-                ToolError::new("This simulation is completed and cannot run again.")
-                    .next("Duplicate it with duplicate_simulation and run the copy."),
-            );
-        }
-        SimulationStatus::Running => {
-            return Err(ToolError::new("This simulation is already running.").next(WAIT_MORE));
-        }
+        SimulationStatus::Completed => return Err(already_completed()),
+        SimulationStatus::Running => return Err(already_running()),
         _ => {}
     }
-    let provider = provider_of(server, &simulation.config)?;
-    let problems = problems(&simulation.config, provider.as_ref());
-    if !problems.is_empty() {
-        return Err(ToolError::new(format!(
-            "This setup cannot run yet:{}",
-            problem_lines(&problems)
-        ))
-        .next(TO_FIX));
-    }
-    check_cost(
-        server,
-        &cost(&server.core.estimate(simulation.config.clone())?),
-    )?;
     if !discard && let Some(what) = run_data(server, &simulation)? {
         return Err(ToolError::field(
             "discard_previous",
@@ -289,16 +262,15 @@ fn begin(server: &Server, id: &str, discard: bool) -> Result<RunState, ToolError
         )
         .next("Read what is there with get_results, or keep it by running a copy made with duplicate_simulation."));
     }
-    server.start(id).map_err(|error| {
+    server.start(&simulation).map_err(|error| {
         if error.is_about_arguments() {
-            error.next(TO_FIX)
+            error
+                .next("Fix these arguments with update_simulation, then call run_simulation again.")
         } else {
             error
         }
     })
 }
-
-const TO_FIX: &str = "Fix these arguments with update_simulation, then call run_simulation again.";
 
 pub(super) async fn run(
     server: &Server,
@@ -340,29 +312,13 @@ fn set_going(
         return Ok((simulation.id, true));
     }
     let provider = find_provider(server, setup.provider.as_deref())?;
-    let config = config_from(setup, Some(provider.id.clone()));
-    let estimate = server.core.estimate(config.clone())?;
-    let problems = problems(&config, Some(&provider));
-    if !problems.is_empty() {
-        return Err(ToolError::fields(
-            problems
-                .into_iter()
-                .map(|problem| (problem.argument, problem.message))
-                .collect(),
-        ));
-    }
-    check_cost(server, &cost(&estimate))?;
-    let made = make(server, place, config)?;
+    let made = make(server, place, config_from(setup, Some(provider.id)))?;
     let id = made.simulation.id.clone();
-    if made.simulation.status != SimulationStatus::Draft {
+    if !made.created {
         // Another process used the same key a moment ago.
         return Ok((id, true));
     }
-    if let Err(error) = server.start(&id) {
-        let state = server.core.run_state(&id)?;
-        if state.status != SimulationStatus::Draft {
-            return Ok((id, true));
-        }
+    if let Err(error) = server.start(&made.simulation) {
         undo(server, &made)?;
         return Err(error);
     }
@@ -445,10 +401,10 @@ fn setup_text(config: &output::Config) -> String {
     if config.shortened {
         text.push_str("\nLong texts were cut here. The run uses them whole.");
     }
-    if !config.proposition.is_empty() {
+    if !config.untrusted_proposition.is_empty() {
         text.push_str(&format!(
             "\n\nStatement support is measured against. {}",
-            quoted([&config.proposition])
+            quoted([&config.untrusted_proposition])
         ));
     }
     text
@@ -458,8 +414,9 @@ fn detail(server: &Server, state: &RunState) -> Result<Reply, ToolError> {
     let simulation = server.core.simulation(&state.id)?;
     let provider = provider_of(server, &simulation.config)?;
     let status = render::status(simulation.status);
+    let estimate = server.core.estimate(simulation.config.clone())?;
     let problems = if simulation.status == SimulationStatus::Draft {
-        problems(&simulation.config, provider.as_ref())
+        problems(&estimate)
     } else {
         Vec::new()
     };
@@ -476,19 +433,7 @@ fn detail(server: &Server, state: &RunState) -> Result<Reply, ToolError> {
     };
     let progress = progress_out(state);
     let config = config_out(&simulation);
-    let error = full_error(
-        simulation.error.as_deref(),
-        simulation.remote_text.as_deref(),
-    );
-    let mut untrusted_text = Vec::new();
-    // A copy carries the statement a model wrote for the original.
-    if !config.proposition.is_empty() {
-        untrusted_text.push("config.proposition".to_owned());
-    }
-    if error.is_some() {
-        untrusted_text.push("error".to_owned());
-    }
-    let estimate = cost(&server.core.estimate(simulation.config.clone())?);
+    let estimate = cost(&estimate);
     let usage = usage_out(&simulation.usage);
     let mut text = format!(
         "\"{}\" is {status}. Id `{}`.",
@@ -501,8 +446,11 @@ fn detail(server: &Server, state: &RunState) -> Result<Reply, ToolError> {
             progress.message, progress.percent
         ));
     }
-    if let Some(error) = &error {
-        text.push_str(&format!("\nIt failed. {}\n", quoted([error])));
+    if let Some(error) = &simulation.error {
+        text.push_str(&format!("\nIt failed. {error}"));
+    }
+    if let Some(said) = &simulation.remote_text {
+        text.push_str(&format!("\n\n{}\n", quoted([said])));
     }
     text.push_str(&setup_text(&config));
     text.push_str(&format!("\n\n{}", cost_text(&estimate, &usage)));
@@ -539,8 +487,9 @@ fn detail(server: &Server, state: &RunState) -> Result<Reply, ToolError> {
             .clone()
             .or(provider.map(|provider| provider.name)),
         model,
-        error,
-        untrusted_text,
+        revision: simulation.revision,
+        error: simulation.error,
+        untrusted_endpoint_text: simulation.remote_text,
         next: Some(next.to_owned()),
         id: simulation.id,
         name: simulation.name,
@@ -578,13 +527,42 @@ pub(super) async fn cancel(
     reply(text, &result)
 }
 
+/// How often to look whether a run that is to be deleted has stopped, and how many times.
+const LOOK: Duration = Duration::from_millis(50);
+const LOOKS: u32 = 100;
+
 pub(super) fn delete(server: &Server, args: input::ById) -> Result<Reply, ToolError> {
-    let simulation = server.core.simulation(&args.id)?;
-    server.core.delete_simulation(&args.id)?;
+    let core = &server.core;
+    let simulation = core.simulation(&args.id)?;
+    if simulation.status == SimulationStatus::Running && server.ledger.has(&args.id) {
+        // Stopped first, because what it cost is deleted with it.
+        core.cancel_simulation(&args.id)?;
+        for _ in 0..LOOKS {
+            if core.run_state(&args.id)?.status != SimulationStatus::Running {
+                break;
+            }
+            std::thread::sleep(LOOK);
+        }
+    }
+    server.ledger.settle(core);
+    core.delete_simulation(&args.id)?;
     let result = output::Deleted {
         id: simulation.id,
         name: simulation.name,
         deleted: true,
     };
     reply(format!("Deleted \"{}\".", line(&result.name)), &result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_call_waits_as_long_as_the_instructions_say() {
+        assert_eq!(seconds("wait_seconds", None).unwrap(), 45);
+        assert_eq!(seconds("wait_seconds", Some(0)).unwrap(), 0);
+        assert_eq!(seconds("wait_seconds", Some(600)).unwrap(), 600);
+        assert!(seconds("wait_seconds", Some(601)).is_err());
+    }
 }

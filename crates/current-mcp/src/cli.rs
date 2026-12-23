@@ -13,6 +13,8 @@ use std::{
 use current_core::{Core, Provider, ProviderDraft, ProviderKind, ProviderProbe};
 use serde_json::{Value, json};
 
+use crate::{program, render};
+
 pub(crate) const HELP: &str = "\
 Set up the model endpoints that simulations run on.
 
@@ -36,7 +38,8 @@ Options for add:
                        are asked for it and it is not shown. The key goes into
                        secrets.json in the data folder, as when you add it in the app.
   --header <n=v>       Extra header. Can be given more than once. Values are saved with the
-                       keys, but the command itself may stay in your shell's history.
+                       keys, but while the command runs other programs of this computer can
+                       see it, and it may stay in your shell's history.
   --timeout <seconds>  Longest wait for one reply, 5 to 1800. Defaults to 120.
 
 Options for every command:
@@ -146,10 +149,14 @@ fn parse(
             // The argument could be a key that was pasted in the wrong place.
             _ if flag.starts_with('-') => {
                 return Err(format!(
-                    "Unknown option {}. Run current-mcp providers --help.",
-                    if looks_like_a_key(flag) { "" } else { flag }
-                )
-                .replace("option .", "option."));
+                    "Unknown option{}. See {}.",
+                    if looks_like_a_key(flag) {
+                        String::new()
+                    } else {
+                        format!(" {flag}")
+                    },
+                    program::command("providers --help")
+                ));
             }
             _ => words.push(arg.to_owned()),
         }
@@ -172,9 +179,7 @@ fn parse(
         (Some("remove"), Some(name)) => Action::Remove(name),
         (Some("test"), Some(name)) => Action::Test(name),
         (Some(command @ ("remove" | "test")), None) => {
-            return Err(format!(
-                "Name the endpoint: current-mcp providers {command} <name>."
-            ));
+            return Err(format!("Name the endpoint: providers {command} <name>."));
         }
         (Some(_), _) => {
             return Err("Unknown command. Use providers list, add, test or remove.".to_owned());
@@ -259,16 +264,23 @@ const KEY_PREFIXES: [&str; 17] = [
     "Bearer",
 ];
 
-/// Whether a value given as a variable name is not one, most likely a pasted key.
-fn looks_like_a_key(value: &str) -> bool {
-    let value = value.trim_start_matches("--");
-    value.len() > 64
+/// Whether a value given as an option or a variable name is neither, most likely a pasted
+/// key.
+pub(crate) fn looks_like_a_key(value: &str) -> bool {
+    let value = value.trim_start_matches('-');
+    has_the_shape_of_a_key(value)
         || value.starts_with(|c: char| c.is_ascii_digit())
         || !value
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// Whether any text could be a key.
+pub(crate) fn has_the_shape_of_a_key(value: &str) -> bool {
+    let value = value.trim();
+    (value.len() > 64 && !value.contains(' '))
         || KEY_PREFIXES.iter().any(|prefix| value.starts_with(prefix))
-        || value.split('_').any(|part| {
+        || value.split(['_', '.', ' ']).any(|part| {
             // A long run of letters mixed with digits, as keys have and names do not.
             part.len() >= 20
                 && part.chars().any(|c| c.is_ascii_digit())
@@ -317,6 +329,9 @@ fn perform(action: Action, data_dir: Option<PathBuf>) -> Result<Answer, String> 
             worked: true,
         });
     }
+    if let Some(dir) = &data_dir {
+        program::use_data_dir(dir);
+    }
     let core = crate::open(data_dir).map_err(words)?;
     match action {
         Action::Help | Action::List => list(&core),
@@ -342,13 +357,14 @@ fn find(core: &Core, wanted: &str) -> Result<Provider, String> {
     providers.retain(|p| p.name == wanted.trim());
     match (providers.pop(), providers.is_empty()) {
         (Some(provider), true) => Ok(provider),
-        (Some(_), false) => Err(
-            "Several endpoints have this name. Use the id from current-mcp providers list."
-                .to_owned(),
-        ),
-        (None, _) => {
-            Err("There is no endpoint with this name. See current-mcp providers list.".to_owned())
-        }
+        (Some(_), false) => Err(format!(
+            "Several endpoints have this name. Use the id from {}.",
+            program::command("providers list --json")
+        )),
+        (None, _) => Err(format!(
+            "There is no endpoint with this name. See {}.",
+            program::command("providers list")
+        )),
     }
 }
 
@@ -372,7 +388,10 @@ fn list(core: &Core) -> Result<Answer, String> {
     let providers = core.providers().map_err(words)?;
     let mut text = String::new();
     if providers.is_empty() {
-        text.push_str("No endpoints yet. Add one with current-mcp providers add --help.");
+        text.push_str(&format!(
+            "No endpoints yet. To add one, see {}.",
+            program::command("providers add --help")
+        ));
     }
     for p in &providers {
         text.push_str(&format!(
@@ -442,7 +461,10 @@ fn add(core: &Core, new: New) -> Result<Answer, String> {
     for warning in &warnings {
         text.push_str(&format!("\nWarning: {warning}"));
     }
-    text.push_str("\nCheck it with current-mcp providers test.");
+    text.push_str(&format!(
+        "\nCheck it with {}, followed by the name.",
+        program::command("providers test")
+    ));
     Ok(Answer {
         text,
         json: json!({"provider": shown(provider)?, "warnings": warnings}),
@@ -462,13 +484,19 @@ fn test(core: &Core, provider: &Provider) -> Result<Answer, String> {
         }))
         .map_err(words)?;
     // The endpoint's own words can hold control codes that a terminal would obey.
-    let error = crate::render::full_error(tested.error.as_deref(), tested.remote_text.as_deref());
-    let mut text = match &error {
+    let said = tested.remote_text.as_deref().map(render::line);
+    let quote = said
+        .as_ref()
+        .map(|said| format!(" It said: \"{said}\""))
+        .unwrap_or_default();
+    let mut text = match &tested.error {
         None => format!(
             "\"{}\" replied in {} ms with model {}.",
-            provider.name, tested.latency_ms, tested.model
+            provider.name,
+            tested.latency_ms,
+            render::line(&tested.model)
         ),
-        Some(error) => format!("\"{}\" did not work: {error}", provider.name),
+        Some(error) => format!("\"{}\" did not work: {error}{quote}", provider.name),
     };
     if let Some(warning) = &tested.warning {
         text.push_str(&format!("\nWarning: {warning}"));
@@ -477,7 +505,8 @@ fn test(core: &Core, provider: &Provider) -> Result<Answer, String> {
         text,
         json: json!({
             "name": provider.name, "ok": tested.ok, "model": tested.model,
-            "latency_ms": tested.latency_ms, "error": error, "warning": tested.warning
+            "latency_ms": tested.latency_ms, "error": tested.error,
+            "untrusted_endpoint_text": said, "warning": tested.warning
         }),
         worked: tested.ok,
     })

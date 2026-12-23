@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use current_core::SpaceCreate;
+use current_core::{ErrorCode, SpaceUpdate, limits};
 
 use super::{Reply, reply};
 use crate::{
@@ -12,8 +12,7 @@ use crate::{
     server::Server,
 };
 
-/// Longest description kept, and longest one shown in lists.
-const DESCRIPTION: usize = 2000;
+/// Longest description shown in lists.
 const DESCRIPTION_SHOWN: usize = 300;
 
 fn space_out(space: current_core::Space) -> output::Space {
@@ -49,25 +48,40 @@ pub(super) fn list_spaces(server: &Server) -> Result<Reply, ToolError> {
 }
 
 pub(super) fn create_space(server: &Server, args: input::CreateSpace) -> Result<Reply, ToolError> {
-    let name = args.name.trim();
-    let long = |text: &String| text.chars().count() > DESCRIPTION;
+    // Checked first, because the description is added in a second step.
+    let long = |text: &String| text.trim().chars().count() > limits::DESCRIPTION;
     if args.description.as_ref().is_some_and(long) {
         return Err(ToolError::field(
             "description",
-            "Shorten the description to 2,000 characters.",
+            format!(
+                "Shorten the description to {} characters.",
+                limits::DESCRIPTION
+            ),
         ));
     }
-    if let Some(existing) = server.core.spaces()?.iter().find(|s| s.name == name) {
-        return Err(ToolError::field(
-            "name",
-            format!("A space with this name exists, id {}.", existing.id),
-        )
-        .next("Use that space, or choose another name."));
+    let in_use = |ids: &str| {
+        ToolError::field("name", format!("A space with this name exists, id {ids}."))
+            .next("Use that space, or choose another name.")
+    };
+    let found = match server.core.find_or_create_space(&args.name) {
+        Ok(found) => found,
+        Err(error) if error.code == ErrorCode::Conflict => {
+            return Err(in_use(&ids_of(server, &args.name)?.join(", ")));
+        }
+        Err(error) => return Err(error.into()),
+    };
+    if !found.created {
+        return Err(in_use(&found.space.id));
     }
-    let space = space_out(server.core.create_space(SpaceCreate {
-        name: args.name,
-        description: args.description,
-    })?);
+    let space = match args.description {
+        None => found.space,
+        Some(description) => server.core.update_space(SpaceUpdate {
+            id: found.space.id,
+            name: None,
+            description: Some(description),
+        })?,
+    };
+    let space = space_out(space);
     reply(
         format!(
             "Created the space \"{}\", id `{}`.",
@@ -75,6 +89,42 @@ pub(super) fn create_space(server: &Server, args: input::CreateSpace) -> Result<
             space.id
         ),
         &space,
+    )
+}
+
+/// Ids of all spaces with a name.
+fn ids_of(server: &Server, name: &str) -> Result<Vec<String>, ToolError> {
+    let spaces = server.core.spaces()?.into_iter();
+    Ok(spaces
+        .filter(|space| space.name == name.trim())
+        .map(|space| space.id)
+        .collect())
+}
+
+/// Finds the space a new simulation goes into, or makes it. Returns its id and whether it is
+/// new.
+pub(super) fn space_for(server: &Server, wanted: &str) -> Result<(String, bool), ToolError> {
+    let wanted = wanted.trim();
+    if server.core.spaces()?.iter().any(|space| space.id == wanted) {
+        return Ok((wanted.to_owned(), false));
+    }
+    if is_id(wanted) {
+        return Err(ToolError::field("space", "There is no space with this id.")
+            .next("Call list_spaces, or pass a name to create a space."));
+    }
+    match server.core.find_or_create_space(wanted) {
+        Ok(found) => Ok((found.space.id, found.created)),
+        Err(error) if error.code == ErrorCode::Conflict => {
+            Err(several(&ids_of(server, wanted)?.join(", ")))
+        }
+        Err(error) => Err(ToolError::from(error).renamed("name", "space")),
+    }
+}
+
+fn several(ids: &str) -> ToolError {
+    ToolError::field(
+        "space",
+        format!("Several spaces have this name. Use an id: {ids}."),
     )
 }
 
@@ -87,10 +137,7 @@ pub(super) fn known_space(server: &Server, wanted: &str) -> Result<current_core:
 }
 
 /// Finds a space by id or exact name. `None` when nothing matches.
-pub(super) fn find_space(
-    server: &Server,
-    wanted: &str,
-) -> Result<Option<current_core::Space>, ToolError> {
+fn find_space(server: &Server, wanted: &str) -> Result<Option<current_core::Space>, ToolError> {
     let wanted = wanted.trim();
     let mut spaces = server.core.spaces()?;
     if let Some(at) = spaces.iter().position(|space| space.id == wanted) {
@@ -99,19 +146,13 @@ pub(super) fn find_space(
     spaces.retain(|space| space.name == wanted);
     if spaces.len() > 1 {
         let ids: Vec<_> = spaces.iter().map(|space| space.id.as_str()).collect();
-        return Err(ToolError::field(
-            "space",
-            format!(
-                "Several spaces have this name. Use an id: {}.",
-                ids.join(", ")
-            ),
-        ));
+        return Err(several(&ids.join(", ")));
     }
     Ok(spaces.pop())
 }
 
 /// Whether a text has the shape of one of Current's ids.
-pub(super) fn is_id(text: &str) -> bool {
+fn is_id(text: &str) -> bool {
     text.len() == 36
         && text.chars().enumerate().all(|(i, c)| {
             if matches!(i, 8 | 13 | 18 | 23) {

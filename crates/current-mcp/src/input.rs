@@ -1,12 +1,12 @@
 //! Tool arguments. Doc comments become the descriptions a model reads.
 
-use current_core::OutcomeKind;
+use current_core::{OutcomeKind, limits};
 use rmcp::model::JsonObject;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
-use crate::{error::ToolError, render::clip};
+use crate::{cli::has_the_shape_of_a_key, error::ToolError, program, render::clip};
 
 /// Seconds a call waits for a run when it does not say.
 pub(crate) const DEFAULT_WAIT: u32 = 45;
@@ -18,9 +18,11 @@ pub(crate) struct NoArgs {}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct CreateSpace {
-    /// Name of the new space, up to 80 characters. Must not be in use.
+    /// Name of the new space. Must not be in use.
+    #[schemars(length(max = limits::SPACE_NAME))]
     pub name: String,
-    /// Notes about what belongs in this space, up to 2,000 characters.
+    /// Notes about what belongs in this space.
+    #[schemars(length(max = limits::DESCRIPTION))]
     pub description: Option<String>,
 }
 
@@ -29,6 +31,7 @@ pub(crate) struct TestProvider {
     /// Endpoint, by id or exact name. May be left out when only one is set up.
     pub provider: Option<String>,
     /// Model to ask. Defaults to the endpoint's default model.
+    #[schemars(length(max = limits::MODEL))]
     pub model: Option<String>,
 }
 
@@ -46,33 +49,38 @@ pub(crate) struct ListSimulations {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct Factor {
     /// What varies, for example `Price`.
+    #[schemars(length(max = limits::FACTOR_NAME))]
     pub name: String,
     /// Its value in this run, for example `$49 a month, up from $39`.
+    #[schemars(length(max = limits::FACTOR_VALUE))]
     pub value: String,
     /// Optional detail.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = limits::FACTOR_NOTE))]
     pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct Segment {
     /// Name of the group, for example `Long-time customers`.
+    #[schemars(length(max = limits::SEGMENT_NAME))]
     pub name: String,
     /// Who these people are.
     #[serde(default)]
+    #[schemars(length(max = limits::SEGMENT_DESCRIPTION))]
     pub description: String,
     /// Percentage of the population. Shares are scaled to add up to 100.
-    #[schemars(range(min = 0, max = 100))]
+    #[schemars(range(min = 0, max = limits::SHARE))]
     pub share: f64,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 pub(crate) struct Population {
     /// Number of simulated people. Defaults to 24.
-    #[schemars(range(min = 4, max = 200))]
+    #[schemars(range(min = limits::MIN_PEOPLE, max = limits::MAX_PEOPLE))]
     pub size: Option<u32>,
     /// Groups. Leave out for one general, varied population.
-    #[schemars(length(max = 12))]
+    #[schemars(length(max = limits::SEGMENTS))]
     pub segments: Option<Vec<Segment>>,
 }
 
@@ -110,10 +118,11 @@ pub(crate) struct Outcome {
     /// `choice` picks one option, `scale` gives a number, `open` gives short text.
     pub kind: AnswerKind,
     /// The question put to each simulated person, for example `What will you do?`.
+    #[schemars(length(max = limits::OUTCOME_PROMPT))]
     pub prompt: String,
     /// 2 to 10 options, for `choice` only.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[schemars(length(max = 10))]
+    #[schemars(length(max = limits::OPTIONS), inner(length(max = limits::OPTION)))]
     pub options: Vec<String>,
     /// Lowest value of a `scale`. Defaults to 0.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -123,18 +132,21 @@ pub(crate) struct Outcome {
     pub scale_max: Option<f64>,
     /// What the lowest value means.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = limits::LABEL))]
     pub min_label: Option<String>,
     /// What the highest value means.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = limits::LABEL))]
     pub max_label: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct Event {
     /// Round in which it happens, counted from 1. Not after the last round.
-    #[schemars(range(min = 1, max = 20))]
+    #[schemars(range(min = 1, max = limits::ROUNDS))]
     pub round: u32,
     /// The news everyone hears, for example `A competitor announces a free tier`.
+    #[schemars(length(max = limits::EVENT))]
     pub content: String,
 }
 
@@ -142,12 +154,15 @@ pub(crate) struct Event {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct Place {
     /// Space (project) to put it in, by id or exact name. An unknown name creates the space.
+    #[schemars(length(max = limits::SPACE_NAME))]
     pub space: String,
-    /// Name of the simulation, up to 120 characters.
+    /// Name of the simulation.
+    #[schemars(length(max = limits::SIMULATION_NAME))]
     pub name: String,
-    /// A key you choose for this request, up to 128 characters. Pass one whenever the call
+    /// A key you choose for this request. Pass one whenever the call
     /// may be repeated, for example after a timeout: the same key returns the first
     /// simulation and never creates or runs a second one.
+    #[schemars(length(max = limits::EXTERNAL_KEY))]
     pub idempotency_key: Option<String>,
 }
 
@@ -155,48 +170,53 @@ pub(crate) struct Place {
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 pub(crate) struct Setup {
     /// What you want to learn, for example `Would customers accept the new price?`.
+    #[schemars(length(max = limits::QUESTION))]
     pub question: String,
     /// Background the simulated people should know: an announcement, a policy, notes.
     /// Only the first 12,000 characters are used.
+    #[schemars(length(max = limits::BACKGROUND))]
     pub context: Option<String>,
     /// The variables of the scenario, held true for everyone. Change one between runs
     /// to see its effect.
     #[serde(default)]
-    #[schemars(length(max = 20))]
+    #[schemars(length(max = limits::FACTORS))]
     pub factors: Vec<Factor>,
     /// Who takes part.
     #[serde(default)]
     pub population: Population,
     /// What to measure, besides support, sentiment and themes, which are always measured.
     #[serde(default)]
-    #[schemars(length(max = 8))]
+    #[schemars(length(max = limits::OUTCOMES))]
     pub outcomes: Vec<Outcome>,
     /// News that arrives during the discussion.
     #[serde(default)]
-    #[schemars(length(max = 20))]
+    #[schemars(length(max = limits::EVENTS))]
     pub events: Vec<Event>,
     /// Discussion rounds. Defaults to 6. With 0 people answer once and never talk.
-    #[schemars(range(max = 20))]
+    #[schemars(range(max = limits::ROUNDS))]
     pub rounds: Option<u32>,
     /// Model endpoint, by id or exact name. May be left out when only one is set up.
     pub provider: Option<String>,
     /// Model to use. Defaults to the endpoint's default model.
+    #[schemars(length(max = limits::MODEL))]
     pub model: Option<String>,
-    /// Statement that support is measured against, up to 240 characters. Written by the
+    /// Statement that support is measured against. Written by the
     /// model from the question when left out.
+    #[schemars(length(max = limits::STATEMENT))]
     pub proposition: Option<String>,
     /// Sampling temperature. Defaults to 0.8.
-    #[schemars(range(min = 0, max = 2))]
+    #[schemars(range(min = 0, max = limits::TEMPERATURE))]
     pub temperature: Option<f64>,
     /// Requests in flight at once. Defaults to 4.
-    #[schemars(range(min = 1, max = 32))]
+    #[schemars(range(min = 1, max = limits::CONCURRENCY))]
     pub concurrency: Option<u32>,
     /// Share of people active in each round. Defaults to 0.6.
-    #[schemars(range(min = 0.1, max = 1))]
+    #[schemars(range(min = limits::MIN_ACTIVE_SHARE, max = 1))]
     pub active_share: Option<f64>,
     /// Ask the first question twice to measure answer noise. Defaults to true.
     pub stability_check: Option<bool>,
     /// Makes personas and scheduling repeatable.
+    #[schemars(range(max = u32::MAX))]
     pub seed: Option<u32>,
 }
 
@@ -204,7 +224,7 @@ pub(crate) struct Setup {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct Wait {
     /// Longest to wait for the run, in seconds. Defaults to 45. The run goes on after that.
-    #[schemars(range(max = 600))]
+    #[schemars(range(max = MAX_WAIT))]
     pub timeout_seconds: Option<u32>,
 }
 
@@ -212,47 +232,52 @@ pub(crate) struct Wait {
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 pub(crate) struct Changes {
     /// New question. Without a new `proposition` the statement is written again.
+    #[schemars(length(max = limits::QUESTION))]
     pub question: Option<String>,
     /// New background. An empty text removes it.
+    #[schemars(length(max = limits::BACKGROUND))]
     pub context: Option<String>,
     /// New values, matched by name: a factor that exists gets the new value, another name
     /// is added.
     #[serde(default)]
-    #[schemars(length(max = 20))]
+    #[schemars(length(max = limits::FACTORS))]
     pub factors: Vec<Factor>,
     /// Names of factors to take out.
     #[serde(default)]
-    #[schemars(length(max = 20))]
+    #[schemars(length(max = limits::FACTORS), inner(length(max = limits::FACTOR_NAME)))]
     pub remove_factors: Vec<String>,
     /// New size, or the complete new list of segments, or both.
     pub population: Option<Population>,
     /// The complete new list of outcomes. `[]` removes all.
-    #[schemars(length(max = 8))]
+    #[schemars(length(max = limits::OUTCOMES))]
     pub outcomes: Option<Vec<Outcome>>,
     /// The complete new list of events. `[]` removes all.
-    #[schemars(length(max = 20))]
+    #[schemars(length(max = limits::EVENTS))]
     pub events: Option<Vec<Event>>,
     /// Discussion rounds.
-    #[schemars(range(max = 20))]
+    #[schemars(range(max = limits::ROUNDS))]
     pub rounds: Option<u32>,
     /// Endpoint, by id or exact name.
     pub provider: Option<String>,
     /// Model. When the endpoint changes and this is left out, its default model is used.
+    #[schemars(length(max = limits::MODEL))]
     pub model: Option<String>,
     /// New statement. An empty text has a new one written.
+    #[schemars(length(max = limits::STATEMENT))]
     pub proposition: Option<String>,
     /// Sampling temperature.
-    #[schemars(range(min = 0, max = 2))]
+    #[schemars(range(min = 0, max = limits::TEMPERATURE))]
     pub temperature: Option<f64>,
     /// Requests in flight at once.
-    #[schemars(range(min = 1, max = 32))]
+    #[schemars(range(min = 1, max = limits::CONCURRENCY))]
     pub concurrency: Option<u32>,
     /// Share of people active in each round.
-    #[schemars(range(min = 0.1, max = 1))]
+    #[schemars(range(min = limits::MIN_ACTIVE_SHARE, max = 1))]
     pub active_share: Option<f64>,
     /// Ask the first question twice.
     pub stability_check: Option<bool>,
     /// Seed.
+    #[schemars(range(max = u32::MAX))]
     pub seed: Option<u32>,
 }
 
@@ -262,6 +287,7 @@ pub(crate) struct Target {
     /// Simulation id.
     pub id: String,
     /// New name.
+    #[schemars(length(max = limits::SIMULATION_NAME))]
     pub name: Option<String>,
     /// Space to move it to, by id or exact name.
     pub space: Option<String>,
@@ -272,6 +298,7 @@ pub(crate) struct Duplicate {
     /// Simulation to copy.
     pub id: String,
     /// Name of the copy. Defaults to the original name with "copy".
+    #[schemars(length(max = limits::SIMULATION_NAME))]
     pub name: Option<String>,
     /// What to change in the copy. Same fields and shapes as in update_simulation.
     pub changes: Option<Changes>,
@@ -299,7 +326,7 @@ pub(crate) struct Run {
     /// Wait for the run and return its results. Defaults to true.
     pub wait: Option<bool>,
     /// Longest to wait, in seconds. Defaults to 45. The run goes on after that.
-    #[schemars(range(max = 600))]
+    #[schemars(range(max = MAX_WAIT))]
     pub timeout_seconds: Option<u32>,
     /// Needed when a failed or cancelled run left results: they are deleted.
     pub discard_previous: Option<bool>,
@@ -310,7 +337,7 @@ pub(crate) struct Get {
     /// Simulation id.
     pub id: String,
     /// Longest to wait while it is running, in seconds. Defaults to 45. 0 returns at once.
-    #[schemars(range(max = 600))]
+    #[schemars(range(max = MAX_WAIT))]
     pub wait_seconds: Option<u32>,
 }
 
@@ -336,7 +363,7 @@ pub(crate) struct Transcript {
     /// Simulation id.
     pub id: String,
     /// Only this round. 0 is the first reactions.
-    #[schemars(range(max = 20))]
+    #[schemars(range(max = limits::ROUNDS))]
     pub round: Option<u32>,
     /// Only posts by this person, by exact name.
     pub agent: Option<String>,
@@ -358,17 +385,20 @@ pub(crate) struct Compare {
 }
 
 /// Arguments of a call whose names fit the tool's schema.
-pub(crate) struct Arguments(Value);
+pub(crate) struct Arguments<'a> {
+    values: Value,
+    schema: &'a JsonObject,
+}
 
 /// Most problems named in one reply.
 const MAX_PROBLEMS: usize = 20;
 
-impl Arguments {
+impl<'a> Arguments<'a> {
     /// Checks the names at every level. Missing and unknown ones are reported together.
     /// `null` counts as left out everywhere.
     pub(crate) fn new(
         arguments: Option<JsonObject>,
-        schema: &JsonObject,
+        schema: &'a JsonObject,
     ) -> Result<Self, ToolError> {
         let mut arguments = Value::Object(arguments.unwrap_or_default());
         tidy(&mut arguments);
@@ -376,7 +406,10 @@ impl Arguments {
         check_names(&arguments, schema, "", &mut problems);
         problems.truncate(MAX_PROBLEMS);
         if problems.is_empty() {
-            Ok(Self(arguments))
+            Ok(Self {
+                values: arguments,
+                schema,
+            })
         } else {
             Err(ToolError::fields(problems))
         }
@@ -384,15 +417,89 @@ impl Arguments {
 
     /// Reads the fields of one type. A value of the wrong type is reported with its path.
     pub(crate) fn read<T: DeserializeOwned>(&self) -> Result<T, ToolError> {
-        serde_path_to_error::deserialize(&self.0).map_err(|error| {
+        serde_path_to_error::deserialize(&self.values).map_err(|error| {
+            // Its own words are those of Rust, and they repeat the value, which could be a
+            // secret. The path is enough to look up what the schema says.
             let path = error.path().to_string();
-            let path = if path == "." {
-                "arguments".to_owned()
-            } else {
-                path
-            };
-            ToolError::field(path, without_values(&error.into_inner().to_string()))
+            let (value, schema) = at(&self.values, self.schema, &path);
+            let field = if path == "." { "arguments" } else { &path };
+            ToolError::field(field, expected(value, schema))
         })
+    }
+}
+
+/// The value and the schema at a path such as `factors[0].value`.
+fn at<'v>(
+    mut value: &'v Value,
+    schema: &'v JsonObject,
+    path: &str,
+) -> (&'v Value, Option<&'v JsonObject>) {
+    let mut schema = Some(schema);
+    for step in path.split(['.', '[']).filter(|step| !step.is_empty()) {
+        let (inner, below) = match step.strip_suffix(']') {
+            Some(index) => (
+                index.parse::<usize>().ok().and_then(|i| value.get(i)),
+                schema.and_then(|schema| schema.get("items")),
+            ),
+            None => (
+                value.get(step),
+                schema
+                    .and_then(|schema| schema.get("properties"))
+                    .and_then(|properties| properties.get(step)),
+            ),
+        };
+        let Some(inner) = inner else { break };
+        value = inner;
+        schema = below.and_then(Value::as_object);
+    }
+    (value, schema)
+}
+
+/// What an argument has to be, in the words of its schema.
+fn expected(value: &Value, schema: Option<&JsonObject>) -> String {
+    let given = match value {
+        Value::Null => "null",
+        Value::Bool(_) => "true or false",
+        Value::Number(_) => "a number",
+        Value::String(_) => "text",
+        Value::Array(_) => "a list",
+        Value::Object(_) => "an object",
+    };
+    let get = |key: &str| schema.and_then(|schema| schema.get(key));
+    let names = |names: Vec<&str>| {
+        let names: Vec<_> = names.iter().map(|name| format!("`{name}`")).collect();
+        names.join(", ")
+    };
+    if let Some(Value::Array(words)) = get("enum") {
+        let words = names(words.iter().filter_map(Value::as_str).collect());
+        return format!("This has to be one of {words}.");
+    }
+    let bound = |key: &str| get(key).and_then(Value::as_f64);
+    let range = match (bound("minimum"), bound("maximum")) {
+        (Some(low), Some(high)) => format!(" from {low} to {high}"),
+        (Some(low), None) => format!(" from {low} up"),
+        (None, Some(high)) => format!(" up to {high}"),
+        (None, None) => String::new(),
+    };
+    let wanted = match get("type").and_then(Value::as_str) {
+        Some("integer") => format!("a whole number{range}"),
+        Some("number") => format!("a number{range}"),
+        Some("string") => "text".to_owned(),
+        Some("boolean") => "true or false".to_owned(),
+        Some("array") => "a list".to_owned(),
+        Some("object") => match get("properties").and_then(Value::as_object) {
+            Some(fields) => {
+                let fields = names(fields.keys().map(String::as_str).collect());
+                format!("an object with {fields}")
+            }
+            None => "an object".to_owned(),
+        },
+        _ => "of another type".to_owned(),
+    };
+    if wanted.starts_with(given) || (given == "a number" && wanted.contains("number")) {
+        format!("This has to be {wanted}.")
+    } else {
+        format!("This has to be {wanted}, not {given}.")
     }
 }
 
@@ -418,7 +525,11 @@ fn tidy(value: &mut Value) {
 
 fn check_names(value: &Value, schema: &JsonObject, at: &str, problems: &mut Vec<(String, String)>) {
     let join = |name: &str| {
-        let name = clip(name, 60);
+        let name = if has_the_shape_of_a_key(name) {
+            "[hidden]".to_owned()
+        } else {
+            clip(name, 60)
+        };
         if at.is_empty() {
             name
         } else {
@@ -442,7 +553,10 @@ fn check_names(value: &Value, schema: &JsonObject, at: &str, problems: &mut Vec<
                     Some(_) => {}
                     None if name.to_lowercase().contains("api_key") => problems.push((
                         join(name),
-                        "Keys and endpoints are never accepted through MCP. The user adds them in the Current app or with `current-mcp providers add`.".to_owned(),
+                        format!(
+                            "Keys and endpoints are never accepted through MCP. The user adds them in the Current app or with `{}`.",
+                            program::command("providers add")
+                        ),
                     )),
                     None => problems.push((
                         join(name),
@@ -460,19 +574,6 @@ fn check_names(value: &Value, schema: &JsonObject, at: &str, problems: &mut Vec<
         }
         _ => {}
     }
-}
-
-/// Serde quotes the value it could not read. That value could be a secret.
-fn without_values(message: &str) -> String {
-    let mut out = String::new();
-    for (i, part) in message.split('"').enumerate() {
-        if i % 2 == 0 {
-            out.push_str(part);
-        } else {
-            out.push_str("\"...\"");
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -509,14 +610,83 @@ mod tests {
     }
 
     #[test]
-    fn wrong_types_are_named_with_their_path_and_without_the_value() {
-        let text = create(json!({
-            "space": "s", "name": "n", "question": "q",
-            "population": {"size": "sk-hidden"}
-        }))
+    fn wrong_types_are_named_in_the_words_of_the_schema() {
+        let base = json!({"space": "s", "name": "n", "question": "q"});
+        for (extra, field, message) in [
+            (
+                json!({"population": {"size": "sk-hidden"}}),
+                "population.size",
+                "This has to be a whole number from 4 to 200, not text.",
+            ),
+            (
+                json!({"population": 30}),
+                "population",
+                "This has to be an object with `segments`, `size`, not a number.",
+            ),
+            (
+                json!({"factors": "sk-hidden"}),
+                "factors",
+                "This has to be a list, not text.",
+            ),
+            (
+                json!({"factors": ["sk-hidden"]}),
+                "factors[0]",
+                "This has to be an object with `name`, `note`, `value`, not text.",
+            ),
+            (
+                json!({"factors": [{"name": "a", "value": 5}]}),
+                "factors[0].value",
+                "This has to be text, not a number.",
+            ),
+            (
+                json!({"outcomes": [{"kind": "sk-hidden", "prompt": "x"}]}),
+                "outcomes[0].kind",
+                "This has to be one of `choice`, `scale`, `open`.",
+            ),
+            (
+                json!({"rounds": 2.5}),
+                "rounds",
+                "This has to be a whole number from 0 to 20.",
+            ),
+            (
+                json!({"seed": -1}),
+                "seed",
+                "This has to be a whole number from 0 to 4294967295.",
+            ),
+            (
+                json!({"temperature": true}),
+                "temperature",
+                "This has to be a number from 0 to 2, not true or false.",
+            ),
+            (
+                json!({"stability_check": "yes"}),
+                "stability_check",
+                "This has to be true or false, not text.",
+            ),
+        ] {
+            let mut args = base.clone();
+            for (key, value) in extra.as_object().unwrap() {
+                args[key] = value.clone();
+            }
+            let text = create(args).unwrap_err();
+            assert!(
+                text.contains(&format!("\n- `{field}`: {message}\n")),
+                "{field}: {text}"
+            );
+            assert!(!text.contains("sk-hidden"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_key_in_the_place_of_a_name_is_not_repeated() {
+        let text = create(json!({"space": "s", "name": "n", "question": "q",
+            "sk-proj-abcdef123": "x", "rouns": 2}))
         .unwrap_err();
-        assert!(text.contains("`population.size`"), "{text}");
-        assert!(!text.contains("sk-hidden"), "{text}");
+        assert!(
+            text.contains("`rouns`") && text.contains("`[hidden]`"),
+            "{text}"
+        );
+        assert!(!text.contains("sk-"), "{text}");
     }
 
     #[test]

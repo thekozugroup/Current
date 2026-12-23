@@ -240,7 +240,25 @@ fn check(line: &[u8]) -> Option<Refusal> {
         .starts_with('{')
         .then(|| serde_json::from_str::<Envelope>(text).ok())
         .flatten();
+    // The message is JSON, so only two things are left that keep it from being read.
+    let unreadable = |id: Option<Value>, error: &serde_json::Error| {
+        if error.to_string().starts_with("recursion limit") {
+            refuse(id, INVALID_REQUEST, "The message is nested too deeply.")
+        } else {
+            refuse(
+                id,
+                PARSE_ERROR,
+                &format!(
+                    "A text in the message holds half of a character: a \\ud800 to \\udfff escape without its other half (before column {}). Send the whole character.",
+                    error.column()
+                ),
+            )
+        }
+    };
     let Some(envelope) = envelope else {
+        if let Err(error) = serde_json::from_str::<Value>(text) {
+            return unreadable(None, &error);
+        }
         return refuse(
             None,
             INVALID_REQUEST,
@@ -252,11 +270,7 @@ fn check(line: &[u8]) -> Option<Refusal> {
         .filter(|id| id.is_string() || id.is_i64() || id.is_u64());
     match (envelope.method, id) {
         (Some(_), Some(id)) => match serde_json::from_str::<Value>(text) {
-            Err(_) => refuse(
-                Some(id),
-                INVALID_REQUEST,
-                "The message is nested too deeply.",
-            ),
+            Err(error) => unreadable(Some(id), &error),
             Ok(message) if message.get("params").is_some_and(|p| !p.is_object()) => {
                 refuse(Some(id), INVALID_PARAMS, "`params` has to be an object.")
             }
@@ -323,6 +337,32 @@ mod tests {
             "]".repeat(300)
         );
         assert_eq!(refused(deep.as_bytes()), (Some(json!(9)), INVALID_REQUEST));
+    }
+
+    #[test]
+    fn half_a_character_is_not_called_deep_nesting() {
+        for (half, id) in [
+            (
+                r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"\ud83d"}}"#,
+                Some(json!(5)),
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"a\udc4d b"}}"#,
+                Some(json!(5)),
+            ),
+            (r#"{"jsonrpc":"2.0","id":"\ud83d","method":"ping"}"#, None),
+        ] {
+            let refusal = check(half.as_bytes()).unwrap();
+            assert_eq!((refusal.id, refusal.code), (id, PARSE_ERROR), "{half}");
+            assert!(
+                refusal.reason.contains("half of a character"),
+                "{}",
+                refusal.reason
+            );
+        }
+        let whole =
+            r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"\ud83d\udc4d"}}"#;
+        assert_eq!(check(whole.as_bytes()), None);
     }
 
     #[test]

@@ -45,16 +45,11 @@ pub(super) fn get_results(server: &Server, args: input::GetResults) -> Result<Re
     };
     let estimate = cost(&server.core.estimate(simulation.config.clone())?);
     let usage = usage_out(&simulation.usage);
-    let mut untrusted_text = summary
-        .as_ref()
-        .map(|_| render::untrusted("summary."))
-        .unwrap_or_default();
     let mut full = None;
     if args.detail == input::Detail::Full
         && let Some(results) = &results
     {
         text.push_str(&render::full_text(results));
-        untrusted_text.push("full".to_owned());
         full = match serde_json::to_value(results) {
             Ok(Value::Object(map)) => Some(map),
             _ => return Err(ToolError::new("The results could not be written.")),
@@ -67,12 +62,11 @@ pub(super) fn get_results(server: &Server, args: input::GetResults) -> Result<Re
     let result = output::Results {
         estimate,
         usage,
-        untrusted_text,
         id: simulation.id,
         name: simulation.name,
         status: status.to_owned(),
         summary,
-        full,
+        untrusted_full: full,
         next,
     };
     reply(text, &result)
@@ -155,23 +149,25 @@ pub(super) fn transcript(server: &Server, args: input::Transcript) -> Result<Rep
         .posts
         .into_iter()
         .map(|view| output::Post {
-            theme: view
-                .post
-                .theme_id
-                .as_ref()
-                .and_then(|id| themes.iter().find(|t| &t.id == id))
-                .map(|t| t.title.clone()),
             seq: view.post.seq,
             round: view.post.round,
-            author_id: view.post.agent_id,
-            author: view.agent_name,
-            occupation: view.occupation,
             stance: view.stance,
-            text: view.post.content,
-            reply_to: view.parent.map(|p| p.agent_name),
             replies: view.replies,
             agrees: view.agrees,
             disagrees: view.disagrees,
+            untrusted: output::PostWords {
+                author: view.agent_name,
+                occupation: view.occupation,
+                text: view.post.content,
+                reply_to: view.parent.map(|p| p.agent_name),
+                theme: view
+                    .post
+                    .theme_id
+                    .as_ref()
+                    .and_then(|id| themes.iter().find(|t| &t.id == id))
+                    .map(|t| t.title.clone()),
+            },
+            author_id: view.post.agent_id,
         })
         .collect();
     let shown = u32::try_from(posts.len()).unwrap_or(u32::MAX);
@@ -187,12 +183,13 @@ pub(super) fn transcript(server: &Server, args: input::Transcript) -> Result<Rep
     let lines: Vec<_> = posts
         .iter()
         .map(|post| {
-            let to = post
+            let words = &post.untrusted;
+            let to = words
                 .reply_to
                 .as_ref()
                 .map(|name| format!(" to {name}"))
                 .unwrap_or_default();
-            let said = line(&post.text);
+            let said = line(&words.text);
             let long = !whole && said.chars().count() > POST_SHOWN;
             cut += u32::from(long);
             format!(
@@ -202,8 +199,8 @@ pub(super) fn transcript(server: &Server, args: input::Transcript) -> Result<Rep
                 post.replies,
                 post.agrees,
                 post.disagrees,
-                post.author,
-                post.occupation,
+                words.author,
+                words.occupation,
                 if long { clip(&said, POST_SHOWN) } else { said }
             )
         })
@@ -224,9 +221,6 @@ pub(super) fn transcript(server: &Server, args: input::Transcript) -> Result<Rep
         total: page.total,
         offset,
         next_offset,
-        untrusted_text: ["author", "occupation", "text", "reply_to", "theme"]
-            .map(|field| format!("posts[].{field}"))
-            .to_vec(),
         posts,
     };
     reply(text, &result)
@@ -321,12 +315,7 @@ pub(super) fn compare(server: &Server, args: input::Compare) -> Result<Reply, To
                     .collect(),
             })
             .collect(),
-        // The core's note takes for granted that both runs finished.
-        note: if warning.is_some() {
-            "At least one run did not finish, so this does not show what the factors do. Run both to the end, then compare again.".to_owned()
-        } else {
-            comparison.note
-        },
+        note: comparison.note,
         warning,
         basis: BASIS.to_owned(),
     };
