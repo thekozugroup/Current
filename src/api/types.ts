@@ -384,10 +384,10 @@ export type Estimate = {
    */
   secondQuestionCalls: number;
   /**
-   * Calls the run cannot pass, whatever the model replies: every step asked twice, all
-   * personas written twice and everyone online posting in every round. This is the
-   * figure `maxCalls` of `simulations/run` is compared with. Requests the endpoint
-   * refuses or never answers are not calls.
+   * Requests the run cannot pass without retries, whatever the model replies: every step
+   * asked twice, all personas written twice and everyone online posting in every round.
+   * This is the figure `maxCalls` of `simulations/run` is compared with. Requests that
+   * fail and are sent again come on top.
    */
   maxCalls: number;
   /** Calls by step. */
@@ -926,7 +926,7 @@ export type Provider = {
   /** Where the key comes from right now. */
   keySource: KeySource;
   /**
-   * Something about these settings the user should know, such as a key that is sent
+   * Something about these settings the user should know, such as what is sent
    * unencrypted. The reply to a change of host also says that the stored key goes to the
    * new one from now on. Null when there is nothing. It does not keep the provider from
    * working.
@@ -1023,7 +1023,7 @@ export type ProviderTestResult = {
    */
   remoteText: string | null;
   /**
-   * Something to know even when it worked, such as a key that is sent unencrypted
+   * Something to know even when it worked, such as what is sent unencrypted,
    * or a stored key that goes to another host than before. Null when there is nothing.
    */
   warning: string | null;
@@ -1247,9 +1247,10 @@ export type RunRequest = {
    */
   expectedRevision?: number | null;
   /**
-   * Most model calls this run may take. Compared with `maxCalls` of the estimate, which
-   * a run cannot pass, for the setup that would run. Above it, the request fails with
-   * `over_limit` and nothing starts.
+   * Most requests this run may send to the endpoint, retries included. When `maxCalls` of
+   * the estimate for the setup that would run is above it, the request fails with
+   * `over_limit` and nothing starts. A run that has sent this many and needs another one
+   * ends as `failed` and keeps what it has.
    */
   maxCalls?: number | null;
 };
@@ -1730,8 +1731,9 @@ export type Usage = {
   /** Tokens received, as counted by the endpoint. */
   completionTokens: number;
   /**
-   * Requests that got a reply. A step can take two: the answer, and a second question
-   * when something in it was unclear.
+   * Requests sent to the endpoint, whatever became of them. A step takes one, a second
+   * one when something in the reply was unclear, and one more for each retry. Runs
+   * from before retries were counted have only the requests that got a reply.
    */
   calls: number;
   /**

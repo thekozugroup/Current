@@ -57,9 +57,9 @@ pub(crate) struct RunStart<'a> {
     pub seed: u32,
     /// The revision the caller wants to run, if it says.
     pub revision: Option<u32>,
-    /// Model calls this setup is planned to take, and cannot pass.
+    /// Requests this setup is planned to take, and cannot pass without retries.
     pub calls: (u32, u32),
-    /// Most calls the caller allows.
+    /// Most requests the caller allows.
     pub max_calls: Option<u32>,
     pub provider_name: &'a str,
     pub model: &'a str,
@@ -82,6 +82,21 @@ pub(crate) enum Pulse {
     /// Deleted, or marked as interrupted by another process.
     Lost,
 }
+
+/// Answer to a request that wants to be sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Admission {
+    /// It is counted and can go.
+    Counted,
+    /// The run already sent this many, which is all it may.
+    AtLimit(u32),
+    /// The run was cancelled, deleted or taken over.
+    Stopped,
+}
+
+/// A run's usage as given, with the requests counted so far: [`Writer::count_request`] is
+/// the only one that counts them.
+const KEEP_CALLS: &str = "json_set(?3, '$.calls', json_extract(usage, '$.calls'))";
 
 impl Store {
     /// Moves a simulation to `running` and clears whatever an earlier run left. The setup
@@ -122,7 +137,7 @@ impl Store {
                 return Err(ApiError::new(
                     ErrorCode::OverLimit,
                     format!(
-                        "This run could take up to {most} model calls ({planned} planned), more than the limit of {limit}, so it did not start. Use fewer people or rounds, or raise the limit."
+                        "This run could send up to {most} requests to the endpoint ({planned} planned), more than the limit of {limit}, so it did not start. Use fewer people or rounds, or raise the limit."
                     ),
                 ));
             }
@@ -307,6 +322,33 @@ impl Writer<'_> {
         })
     }
 
+    /// Counts one request that is about to be sent, unless the run may not send it.
+    pub(crate) fn count_request(&self, limit: Option<u32>) -> Result<Admission, ApiError> {
+        let mut admission = Admission::Stopped;
+        self.store.write(|t| {
+            let row: Option<(u32, bool)> = t
+                .prepare_cached(
+                    "SELECT json_extract(usage, '$.calls'), cancel_requested FROM simulations
+                     WHERE id = ?1 AND run_token = ?2 AND status = 'running'",
+                )?
+                .query_row([self.id, self.token], |row| Ok((row.get(0)?, row.get(1)?)))
+                .optional()?;
+            admission = match (row, limit) {
+                (None | Some((_, true)), _) => Admission::Stopped,
+                (Some((sent, _)), Some(limit)) if sent >= limit => Admission::AtLimit(limit),
+                (Some((sent, _)), _) => {
+                    t.prepare_cached(
+                        "UPDATE simulations SET usage = json_set(usage, '$.calls', ?2) WHERE id = ?1",
+                    )?
+                    .execute(params![self.id, sent.saturating_add(1)])?;
+                    Admission::Counted
+                }
+            };
+            Ok(())
+        })?;
+        Ok(admission)
+    }
+
     pub(crate) fn brief(&self, proposition: &str, brief: &str) -> Result<(), ApiError> {
         self.write(|t| {
             t.execute(
@@ -317,10 +359,11 @@ impl Writer<'_> {
         })
     }
 
+    /// Stores how far the run is. Leaves the number of requests alone.
     pub(crate) fn progress(&self, progress: &Progress, usage: &Usage) -> Result<(), ApiError> {
         self.write(|t| {
             t.execute(
-                "UPDATE simulations SET progress = ?2, usage = ?3, updated_at = ?4 WHERE id = ?1",
+                &format!("UPDATE simulations SET progress = ?2, usage = {KEEP_CALLS}, updated_at = ?4 WHERE id = ?1"),
                 params![self.id, json(progress)?, json(usage)?, now()],
             )?;
             Ok(())
@@ -385,7 +428,7 @@ impl Writer<'_> {
         })
     }
 
-    /// Ends the run.
+    /// Ends the run. Leaves the number of requests alone.
     pub(crate) fn finish(
         &self,
         status: SimulationStatus,
@@ -395,14 +438,16 @@ impl Writer<'_> {
     ) -> Result<(), ApiError> {
         self.write(|t| {
             t.execute(
-                "UPDATE simulations SET status = ?2, error = ?3, remote_text = ?7, progress = ?4, usage = ?5,
-                    run_token = NULL, cancel_requested = 0, finished_at = ?6, updated_at = ?6 WHERE id = ?1",
+                &format!(
+                    "UPDATE simulations SET status = ?2, error = ?5, remote_text = ?7, progress = ?4, usage = {KEEP_CALLS},
+                    run_token = NULL, cancel_requested = 0, finished_at = ?6, updated_at = ?6 WHERE id = ?1"
+                ),
                 params![
                     self.id,
                     status.as_str(),
-                    error.map(|error| &error.message),
-                    json(progress)?,
                     json(usage)?,
+                    json(progress)?,
+                    error.map(|error| &error.message),
                     now(),
                     error.and_then(|error| error.remote.as_ref())
                 ],

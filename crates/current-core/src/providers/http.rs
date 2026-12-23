@@ -60,7 +60,9 @@ impl Http {
             .connect_timeout(Duration::from_secs(15).min(endpoint.timeout))
             .timeout(endpoint.timeout)
             // Headers go along with a redirect, to any host.
-            .redirect(reqwest::redirect::Policy::none());
+            .redirect(reqwest::redirect::Policy::none())
+            // Every request is counted, so none may be repeated out of sight.
+            .retry(reqwest::retry::never());
         // A system proxy cannot reach a model server on this machine.
         if is_loopback(&url) {
             builder = builder.no_proxy();
@@ -132,6 +134,10 @@ impl Http {
             .headers(self.headers.clone());
         if let Some(body) = body {
             request = request.json(body);
+        }
+        if let Some(gate) = &self.endpoint.gate {
+            gate.admit()
+                .map_err(|reason| (ProviderError::NotSent(reason), None))?;
         }
         let mut response = request
             .send()

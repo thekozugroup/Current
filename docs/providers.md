@@ -105,7 +105,7 @@ All other fields are stored in the database and shown as they are, so Current ch
 
 Names made of words stay allowed, such as `HF_TOKEN` or `hf_token_for_production2024`, and so does the commit of a model after an `@`. A key that is short or built in an unusual way is not recognised in these fields. Enter keys only in the API key field or as the value of a header.
 
-Current does not follow redirects, so a key is only ever sent to the host in the base URL. If an endpoint answers with a redirect, the test shows the address it pointed to beside the error, as words of the endpoint, so you can correct the base URL. When a key would be sent over plain `http://` to a host other than your own computer, Current warns that it is sent unencrypted. `localhost`, addresses such as `127.0.0.1`, `[::1]` and `0.0.0.0` count as your own computer.
+Current does not follow redirects, so a key is only ever sent to the host in the base URL. If an endpoint answers with a redirect, the test shows the address it pointed to beside the error, as words of the endpoint, so you can correct the base URL. When the base URL is plain `http://` to a host other than your own computer, Current warns and names what is sent unencrypted: the key, secret headers or only the prompts. `localhost`, addresses such as `127.0.0.1`, `[::1]` and `0.0.0.0` count as your own computer.
 
 When you change the base URL, the saved key and header values stay. If the new URL names another host, Current says once that the stored key will now be sent there. Enter another key if the old one belongs to the old address.
 

@@ -392,36 +392,46 @@ fn two_processes_saving_keys_lose_none() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_key_in_the_clear_is_pointed_out() {
+async fn what_goes_in_the_clear_is_named() {
     let (_dir, core) = core();
-    for (base, key, headers, host) in [
+    let gateway = json!({"X-Gateway": "abcd"});
+    for (base, key, headers, warning) in [
         (
             "http://192.0.2.7:8080/v1",
             KEY,
             json!({}),
-            Some("192.0.2.7"),
+            Some("The key is sent unencrypted to 192.0.2.7."),
         ),
         (
             "http://models.lan/v1",
             "",
-            json!({"X-Gateway": "abcd"}),
-            Some("models.lan"),
+            gateway.clone(),
+            Some("The secret headers are sent unencrypted to models.lan."),
         ),
-        ("http://models.lan/v1", "", json!({"X-Title": "abcd"}), None),
-        ("http://models.lan/v1", "", json!({}), None),
+        (
+            "http://models.lan/v1",
+            KEY,
+            gateway,
+            Some("The key and the secret headers are sent unencrypted to models.lan."),
+        ),
+        (
+            "http://models.lan/v1",
+            "",
+            json!({"X-Title": "abcd"}),
+            Some("The prompts are sent unencrypted to models.lan."),
+        ),
         ("https://models.lan/v1", KEY, json!({}), None),
         ("http://localhost:11434/v1", KEY, json!({}), None),
         ("http://127.0.0.1:1/v1", KEY, json!({}), None),
-        ("http://[::1]:1/v1", KEY, json!({}), None),
+        ("http://[::1]:1/v1", "", json!({}), None),
     ] {
         let body = json!({"name": "P", "kind": "openai", "baseUrl": base, "apiKey": key, "headers": headers});
         let saved = send(&core, "providers/create", body).await.unwrap();
-        let want = host.map(|host| format!("The key is sent unencrypted to {host}."));
-        assert_eq!(saved["warning"], json!(want), "{base}");
+        assert_eq!(saved["warning"], json!(warning), "{base}");
         let list = send(&core, "providers/list", json!({})).await.unwrap();
         assert_eq!(
             list.as_array().unwrap().last().unwrap()["warning"],
-            json!(want)
+            json!(warning)
         );
     }
     // An unsaved draft is told as well. The address belongs to no one.

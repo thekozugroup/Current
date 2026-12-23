@@ -133,6 +133,9 @@ pub enum ProviderError {
     /// The provider's settings cannot make a request.
     #[error("{0}")]
     Setup(String),
+    /// The [`Gate`] held the request back.
+    #[error("{0}")]
+    NotSent(String),
 }
 
 impl ProviderError {
@@ -145,6 +148,7 @@ impl ProviderError {
                 | Self::Redirected { .. }
                 | Self::Quota { .. }
                 | Self::Setup(_)
+                | Self::NotSent(_)
         )
     }
 
@@ -165,7 +169,8 @@ impl ProviderError {
             | Self::Unreachable { .. }
             | Self::Blocked { .. }
             | Self::BadReply { .. }
-            | Self::Setup(_) => None,
+            | Self::Setup(_)
+            | Self::NotSent(_) => None,
         }
     }
 }
@@ -185,6 +190,15 @@ pub struct Endpoint {
     pub timeout: Duration,
     /// How to retry.
     pub retry: RetryPolicy,
+    /// Asked before every request, retries included. `None` lets all through.
+    pub gate: Option<Arc<dyn Gate>>,
+}
+
+/// Counts requests at the moment they are sent, and can hold them back.
+pub trait Gate: Send + Sync + std::fmt::Debug {
+    /// Called once for each HTTP request, right before it is sent. An error holds it back:
+    /// nothing is sent, nothing is tried again, and the text says why.
+    fn admit(&self) -> Result<(), String>;
 }
 
 /// When and how long to wait between attempts.
@@ -258,7 +272,6 @@ pub struct ChatReply {
 
 impl ChatReply {
     pub(crate) fn add_to(&self, usage: &mut Usage) {
-        usage.calls += 1;
         usage.prompt_tokens += self.prompt_tokens;
         usage.completion_tokens += self.completion_tokens;
     }
@@ -376,6 +389,7 @@ mod tests {
             headers: [("X-Token".to_owned(), Secret::new("very-hidden"))].into(),
             timeout: Duration::from_secs(1),
             retry: RetryPolicy::default(),
+            gate: None,
         };
         assert!(!format!("{endpoint:?}").contains("very"));
     }

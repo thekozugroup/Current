@@ -167,7 +167,7 @@ pub struct ProviderTestResult {
     /// What the endpoint said about it, in its own words, up to 300 characters. Null when
     /// it said nothing.
     pub remote_text: Option<String>,
-    /// Something to know even when it worked, such as a key that is sent unencrypted
+    /// Something to know even when it worked, such as what is sent unencrypted,
     /// or a stored key that goes to another host than before. Null when there is nothing.
     pub warning: Option<String>,
 }
@@ -279,9 +279,10 @@ pub struct RunRequest {
     /// The `revision` to run. When the simulation has another one by now, the request fails
     /// with `conflict` and nothing starts.
     pub expected_revision: Option<u32>,
-    /// Most model calls this run may take. Compared with `maxCalls` of the estimate, which
-    /// a run cannot pass, for the setup that would run. Above it, the request fails with
-    /// `over_limit` and nothing starts.
+    /// Most requests this run may send to the endpoint, retries included. When `maxCalls` of
+    /// the estimate for the setup that would run is above it, the request fails with
+    /// `over_limit` and nothing starts. A run that has sent this many and needs another one
+    /// ends as `failed` and keeps what it has.
     pub max_calls: Option<u32>,
 }
 

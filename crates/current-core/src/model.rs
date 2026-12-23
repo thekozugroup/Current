@@ -73,7 +73,7 @@ pub struct Provider {
     pub api_key_env: Option<String>,
     /// Where the key comes from right now.
     pub key_source: KeySource,
-    /// Something about these settings the user should know, such as a key that is sent
+    /// Something about these settings the user should know, such as what is sent
     /// unencrypted. The reply to a change of host also says that the stored key goes to the
     /// new one from now on. Null when there is nothing. It does not keep the provider from
     /// working.
@@ -345,8 +345,9 @@ pub struct Usage {
     pub prompt_tokens: u64,
     /// Tokens received, as counted by the endpoint.
     pub completion_tokens: u64,
-    /// Requests that got a reply. A step can take two: the answer, and a second question
-    /// when something in it was unclear.
+    /// Requests sent to the endpoint, whatever became of them. A step takes one, a second
+    /// one when something in the reply was unclear, and one more for each retry. Runs
+    /// from before retries were counted have only the requests that got a reply.
     pub calls: u32,
     /// Steps that were tried: one answer of one person, one batch of personas and so on.
     /// 0 for runs from before this was counted.

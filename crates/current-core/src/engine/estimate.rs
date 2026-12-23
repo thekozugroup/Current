@@ -62,10 +62,10 @@ pub struct Estimate {
     /// or is unclear is asked once more, so this is one for each person in each poll, one
     /// for each person online in a round and one for the brief. 0 in the best case.
     pub second_question_calls: u32,
-    /// Calls the run cannot pass, whatever the model replies: every step asked twice, all
-    /// personas written twice and everyone online posting in every round. This is the
-    /// figure `maxCalls` of `simulations/run` is compared with. Requests the endpoint
-    /// refuses or never answers are not calls.
+    /// Requests the run cannot pass without retries, whatever the model replies: every step
+    /// asked twice, all personas written twice and everyone online posting in every round.
+    /// This is the figure `maxCalls` of `simulations/run` is compared with. Requests that
+    /// fail and are sent again come on top.
     pub max_calls: u32,
     /// Calls by step.
     pub breakdown: CallBreakdown,

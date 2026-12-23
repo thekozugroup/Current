@@ -24,7 +24,7 @@ use crate::{
     util::now,
 };
 
-pub(crate) use runs::{ImportMeta, Pulse, RunData, RunStart, StepRecord, Writer};
+pub(crate) use runs::{Admission, ImportMeta, Pulse, RunData, RunStart, StepRecord, Writer};
 
 /// A run whose heartbeat is older than this has lost its process.
 pub(crate) const STALE_AFTER_SECS: i64 = 90;
@@ -1084,6 +1084,7 @@ mod tests {
                 .is_err()
         );
         assert_eq!(first.heartbeat().unwrap(), Pulse::Lost);
+        assert_eq!(first.count_request(None).unwrap(), Admission::Stopped);
         let now = store.simulation("a").unwrap();
         assert_eq!(
             (now.status, now.proposition.as_str()),
@@ -1164,5 +1165,65 @@ mod tests {
             &Origin::default(),
         );
         assert_eq!(missing.unwrap_err(), ApiError::not_found("space"));
+    }
+
+    /// Requests are counted one by one up to the limit, and nothing else changes the number.
+    #[test]
+    fn requests_are_counted_up_to_the_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        store.insert_space("s", "Space", "").unwrap();
+        let config = SimulationConfig::default();
+        store
+            .insert_simulation("a", "s", "One", &config, &Origin::default())
+            .unwrap();
+        let start = || {
+            store
+                .start_run(&RunStart {
+                    id: "a",
+                    token: "t",
+                    config: &store.simulation("a").unwrap().config,
+                    seed: 1,
+                    revision: None,
+                    calls: (1, 3),
+                    max_calls: Some(3),
+                    provider_name: "P",
+                    model: "m",
+                })
+                .unwrap();
+        };
+        start();
+        let writer = Writer {
+            store: &store,
+            id: "a",
+            token: "t",
+        };
+        let calls = || store.simulation("a").unwrap().usage.calls;
+        let (progress, older) = (Progress::default(), Usage::default());
+        assert_eq!(writer.count_request(Some(3)).unwrap(), Admission::Counted);
+        assert_eq!(writer.count_request(None).unwrap(), Admission::Counted);
+        writer.progress(&progress, &older).unwrap();
+        assert_eq!(calls(), 2);
+        assert_eq!(writer.count_request(Some(3)).unwrap(), Admission::Counted);
+        assert_eq!(
+            writer.count_request(Some(3)).unwrap(),
+            Admission::AtLimit(3)
+        );
+        assert_eq!(calls(), 3);
+        store.request_cancel("a").unwrap();
+        assert_eq!(writer.count_request(None).unwrap(), Admission::Stopped);
+        let tokens = Usage {
+            prompt_tokens: 9,
+            ..older
+        };
+        writer
+            .finish(SimulationStatus::Cancelled, None, &progress, &tokens)
+            .unwrap();
+        let usage = store.simulation("a").unwrap().usage;
+        assert_eq!((usage.calls, usage.prompt_tokens), (3, 9));
+        assert_eq!(writer.count_request(None).unwrap(), Admission::Stopped);
+        // A new run starts at 0.
+        start();
+        assert_eq!(calls(), 0);
     }
 }

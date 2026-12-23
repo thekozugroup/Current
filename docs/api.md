@@ -70,7 +70,7 @@ maps each route name to `{ request, response }`.
 | `not_found` | The record or route does not exist |
 | `conflict` | Not possible in the current state, such as starting a run twice, or the simulation changed since you read it |
 | `provider` | The model endpoint failed or refused |
-| `over_limit` | The run could take more model calls than `maxCalls` allows. Nothing was started |
+| `over_limit` | The run could send more requests to the endpoint than `maxCalls` allows. Nothing was started |
 | `busy` | Another program has held the data folder for more than 10 seconds. Try again |
 | `storage` | The data folder could not be read or written |
 | `internal` | A bug in Current |
@@ -110,16 +110,29 @@ written or started: load it again and repeat your change. Without `expectedRevis
 last change wins. A run never starts on a setup other than the one that was checked: when
 somebody saves another one in that moment, `simulations/run` answers `conflict`.
 
-**Limiting a run.** `calls` in an estimate is the plan: one call for each step.
+**Limiting a run.** A call is one request sent to the endpoint. `calls` in an estimate is
+the plan: one call for each step.
 `secondQuestionCalls` is the most that asking unclear answers again can add, one for each
 person in each poll, one for each person online in a round and one for the brief.
-`maxCalls` is a true upper bound, whatever the model replies: every step asked twice, all
-personas written twice and everyone online posting in every round. Send a limit as
-`maxCalls` with `simulations/run`, and the run starts only if the estimate's `maxCalls` for
-the setup that would run is not above it. Otherwise the reply is `over_limit`, with both
-numbers. A limit equal to `calls` is therefore always too low. Requests that the endpoint
-refuses or never answers are not calls and are not counted. They are retried up to three
-times.
+`maxCalls` in an estimate is the upper bound without retries, whatever the model replies:
+every step asked twice, all personas written twice and everyone online posting in every
+round. A request that the endpoint refuses or never answers is sent again up to three times,
+and every one of these counts as a call too.
+
+Send a limit as `maxCalls` with `simulations/run`. It works twice. The run starts only if the
+estimate's `maxCalls` for the setup that would run is not above it. Otherwise the reply is
+`over_limit`, with both numbers, so a limit equal to `calls` is always too low. And the run
+never sends more requests than that. When it has sent that many and needs another one, it
+ends as `failed`, says so in `error` and keeps what it has. Retries count against the limit,
+so a run on an endpoint that fails often can stop there although its estimate fits. Without
+`maxCalls` there is no limit.
+
+**What a run has sent.** `usage.calls` counts each request before it is sent, also those that
+fail, are repeated, or are cut off because the run is stopped. It is written to the database
+each time, so it is never too low, even when Current is killed in the middle of a run. It can
+be too high by the requests that were counted but had not left yet when the run was stopped,
+at most `concurrency`. What cannot be counted, because the database cannot be written, is not
+sent, and the run ends as `failed`.
 
 **Creating once.** Send an `externalKey` of up to 128 characters with
 `simulations/create` when a request may be repeated. If a simulation with that key exists,
@@ -271,7 +284,7 @@ header's name cannot have.
 **Where a key goes.** Redirects are not followed, so a key only reaches the address you
 entered. `remoteText` has the address the endpoint pointed to. Plain `http://` is allowed
 for model servers on a local network, and `warning` in a provider and in a test result says
-when a key is sent to another machine unencrypted. A new base URL keeps the stored key. When
+what is sent to another machine unencrypted: the key, secret headers or only the prompts. A new base URL keeps the stored key. When
 it names another host, the reply to that change, or to a test of the draft, says in
 `warning` that the stored key goes there from now on. A reply larger than 4 MB is refused.
 

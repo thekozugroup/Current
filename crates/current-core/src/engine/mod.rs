@@ -8,6 +8,7 @@
 
 mod estimate;
 mod feed;
+mod gate;
 mod network;
 mod parse;
 mod population;
@@ -38,7 +39,7 @@ use crate::{
         Stage, Usage,
     },
     providers::{
-        ChatRequest, ModelClient, Role,
+        ChatRequest, ModelClient, ProviderError, Role,
         json::{AskError, Gap, Reading, Wanted, ask, ask_until_clear},
     },
     report::{themes, written},
@@ -48,6 +49,7 @@ use crate::{
 
 pub(crate) use estimate::estimate;
 pub use estimate::{CallBreakdown, Estimate, SegmentSize};
+pub(crate) use gate::RunGate;
 pub(crate) use network::follow_network;
 
 /// Temperature for preparation, themes and the report.
@@ -68,6 +70,8 @@ pub(crate) struct Run {
     pub seed: u64,
     /// Cancelled by the user, by the heartbeat, or when the endpoint is unusable.
     pub stop: CancellationToken,
+    /// What the client asks before every request.
+    pub gate: Arc<RunGate>,
     pub live: Mutex<Live>,
 }
 
@@ -75,6 +79,7 @@ pub(crate) struct Run {
 #[derive(Debug)]
 pub(crate) struct Live {
     started: Instant,
+    /// All but `calls`, which only the database counts, see [`RunGate`].
     usage: Usage,
     progress: Progress,
     written: Option<Instant>,
@@ -171,7 +176,7 @@ impl Run {
             if live.lost {
                 return;
             }
-            match (ended, &live.fatal) {
+            match (ended, self.gate.failure.get().or(live.fatal.as_ref())) {
                 (Ok(()), _) => (SimulationStatus::Completed, None),
                 (Err(_), Some(fatal)) => (SimulationStatus::Failed, Some(fatal.clone())),
                 (Err(Stop::Cancelled), None) => (SimulationStatus::Cancelled, None),
@@ -224,11 +229,9 @@ impl Run {
     ) -> Result<T, CallError> {
         let request = self.request(system, user, temperature, max_tokens);
         let mut usage = Usage::default();
-        self.finish_call(async {
-            let result = ask(self.client.as_ref(), request, &mut usage, read).await;
-            (result, usage)
-        })
-        .await
+        let work = ask(self.client.as_ref(), request, &mut usage, read);
+        let result = self.unless_stopped(work).await?;
+        self.finish_call(result, &usage)
     }
 
     /// Like [`Run::call`], and asks once more when a reply leaves something unclear.
@@ -240,11 +243,9 @@ impl Run {
     ) -> Result<T, CallError> {
         let request = self.request(system, user, temperature, 2048);
         let mut usage = Usage::default();
-        self.finish_call(async {
-            let result = ask_until_clear(self.client.as_ref(), request, &mut usage, read).await;
-            (result, usage)
-        })
-        .await
+        let work = ask_until_clear(self.client.as_ref(), request, &mut usage, read);
+        let result = self.unless_stopped(work).await?;
+        self.finish_call(result, &usage)
     }
 
     fn request(
@@ -264,27 +265,38 @@ impl Run {
         }
     }
 
-    async fn finish_call<T>(
+    /// Waits for a call, or `None` when the run stops first.
+    async fn unless_stopped<T>(
         &self,
-        work: impl Future<Output = (Result<T, AskError>, Usage)>,
-    ) -> Result<T, CallError> {
+        work: impl Future<Output = T>,
+    ) -> Result<Option<T>, CallError> {
         if let Some(reason) = self.live().given_up.clone() {
             return Err(CallError::Failed(reason));
         }
-        let result = tokio::select! {
+        Ok(tokio::select! {
             biased;
             () = self.stop.cancelled() => None,
             result = work => Some(result),
-        };
+        })
+    }
 
+    /// Adds up what a call took, also when the run stopped before it was over.
+    fn finish_call<T>(
+        &self,
+        result: Option<Result<T, AskError>>,
+        usage: &Usage,
+    ) -> Result<T, CallError> {
         let mut live = self.live();
-        let Some((result, usage)) = result else {
-            return Err(CallError::Stopped);
-        };
-        live.usage.steps += 1;
-        live.usage.calls += usage.calls;
         live.usage.prompt_tokens += usage.prompt_tokens;
         live.usage.completion_tokens += usage.completion_tokens;
+        let result = match result {
+            // Held back, see [`RunGate`]. The run is stopping.
+            None | Some(Err(AskError::Provider(ProviderError::NotSent(_)))) => {
+                return Err(CallError::Stopped);
+            }
+            Some(result) => result,
+        };
+        live.usage.steps += 1;
         let error = match result {
             Ok(value) => {
                 live.failures_in_a_row = 0;

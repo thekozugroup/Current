@@ -12,7 +12,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     api::{types::*, validate, views},
-    engine::{self, Estimate, Live, Run, prompts},
+    engine::{self, Estimate, Live, Run, RunGate, prompts},
     error::{ApiError, ErrorCode, FieldError},
     keys::{self, Look},
     layout, limits,
@@ -22,7 +22,7 @@ use crate::{
         Space, Usage,
     },
     providers::{
-        self, ChatRequest, Endpoint, ModelClient, ProviderError, RetryPolicy, Role,
+        self, ChatRequest, Endpoint, Gate, ModelClient, ProviderError, RetryPolicy, Role,
         is_secret_header, json, normalize_base_url,
     },
     report::export,
@@ -393,8 +393,10 @@ impl Core {
     fn quick_client(
         provider: &Provider,
         secrets: &ProviderSecrets,
+        gate: Option<Arc<dyn Gate>>,
     ) -> Result<Arc<dyn ModelClient>, ProviderError> {
         let mut endpoint = endpoint(provider, secrets, RetryPolicy::default())?;
+        endpoint.gate = gate;
         endpoint.retry.attempts = 1;
         endpoint.timeout = endpoint.timeout.min(Duration::from_secs(60));
         providers::connect(endpoint)
@@ -404,6 +406,17 @@ impl Core {
     pub async fn test_provider(
         &self,
         request: ProviderProbe,
+    ) -> Result<ProviderTestResult, ApiError> {
+        self.test_provider_through(request, None).await
+    }
+
+    /// Like [`Core::test_provider`], and asks `gate` before every request. A test can take
+    /// more than one: the list of models, and another try without a parameter that the
+    /// endpoint does not know.
+    pub async fn test_provider_through(
+        &self,
+        request: ProviderProbe,
+        gate: Option<Arc<dyn Gate>>,
     ) -> Result<ProviderTestResult, ApiError> {
         let (provider, secrets, moved) = self.probe(&request)?;
         let named = request.model.as_deref().map(str::trim).unwrap_or_default();
@@ -415,7 +428,7 @@ impl Core {
             .to_owned();
         let mut started = Instant::now();
         let outcome = async {
-            let client = Self::quick_client(&provider, &secrets)?;
+            let client = Self::quick_client(&provider, &secrets, gate)?;
             if model.is_empty() {
                 model = client.models().await?.into_iter().next().ok_or_else(|| {
                     ProviderError::Setup(
@@ -452,7 +465,7 @@ impl Core {
     /// Asks an endpoint which models it offers.
     pub async fn list_models(&self, request: ProviderProbe) -> Result<ModelList, ApiError> {
         let (provider, secrets, _) = self.probe(&request)?;
-        let client = Self::quick_client(&provider, &secrets)?;
+        let client = Self::quick_client(&provider, &secrets, None)?;
         match client.models().await {
             Ok(models) => Ok(ModelList { models }),
             Err(error @ ProviderError::NotFound { .. }) => Err(ApiError {
@@ -628,7 +641,7 @@ impl Core {
     pub fn check_setup(&self, config: &SimulationConfig) -> Result<Vec<FieldError>, ApiError> {
         let mut config = config.clone();
         validate::normalize(&mut config);
-        match self.prepare(&config) {
+        match self.prepare(&config, None) {
             Ok(_) => Ok(Vec::new()),
             Err(error) if !error.fields.is_empty() => Ok(error.fields),
             Err(error) => Err(error),
@@ -636,7 +649,11 @@ impl Core {
     }
 
     /// Checks a tidy setup and connects it to its endpoint, without a request.
-    fn prepare(&self, config: &SimulationConfig) -> Result<Prepared, ApiError> {
+    fn prepare(
+        &self,
+        config: &SimulationConfig,
+        gate: Option<Arc<dyn Gate>>,
+    ) -> Result<Prepared, ApiError> {
         let mut fields = validate::problems(config, true);
         let mut problem = |field: &str, message: String| {
             fields.push(FieldError {
@@ -657,7 +674,7 @@ impl Core {
                         problem("config.model", NO_MODEL.to_owned());
                     }
                     let client = endpoint(&provider, &self.secrets.get(id)?, self.options.retry)
-                        .and_then(providers::connect);
+                        .and_then(|endpoint| providers::connect(Endpoint { gate, ..endpoint }));
                     match client {
                         Ok(client) => {
                             prepared = Some(Prepared {
@@ -699,11 +716,21 @@ impl Core {
         same_revision(revision, simulation.revision)?;
         let mut tidy = simulation.config.clone();
         validate::normalize(&mut tidy);
+        let token = new_id();
+        let stop = self.closing.child_token();
+        let gate = Arc::new(RunGate {
+            store: Arc::clone(&self.store),
+            id: id.to_owned(),
+            token: token.clone(),
+            limit: request.max_calls,
+            stop: stop.clone(),
+            failure: OnceLock::new(),
+        });
         let Prepared {
             client,
             provider_name,
             model,
-        } = self.prepare(&tidy)?;
+        } = self.prepare(&tidy, Some(Arc::clone(&gate) as Arc<dyn Gate>))?;
         if tidy != simulation.config {
             // Saved before setups were tidied. The run goes by what is stored, so store it
             // first, unless somebody changed it meanwhile.
@@ -720,8 +747,6 @@ impl Core {
         let estimate = engine::estimate(&config, Vec::new());
         let runtime = runtime()?;
 
-        let token = new_id();
-        let stop = self.closing.child_token();
         let revision = {
             let mut runs = self.runs();
             let revision = self.store.start_run(&RunStart {
@@ -754,6 +779,7 @@ impl Core {
             model,
             seed: u64::from(seed),
             stop,
+            gate,
         });
         let runs = Arc::clone(&self.runs);
         runtime.spawn(async move {
@@ -1198,16 +1224,21 @@ fn in_the_open(provider: &Provider) -> Option<String> {
     })
 }
 
-/// A warning when a key or a secret header goes over the network in the clear. Allowed,
-/// because model servers on a local network rarely have a certificate.
+/// A warning when something goes over the network in the clear, and what. Allowed, because
+/// model servers on a local network rarely have a certificate.
 fn unencrypted(provider: &Provider, secrets: &ProviderSecrets) -> Option<String> {
     let url = reqwest::Url::parse(&provider.base_url).ok()?;
-    let sends_secret = secrets.api_key.is_some()
-        || env_key(provider).is_some()
-        || provider.headers.keys().any(|name| is_secret_header(name));
-    (url.scheme() == "http" && !providers::is_loopback(&url) && sends_secret).then(|| {
+    let key = secrets.api_key.is_some() || env_key(provider).is_some();
+    let headers = provider.headers.keys().any(|name| is_secret_header(name));
+    let what = match (key, headers) {
+        (true, true) => "The key and the secret headers are",
+        (true, false) => "The key is",
+        (false, true) => "The secret headers are",
+        (false, false) => "The prompts are",
+    };
+    (url.scheme() == "http" && !providers::is_loopback(&url)).then(|| {
         format!(
-            "The key is sent unencrypted to {}.",
+            "{what} sent unencrypted to {}.",
             url.host_str().unwrap_or_default()
         )
     })
@@ -1266,6 +1297,7 @@ fn endpoint(
         headers,
         timeout: Duration::from_secs(u64::from(provider.timeout_secs)),
         retry,
+        gate: None,
     })
 }
 
