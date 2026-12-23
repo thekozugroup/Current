@@ -418,7 +418,7 @@ fn people_a_stopped_poll_did_not_reach_are_counted() {
     let r = compute("s", SimulationStatus::Cancelled, &d).unwrap();
     assert!(
         missing(&r)[0].1.starts_with(
-            "1 of 14 people gave no clear answer on whether they support the statement. The run ended before 10 more were asked."
+            "1 of 14 people gave no clear answer on whether they support the statement. The run ended before it asked 10 more."
         ),
         "{:?}",
         missing(&r)

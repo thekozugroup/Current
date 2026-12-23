@@ -1580,7 +1580,7 @@ fn missing_answers(results: &Results) -> Vec<Warning> {
                 responses.asked
             ),
             (missing, late) => format!(
-                "{missing} of {} people gave no clear answer {question} The run ended before {late} more were asked.",
+                "{missing} of {} people gave no clear answer {question} The run ended before it asked {late} more.",
                 responses.asked
             ),
         };
