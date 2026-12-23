@@ -6,7 +6,7 @@ import { Histogram } from "../../../viz/Histogram";
 import { Bar, ChangeMark } from "../../../viz/marks";
 import { doubtAbout } from "../dashboard/readings";
 import { Absent, Entry, QuoteText, Detail } from "./Detail";
-import { Doubt, ResponseCounts, topOfEveryone, UnclearMeaning } from "./Responses";
+import { Doubt, ResponseCounts, topOfEveryone } from "./Responses";
 
 type Choice = Extract<Decision, { kind: "choice" }>;
 type Scale = Extract<Decision, { kind: "scale" }>;
@@ -18,9 +18,9 @@ const quotesPerGroup = 2;
 const pending = (running: boolean, decision: Decision): string => {
   const { responses, baselineResponses } = decision;
   if (running) return "Appears when the run finishes.";
-  if (responses === null && baselineResponses?.clear === 0) return "Nobody gave a clear first answer, and no final poll asked this again.";
+  if (responses === null && baselineResponses?.clear === 0) return "Nobody gave a clear answer, and there was no final poll.";
   if (responses && responses.asked > 0) return `${nobodyAnswered}, so there is no final result.`;
-  return "Nobody answered this in a final poll, so there is no final result.";
+  return "No final result: nobody answered this in a final poll.";
 };
 
 function ChoiceResult(props: { decision: Choice; running: boolean }) {
@@ -161,14 +161,11 @@ export function Decisions(props: { results: Results; running: boolean; outcome: 
                   <OpenResult decision={decision() as Open} running={props.running} />
                 </If>
                 <Doubt warning={doubtAbout(props.results, decision().outcomeId)} ofEveryone={topOfEveryone(decision())} />
-                <ResponseCounts last={decision().responses} first={decision().baselineResponses} source={props.results.finalSource} />
+                <ResponseCounts last={decision().responses} first={decision().baselineResponses} source={props.results.finalSource} as="one of the options or a number on the scale" />
               </Entry>
             )}
           </Each>
         </View>
-        <If when={shown().some(({ responses, baselineResponses }) => responses !== null || baselineResponses !== null)}>
-          <UnclearMeaning as="one of the options or a number on the scale" />
-        </If>
       </Detail>
     </If>
   );

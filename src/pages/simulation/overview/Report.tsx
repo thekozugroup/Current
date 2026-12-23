@@ -26,7 +26,7 @@ function Points(props: { title: string; items: string[] }) {
 /** The written report about the run. */
 export function ReportText(props: { report: Report; sample: boolean }) {
   return (
-    <Detail note={props.sample ? "Written by hand, like the rest of this example." : "Written by the model from the numbers and posts above."}>
+    <Detail note={props.sample ? "Example data, written by hand" : "Written by the model from this run\u2019s numbers and posts."}>
       <View class="max-w-[640px] gap-6">
         <View class="gap-2">
           <Text role="header" class="select-text text-base font-semibold text-foreground">{props.report.headline}</Text>

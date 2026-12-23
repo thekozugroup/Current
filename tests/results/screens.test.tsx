@@ -35,11 +35,11 @@ for (const colorScheme of schemes) {
       { name: "Stopped", status: "cancelled", reached: 4 },
     ];
     const texts: Record<string, string> = {
-      Early: "The first numbers appear when everyone has given a first answer.",
-      Halfway: "The numbers below are partial. They change until the run finishes.",
+      Early: "Numbers appear after the first answers.",
+      Halfway: "The numbers are partial until the run finishes.",
       "Broken off": "This run failed",
       "Never answered": "This run failed",
-      Stopped: "It was stopped after round 4 of 6. What it collected is below.",
+      Stopped: "Stopped after round 4 of 6. The numbers below are partial.",
     };
     const app = await openResults({ runs }, { colorScheme });
     for (const { name } of runs) {
@@ -62,21 +62,21 @@ for (const colorScheme of schemes) {
     ];
     const app = await openResults({ runs }, { colorScheme });
     await openRun(app, "Survey");
-    await app.waitFor("id:open-opinion >> text:/^There was no discussion/");
+    await app.waitFor("id:open-opinion >> text:/^No discussion\\./");
     await shootOverview(app, `dash-no-rounds-${colorScheme}`, 2, 620);
     await app.press("role:treeitem[Harbour district]");
     await openRun(app, "Statement only");
-    await app.waitFor("text:/^No outcomes were defined/");
-    await app.waitFor("text:The people are not divided into segments");
+    await app.waitFor("text:No outcomes in this simulation");
+    await app.waitFor("text:No segments in this simulation");
     await shootOverview(app, `dash-no-outcomes-${colorScheme}`, 2, 620);
     await app.press("role:treeitem[Harbour district]");
     await openRun(app, "Without analysis");
-    await app.waitFor("id:open-themes >> text:/did not return usable themes/");
+    await app.waitFor("id:open-themes >> text:/returned no usable themes$/");
     await shootOverview(app, `dash-no-analysis-${colorScheme}`, 2, 620);
     await app.press("role:treeitem[Harbour district]");
     await openRun(app, "Nobody answered");
     for (const widget of ["support", "agreement", "changed", "opinion", "segments"]) {
-      await app.waitFor(`id:open-${widget} >> text:/^Nobody gave a clear/`);
+      await app.waitFor(`id:open-${widget} >> text:/^Nobody gave (a|two) clear/`);
     }
     for (const widget of ["sentiment", "tone"]) await app.waitFor(`id:open-${widget} >> text:Nobody said how they feel`);
     await shootOverview(app, `dash-nobody-answered-${colorScheme}`, 2, 620);
@@ -158,7 +158,7 @@ for (const colorScheme of schemes) {
     await choose(app, "role:option[Close the street all week]");
     await app.press("id:compare-b");
     await choose(app, "role:option[Close the street at weekends]");
-    await app.waitFor("text:The difference is larger than chance alone would usually give");
+    await app.waitFor("text:Larger than chance alone would usually give");
     await app.wait(300);
     await shoot(app, `results-space-clear-${colorScheme}`);
     await app.scroll("id:space-page", 600);

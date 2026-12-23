@@ -58,7 +58,7 @@ test("the details count who is behind a number, and say what unclear means", asy
   await openRun(app, split.name);
   const cells = () => app.texts();
   await app.press("id:open-support");
-  await app.waitFor("id:widget-detail >> text:/^Unclear means that the person answered, .* even after being asked a second time/");
+  await app.waitFor("id:widget-detail >> text:/^Unclear answers could not be read as a position on the statement, even when asked twice/");
   expect(cells().join(" ")).toContain("Final poll 24 22 1 1");
   expect(cells().join(" ")).toContain("First answers 24 21 2 1");
   await app.press("role:button[Done]");
@@ -71,6 +71,19 @@ test("the details count who is behind a number, and say what unclear means", asy
   await app.press("id:open-trust");
   await app.waitFor("id:widget-detail >> text:/^Clear answers to /");
   await app.waitFor("id:widget-detail >> text:Left out: 11 unclear.");
+}, 60_000);
+
+test("while nobody is missing, one line counts the answers in place of the table", async () => {
+  const app = await openOn([everyone], "small");
+  await openRun(app, everyone.name);
+  for (const id of ["support", "decisions-1"]) {
+    await app.press(`id:open-${id}`);
+    await app.waitFor("id:widget-detail >> text:24 of 24 gave a clear answer.");
+    expect(app.count("id:response-counts")).toBe(0);
+    expect(app.count("id:widget-detail >> text:/^Unclear/")).toBe(0);
+    await app.press("role:button[Done]");
+    await app.waitFor("id:widget-detail", { state: "gone" });
+  }
 }, 60_000);
 
 test("someone without a clear view has a state of their own, which is not Neutral", async () => {
@@ -92,7 +105,7 @@ test("a run where nobody took a side still shows its outcomes", async () => {
   await openRun(app, noViews.name);
   await app.waitFor("id:open-support >> text:Nobody gave a clear answer: 24 unclear");
   await app.waitFor("id:open-decisions-1 >> text:/of 24/");
-  await app.waitFor("id:open-changed >> text:Nobody gave a clear view both before and after");
+  await app.waitFor("id:open-changed >> text:Nobody gave two clear views");
   await app.waitFor("id:open-agreement >> text:Nobody gave a clear answer");
   await app.press("role:tab[Simulation]");
   await app.waitFor("text:24 no clear view");
@@ -171,7 +184,7 @@ test("the table and the comparison name who is missing, and the table says nothi
   // Only what the core calls in doubt is a caution, which says how many were asked.
   await app.waitFor("text:11 of 24 left out");
   await app.waitFor("id:comparison >> text:Too many answers are missing to call this a clear difference");
-  expect(app.count("id:comparison >> text:/^The difference (is larger|could be)/")).toBe(1);
+  expect(app.count("id:comparison >> text:/^(Larger than|The difference could be) chance/")).toBe(1);
   await app.waitFor("id:comparison >> text:/^2 of 24 left out in .Thirteen clear answers. \\(1 unclear, 1 no reply\\)/");
   await app.waitFor("id:comparison >> text:/^11 of 24 left out in .Thirteen clear answers. \\(11 unclear\\)\\.$/");
   // What that means for the comparison is the engine's to say, once.
@@ -197,7 +210,7 @@ test("first answers in doubt are marked in the detail, and nowhere above the wid
   await app.waitFor("id:response-counts >> role:image[First answers: in doubt]");
   expect(app.count("id:response-counts >> role:image[Final poll: in doubt]")).toBe(0);
   expect(app.count("id:doubt")).toBe(0);
-  await app.waitFor("id:response-counts >> text:Marked where enough people are missing to change what the numbers say");
+  await app.waitFor("id:response-counts >> text:Enough people are missing to change the result");
 }, 60_000);
 
 for (const colorScheme of ["light", "dark"] as const) {
@@ -213,7 +226,7 @@ for (const colorScheme of ["light", "dark"] as const) {
         if (size !== "small") continue;
         for (const id of ["support", "decisions-1", "trust"]) {
           await app.press(`id:open-${id}`);
-          await app.waitFor("id:widget-detail >> text:How this is measured");
+          await app.waitFor("id:widget-detail");
           await app.wait(300);
           await shoot(app, `results-unclear-${short}-detail-${id}-${colorScheme}`);
           await app.press("role:button[Done]");

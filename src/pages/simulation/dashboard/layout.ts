@@ -21,32 +21,32 @@ export const sizeNames: Record<WidgetSize, string> = { small: "Small", medium: "
 interface KindFacts {
   name: string;
   sizes: readonly WidgetSize[];
-  /** One line on what it shows, for the gallery. */
-  about: string;
+  /** One line on what it shows, for the gallery. An outcome is called by its question, which says it. */
+  about?: string;
 }
 
 const facts: Record<WidgetKind, KindFacts> = {
   support: { name: "Support", sizes: ["small", "medium"], about: "The share of people who support the statement." },
   sentiment: { name: "Sentiment", sizes: ["small", "medium", "large"], about: "How people feel about it, from negative to positive." },
   agreement: { name: "Agreement", sizes: ["small", "medium"], about: "How close people\u2019s views are to each other." },
-  changed: { name: "Minds changed", sizes: ["small", "medium", "large"], about: "How many people ended with another view than they began with." },
-  opinion: { name: "Opinion over rounds", sizes: ["medium", "large"], about: "When opinion moved, and what it moved after." },
-  decisions: { name: "Decisions", sizes: ["small", "medium"], about: "The answers to one of the outcomes you defined." },
+  changed: { name: "Minds changed", sizes: ["small", "medium", "large"], about: "How many people ended with another view." },
+  opinion: { name: "Opinion over rounds", sizes: ["medium", "large"], about: "How views moved, round by round." },
+  decisions: { name: "Decisions", sizes: ["small", "medium"] },
   themes: { name: "Core themes", sizes: ["small", "medium", "large"], about: "The reasons people gave, from their posts." },
   tone: { name: "Tone", sizes: ["small", "medium"], about: "The emotions people reported." },
   segments: { name: "Segments", sizes: ["small", "medium", "large"], about: "How the groups of people differ." },
   voices: { name: "Leading voices", sizes: ["small", "medium", "large"], about: "The people others answered and reacted to most." },
   posts: { name: "Notable posts", sizes: ["medium", "large"], about: "The posts that drew the most reactions." },
   activity: { name: "Activity", sizes: ["small", "medium"], about: "How much people posted and replied." },
-  trust: { name: "Checks", sizes: ["small", "medium", "large"], about: "What was checked about the run, and what was found." },
+  trust: { name: "Checks", sizes: ["small", "medium", "large"], about: "Problems found in the run, if any." },
   report: { name: "Report", sizes: ["medium", "large"], about: "The written summary and its findings." },
   run: { name: "Run details", sizes: ["small", "medium"], about: "The model, the calls and the time the run took." },
 };
 export const widgetKinds = Object.keys(facts) as WidgetKind[];
 
 export const kindName = (kind: WidgetKind): string => facts[kind].name;
-export const kindAbout = ({ kind, outcome }: Pick<Widget, "kind" | "outcome">): string =>
-  kind === "decisions" && outcome === null ? "The answers to every outcome you defined." : facts[kind].about;
+export const kindAbout = ({ kind, outcome }: Pick<Widget, "kind" | "outcome">): string | undefined =>
+  kind === "decisions" && outcome === null ? "The answers to all your outcomes." : facts[kind].about;
 
 /** The sizes a widget comes in, the smallest first. Every outcome together only fits the largest. */
 export const sizesOf = ({ kind, outcome }: Pick<Widget, "kind" | "outcome">): readonly WidgetSize[] =>

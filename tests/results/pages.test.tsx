@@ -63,15 +63,20 @@ test("a name in the Overview opens that person in the graph", async () => {
   await app.waitFor("id:person-details >> role:header[Nadia Aalto]");
 }, 120_000);
 
+/** How many posts the list beside the graph says it has. */
+const postsShown = (app: App): number => Number.parseInt(app.accessibility("id:posts-caption")?.name ?? "", 10);
+
 test("the posts of a theme open from the Overview and can be left", async () => {
   const app = await openResults({ runs: [full], size: { width: 1180, height: 3600 } });
   await openRun(app, full.name);
   await app.press("id:open-themes");
   await app.press("role:button[/^Show \\d+ posts$/] >> nth=0");
   await app.waitFor("text:/^\\d+ posts, all rounds$/");
+  const ofTheme = postsShown(app);
   await app.press("id:theme-filter");
   await choose(app, "role:option[All posts]");
-  await app.waitFor("text:/The final poll is private/");
+  // All the posts of the run again, which are more than any theme has.
+  await app.waitUntil(() => postsShown(app) > ofTheme);
 }, 120_000);
 
 test("the inputs collapse to one line each, and stay so in the next simulation", async () => {
@@ -111,8 +116,8 @@ test("an export saves the file the core wrote", async () => {
 test("a run on screen goes on by itself until it is finished", async () => {
   const app = await openResults({ runs: [{ name: "Moving", status: "running", reached: -1, phase: "baseline", pace: 1, rounds: 2 }] });
   await openRun(app, "Moving");
-  await app.waitFor("text:The first numbers appear when everyone has given a first answer.");
-  await app.waitFor("text:The numbers below are partial. They change until the run finishes.", { timeout: 20_000 });
+  await app.waitFor("text:Numbers appear after the first answers.");
+  await app.waitFor("text:The numbers are partial until the run finishes.", { timeout: 20_000 });
   await app.waitFor("text:Read report", { timeout: 60_000 });
   expect(app.shows("role:button[Stop]")).toBe(false);
   expect(app.shows("id:export-menu")).toBe(true);
@@ -144,7 +149,7 @@ test("a run can be stopped, and what it collected stays", async () => {
   const app = await openResults({ runs: [{ name: "Standing", status: "running", reached: 3 }] });
   await openRun(app, "Standing");
   await app.press("role:button[Stop]");
-  await app.waitFor("text:It was stopped after round 3 of 6. What it collected is below.");
+  await app.waitFor("text:Stopped after round 3 of 6. The numbers below are partial.");
   expect(app.shows("id:opinion-chart")).toBe(true);
 }, 120_000);
 
@@ -174,7 +179,7 @@ test("the comparison says whether a difference is clear", async () => {
   await app.waitFor("role:option[Week]", { state: "gone" });
   await app.press("id:compare-b");
   await choose(app, "role:option[Weekends]");
-  await app.waitFor("text:The difference is larger than chance alone would usually give");
+  await app.waitFor("text:Larger than chance alone would usually give");
 }, 120_000);
 
 test("a space with one finished run has nothing to compare", async () => {
@@ -202,7 +207,7 @@ test("a run nobody answered shows no made up numbers, in the widgets, their deta
     ["support", "Nobody gave a clear answer."],
     ["sentiment", "Nobody said how they feel."],
     ["agreement", "Nobody gave a clear answer."],
-    ["changed", "Nobody gave a clear view both before and after"],
+    ["changed", "Nobody gave two clear views"],
     ["themes", "No views to tell where it leans"],
     ["segments", "None"],
     ["decisions-all", "Nobody gave a clear answer, so there is no final result."],

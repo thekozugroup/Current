@@ -37,8 +37,8 @@ export function Running(props: { simulation: Simulation; plannedCalls: number | 
       </View>
       <Text class={`${captionText} text-muted-foreground`}>
         {props.partial
-          ? "The numbers below are partial. They change until the run finishes."
-          : "The first numbers appear when everyone has given a first answer."}
+          ? "The numbers are partial until the run finishes."
+          : "Numbers appear after the first answers."}
       </Text>
     </View>
   );
@@ -82,9 +82,8 @@ export function Ended(props: { simulation: Simulation; partial: boolean }) {
   const reason = () => {
     const { round, totalRounds } = props.simulation.progress;
     if (failed()) return props.simulation.error ?? "The run ended before it was complete.";
-    const kept = props.partial ? "What it collected is below." : "It had no answers yet.";
-    const where = round > 0 ? ` after round ${round} of ${totalRounds}` : "";
-    return `It was stopped${where}. ${kept}`;
+    const kept = props.partial ? "The numbers below are partial." : "It had no answers yet.";
+    return round > 0 ? `Stopped after round ${round} of ${totalRounds}. ${kept}` : kept;
   };
   return (
     <View class="flex-row items-start gap-3 border-b border-border pb-5">

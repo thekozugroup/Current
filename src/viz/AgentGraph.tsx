@@ -356,7 +356,7 @@ export function GraphLegend(props: { lines: LineKind[]; crowded: boolean; unclea
           </View>
         )}
       </Each>
-      <Text class="text-xs text-muted-foreground">Size: followers</Text>
+      <Text class="text-xs text-muted-foreground">Larger: more followers</Text>
       <If when={props.crowded}>
         <Text class="text-xs text-muted-foreground">Select a person to see who they follow</Text>
       </If>

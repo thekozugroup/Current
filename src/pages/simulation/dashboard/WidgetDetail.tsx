@@ -1,48 +1,69 @@
-import { Text, View, type JSX } from "nsh";
+import { signal, Text, View, type JSX, type ViewRef } from "nsh";
 import type { Results, Simulation } from "../../../api/types";
 import { exportSimulation } from "../../../state/simulation-actions";
-import { captionText, Dialog } from "../../../ui";
+import { Dialog, Disclosure, WebLink } from "../../../ui";
 import { Decisions } from "../overview/Decisions";
 import { Absent } from "../overview/Detail";
 import { Activity, Segments, Voices } from "../overview/Groups";
-import { Agreement } from "../overview/Agreement";
+import { Agreement, AgreementWords } from "../overview/Agreement";
 import { Checks } from "../overview/Checks";
-import { Changed, Posts, RunDetails, Sentiment, Support } from "../overview/Measures";
+import { Changed, Posts, RunDetails, Sentiment, SentimentPoints, Support } from "../overview/Measures";
 import { Opinion } from "../overview/Opinion";
 import { Themes, Tone } from "../overview/Themes";
 import { ReportText } from "../overview/Report";
+import { METRICS_GUIDE } from "../../settings/links";
 import type { RunStore } from "../run-store";
 import { kindName, type Widget, type WidgetKind } from "./layout";
 import { asOf, reasonFor } from "./readings";
 
-/** How each number is measured, in the words of `docs/metrics.md`. */
-const measures: Record<WidgetKind, string> = {
+/** How a number is measured, where its detail does not say so already. `docs/metrics.md` has all of it. */
+const measures: Partial<Record<WidgetKind, string>> = {
   support:
-    "The share of people whose view of the statement is above +0.2 on a scale from \u22121, strongly oppose, to +1, strongly support. Everyone is asked alone, before the discussion and after it. The interval reflects the number of people only.",
-  sentiment:
-    "The mean of how people feel about the scenario, from \u22121 to +1. It can differ from whether they accept it. Up to \u22120.6 reads as very negative, up to \u22120.2 as negative, under 0.2 as mixed, under 0.6 as positive, and above that as very positive. One person counts as positive from +0.2 and as negative from \u22120.2.",
-  agreement:
-    "Agreement is 1 minus the standard deviation of people\u2019s views, which run from \u22121 to +1. Polarization grows when many people support the statement, many oppose it and they stand far apart, so it tells two camps from many people in the middle.",
+    "People whose view is above +0.2, from \u22121 (strongly oppose) to +1 (strongly support). The interval reflects the number of people only.",
+  sentiment: "The mean of how people feel, from \u22121 to +1. It can differ from whether they support the statement.",
+  agreement: "Agreement is 1 minus the standard deviation of people\u2019s views, which run from \u22121 to +1.",
   changed:
-    "The people whose view in the final poll is another one than in their first answers, out of those who gave both. Answer noise is how many gave another view when they were asked twice with no discussion in between.",
-  opinion:
-    "The shares of support, neutral and oppose after each round. A person who was not active in a round keeps their last view.",
-  decisions:
-    "The answers to the outcomes you defined, from the final poll. For a choice, the share of people who picked each option. For a scale, the mean, the median and every answer. Open answers are grouped by what they say.",
+    "People whose final view differs from their first, out of those who gave both. Answer noise is how many changed with no discussion in between.",
+  opinion: "A person who was not active in a round keeps their last view.",
+  decisions: "Answers come from the final poll. The model groups open answers by what they say.",
   themes:
-    "The share of a theme is the number of different people who wrote about it, out of everyone who wrote anything. Its lean is the mean view of those people. The model names the themes. The counts are made from the posts.",
+    "The share is how many of the people who posted wrote about a theme. The lean is their mean view. The model names the themes.",
   tone: "The share of people who reported each emotion as their main one.",
-  segments: "The size, support and sentiment of each group of people.",
-  voices:
-    "Each response a person received is weighted: a reply counts 2, an agreement 1 and a disagreement a half. The share is that sum out of the same sum for everyone. It measures attention, not persuasion.",
-  posts: 
-    "First the posts with the most replies, the most agreement and the most disagreement, then those with the most responses, where a reply counts 2, an agreement 1 and a disagreement a half. Each post is listed once. What people answered to their own posts does not count.",
-  activity: "Posts, replies and reactions in each round. Participation is how many of the people active in a round did any of these.",
-  trust:
-    "Every check looks at how the run went: who answered, how steady the answers were and whether the model did what it was asked. None of them can tell whether real people would answer the same.",
-  report: "The model writes the report from the numbers and posts of this simulation. It does not change any number.",
-  run: "Calls and tokens as the endpoint reported them. The estimate is made from the setup before a run.",
+  voices: "A reply counts 2, an agreement 1 and a disagreement a half. The share is out of everyone\u2019s total.",
+  posts: "After the first three, posts are ordered by responses. A reply counts 2, an agreement 1 and a disagreement a half.",
+  trust: "The checks look at how the run went. They cannot tell whether real people would answer the same.",
+  run: "Calls and tokens are as the endpoint reported them.",
 };
+
+/** How the widget's number is measured, closed until someone asks. */
+function Measured(props: { kind: WidgetKind; text: string; results: Results | null }) {
+  const open = signal(false);
+  let end: ViewRef | null = null;
+  return (
+    <Disclosure
+      title="How this is measured"
+      size="field"
+      open={open()}
+      onChange={(next) => {
+        open.set(next);
+        // It stands at the end of the sheet, so what it opens to would be out of view.
+        if (next) setTimeout(() => end?.reveal({ vertical: "nearest" }), 50);
+      }}
+      content={
+        <View ref={(view: ViewRef) => (end = view)} class="gap-4 pb-3 pl-6 pt-2">
+          <Text class="max-w-[640px] select-text text-sm leading-5 text-muted-foreground">{props.text}</Text>
+          <If when={props.kind === "agreement" && props.results !== null}>
+            <AgreementWords results={props.results!} />
+          </If>
+          <If when={props.kind === "sentiment" && props.results !== null}>
+            <SentimentPoints results={props.results!} />
+          </If>
+          <WebLink label="How the numbers are calculated" url={METRICS_GUIDE} />
+        </View>
+      }
+    />
+  );
+}
 
 function Content(props: {
   widget: Widget;
@@ -90,6 +111,8 @@ export function WidgetDetail(props: {
   onShowPerson: (agentId: string) => void;
 }) {
   const now = () => (props.widget ? asOf(props.simulation, props.results) : null);
+  /** An example has no calls to count. */
+  const measuredBy = (kind: WidgetKind) => (kind === "run" && props.simulation.sample ? undefined : measures[kind]);
   const canExport = () => props.widget?.kind === "report" && props.results?.report != null;
   return (
     <Dialog
@@ -122,10 +145,9 @@ export function WidgetDetail(props: {
                 onShowPerson={props.onShowPerson}
               />
             </If>
-            <View class="gap-1">
-              <Text role="header" class={`${captionText} font-semibold text-muted-foreground`}>How this is measured</Text>
-              <Text class="select-text text-sm leading-5 text-muted-foreground">{measures[widget().kind]}</Text>
-            </View>
+            <If when={measuredBy(widget().kind)}>
+              {(text) => <Measured kind={widget().kind} text={text()} results={props.results} />}
+            </If>
           </View>
         )}
       </If>

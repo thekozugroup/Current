@@ -5,7 +5,7 @@ import { Cut } from "../../../../viz/Cut";
 import { isEmpty, nobodyAnswered, ofTotal } from "../../../../viz/format";
 import { planRows } from "../../../../viz/share-rows";
 import { type FaceProps, Foot, Nothing, ShareList, textOf } from "../parts";
-import { asOf, feeling } from "../readings";
+import { asOf, feeling, inShort, noSegments } from "../readings";
 
 const supportText = ({ countsOnly, bands }: SegmentResult): string =>
   isEmpty(bands.support) ? "None" : countsOnly ? ofTotal(bands.support) : `${percent(bands.support.share)} · ${bands.support.count}`;
@@ -27,7 +27,7 @@ export function SegmentsFace(props: FaceProps) {
   return (
     <If
       when={segments().length > 1 && segments().some(({ bands }) => !isEmpty(bands.support))}
-      else={<Nothing>{segments().length > 1 ? nobodyAnswered : "The people are not divided into segments"}</Nothing>}
+      else={<Nothing>{segments().length > 1 ? nobodyAnswered : noSegments}</Nothing>}
     >
       <If
         when={props.widget.size === "large"}
@@ -60,7 +60,7 @@ export function SegmentsFace(props: FaceProps) {
             </Each>
           </View>
           <Foot>
-            {segments().length > 8 ? `and ${segments().length - 8} more` : silent() ? "None: nobody there gave a clear answer" : small() ? "Under 10 people: counts, no change" : "Change since the first answers"}
+            {segments().length > 8 ? `and ${segments().length - 8} more` : silent() ? "None: no clear answers there" : small() ? "Under 10 people: counts only" : `Change since ${inShort}`}
           </Foot>
         </View>
       </If>

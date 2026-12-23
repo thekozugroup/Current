@@ -1,4 +1,4 @@
-import { signal, Text, View } from "nsh";
+import { signal, Text, View, type ViewRef } from "nsh";
 import type { Decision } from "../../../api/types";
 import { Button, captionText, SegmentedControl } from "../../../ui";
 import { Cut } from "../../../viz/Cut";
@@ -13,13 +13,15 @@ function nameOf({ kind, outcome }: Addable, decisions: readonly Decision[]): str
   return `Decisions: ${outcome === null ? "all outcomes" : (decisions[outcome]?.prompt ?? "")}`;
 }
 
-function GalleryRow(props: { widget: Addable; name: string; first: boolean; onAdd: (widget: Widget) => void }) {
+function GalleryRow(props: { widget: Addable; name: string; first: boolean; ref?: (add: ViewRef) => void; onAdd: (widget: Widget) => void }) {
   const size = signal<WidgetSize>(firstSize(props.widget));
   return (
     <View class={`flex-row items-center gap-4 py-2.5 ${props.first ? "" : "border-t border-border"}`}>
       <View class="min-w-0 flex-1 gap-0.5">
         <Cut class="text-sm font-medium text-foreground">{props.name}</Cut>
-        <Cut class={`${captionText} text-muted-foreground`} lines={2}>{kindAbout(props.widget)}</Cut>
+        <If when={kindAbout(props.widget)}>
+          {(about) => <Cut class={`${captionText} text-muted-foreground`} lines={2}>{about()}</Cut>}
+        </If>
       </View>
       <View>
         <SegmentedControl
@@ -29,16 +31,38 @@ function GalleryRow(props: { widget: Addable; name: string; first: boolean; onAd
           options={sizesOf(props.widget).map((value) => ({ value, label: sizeNames[value] }))}
         />
       </View>
-      <Button testID={`add-${widgetId(props.widget)}`} label="Add" onPress={() => props.onAdd({ ...props.widget, size: size() })} />
+      <Button
+        ref={(add) => props.ref?.(add)}
+        testID={`add-${widgetId(props.widget)}`}
+        label="Add"
+        spokenLabel={`Add ${props.name}`}
+        onPress={() => props.onAdd({ ...props.widget, size: size() })}
+      />
     </View>
   );
 }
 
 /** The widgets that are not on the dashboard, each with a size to add it at. */
-export function Gallery(props: { decisions: readonly Decision[]; onAdded: (id: string) => void }) {
+export function Gallery(props: {
+  decisions: readonly Decision[];
+  onAdded: (id: string) => void;
+  /** Given what brings the gallery into view, with the focus on the first widget to add. */
+  onReady: (show: () => void) => void;
+}) {
+  const adds = new Map<string, ViewRef>();
   const missing = () => missingWidgets(layout() ?? [], props.decisions.length);
   return (
-    <View testID="widget-gallery" class={`${widgetCorner} gap-1.5 border border-border bg-card px-4 pb-1.5 pt-4`}>
+    <View
+      ref={(view: ViewRef) =>
+        props.onReady(() => {
+          view.reveal({ vertical: "start" });
+          const [first] = missing();
+          if (first) adds.get(widgetId(first))?.focus();
+        })
+      }
+      testID="widget-gallery"
+      class={`${widgetCorner} gap-1.5 border border-border bg-card px-4 pb-1.5 pt-4`}
+    >
       <Text role="header" class="text-sm font-semibold text-foreground">Add widgets</Text>
       <Each
         of={missing()}
@@ -49,6 +73,7 @@ export function Gallery(props: { decisions: readonly Decision[]; onAdded: (id: s
             widget={widget()}
             name={nameOf(widget(), props.decisions)}
             first={index() === 0}
+            ref={(add) => adds.set(widgetId(widget()), add)}
             onAdd={(added) => {
               changeLayout((now) => addWidget(now, added));
               props.onAdded(widgetId(added));

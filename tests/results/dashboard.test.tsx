@@ -31,15 +31,20 @@ async function openDashboardOf(layout: string): Promise<App> {
   return app;
 }
 
-test("a widget opens its detail, which says how the number is measured, and closes again", async () => {
+test("a widget opens its detail, which tells on request how the number is measured, and closes again", async () => {
   const app = await openDashboard();
   await app.press("id:open-support");
   await app.waitFor("id:widget-detail >> role:header[Support]");
-  await app.waitFor("id:widget-detail >> text:How this is measured");
+  await app.waitFor("id:widget-detail >> role:button[How this is measured]");
+  expect(app.shows("id:widget-detail >> text:/^People whose view is above/")).toBe(false);
+  await app.press("id:widget-detail >> role:button[How this is measured]");
+  await app.waitFor("id:widget-detail >> text:/^People whose view is above/");
+  await app.waitFor("id:widget-detail >> role:link[How the numbers are calculated]");
   await app.press("role:button[Done]");
   await app.waitFor("id:widget-detail", { state: "gone" });
   await app.press("id:open-report");
   await app.waitFor("id:widget-detail >> text:Recommendations");
+  expect(app.shows("text:How this is measured")).toBe(false);
   await app.press("role:button[Export report…]");
   await app.waitUntil(() => "test.saved" in app.storage());
 }, 120_000);
@@ -103,7 +108,7 @@ test("a reset can be taken back only until editing is done, so Return leaves the
   const ask = async () => {
     await app.press("role:button[Reset to default]");
     await app.waitFor("role:button[Reset]");
-    await app.waitFor("text:/Undo brings it back until you are done editing\\.$/");
+    await app.waitFor("text:/Undo works until you press Done\\.$/");
   };
   await ask();
   await app.keyboard.press("enter");
@@ -136,6 +141,28 @@ test("dragging puts a widget before or after another", async () => {
   expect(kept(app).slice(0, 3)).toEqual(["sentiment small", "agreement small", "support small"]);
 }, 120_000);
 
+test("Add widget goes to the widgets that can be added", async () => {
+  const app = await openResults({ runs: [full] });
+  await openRun(app, full.name);
+  await app.waitFor("id:edit-widgets");
+  await app.press("id:page-menu");
+  await app.press("text:Edit Widgets");
+  await popupsGone(app);
+  await app.waitFor("id:remove-support");
+  await app.press("id:remove-support");
+  await app.waitFor("id:add-support");
+  const bottom = (selector: string) => {
+    const { y, height } = app.layout(selector)!;
+    return y + height;
+  };
+  expect(bottom("id:widget-gallery") > 780).toBe(true);
+  await app.press("role:button[Add widget]");
+  await app.waitUntil(() => bottom("id:add-support") <= 780);
+  expect(app.accessibility("id:add-support")?.name).toBe("Add Support");
+  await app.press("id:add-support");
+  await app.waitFor("id:widget-support");
+}, 120_000);
+
 /** Few widgets, so that a test which changes them draws little. */
 const few = (...outcomes: number[]): string =>
   writeLayout([{ kind: "support", size: "small", outcome: null }, ...outcomes.map((outcome) => ({ kind: "decisions", size: "medium", outcome }) as const)]);
@@ -166,7 +193,7 @@ test("a simulation without an outcome has no widget for it, and edit mode says s
 test("a simulation without outcomes says that none were defined", async () => {
   const layout = writeLayout([{ kind: "support", size: "small", outcome: null }, { kind: "decisions", size: "large", outcome: null }]);
   const app = await openDashboard([{ name: "No outcomes", outcomes: 0 }], { "dashboard.layout": layout });
-  await app.waitFor("text:/^No outcomes were defined/");
+  await app.waitFor("text:No outcomes in this simulation");
 }, 120_000);
 
 test("a damaged layout becomes the default one", async () => {
@@ -181,9 +208,9 @@ test("text that is cut tells all of it on hover, and text that fits does not", a
   const question = "What is the one thing that would change your mind?";
   await app.hover(`id:open-decisions-3 >> text:${question}`);
   await app.waitUntil(() => app.count(`text:${question}`) === 2);
-  await app.hover("text:/^Statement measured/");
+  await app.hover("text:/^Statement: /");
   await app.wait(900);
-  expect(app.count("text:/^Statement measured/")).toBe(1);
+  expect(app.count("text:/^Statement: /")).toBe(1);
 }, 120_000);
 
 test("a line marks the toolbar's edge while the page is scrolled", async () => {

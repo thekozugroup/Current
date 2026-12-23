@@ -3,7 +3,7 @@ import { TriangleAlert } from "nsh-icon-lucide";
 import type { Bands, Decision, FinalSource, Responses, Warning } from "../../../api/types";
 import { captionText, Icon, percent, whole } from "../../../ui";
 import { Cell, DataTable, HeadCell, TableLine, WideCell } from "../../../viz/DataTable";
-import { Caution } from "../../../viz/LeftOut";
+import { Caution, hasLeftOut } from "../../../viz/LeftOut";
 
 /** What the counts of the last answers are called, after what the final numbers come from. */
 const lastNames: Record<FinalSource, string> = { poll: "Final poll", lastRound: "Latest answers", baseline: "First answers" };
@@ -15,8 +15,11 @@ const columns: [string, "asked" | "clear" | "unclear" | "noReply"][] = [
   ["No reply", "noReply"],
 ];
 
-/** Who is behind a number and who is not, in the last answers and the first. Nothing for a run that did not count them. */
-export function ResponseCounts(props: { last: Responses | null; first: Responses | null; source: FinalSource }) {
+/**
+ * Who is behind a number and who is not, in the last answers and the first: one line while nobody is missing.
+ * Nothing for a run that did not count them. `as` is what an answer could not be read as.
+ */
+export function ResponseCounts(props: { last: Responses | null; first: Responses | null; source: FinalSource; as: string }) {
   const rows = () => {
     // Without a discussion the last answers are the first ones.
     const last = props.last && { name: lastNames[props.source], counts: props.last };
@@ -24,49 +27,54 @@ export function ResponseCounts(props: { last: Responses | null; first: Responses
     return [last, first].filter((row) => row !== null);
   };
   return (
-    <If when={rows().length > 0}>
-      <View class="max-w-[520px]" testID="response-counts">
-        <DataTable label="How many people are behind this">
-          <TableLine head>
-            <HeadCell class="flex-1">People</HeadCell>
-            <Each of={columns} key={([name]) => name}>
-              {(column) => <HeadCell class="w-[64px]" align="right">{column()[0]}</HeadCell>}
+    <If
+      when={rows().some(({ counts }) => hasLeftOut(counts))}
+      else={
+        <If when={rows().length > 0 && rows()[0].counts.asked > 0}>
+          <Text class={`${captionText} tabular-nums text-muted-foreground`}>
+            {`${whole(rows()[0].counts.clear)} of ${whole(rows()[0].counts.asked)} gave a clear answer.`}
+          </Text>
+        </If>
+      }
+    >
+      <View class="max-w-[640px] gap-2" testID="response-counts">
+        <View class="max-w-[520px]">
+          <DataTable label="How many people are behind this">
+            <TableLine head>
+              <HeadCell class="flex-1">People</HeadCell>
+              <Each of={columns} key={([name]) => name}>
+                {(column) => <HeadCell class="w-[64px]" align="right">{column()[0]}</HeadCell>}
+              </Each>
+            </TableLine>
+            <Each of={rows()} key={(row) => row.name}>
+              {(row) => (
+                <TableLine>
+                  <WideCell class="min-w-0 flex-1">
+                    <Text class="text-sm text-foreground">{row().name}</Text>
+                    <If when={row().counts.inDoubt}>
+                      <View role="image" accessibilityLabel={`${row().name}: in doubt`}>
+                        <Icon icon={TriangleAlert} size={14} class="text-warning" />
+                      </View>
+                    </If>
+                  </WideCell>
+                  <Each of={columns} key={([name]) => name}>
+                    {(column) => <Cell class="w-[64px]" align="right">{whole(row().counts[column()[1]])}</Cell>}
+                  </Each>
+                </TableLine>
+              )}
             </Each>
-          </TableLine>
-          <Each of={rows()} key={(row) => row.name}>
-            {(row) => (
-              <TableLine>
-                <WideCell class="min-w-0 flex-1">
-                  <Text class="text-sm text-foreground">{row().name}</Text>
-                  <If when={row().counts.inDoubt}>
-                    <View role="image" accessibilityLabel={`${row().name}: in doubt`}>
-                      <Icon icon={TriangleAlert} size={14} class="text-warning" />
-                    </View>
-                  </If>
-                </WideCell>
-                <Each of={columns} key={([name]) => name}>
-                  {(column) => <Cell class="w-[64px]" align="right">{whole(row().counts[column()[1]])}</Cell>}
-                </Each>
-              </TableLine>
-            )}
-          </Each>
-        </DataTable>
+          </DataTable>
+        </View>
         <If when={rows().some(({ counts }) => counts.inDoubt)}>
-          <View class="pt-2">
-            <Caution lines={2}>Marked where enough people are missing to change what the numbers say</Caution>
-          </View>
+          <Caution lines={2}>Enough people are missing to change the result</Caution>
+        </If>
+        <If when={rows().some(({ counts }) => counts.unclear > 0)}>
+          <Text class={`${captionText} select-text text-muted-foreground`}>
+            {`Unclear answers could not be read as ${props.as}, even when asked twice. They are left out of the numbers.`}
+          </Text>
         </If>
       </View>
     </If>
-  );
-}
-
-/** What the word in the table means. `as` is what an answer could not be read as. */
-export function UnclearMeaning(props: { as: string }) {
-  return (
-    <Text class={`${captionText} max-w-[640px] select-text text-muted-foreground`}>
-      {`Unclear means that the person answered, but not in a form that could be read as ${props.as}, even after being asked a second time. Only clear answers are in the numbers.`}
-    </Text>
   );
 }
 

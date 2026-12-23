@@ -14,7 +14,7 @@ function EditKeys(props: { enabled: () => boolean }) {
 }
 
 /** What ends or takes back an arrangement. It lies over the page's scrolling part, so that it is in view from anywhere. */
-export function EditBar() {
+export function EditBar(props: { onShowGallery: () => void }) {
   // Undo ends with edit mode, so a reset cannot always be taken back, and Return does not do it.
   const resetting = signal(false);
   return (
@@ -22,17 +22,18 @@ export function EditBar() {
       <View testID="edit-bar" class="flex-row items-center gap-2 border-b border-border px-6 py-2">
         <EditKeys enabled={() => !resetting()} />
         <Text class={`${captionText} min-w-0 flex-1 text-muted-foreground`}>
-          Drag widgets to move them. The same arrangement is used for every simulation.
+          Drag to move. Changes apply to every simulation.
         </Text>
         <Button label="Undo" look="quiet" disabled={!canUndo()} onPress={undo} />
         <Button label="Redo" look="quiet" disabled={!canRedo()} onPress={redo} />
         <Button label="Reset to default" onPress={() => resetting.set(true)} />
+        <Button label="Add widget" testID="show-gallery" onPress={() => props.onShowGallery()} />
         <Button label="Done" look="primary" onPress={() => setEditing(false)} />
         <Dialog
           open={resetting()}
           onClose={() => resetting.set(false)}
           title="Reset the widgets?"
-          message="The current arrangement will be replaced by the default one, in every simulation. Undo brings it back until you are done editing."
+          message="Your arrangement is replaced in every simulation. Undo works until you press Done."
           action="Reset"
           cautious
           onAction={() => {

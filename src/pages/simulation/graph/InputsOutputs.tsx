@@ -6,13 +6,13 @@ import { Button, captionText, IconButton, counted, people } from "../../../ui";
 import { inList } from "../../../viz/format";
 import { Cut } from "../../../viz/Cut";
 import { hasLeftOut, LeftOutLine } from "../../../viz/LeftOut";
-import { asOf, isMissing, type Missing, readDecision, type Reading, readingOf, reasonFor } from "../dashboard/readings";
+import { asOf, isMissing, type Missing, readDecision, type Reading, readingOf, reasonFor, sampleModel } from "../dashboard/readings";
 
 /* What went in, a line for each kind */
 
 /** The model a run used, or the one it is set to use, and where it runs. */
 function modelLine({ config, model, providerName, sample }: Simulation): string {
-  if (sample) return "Written by hand, no model was used";
+  if (sample) return sampleModel;
   const name = model || config.model;
   if (!name) return "No model chosen";
   return providerName ? `${name} through ${providerName}` : name;

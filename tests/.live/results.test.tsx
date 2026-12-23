@@ -66,7 +66,9 @@ for (const colorScheme of ["light", "dark"] as const) {
     await app.scroll("id:overview", -4000);
     for (const widget of widgets) {
       await app.press(`id:open-${widget}`);
-      await app.waitFor("id:widget-detail >> text:How this is measured");
+      await app.waitFor("id:widget-detail");
+      const explained = !["segments", "activity", "report", "run"].includes(widget);
+      expect(app.count("id:widget-detail >> role:button[How this is measured]")).toBe(explained ? 1 : 0);
       await app.wait(250);
       await shoot(app, `results-dash-detail-${widget}-${colorScheme}`);
       await app.press("role:button[Done]");
@@ -156,6 +158,12 @@ test("the widgets are arranged with the keyboard alone", async () => {
   await app.waitFor("id:widget-support");
   await press("shift+mod+z");
   await app.waitFor("id:widget-support", { state: "gone" });
+  // The focus goes to the first widget that can be added, so Return adds it.
+  await app.press("id:show-gallery");
+  await app.wait(600);
+  await shoot(app, "results-dash-gallery-focus");
+  await press("enter");
+  await app.waitFor("id:widget-support");
   await press("escape");
   await app.waitFor("id:widget-gallery", { state: "gone" });
 }, 120_000);

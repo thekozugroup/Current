@@ -34,8 +34,8 @@ export function ThemesFace(props: FaceProps) {
     });
   const rest = () => items().length - plan().forms.length;
   const about = () => {
-    const leaning = large() && items().some(({ lean }) => lean !== null) ? ", and how they lean" : "";
-    return `Share of the people who posted${leaning}${rest() > 0 ? `, ${counted(rest(), "more theme", "more themes")}` : ""}`;
+    const leaning = large() && items().some(({ lean }) => lean !== null) ? ", and their lean" : "";
+    return `Share of people who posted${leaning}${rest() > 0 ? `, ${counted(rest(), "more theme", "more themes")}` : ""}`;
   };
   return (
     <If when={items().length > 0} else={<Nothing>{reasonFor("themes", props.simulation, props.results)}</Nothing>}>

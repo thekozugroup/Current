@@ -20,11 +20,6 @@ const rangeOf = (index: number): string => {
 export function Agreement(props: { results: Results }) {
   const { consensus } = props.results;
   const polarization = () => props.results.polarization;
-  const isNow = (index: number) => {
-    const { score } = props.results.consensus;
-    const next = agreementSteps[index + 1]?.from ?? Infinity;
-    return score !== null && score >= agreementSteps[index].from && score < next;
-  };
   return (
     <If when={props.results.consensus.score !== null} else={<Absent>{`${nobodyAnswered}.`}</Absent>}>
       <Detail>
@@ -37,7 +32,7 @@ export function Agreement(props: { results: Results }) {
             <AgreementScale score={props.results.consensus.score!} />
           </View>
           <Text class="select-text text-sm leading-5 text-foreground">
-            At 1, everyone holds the same view. At 0, half of the people are fully for the statement and half fully against it. The number does not say which view it is: people who all oppose something agree too.
+            At 1, everyone holds the same view. At 0, they are split into two opposite halves.
           </Text>
           <If when={!!consensus.note}>
             <Text class="select-text text-sm leading-5 text-foreground">{consensus.note!}</Text>
@@ -46,34 +41,47 @@ export function Agreement(props: { results: Results }) {
             <Part title="Over the run">
               <ScoreLine height={96} {...agreementLine(props.results.opinion)} />
               <LineEnds points={props.results.opinion} text={({ consensus }) => agreementText(consensus.score)} />
-              <Text class={`${captionText} text-muted-foreground`}>The faint lines are where the word changes.</Text>
+              <Text class={`${captionText} text-muted-foreground`}>Faint lines mark where the word changes.</Text>
             </Part>
           </If>
-          <Part title="Where the word changes">
-            <DataTable label="Words for agreement">
-              <TableLine head>
-                <HeadCell class="flex-1">Word</HeadCell>
-                <HeadCell class="w-[120px]" align="right">Agreement</HeadCell>
-              </TableLine>
-              <Each of={[...agreementSteps].map((step, index) => ({ ...step, index })).reverse()} key={({ word }) => word}>
-                {(step) => (
-                  <TableLine>
-                    <Cell class="flex-1">{`${step().word}${isNow(step().index) ? ", this simulation" : ""}`}</Cell>
-                    <Cell class="w-[120px]" align="right">{rangeOf(step().index)}</Cell>
-                  </TableLine>
-                )}
-              </Each>
-            </DataTable>
-          </Part>
           <If when={polarization().score !== null}>
             <Part title="Polarization">
               <Text class="select-text text-sm leading-5 text-foreground">
-                {`${decimal(polarization().score!, 2)}, ${polarization().label.toLowerCase()}. It tells whether those who disagree form two camps: 0 means none, 1 means two equal camps at the ends.${polarization().note ? ` ${polarization().note}` : ""}`}
+                {`${decimal(polarization().score!, 2)}, ${polarization().label.toLowerCase()}. 0 means no opposing camps, 1 means two equal ones.${polarization().note ? ` ${polarization().note}` : ""}`}
               </Text>
             </Part>
           </If>
         </View>
       </Detail>
+    </If>
+  );
+}
+
+/** Where each word for agreement holds, with the one of this simulation. */
+export function AgreementWords(props: { results: Results }) {
+  const isNow = (index: number) => {
+    const { score } = props.results.consensus;
+    const next = agreementSteps[index + 1]?.from ?? Infinity;
+    return score !== null && score >= agreementSteps[index].from && score < next;
+  };
+  return (
+    <If when={props.results.consensus.score !== null}>
+      <Part title="Where the word changes">
+        <DataTable label="Words for agreement">
+          <TableLine head>
+            <HeadCell class="flex-1">Word</HeadCell>
+            <HeadCell class="w-[120px]" align="right">Agreement</HeadCell>
+          </TableLine>
+          <Each of={agreementSteps.map((step, index) => ({ ...step, index })).reverse()} key={({ word }) => word}>
+            {(step) => (
+              <TableLine>
+                <Cell class="flex-1">{`${step().word}${isNow(step().index) ? ", this simulation" : ""}`}</Cell>
+                <Cell class="w-[120px]" align="right">{rangeOf(step().index)}</Cell>
+              </TableLine>
+            )}
+          </Each>
+        </DataTable>
+      </Part>
     </If>
   );
 }

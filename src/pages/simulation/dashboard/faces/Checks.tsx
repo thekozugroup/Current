@@ -57,7 +57,7 @@ export function ChecksFace(props: FaceProps) {
             </Each>
           </View>
           <If when={running() || rest() > 0}>
-            <Foot>{running() ? "The rest is checked when the run finishes" : `and ${rest()} more`}</Foot>
+            <Foot>{running() ? "The rest when the run finishes" : `and ${rest()} more`}</Foot>
           </If>
         </View>
       </If>

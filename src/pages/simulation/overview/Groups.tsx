@@ -7,7 +7,7 @@ import { ofTotal, shareText } from "../../../viz/format";
 import { Bar, StanceMark } from "../../../viz/marks";
 import { focusRing } from "../../../ui/styles";
 import { Cell, DataTable, HeadCell, TableLine, WideCell } from "../../../viz/DataTable";
-import { weightedShare } from "../dashboard/readings";
+import { noSegments, weightedShare } from "../dashboard/readings";
 import { Absent, Detail } from "./Detail";
 
 const supportOf = (segment: SegmentResult): string =>
@@ -22,8 +22,8 @@ export function Segments(props: { results: Results }) {
   const changes = () => props.results.segments.some((segment) => changeOf(segment) !== "");
   const choices = () => props.results.segments.some((segment) => segment.topDecision !== null);
   return (
-    <If when={props.results.segments.length > 1} else={<Absent>The people are not divided into segments.</Absent>}>
-      <Detail note={small() ? "Segments under 10 people show counts only: a percentage would say more than so few answers can." : undefined}>
+    <If when={props.results.segments.length > 1} else={<Absent>{`${noSegments}.`}</Absent>}>
+      <Detail note={small() ? "Segments under 10 people show counts, not percentages." : undefined}>
         <DataTable label="Segments">
           <TableLine head>
             <HeadCell class="flex-1">Segment</HeadCell>
@@ -64,12 +64,8 @@ export function Segments(props: { results: Results }) {
   );
 }
 
-function gapSentence({ posters, everyone, gap }: VoiceGap): string {
-  const points = Math.round(gap * 100);
-  const start = `Support among people who posted: ${shareText(posters)}. Among everyone: ${shareText(everyone)}.`;
-  if (points === 0) return `${start} The people who spoke stood where everyone else did.`;
-  return `${start} The people who spoke were ${counted(Math.abs(points), "point", "points")} ${points > 0 ? "more" : "less"} supportive.`;
-}
+const gapSentence = ({ posters, everyone }: VoiceGap): string =>
+  `Support: ${shareText(posters)} among people who posted, ${shareText(everyone)} among everyone.`;
 
 /** The people others reacted to most. */
 export function Voices(props: { results: Results; missing: string; onShowPerson: (agentId: string) => void }) {
@@ -128,11 +124,9 @@ export function Activity(props: { results: Results; missing: string }) {
     const lines: string[] = [];
     const { participation } = engagement();
     if (participation !== null) {
-      lines.push(`On average ${percent(participation)} of the people active in a round posted, replied or reacted.`);
+      lines.push(`${percent(participation)} of the people active in a round posted, replied or reacted, on average.`);
     }
-    if (firstAnswers() > 0) {
-      lines.push(`The ${counted(firstAnswers(), "first answer", "first answers")} written before round 1 are not counted here.`);
-    }
+    if (firstAnswers() > 0) lines.push("First answers are not counted.");
     return lines.join(" ");
   };
   return (

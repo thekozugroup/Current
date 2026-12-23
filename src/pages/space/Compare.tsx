@@ -19,7 +19,7 @@ const sidesOf = ({ a, b }: ResponsesPair): Responses[] => [a, b].filter(hasLeftO
  */
 export function verdict({ clear }: Pick<ShareDelta, "clear">, responses: ResponsesPair, caveat: ComparisonCaveat | null): string {
   if (caveat === "missingAnswers") return caveats.missingAnswers;
-  const found = clear ? "The difference is larger than chance alone would usually give" : "The difference could be chance";
+  const found = clear ? "Larger than chance alone would usually give" : "The difference could be chance";
   const counting = sidesOf(responses).length > 0 ? `${found}, counting clear answers only` : found;
   return caveat === null ? counting : `${counting}. ${caveats[caveat]}`;
 }
@@ -28,6 +28,14 @@ const caveats: Record<ComparisonCaveat, string> = {
   missingAnswers: "Too many answers are missing to call this a clear difference",
   partialRun: "At least one of the runs did not finish",
 };
+/**
+ * Whether the engine's note says more than the line under the difference. With one thing changed between two whole
+ * runs that everyone answered, it does not.
+ */
+export function needsNote({ factors, otherDifferences, caveat, supportResponses, decisions }: Comparison): boolean {
+  const missing = [supportResponses, ...decisions.map(({ responses }) => responses)].some((pair) => sidesOf(pair).length > 0);
+  return factors.length !== 1 || otherDifferences.length > 0 || caveat !== null || missing;
+}
 /** An option's share on one side: "54% \u00b7 13 of 24". */
 const sideText = (share: ShareDelta["a"]): string => (isEmpty(share) ? "None clear" : `${percent(share.share)} \u00b7 ${ofTotal(share)}`);
 
@@ -155,7 +163,7 @@ export function Compare(props: { completed: SimulationSummary[] }) {
           </View>
           <View class="gap-3">
             <Part title="Changed factors">
-              <If when={comparison()!.factors.length > 0} else={<Line>None. The factors are the same.</Line>}>
+              <If when={comparison()!.factors.length > 0} else={<Line>None</Line>}>
                 <Each of={comparison()!.factors} key={(factor) => factor.name}>
                   {(factor) => <Line>{factorLine(factor())}</Line>}
                 </Each>
@@ -166,9 +174,11 @@ export function Compare(props: { completed: SimulationSummary[] }) {
                 <Line>{comparison()!.otherDifferences.join(", ")}</Line>
               </Part>
             </If>
-            <Part title="How to read it">
-              <Line>{comparison()!.note}</Line>
-            </Part>
+            <If when={needsNote(comparison()!)}>
+              <Part title="How to read it">
+                <Line>{comparison()!.note}</Line>
+              </Part>
+            </If>
           </View>
           <Each of={comparison()!.decisions} key={(decision) => decision.prompt}>
             {(decision) => (

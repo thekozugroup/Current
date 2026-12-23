@@ -8,12 +8,13 @@ import { ScoreLine } from "../../../viz/ScoreLine";
 import { Cell, DataTable, HeadCell, TableLine } from "../../../viz/DataTable";
 import { providers } from "../../../state/providers";
 import type { RunStore } from "../run-store";
+import { LineEnds } from "../dashboard/parts";
 import { drewText, reasonName } from "../dashboard/drew";
 import { furthest } from "../dashboard/furthest";
-import { doubtAbout, moodsOf, sinceFirst } from "../dashboard/readings";
+import { doubtAbout, feeling, moodsOf, sampleModel, sinceFirst } from "../dashboard/readings";
 import { FlowTable } from "./Flows";
 import { Absent, Detail, Part } from "./Detail";
-import { Doubt, ResponseCounts, supportOfEveryone, UnclearMeaning } from "./Responses";
+import { Doubt, ResponseCounts, supportOfEveryone } from "./Responses";
 
 function Lines(props: { lines: string[] }) {
   return (
@@ -54,10 +55,7 @@ export function Support(props: { results: Results; statement: string }) {
             ...(support().change === null ? [] : [`${sinceFirst(support().change!)}.`]),
           ]}
         />
-        <Part title="Who is behind this">
-          <ResponseCounts last={support().responses} first={support().baselineResponses} source={props.results.finalSource} />
-          <UnclearMeaning as="a position on the statement" />
-        </Part>
+        <ResponseCounts last={support().responses} first={support().baselineResponses} source={props.results.finalSource} as="a position on the statement" />
       </View>
     </Detail>
   );
@@ -66,7 +64,6 @@ export function Support(props: { results: Results; statement: string }) {
 /** Mean sentiment at every point of the run. */
 export function Sentiment(props: { results: Results }) {
   const now = () => props.results.sentiment;
-  const feeling = (score: number | null) => (score === null ? "None" : signed(score));
   const points = () => props.results.opinion;
   const compared = () => points().length > 1 && now().baseline !== null;
   return (
@@ -106,23 +103,32 @@ export function Sentiment(props: { results: Results }) {
             values={points().map((point) => point.meanSentiment)}
             label={`Sentiment. ${points().map((point) => `${pointName(point)}: ${feeling(point.meanSentiment)}`).join(", ")}`}
           />
-          <DataTable label="Sentiment at each point">
-            <TableLine head>
-              <HeadCell class="flex-1">Point</HeadCell>
-              <HeadCell class="w-[120px]" align="right">Mean sentiment</HeadCell>
-            </TableLine>
-            <Each of={points()} key={(point) => `${point.stage}-${point.round}`}>
-              {(point) => (
-                <TableLine>
-                  <Cell class="flex-1">{pointName(point())}</Cell>
-                  <Cell class="w-[120px]" align="right">{feeling(point().meanSentiment)}</Cell>
-                </TableLine>
-              )}
-            </Each>
-          </DataTable>
+          <LineEnds points={points()} text={({ meanSentiment }) => feeling(meanSentiment)} />
         </If>
       </View>
     </Detail>
+  );
+}
+
+/** The values of the line over the run. */
+export function SentimentPoints(props: { results: Results }) {
+  return (
+    <If when={props.results.opinion.length > 1 && props.results.opinion.some((point) => point.meanSentiment !== null)}>
+      <DataTable label="Sentiment at each point">
+        <TableLine head>
+          <HeadCell class="flex-1">Point</HeadCell>
+          <HeadCell class="w-[120px]" align="right">Mean sentiment</HeadCell>
+        </TableLine>
+        <Each of={props.results.opinion} key={(point) => `${point.stage}-${point.round}`}>
+          {(point) => (
+            <TableLine>
+              <Cell class="flex-1">{pointName(point())}</Cell>
+              <Cell class="w-[120px]" align="right">{feeling(point().meanSentiment)}</Cell>
+            </TableLine>
+          )}
+        </Each>
+      </DataTable>
+    </If>
   );
 }
 
@@ -138,8 +144,8 @@ export function Changed(props: { results: Results; run: RunStore; missing: strin
           <Lines
             lines={[
               `${ofTotal(minds()!.changed)} people ended with another view: ${percent(minds()!.changed.share)}, ${intervalText(minds()!.changed)}.`,
-              ...(minds()!.noise ? [`${ofTotal(minds()!.noise!)} gave another view when they were asked twice before the discussion.`] : []),
-              ...(minds()!.detectable === false ? ["That is no more than answer noise, so the discussion may have changed nothing."] : []),
+              ...(minds()!.noise ? [`${ofTotal(minds()!.noise!)} changed when asked twice with no discussion in between.`] : []),
+              ...(minds()!.detectable === false ? ["That share is no smaller, so the discussion may have changed nothing."] : []),
             ]}
           />
           <FlowTable minds={minds()!} />
@@ -208,7 +214,7 @@ export function Posts(props: { posts: NotablePost[]; missing: string; onShowPers
 export function RunDetails(props: { simulation: Simulation; plannedCalls: number | null }) {
   const lines = (): [string, string][] => {
     const { config, model, usage, sample } = props.simulation;
-    if (sample) return [["Model", "None. This example was written by hand."]];
+    if (sample) return [["Model", sampleModel]];
     const endpoint = providers().find((provider) => provider.id === config.providerId);
     const planned = props.plannedCalls;
     return [

@@ -66,8 +66,7 @@ export function Inspector(props: { run: RunStore; graph: Graph; results: Results
   );
   const caption = () => {
     const posts = counted(feed.total(), "post", "posts");
-    if (theme() !== null) return `${posts}, all rounds`;
-    return frame().stage === "final" ? `${posts}, all rounds. The final poll is private.` : `${posts}, ${pointName(frame()).toLowerCase()}`;
+    return whole() ? `${posts}, all rounds` : `${posts}, ${pointName(frame()).toLowerCase()}`;
   };
   const empty = () => {
     if (feed.error()) return feed.error()!.message;

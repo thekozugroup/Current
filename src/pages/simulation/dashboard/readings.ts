@@ -24,6 +24,8 @@ export interface Reading extends Behind {
   shortNote?: string;
   /** What is told when the pointer rests on it. */
   tooltip?: string;
+  /** What `note` stands for when it is read aloud, where its signs would not be understood. */
+  spokenNote?: string;
 }
 
 /** Why a widget has no figure, in place of one. */
@@ -81,31 +83,35 @@ const firstShown: Record<WidgetKind, string> = {
 export function reasonFor(kind: WidgetKind, simulation: Simulation, results: Results | null): string {
   if (simulation.status === "running") return firstShown[kind];
   const missing = results?.reliability.warnings.find((warning) => warning.kind === "missingAnalysis");
-  if (kind === "themes" && missing) return "The model did not return usable themes";
-  if (kind === "report" && missing) return "The model did not return a usable report";
-  if (kind === "changed" && results && simulation.config.rounds > 0 && results.opinion.length > 1) return "Nobody gave a clear view both before and after";
+  if (kind === "themes" && missing) return "The model returned no usable themes";
+  if (kind === "report" && missing) return "The model returned no usable report";
+  if (kind === "changed" && results && simulation.config.rounds > 0 && results.opinion.length > 1) return "Nobody gave two clear views";
   if (kind === "tone" && results) return nobodyFelt;
-  if (kind === "posts" && results && results.engagement.rounds.length > 0) return "No post drew a reply or a reaction";
-  if (simulation.config.rounds === 0) return "There was no discussion";
-  if (simulation.status === "completed") return "There was nothing to count";
+  if (kind === "posts" && results && results.engagement.rounds.length > 0) return "No replies or reactions";
+  if (simulation.config.rounds === 0) return "No discussion";
+  if (simulation.status === "completed") return "Nothing to count";
   const { round } = simulation.progress;
   const where = round > 0 ? `in round ${Math.min(round + 1, simulation.config.rounds)}` : "before round 1 ended";
   return `The run stopped ${where}`;
 }
 
-/** "Up 14 points since the first answers". */
+/** What a widget calls the first answers in a comparison, as in "+1.1 since first". */
+export const inShort = "first";
+const unchanged = `No change since ${inShort}`;
+/** Which way a share went: "Up 14 points". */
+const moved = (points: number): string => `${points > 0 ? "Up" : "Down"} ${counted(Math.abs(points), "point", "points")}`;
+
+/** "Up 14 points since the first answers", for a detail. */
 export function sinceFirst(change: number): string {
   const points = Math.round(change * 100);
-  if (points === 0) return "No change since the first answers";
-  return `${points > 0 ? "Up" : "Down"} ${counted(Math.abs(points), "point", "points")} since the first answers`;
+  return points === 0 ? "No change since the first answers" : `${moved(points)} since the first answers`;
 }
-/** The same for the narrowest line: "Up 14 since first". It stands under the share, which has the unit. */
-function sinceFirstInShort(change: number): string {
+/** The same on a widget. The narrowest line has no room for the unit, which the share over it has. */
+function sinceFirstOnWidget(change: number): { note: string; shortNote?: string } {
   const points = Math.round(change * 100);
-  return points === 0 ? "Same as at first" : `${points > 0 ? "Up" : "Down"} ${Math.abs(points)} since ${inShort}`;
+  if (points === 0) return { note: unchanged };
+  return { note: `${moved(points)} since ${inShort}`, shortNote: `${points > 0 ? "Up" : "Down"} ${Math.abs(points)} since ${inShort}` };
 }
-/** What `sinceFirst` compares with where a line is short, as in "+1.1 since first". */
-export const inShort = "first";
 
 /** The changes of view that were made, the most common first. */
 export const movesOf = ({ flows }: MindsChanged): { name: string; count: number }[] =>
@@ -174,8 +180,7 @@ function figureOf(decision: Decision, running: boolean): Reading | Missing {
       figure: plain(mean),
       unit: scaleRange(decision),
       meaning: first ? "Mean of the first answers" : `Mean of ${decision.answered} answers`,
-      note: first ? "" : change ? `${change} since the first answers` : "As in the first answers",
-      ...(change && !first ? { shortNote: `${change} since ${inShort}` } : {}),
+      note: first ? "" : change ? `${change} since ${inShort}` : unchanged,
       tooltip: decision.prompt,
     };
   }
@@ -223,7 +228,7 @@ export function readChecks({ sample, status }: Simulation, results: Results): Re
     meaning: fact,
     note: limitOfMethod,
     shortNote: limitInShort,
-    tooltip: running ? `${fact}. The other checks follow when the run finishes` : fact,
+    tooltip: running ? "The other checks follow when the run finishes" : fact,
   };
 }
 
@@ -276,7 +281,7 @@ export function checksOf(results: Results): Check[] {
     ...clearAnswers(results),
   ];
   if (failedPollRate !== null) {
-    checks.push({ name: "Failed in the last poll", value: percent(failedPollRate), why: "People whose answer to the poll behind these numbers failed." });
+    checks.push({ name: "Failed in the last poll", value: percent(failedPollRate), why: "People whose answer to the last poll failed." });
   }
   if (mindsChanged?.noise) {
     checks.push({ name: "Answer noise", value: ofTotal(mindsChanged.noise), why: "Views that changed when people were asked twice." });
@@ -305,7 +310,7 @@ export function checksOf(results: Results): Check[] {
 const tokensOf = ({ usage }: Simulation): string => `${whole(usage.promptTokens + usage.completionTokens)} tokens`;
 
 /** Why support has no change to tell. */
-const noChange = ({ opinion }: Results): string => (opinion.length < 2 ? "The first answers" : "No clear first answers to compare with");
+const noChange = ({ opinion }: Results): string => (opinion.length < 2 ? "The first answers" : "No clear first answers");
 
 function read(widget: Widget, simulation: Simulation, results: Results): Reading | Missing | null {
   const now = asOf(simulation, results);
@@ -316,8 +321,7 @@ function read(widget: Widget, simulation: Simulation, results: Results): Reading
       const reading = {
         figure: percent(latest.support.share),
         meaning: ofTotal(latest.support),
-        note: now ?? (change === null ? noChange(results) : sinceFirst(change)),
-        ...(now === null ? { shortNote: change === null ? "No clear first answers" : sinceFirstInShort(change) } : {}),
+        ...(now !== null ? { note: now } : change === null ? { note: noChange(results) } : sinceFirstOnWidget(change)),
         tooltip: intervalText(latest.support),
       };
       return behind(reading, responses);
@@ -325,12 +329,12 @@ function read(widget: Widget, simulation: Simulation, results: Results): Reading
     case "sentiment": {
       const { mean, baselineMean, label } = results.sentiment;
       if (mean === null) return { missing: nobodyFelt };
-      return {
-        figure: signed(mean),
-        meaning: label ?? "",
-        note: now ?? (results.opinion.length < 2 ? "The first answers" : baselineMean === null ? "Unknown in the first answers" : `${signed(baselineMean)} in the first answers`),
-        tooltip: "On a scale from \u22121 to +1",
-      };
+      const scale = "On a scale from \u22121 to +1";
+      const reading = { figure: signed(mean), meaning: label ?? "" };
+      // Without the first answers to compare with, the note has no place for the scale.
+      if (now !== null || results.opinion.length < 2) return { ...reading, note: now ?? "The first answers", tooltip: scale };
+      const first = baselineMean === null ? "unknown" : signed(baselineMean);
+      return { ...reading, note: `\u22121 to +1, ${first} at ${inShort}`, spokenNote: `${scale.toLowerCase()}, ${first} in the first answers` };
     }
     case "agreement": {
       const { score, label } = results.consensus;
@@ -345,7 +349,7 @@ function read(widget: Widget, simulation: Simulation, results: Results): Reading
         figure: String(changed.count),
         unit: `of ${changed.total}`,
         meaning: `${percent(changed.share)} of people`,
-        note: now ?? (noise ? `${noise.count} changed when asked twice` : "Since the first answers"),
+        note: now ?? (noise ? `${noise.count} changed with no discussion` : "Since the first answers"),
         tooltip: intervalText(changed),
       };
     }
@@ -375,7 +379,7 @@ function read(widget: Widget, simulation: Simulation, results: Results): Reading
       if (results.segments.length < 2) return null;
       if (isEmpty(results.support.latest.support)) return { missing: nobodyAnswered };
       const gap = widestGap(results.segments);
-      if (!gap) return { figure: "0", unit: "points", meaning: "Support is the same in every segment", note: now ?? "" };
+      if (!gap) return { figure: "0", unit: "points", meaning: "Same support in every segment", note: now ?? "" };
       const { most, least } = gap;
       const counts = most.countsOnly || least.countsOnly;
       const points = Math.round((most.bands.support.share - least.bands.support.share) * 100);
@@ -435,20 +439,26 @@ export const moodsOf = ({ sentiment }: Results): { name: string; latest: Share; 
 export const tonesOf = ({ sentiment }: Results) =>
   sentiment.emotions.filter(({ share }) => share.count > 0).sort((a, b) => b.share.count - a.share.count);
 
+/** What an example has in place of a model. */
+export const sampleModel = "Example data, no model used";
+/** Why there is nothing about segments or outcomes: the setup had none. */
+export const noSegments = "No segments in this simulation";
+export const noOutcomes = "No outcomes in this simulation";
+
 /** The figure of a widget, or why there is none. */
 export function readingOf(widget: Widget, simulation: Simulation, results: Results | null): Reading | Missing {
   if (widget.kind === "run") {
-    if (simulation.sample) return { missing: "No model was called. This example was written by hand." };
+    if (simulation.sample) return { missing: sampleModel };
     const { calls, durationMs } = simulation.usage;
     if (calls === 0) return { missing: reasonFor("run", simulation, results) };
     return { figure: whole(calls), unit: calls === 1 ? "call" : "calls", meaning: tokensOf(simulation), note: duration(durationMs) };
   }
   if (widget.kind === "segments" && results && results.segments.length < 2) {
-    return { missing: "The people are not divided into segments" };
+    return { missing: noSegments };
   }
   if (widget.kind === "decisions" && results) {
     const decision = results.decisions[widget.outcome ?? 0];
-    if (!decision) return { missing: "No outcomes were defined for this simulation" };
+    if (!decision) return { missing: noOutcomes };
     return readDecision(decision, simulation.status === "running");
   }
   return (results && read(widget, simulation, results)) ?? { missing: reasonFor(widget.kind, simulation, results) };
@@ -471,8 +481,8 @@ export const noOutcome = (outcome: number): string => `This simulation has no ${
 /** A widget's figure in words, for screen readers. */
 export function spoken(reading: Reading | Missing): string {
   if (isMissing(reading)) return reading.missing;
-  const { figure, unit, meaning, note, responses } = reading;
+  const { figure, unit, meaning, note, spokenNote, responses } = reading;
   const missing = responses ? `${responses.inDoubt ? "Be careful. " : ""}${leftOutSentence(responses)}` : "";
-  return [`${figure}${unit ? ` ${unit}` : ""}`, meaning, note, missing].filter(Boolean).join(", ");
+  return [`${figure}${unit ? ` ${unit}` : ""}`, meaning, spokenNote ?? note, missing].filter(Boolean).join(", ");
 }
 

@@ -6,7 +6,7 @@ import { leftOutOf, leftOutText, scaleRange } from "../../../../viz/format";
 import { hasLeftOut, LeftOutLine } from "../../../../viz/LeftOut";
 import { planLists, planRows, type RowPlan } from "../../../../viz/share-rows";
 import { type FaceProps, FigureFace, Foot, Nothing, ShareList, SplitFace, textOf } from "../parts";
-import { answersOf, inShort, isFirstOnly, isMissing, meanOf, readDecision } from "../readings";
+import { answersOf, inShort, isFirstOnly, isMissing, meanOf, noOutcomes, readDecision } from "../readings";
 
 const asItems = (decision: Decision) =>
   answersOf(decision).map(({ name, share }) => ({ name, share: share.share, value: `${percent(share.share)} · ${share.count}` }));
@@ -139,7 +139,7 @@ export function DecisionsFace(props: FaceProps) {
     return (
       <If
         when={all().length > 0}
-        else={<Nothing>No outcomes were defined for this simulation</Nothing>}
+        else={<Nothing>{noOutcomes}</Nothing>}
       >
         <View class="flex-1 justify-between">
           <View style={{ gap: PART_GAP }}>

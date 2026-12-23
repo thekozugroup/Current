@@ -14,6 +14,9 @@ export function Overview(props: { run: RunStore }) {
   const running = () => simulation()?.status === "running";
   const ended = () => simulation()?.status === "failed" || simulation()?.status === "cancelled";
 
+  /** Edit mode is only there with a dashboard, which says how. */
+  let showGallery = (): void => {};
+
   const showPosts = (themeId: string) => {
     props.run.selectPerson(null);
     props.run.selectTheme(themeId);
@@ -25,7 +28,7 @@ export function Overview(props: { run: RunStore }) {
   };
   return (
     <View class="min-h-0 flex-1">
-      <EditBar />
+      <EditBar onShowGallery={() => showGallery()} />
       <PageScroll testID="overview">
         <View class="@container w-full gap-4 px-6 pb-6 pt-5">
           <If when={simulation() !== null} else={<HeaderSkeleton />}>
@@ -45,6 +48,7 @@ export function Overview(props: { run: RunStore }) {
                 run={props.run}
                 onShowPosts={showPosts}
                 onShowPerson={showPerson}
+                onGallery={(show) => (showGallery = show)}
               />
             </If>
           </If>

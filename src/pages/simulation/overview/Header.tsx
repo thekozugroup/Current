@@ -1,13 +1,13 @@
 import { Text, View } from "nsh";
 import type { Simulation } from "../../../api/types";
 import { providers } from "../../../state/providers";
-import { statusNames, counted, people } from "../../../ui";
+import { statusNames, counted } from "../../../ui";
 import { dayText, duration } from "../../../viz/format";
 import { Cut } from "../../../viz/Cut";
 
 /** Who was asked, how long, by which model and when. */
 export function metaLine({ config, model, sample, status, startedAt, finishedAt }: Simulation): string {
-  const parts = [people(config.population.size), counted(config.rounds, "round", "rounds")];
+  const parts = [counted(config.population.size, "simulated person", "simulated people"), counted(config.rounds, "round", "rounds")];
   if (sample) return [...parts, "Example data, written by hand"].join(" · ");
   const endpoint = providers().find((provider) => provider.id === config.providerId)?.name;
   const asked = [model || config.model, endpoint].filter(Boolean).join(" on ");
@@ -26,7 +26,7 @@ export function Header(props: { simulation: Simulation }) {
         {props.simulation.config.question}
       </Cut>
       <If when={props.simulation.proposition !== ""}>
-        <Cut class="max-w-[760px] select-text text-sm text-muted-foreground" lines={2}>{`Statement measured: \u201c${props.simulation.proposition}\u201d`}</Cut>
+        <Cut class="max-w-[760px] select-text text-sm text-muted-foreground" lines={2}>{`Statement: \u201c${props.simulation.proposition}\u201d`}</Cut>
       </If>
       <Text class="pt-0.5 text-xs text-subtle-foreground">{metaLine(props.simulation)}</Text>
     </View>

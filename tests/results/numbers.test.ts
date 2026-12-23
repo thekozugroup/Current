@@ -1,7 +1,7 @@
 import { expect, test } from "nsh/test";
-import type { Bands, GraphNode, OpinionPoint, Phase, Progress, Responses, Share, SimulationSummary } from "../../src/api/types";
+import type { Bands, Comparison, GraphNode, OpinionPoint, Phase, Progress, Responses, Share, SimulationSummary } from "../../src/api/types";
 import { inputLines } from "../../src/pages/simulation/graph/InputsOutputs";
-import { latestPair, verdict } from "../../src/pages/space/Compare";
+import { latestPair, needsNote, verdict } from "../../src/pages/space/Compare";
 import { axisLabels, bandCenters, nearest, spreadLabels, stretches } from "../../src/viz/chart-geometry";
 import { bandOf, dayText, duration, intervalText, phaseParts, phaseText, scaleRange, shareText } from "../../src/viz/format";
 import { changeText, counted, percent, plain, signed, signedPoints } from "../../src/ui/numbers";
@@ -53,24 +53,37 @@ test("the inputs are one line for each kind, and only the question and the state
 test("a comparison says whether chance could have made the difference, and when answers are missing", () => {
   const counted: Responses = { asked: 24, clear: 24, unclear: 0, noReply: 0, inDoubt: false };
   const some: Responses = { asked: 24, clear: 13, unclear: 11, noReply: 0, inDoubt: true };
-  expect(verdict({ clear: true }, { a: counted, b: counted }, null)).toBe("The difference is larger than chance alone would usually give");
+  expect(verdict({ clear: true }, { a: counted, b: counted }, null)).toBe("Larger than chance alone would usually give");
   expect(verdict({ clear: false }, { a: counted, b: counted }, null)).toBe("The difference could be chance");
   expect(verdict({ clear: false }, { a: counted, b: counted }, "partialRun")).toBe("The difference could be chance. At least one of the runs did not finish");
   const few: Responses = { asked: 24, clear: 23, unclear: 1, noReply: 0, inDoubt: false };
-  expect(verdict({ clear: true }, { a: counted, b: few }, null)).toBe("The difference is larger than chance alone would usually give, counting clear answers only");
+  expect(verdict({ clear: true }, { a: counted, b: few }, null)).toBe("Larger than chance alone would usually give, counting clear answers only");
   expect(verdict({ clear: false }, { a: counted, b: some }, "missingAnswers")).toBe("Too many answers are missing to call this a clear difference");
+});
+
+test("a comparison explains itself only where the line under the difference is not enough", () => {
+  const all: Responses = { asked: 24, clear: 24, unclear: 0, noReply: 0, inDoubt: false };
+  const both = { a: all, b: all };
+  const factor = { name: "Fee", a: "$40", b: "$55" };
+  const plain = { factors: [factor], otherDifferences: [], caveat: null, supportResponses: both, decisions: [] } as unknown as Comparison;
+  expect(needsNote(plain)).toBe(false);
+  expect(needsNote({ ...plain, factors: [factor, { ...factor, name: "Closure" }] })).toBe(true);
+  expect(needsNote({ ...plain, factors: [] })).toBe(true);
+  expect(needsNote({ ...plain, otherDifferences: ["Number of people"] })).toBe(true);
+  expect(needsNote({ ...plain, caveat: "partialRun" })).toBe(true);
+  expect(needsNote({ ...plain, supportResponses: { a: all, b: { ...all, clear: 23, noReply: 1 } } })).toBe(true);
 });
 
 test("a run says what it is doing in the app's own words, with a count of the people a step asks", () => {
   const progress = (phase: Phase, message: string, stepDone = 0, stepTotal = 28): Progress => ({ phase, message, stepDone, stepTotal, round: 0, totalRounds: 6, fraction: 0 });
-  const asking = progress("baseline", "Collecting first reactions", 9);
+  const asking = progress("baseline", "Collecting first answers", 9);
   expect(phaseText(asking)).toBe("Collecting first answers, 9 of 28");
   // The comma goes with the words when those are cut, and never the count.
   expect(phaseParts(asking)).toEqual({ words: "First answers,", count: "9 of 28" });
   expect(phaseParts(progress("final", "Taking the final poll", 1200, 1500))).toEqual({ words: "Final poll,", count: "1,200 of 1,500" });
   expect(phaseParts(progress("rounds", "Round 4 of 6", 3, 17))).toEqual({ words: "Round 4 of 6", count: "" });
   // The steps of this one are requests, not people.
-  expect(phaseText(progress("population", "Writing personas", 1, 3))).toBe("Creating the people");
+  expect(phaseText(progress("population", "Creating the people", 1, 3))).toBe("Creating the people");
 });
 
 test("the card of a point holds each share on one line", () => {

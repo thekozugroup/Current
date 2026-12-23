@@ -14,7 +14,7 @@ export function SpacePage() {
     <If
       when={simulations().length > 0}
       else={
-        <EmptyState title="No simulations in this space" message="Set one up and its results are kept here.">
+        <EmptyState title="No simulations yet" message="Create one to see its results here.">
           <Button label="New simulation" look="primary" onPress={() => openNewSimulation()} />
         </EmptyState>
       }

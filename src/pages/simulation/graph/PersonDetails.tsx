@@ -107,7 +107,7 @@ export function PersonDetails(props: {
             <View>
               <Part title={counted(detail()!.posts.length, "post", "posts")}>
                 <If when={detail()!.posts.length === 0}>
-                  <Text class="text-sm text-muted-foreground">They have not written anything.</Text>
+                  <Text class="text-sm text-muted-foreground">No posts yet</Text>
                 </If>
               </Part>
               <Each of={detail()!.posts} key={(post) => post.id}>

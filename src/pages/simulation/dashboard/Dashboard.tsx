@@ -20,6 +20,8 @@ export function Dashboard(props: {
   run: RunStore;
   onShowPosts: (themeId: string) => void;
   onShowPerson: (agentId: string) => void;
+  /** Given what brings the widgets to add into view, each time edit mode begins. */
+  onGallery: (show: () => void) => void;
 }) {
   const width = signal(0);
   const opened = signal<Widget | null>(null);
@@ -108,7 +110,7 @@ export function Dashboard(props: {
         </If>
       </View>
       <If when={layout() !== null && shown().length === 0}>
-        <Text class="py-6 text-center text-sm text-muted-foreground">There are no widgets on the dashboard.</Text>
+        <Text class="py-6 text-center text-sm text-muted-foreground">No widgets</Text>
       </If>
       <If
         when={editing()}
@@ -118,7 +120,7 @@ export function Dashboard(props: {
           </View>
         }
       >
-        <Gallery decisions={props.results?.decisions ?? []} onAdded={(id) => (added = id)} />
+        <Gallery decisions={props.results?.decisions ?? []} onAdded={(id) => (added = id)} onReady={props.onGallery} />
       </If>
       <WidgetDetail
         widget={opened()}

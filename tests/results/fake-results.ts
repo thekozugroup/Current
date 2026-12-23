@@ -461,7 +461,7 @@ function withoutAnswers(results: Results): Results {
         ...results.reliability.warnings.filter(({ kind }) => kind === "incomplete"),
         ...missingAnswers({ support, decisions }),
         { kind: "lowCoverage", message: `None of the ${planned} people gave a clear answer, so there are no final numbers.`, outcomeId: null },
-        { kind: "failedCalls", message: "60% of steps got no usable reply from the model, and 100% in the final poll. A larger model or lower concurrency may help.", outcomeId: null },
+        { kind: "failedCalls", message: "60% of steps got no usable reply from the model, and 100% in the final poll. A larger model or fewer requests at once may help.", outcomeId: null },
         ...results.reliability.warnings.filter(({ kind }) => kind !== "incomplete"),
       ],
     },
@@ -546,8 +546,8 @@ class Run {
     // The engine's own words. They hold no counts of people, which are in the steps.
     const messages: Partial<Record<Phase, string>> = {
       preparing: "Preparing the scenario",
-      population: "Writing personas",
-      baseline: "Collecting first reactions",
+      population: "Creating the people",
+      baseline: "Collecting first answers",
       rounds: `Round ${Math.min(rounds, this.round + 1)} of ${rounds}`,
       final: "Taking the final poll",
       report: "Writing the report",
@@ -1037,7 +1037,7 @@ function noteOf(
 ): string {
   const sameSource = first.finalSource === second.finalSource;
   const opening = (): string => {
-    if (otherDifferences.length > 0) return "The setups differ in more than their factors, so the difference cannot be put down to the factors alone.";
+    if (otherDifferences.length > 0) return "More than the factors differ, so the factors alone do not explain the difference.";
     if (!sameSource) return "One factor differs, but the two sides were measured at different points, so the difference cannot be put down to it.";
     if (support.delta === null) {
       const where = support.a.total === 0 && support.b.total === 0 ? "either side" : "one side";

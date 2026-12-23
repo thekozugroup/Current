@@ -5,7 +5,7 @@ import { Cut } from "../../../../viz/Cut";
 import { positionNames, positionOf } from "../../../../viz/format";
 import { StanceMark } from "../../../../viz/marks";
 import { type FaceProps, Foot, Nothing } from "../parts";
-import { asOf, reasonFor, weightedShare } from "../readings";
+import { asOf, reasonFor } from "../readings";
 
 const responsesTo = ({ replies, agrees, disagrees }: Voice): number => replies + agrees + disagrees;
 
@@ -34,7 +34,7 @@ export function VoicesFace(props: FaceProps) {
             )}
           </Each>
         </View>
-        <Foot>{asOf(props.simulation, props.results) ?? `${weightedShare}, and their number`}</Foot>
+        <Foot>{asOf(props.simulation, props.results) ?? "Weighted share \u00b7 responses received"}</Foot>
       </View>
     </If>
   );

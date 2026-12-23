@@ -101,7 +101,7 @@ const phaseNames: Record<Phase, string> = {
   preparing: "Preparing the scenario",
   population: "Creating the people",
   baseline: "Collecting first answers",
-  stability: "Asking again to check stability",
+  stability: "Asking everyone again",
   rounds: "Discussion",
   final: "Taking the final poll",
   themes: "Finding themes",
@@ -142,6 +142,6 @@ export const emotionNames: Record<Emotion, string> = {
 /** Which answers the final numbers use, when it is not the final poll. */
 export const finalSourceNotes: Record<FinalSource, string | null> = {
   poll: null,
-  lastRound: "There is no final poll. The final numbers use the last view each person gave during the discussion.",
-  baseline: "There was no discussion. The final numbers are the first answers.",
+  lastRound: "No final poll. The numbers are each person\u2019s last view in the discussion.",
+  baseline: "No discussion. The numbers are the first answers.",
 };
