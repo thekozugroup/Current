@@ -8,6 +8,7 @@ use super::{
     prompts::MAX_CONTEXT,
 };
 use crate::{
+    api::validate::grouped,
     error::FieldError,
     model::{OutcomeKind, SimulationConfig},
     report::themes::CHUNK,
@@ -171,7 +172,8 @@ pub(crate) fn estimate(config: &SimulationConfig, problems: Vec<FieldError>) -> 
     let mut warnings: Vec<String> = small_segments(&segments).into_iter().collect();
     if config.context.chars().count() > MAX_CONTEXT {
         warnings.push(format!(
-            "The background is long. Only its first {MAX_CONTEXT} characters are used."
+            "The background is long. Only its first {} characters are used.",
+            grouped(MAX_CONTEXT)
         ));
     }
     Estimate {
@@ -282,6 +284,15 @@ mod tests {
             super::estimate(&config, Vec::new()).warnings,
             [format!("Segment 2 gets 2 people. {says_little}")]
         );
+
+        config.population.segments.clear();
+        config.context = "é".repeat(12_001);
+        assert_eq!(
+            super::estimate(&config, Vec::new()).warnings,
+            ["The background is long. Only its first 12,000 characters are used."]
+        );
+        config.context.pop();
+        assert!(super::estimate(&config, Vec::new()).warnings.is_empty());
 
         config.population.segments = vec![
             Segment {

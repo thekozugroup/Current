@@ -70,7 +70,7 @@ fn fits(text: &str, max: usize) -> bool {
 }
 
 /// `2000` as `2,000`.
-fn grouped(number: usize) -> String {
+pub(crate) fn grouped(number: usize) -> String {
     match number {
         0..1000 => number.to_string(),
         _ => format!("{},{:03}", number / 1000, number % 1000),
