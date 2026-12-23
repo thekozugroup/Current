@@ -412,8 +412,7 @@ pub(crate) struct Transcript {
     pub author: Option<String>,
     /// Only this theme, by title or theme id, or `other` for posts without one.
     pub theme: Option<String>,
-    /// Posts to return. Defaults to 20. Long posts make a page end sooner: go on from
-    /// next_offset.
+    /// Posts to return. Defaults to 20. Long posts make a page end sooner.
     #[schemars(range(min = 1, max = 200))]
     pub limit: Option<u32>,
     /// Posts to skip.

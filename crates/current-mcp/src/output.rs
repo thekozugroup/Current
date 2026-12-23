@@ -36,7 +36,7 @@ pub(crate) struct Space {
 
 #[derive(Debug, Serialize, JsonSchema)]
 pub(crate) struct Spaces {
-    /// `offset` for the next page. Null on the last one.
+    // As in `Simulations`. Not described, to keep the tool list short.
     pub next_offset: Option<u32>,
     pub spaces: Vec<Space>,
 }

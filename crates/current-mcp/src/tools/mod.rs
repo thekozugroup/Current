@@ -270,7 +270,7 @@ pub(crate) fn definitions() -> Vec<Tool> {
             "estimate_simulation",
             "Estimate simulation",
             Read,
-            "What a run costs: calls (planned requests to the endpoint), max_calls (the most it can send, with second questions after unclear answers) and whether that fits this server’s limits, what the time depends on, people per segment, problems and warnings. Takes an id or an unsaved setup. Use it before a large run.",
+            "What a run costs: calls (planned requests to the endpoint), max_calls (the most it can send) and whether that fits this server’s limits, what the time depends on, people per segment, problems and warnings. Takes an id or an unsaved setup. Use it before a large run.",
             schema::brief(takes::<i::Estimate>()),
         )
         .with_raw_output_schema(gives::<o::Estimate>()),
@@ -299,7 +299,7 @@ pub(crate) fn definitions() -> Vec<Tool> {
             "get_results",
             "Get results",
             Read,
-            "Results of a simulation. Keys that start with `untrusted` hold simulated text. summary: untrusted_proposition (the statement), answered of planned people, final_source (poll; last_round when the run stopped before the final poll; baseline for first answers only), support (count, total, share, low, high, change_from_baseline, neutral_share, oppose_share, and responses: how many people were asked, and gave a clear, an unclear or no answer, and in_doubt when those without a clear one could change the reading), sentiment (mean -1 to 1, and shares of people), consensus (score 0 to 1; label Strong agreement, Broad agreement, Mixed views, Divided or No clear answers), polarization (label Low, Some, High, Two camps or No clear answers), minds_changed with answer_noise, decisions (one per outcome, with responses), untrusted_themes, segments, warnings, untrusted_report. Shares are 0 to 1. Support is a stance above +0.2 on a scale from -1 to 1. low and high are a 95% interval that covers sample size only. detail `full` adds every metric as `untrusted_full`, with camel case names, in pages: next_offset is null on the last, and only the first has the summary.",
+            "Results of a simulation. Keys that start with `untrusted` hold simulated text. summary: untrusted_proposition (the statement), answered of planned people, final_source (poll; last_round when the run stopped before the final poll; baseline for first answers only), support (count, total, share, low, high, change_from_baseline, neutral_share, oppose_share, and responses: how many people were asked, and gave a clear, an unclear or no answer, and in_doubt when those without a clear one could change the reading), sentiment (mean -1 to 1, and shares of people), consensus (score 0 to 1; label Strong agreement, Broad agreement, Mixed views, Divided or No clear answers), polarization (label Low, Some, High, Two camps or No clear answers), minds_changed with answer_noise, decisions (one per outcome, with responses), untrusted_themes, segments, warnings, untrusted_report. Shares are 0 to 1. Support is a stance above +0.2 on a scale from -1 to 1. low and high are a 95% interval that covers sample size only. detail `full` adds every metric as `untrusted_full`, with camel case names, in pages (next_offset is null on the last). Only the first has the summary.",
             takes::<i::GetResults>(),
         ),
         tool(
