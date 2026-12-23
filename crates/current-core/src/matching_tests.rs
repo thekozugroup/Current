@@ -17,6 +17,74 @@ const PLANS: &[&str] = &["Plan A", "Plan B"];
 const LIKELY: &[&str] = &["Likely", "Unlikely"];
 const PRICES: &[&str] = &["$1.5", "$15", "$150"];
 
+const HALVES: &[&str] = &["0.5", "5", "50"];
+const GRADES: &[&str] = &["Grade A", "Grade A-", "Grade B"];
+
+#[test]
+fn dots_and_signs_at_the_edge_of_a_value_count() {
+    let table: &[(&str, &[&str], Option<&str>)] = &[
+        (".5", HALVES, Some("0.5")),
+        ("I would say .5.", HALVES, Some("0.5")),
+        ("(.5)", HALVES, Some("0.5")),
+        ("0.5", &[".5", "5"], Some(".5")),
+        (".5", &["5", "50"], None),
+        ("-.5", HALVES, None),
+        ("- .5", HALVES, None),
+        (",5", HALVES, None),
+        ("5", HALVES, Some("5")),
+        (".5%", &["5%", "50%"], None),
+        (".5 %", &["0.5%", "5%"], Some("0.5%")),
+        ("-.5%", &["+0.5%", "-0.5%"], Some("-0.5%")),
+        ("$.50", &["$0.50", "$50"], Some("$0.50")),
+        ("$.50", &["$5", "$50"], None),
+        ("-$.50", &["$0.50", "$50"], None),
+        ("Grade A", GRADES, Some("Grade A")),
+        ("Grade A-", GRADES, Some("Grade A-")),
+        ("Grade A−", GRADES, Some("Grade A-")),
+        ("Grade A–", GRADES, Some("Grade A-")),
+        ("Grade A—", GRADES, Some("Grade A-")),
+        ("Grade A -", GRADES, Some("Grade A-")),
+        ("“Grade A−”", GRADES, Some("Grade A-")),
+        ("Grade A−", &["Grade A", "Grade B"], None),
+        ("Grade A–", &["Grade A", "Grade B"], None),
+        ("Grade A+", &["Grade A", "Grade B"], None),
+        ("Grade A＋", &["Grade A", "Grade B"], None),
+        ("5%-", &["5%", "50%"], None),
+        ("Yes — definitely", YES_NO, Some("Yes")),
+        ("5'0", HALVES, None),
+        ("5’0", HALVES, None),
+        ("5'0", &["5'0", "50"], Some("5'0")),
+        ("1'000", &["1000", "100"], Some("1000")),
+        ("the 90's", &["90s", "80s"], Some("90s")),
+    ];
+    for (given, options, expected) in table {
+        assert_eq!(pick(given, options), *expected, "{given:?} {options:?}");
+    }
+    for (given, min, max, expected) in [
+        (".5", 0.0, 10.0, Some(0.5)),
+        ("about .5", 0.0, 10.0, Some(0.5)),
+        (".75", 0.0, 1.0, Some(0.75)),
+        ("-.5", -5.0, 5.0, Some(-0.5)),
+        ("−.5", -5.0, 5.0, Some(-0.5)),
+        ("+.5", -5.0, 5.0, Some(0.5)),
+        ("- .5", -5.0, 5.0, None),
+        (".5", 1.0, 10.0, None),
+        (",5", 0.0, 10.0, None),
+        (".5.5", 0.0, 10.0, None),
+        ("5-", 0.0, 10.0, None),
+        ("5−", 0.0, 10.0, None),
+        ("5 –", 0.0, 10.0, None),
+        ("5+", 0.0, 10.0, None),
+        ("5'0", 0.0, 100.0, None),
+        ("5.", 0.0, 10.0, Some(5.0)),
+        ("5", 0.0, 10.0, Some(5.0)),
+    ] {
+        assert_eq!(number(given, min, max), expected, "{given:?}");
+    }
+    assert!(mentions_value("It costs $.50 a cup.", "$0.50"));
+    assert!(!mentions_value("It costs $50 a cup.", "$.50"));
+}
+
 #[test]
 fn choices() {
     let table: &[(&str, &[&str], Option<&str>)] = &[

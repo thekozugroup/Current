@@ -238,16 +238,26 @@ fn tokens(text: &str) -> Vec<Token> {
     let chars: Vec<char> = normalized(text).chars().collect();
     let at = |index: usize| chars.get(index).copied();
     let digit = |index: Option<usize>| index.and_then(at).is_some_and(|c| c.is_numeric());
+    // ".5" is a number too.
+    let decimal = |index: usize| at(index) == Some('.') && digit(Some(index + 1));
+    let value = |index: usize| {
+        at(index).is_some_and(|c| c.is_numeric() || is_currency(c)) || decimal(index)
+    };
     let mut out: Vec<Token> = Vec::new();
     let mut gap = Break::None;
     let mut index = 0;
     while let Some(c) = at(index) {
         let previous = index.checked_sub(1).and_then(at);
-        if c.is_alphanumeric() {
+        let bare = decimal(index) && previous.is_none_or(|p| !p.is_alphanumeric() && p != '.');
+        if c.is_alphanumeric() || bare {
             let mut word = String::new();
+            if bare {
+                word.push_str("0.");
+                index += 1;
+            }
             while let Some(c) = at(index) {
                 let inside_number = digit(index.checked_sub(1)) && digit(Some(index + 1));
-                let thousands = c == ','
+                let thousands = matches!(c, ',' | '\'')
                     && inside_number
                     && digit(Some(index + 2))
                     && digit(Some(index + 3))
@@ -255,8 +265,11 @@ fn tokens(text: &str) -> Vec<Token> {
                 if c.is_alphanumeric() || (c == '.' && inside_number) {
                     word.extend(c.to_lowercase());
                 } else if !(thousands
-                    || (c == '\'' && at(index + 1).is_some_and(char::is_alphanumeric)))
+                    || (c == '\''
+                        && !inside_number
+                        && at(index + 1).is_some_and(char::is_alphanumeric)))
                 {
+                    // Also in "5'0", which is not 50.
                     break;
                 } else if c == '\'' {
                     word.push('\'');
@@ -269,25 +282,28 @@ fn tokens(text: &str) -> Vec<Token> {
         }
         index += 1;
         let next = at(index);
-        let dash = matches!(c, '-' | '−' | '–' | '—');
+        let dash = matches!(c, '-' | '‐' | '−' | '–' | '—');
         // A dash at the very start with a number behind it.
         let loose = dash
             && out.is_empty()
             && next.is_some_and(char::is_whitespace)
-            && chars
-                .iter()
-                .skip(index)
-                .find(|c| !c.is_whitespace())
-                .is_some_and(|c| c.is_numeric() || is_currency(*c));
+            && (index..chars.len())
+                .find(|i| at(*i).is_some_and(|c| !c.is_whitespace()))
+                .is_some_and(value);
         let symbol = if dash {
-            // A minus sits in front of a value ("-10%") or behind a grade ("B-"). Any
-            // other dash is punctuation.
-            let leads = previous.is_none_or(|p| !p.is_alphanumeric())
-                && next.is_some_and(|n| n.is_numeric() || is_currency(n));
-            let trails = c == '-'
-                && previous.is_some_and(char::is_alphanumeric)
-                && next.is_none_or(|n| !n.is_alphanumeric() && n != '-');
+            // A minus sits in front of a value ("-10%") or behind a grade ("B-"). A dash
+            // that ends the text can be one as well, however it is typed. Any other dash
+            // is punctuation.
+            let leads = previous.is_none_or(|p| !p.is_alphanumeric()) && value(index);
+            let last = !out.is_empty() && !chars.iter().skip(index).any(|c| c.is_alphanumeric());
+            let trails = last
+                || (matches!(c, '-' | '‐' | '−')
+                    && previous.is_some_and(char::is_alphanumeric)
+                    && next.is_none_or(|n| !n.is_alphanumeric() && n != '-'));
             loose || leads || trails
+        } else if c == ',' {
+            // ",5" is half of something in many countries, and not 5.
+            previous.is_none_or(|p| !p.is_alphanumeric()) && digit(Some(index))
         } else {
             is_sign(c) || (!c.is_ascii() && !c.is_whitespace() && !is_punctuation(c))
         };
