@@ -1,7 +1,7 @@
 /** What came of the outcomes, in a few words. */
 import type { Decision, Responses, Share } from "../../../api/types";
 import { intervalText, nobodyAnswered, ofTotal, scaleRange } from "../../../viz/format";
-import { percent, plain, signed } from "../../../ui/numbers";
+import { exact, percent, signed } from "../../../ui/numbers";
 import { behind, inShort, type Missing, type Reading, unchanged } from "./reading";
 
 /** Why there is nothing about outcomes: the setup had none. */
@@ -40,6 +40,10 @@ export const isFirstOnly = (decision: Decision): boolean =>
 
 export const meanOf = (decision: Scale): number | null => decision.mean ?? decision.baselineMean;
 
+/** How far a scale's mean is from that of the first answers: "+1.1 since first". Empty where there is nothing to compare. */
+export const sinceFirstMean = ({ change, decimals }: Scale): string =>
+  change === null ? "" : change === 0 ? unchanged : `${signed(change, decimals)} since ${inShort}`;
+
 /** Who the most common answer shares its place with: ", tied with Take the bus", ", tied with 2 others". */
 function tiedText([top, ...others]: readonly AnswerShare[]): string {
   const tied = others.filter(({ share }) => share.count === top.share.count);
@@ -63,12 +67,11 @@ function figureOf(decision: Decision, running: boolean): Reading | Missing {
   if (decision.kind === "scale") {
     const mean = meanOf(decision);
     if (mean === null) return noFigure(decision, running);
-    const change = decision.change === null || Math.abs(decision.change) < 0.05 ? null : signed(decision.change, 1);
     return {
-      figure: plain(mean),
+      figure: exact(mean),
       unit: scaleRange(decision),
       meaning: firstOnly ? "Mean of the first answers" : `Mean of ${decision.answered} answers`,
-      note: firstOnly ? "" : change ? `${change} since ${inShort}` : unchanged,
+      note: sinceFirstMean(decision),
       tooltip: decision.prompt,
     };
   }

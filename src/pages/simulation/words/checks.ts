@@ -85,10 +85,23 @@ const spreadNote = (spread: number): string =>
       : `From ${decimal(NARROW_SPREAD, 2)} up, views differ enough.`
   }`;
 
+/** How sure people said they are, which only a poll asks. */
+function confidenceCheck({ reliability: { meanConfidence, confidenceResponses }, status }: Results): Check {
+  const why =
+    meanConfidence !== null
+      ? "How sure people said they are. It does not make the result more certain."
+      : confidenceResponses !== null
+        ? "Nobody said how sure they are."
+        : status === "running"
+          ? "The final poll asks how sure people are."
+          : "The run ended before the final poll asked how sure people are.";
+  return { name: "Mean confidence", value: meanConfidence === null ? "None" : percent(meanConfidence), why };
+}
+
 /** What was checked about a run, the most telling first. */
 export function checksOf(results: Results): Check[] {
   const { reliability, mindsChanged, finalSource } = results;
-  const { answered, planned, meanConfidence, failedCallRate, failedPollRate, repeatedPosts, unclearAnswers, copiedExamples, keptStances, baselineSpread } =
+  const { answered, planned, failedCallRate, failedPollRate, repeatedPosts, unclearAnswers, copiedExamples, keptStances, baselineSpread } =
     reliability;
   const checks: Check[] = [
     { name: "Answered", value: `${answered} of ${planned}`, why: "People with at least one clear answer. The numbers leave out the rest." },
@@ -101,9 +114,7 @@ export function checksOf(results: Results): Check[] {
     checks.push({ name: "Answer noise", value: ofTotal(mindsChanged.noise), why: "Views that changed when people were asked twice. If many did, small changes mean little." });
   }
   checks.push(
-    meanConfidence === null
-      ? { name: "Mean confidence", value: "None", why: "Nobody said how sure they are." }
-      : { name: "Mean confidence", value: percent(meanConfidence), why: "How sure people said they are. It does not make the result more certain." },
+    confidenceCheck(results),
     { name: "Repeated posts", value: percent(repeatedPosts), why: "Copies make a view look more common than it is." },
     baselineSpread === null
       ? { name: "Spread of first views", value: "None", why: "Nobody gave a clear first answer." }

@@ -1,12 +1,12 @@
 import { computed, Text, View } from "nsh";
 import type { Decision, Responses } from "../../../../api/types";
-import { captionText, counted, plain, signed } from "../../../../ui";
+import { captionText, counted, exact, plain } from "../../../../ui";
 import { Cut, safeWidth } from "../../../../viz/Cut";
 import { known, scaleRange, shareAndCount } from "../../../../viz/format";
 import { hasLeftOut, ifLeftOut, type LeftOutForm, LeftOutLine, leftOutWidth } from "../../../../viz/LeftOut";
 import { planLists, planRows, type RowPlan } from "../../../../viz/share-rows";
-import { answersOf, isFirstOnly, meanOf, noOutcomes, ofKind, readDecision, type Scale } from "../../words/decisions";
-import { inShort, isMissing } from "../../words/reading";
+import { answersOf, isFirstOnly, meanOf, noOutcomes, ofKind, readDecision, type Scale, sinceFirstMean } from "../../words/decisions";
+import { isMissing } from "../../words/reading";
 import { CAPTION_LINE, type FaceProps, FigureFace, Foot, Nothing, ShareList, SplitFace, TEXT_LINE, textOf } from "../parts";
 
 const asItems = (decision: Decision) =>
@@ -105,15 +105,13 @@ function ScaleLine(props: { decision: Scale }) {
     <If when={known(meanOf(props.decision))}>
       {(mean) => (
         <View class="h-4 flex-row items-center gap-2.5">
-          <Cut class="min-w-0 flex-1 text-sm tabular-nums text-foreground">{`${plain(mean().value)} ${scaleRange(props.decision)} on average`}</Cut>
+          <Cut class="min-w-0 flex-1 text-sm tabular-nums text-foreground">{`${exact(mean().value)} ${scaleRange(props.decision)} on average`}</Cut>
           <View accessibilityElementsHidden class="h-2 w-10 justify-center">
             <View class="h-px bg-track" />
             <View class="absolute top-0 size-2 rounded-full bg-foreground" style={{ left: `${at(mean().value) * 80}%` }} />
           </View>
-          <If when={known(props.decision.change)}>
-            {(change) => (
-              <Text class={`${captionText} shrink-0 tabular-nums text-foreground`}>{`${signed(change().value, 1)} since ${inShort}`}</Text>
-            )}
+          <If when={sinceFirstMean(props.decision)}>
+            {(change) => <Text class={`${captionText} shrink-0 tabular-nums text-foreground`}>{change()}</Text>}
           </If>
         </View>
       )}
@@ -182,7 +180,7 @@ function OneOutcome(props: FaceProps & { decision: Decision }) {
       else={
         <SplitFace {...props}>
           {({ height }) => (
-            <If when={ofKind(props.decision, "scale")}>{(scale) => <ScaleBars decision={scale()} height={height - UNDER_BARS} />}</If>
+            <If when={isFirstOnly(props.decision) ? null : ofKind(props.decision, "scale")}>{(scale) => <ScaleBars decision={scale()} height={height - UNDER_BARS} />}</If>
           )}
         </SplitFace>
       }

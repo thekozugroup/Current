@@ -12,7 +12,7 @@ import { arrange, fitted, follow, frameOf, neighbour, nodeAt, onCanvas, placeNam
 import { emphasis } from "../../src/viz/graph-drawing";
 import { cardWidth } from "../../src/viz/OpinionChart";
 import { divide, figureWidth, planLists, planRows } from "../../src/viz/share-rows";
-import { shareOf } from "./engine-rules";
+import { responsesOf, shareOf } from "./engine-rules";
 import { fakeSimulation } from "./fake-results";
 
 const share = (count: number, total: number, low = 0, high = 1): Share => ({ count, total, share: count / total, low, high });
@@ -55,26 +55,27 @@ test("the inputs are one line for each kind, and only the question and the state
 });
 
 test("a comparison says whether chance could have made the difference, and when answers are missing", () => {
-  const counted: Responses = { asked: 24, clear: 24, unclear: 0, noReply: 0, inDoubt: false };
-  const some: Responses = { asked: 24, clear: 13, unclear: 11, noReply: 0, inDoubt: true };
+  const counted: Responses = { asked: 24, clear: 24, unclear: 0, noReply: 0, notReached: 0, inDoubt: false };
+  const some: Responses = { asked: 24, clear: 13, unclear: 11, noReply: 0, notReached: 0, inDoubt: true };
   expect(verdict({ clear: true }, { a: counted, b: counted }, null)).toBe("Larger than chance alone would usually give");
   expect(verdict({ clear: false }, { a: counted, b: counted }, null)).toBe("The difference could be chance");
   expect(verdict({ clear: false }, { a: counted, b: counted }, "partialRun")).toBe("The difference could be chance. At least one of the runs did not finish");
-  const few: Responses = { asked: 24, clear: 23, unclear: 1, noReply: 0, inDoubt: false };
+  const few: Responses = { asked: 24, clear: 23, unclear: 1, noReply: 0, notReached: 0, inDoubt: false };
   expect(verdict({ clear: true }, { a: counted, b: few }, null)).toBe("Larger than chance alone would usually give, counting clear answers only");
   expect(verdict({ clear: false }, { a: counted, b: some }, "missingAnswers")).toBe("Too many answers are missing to call this a clear difference");
 });
 
 test("a comparison explains itself only where the line under the difference is not enough", () => {
-  const all: Responses = { asked: 24, clear: 24, unclear: 0, noReply: 0, inDoubt: false };
+  const all: Responses = { asked: 24, clear: 24, unclear: 0, noReply: 0, notReached: 0, inDoubt: false };
   const both = { a: all, b: all };
   const factor = { name: "Fee", a: "$40", b: "$55" };
-  const plain = { factors: [factor], otherDifferences: [], caveat: null, supportResponses: both, decisions: [] } as unknown as Comparison;
+  const plain = { factors: [factor], otherDifferences: [], caveat: null, supportResponses: both, decisions: [], unusable: { a: false, b: false } } as unknown as Comparison;
   expect(needsNote(plain)).toBe(false);
   expect(needsNote({ ...plain, factors: [factor, { ...factor, name: "Closure" }] })).toBe(true);
   expect(needsNote({ ...plain, factors: [] })).toBe(true);
   expect(needsNote({ ...plain, otherDifferences: ["Number of people"] })).toBe(true);
   expect(needsNote({ ...plain, caveat: "partialRun" })).toBe(true);
+  expect(needsNote({ ...plain, unusable: { a: false, b: true } })).toBe(true);
   expect(needsNote({ ...plain, supportResponses: { a: all, b: { ...all, clear: 23, noReply: 1 } } })).toBe(true);
 });
 
@@ -179,7 +180,7 @@ test("a layout is only another one when somebody is somewhere else", () => {
 
 const segment = (name: string, support: number, total: number): SegmentResult => {
   const bands: Bands = { support: shareOf(support, total), neutral: shareOf(0, total), oppose: shareOf(total - support, total), meanStance: 0 };
-  return { id: name, name, size: total, bands, supportChange: null, sentiment: null, topDecision: null, countsOnly: total < 10 };
+  return { id: name, name, size: total, bands, supportChange: null, supportChangeBeyondNoise: null, responses: responsesOf(total, 0, 0), sentiment: null, sentimentResponses: responsesOf(0, total, 0), topDecision: null, countsOnly: total < 10 };
 };
 
 test("a gap between segments is named only where it is more than chance", () => {
@@ -196,14 +197,14 @@ test("a gap between segments is named only where it is more than chance", () => 
 });
 
 test("an outcome names who shares the first place, and nobody when nobody answered", () => {
-  const counts: Responses = { asked: 12, clear: 12, unclear: 0, noReply: 0, inDoubt: false };
+  const counts: Responses = { asked: 12, clear: 12, unclear: 0, noReply: 0, notReached: 0, inDoubt: false };
   const decision = (...chosen: number[]): Decision => ({
     kind: "choice",
     outcomeId: "one",
     prompt: "What would you do?",
     responses: counts,
     baselineResponses: counts,
-    options: chosen.map((count, index) => ({ option: ["Walk", "Take the bus", "Drive"][index], baseline: shareOf(count, 12), latest: shareOf(count, 12), change: 0 })),
+    options: chosen.map((count, index) => ({ option: ["Walk", "Take the bus", "Drive"][index], baseline: shareOf(count, 12), latest: shareOf(count, 12), change: 0, changeBeyondNoise: false })),
     top: null,
     segments: [],
   });

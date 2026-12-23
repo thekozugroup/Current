@@ -29,13 +29,16 @@ const caveats: Record<ComparisonCaveat, string> = {
   missingAnswers: "Too many answers are missing to call this a clear difference",
   partialRun: "At least one of the runs did not finish",
 };
+/** Whether a run's result should not be used, so that no difference says anything. The engine's note opens with it. */
+const isUnusable = ({ unusable }: Comparison): boolean => unusable.a || unusable.b;
 /**
  * Whether the engine's note says more than the line under the difference. With one thing changed between two whole
  * runs that everyone answered, it does not.
  */
-export function needsNote({ factors, otherDifferences, caveat, supportResponses, decisions }: Comparison): boolean {
+export function needsNote(comparison: Comparison): boolean {
+  const { factors, otherDifferences, caveat, supportResponses, decisions } = comparison;
   const missing = [supportResponses, ...decisions.map(({ responses }) => responses)].some((pair) => sidesOf(pair).length > 0);
-  return factors.length !== 1 || otherDifferences.length > 0 || caveat !== null || missing;
+  return factors.length !== 1 || otherDifferences.length > 0 || caveat !== null || isUnusable(comparison) || missing;
 }
 /** An option's share on one side: "54% · 13 of 24". */
 const sideText = (share: ShareDelta["a"]): string => shareText(share, "None clear");
@@ -106,7 +109,7 @@ function SupportDifference(props: { comparison: Comparison; from: string; to: st
     <View class="gap-1">
       <Text class={`${captionText} text-muted-foreground`}>Difference in support</Text>
       <Text class="text-2xl font-semibold tabular-nums text-foreground">{headline()}</Text>
-      <If when={both()}>
+      <If when={both() && !isUnusable(props.comparison)}>
         <Text class="text-sm font-medium text-foreground">{verdict(support(), props.comparison.supportResponses, props.comparison.caveat)}</Text>
       </If>
       <Text class="text-sm tabular-nums leading-5 text-muted-foreground">{sides()}</Text>

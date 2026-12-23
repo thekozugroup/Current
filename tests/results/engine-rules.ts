@@ -8,13 +8,17 @@ import type {
   Bands,
   Comparison,
   ComparisonCaveat,
+  Decision,
+  DecisionDelta,
   Factor,
   MindsChanged,
   Moods,
+  NotCompared,
   Outcome,
   Responses,
   ResponsesPair,
   Results,
+  ScaleDelta,
   Score,
   Share,
   ShareDelta,
@@ -22,15 +26,20 @@ import type {
   Warning,
   WarningKind,
 } from "../../src/api/types";
-import { agreementNotes, comparison, mindsChanged, warnings } from "./engine-sentences";
+import { agreementNotes, comparison, mindsChanged, notCompared, warnings, type LeftOutReason } from "./engine-sentences";
 
 /** A segment with fewer people than this shows counts in place of percentages. */
 export const SMALL_SEGMENT = 10;
 
 export const round = (value: number, places = 4): number => Number(value.toFixed(places));
-/** A rounded mean, or null when there is nothing to average. */
-export const average = (values: number[], places = 4): number | null =>
-  values.length === 0 ? null : round(values.reduce((sum, value) => sum + value, 0) / values.length, places);
+/** The mean, or null when there is nothing to average. */
+export const meanOf = (values: number[]): number | null =>
+  values.length === 0 ? null : values.reduce((sum, value) => sum + value, 0) / values.length;
+/** The same rounded. */
+export function average(values: number[], places = 4): number | null {
+  const mean = meanOf(values);
+  return mean === null ? null : round(mean, places);
+}
 
 /** The middle value, or null without any. */
 export function median(values: number[]): number | null {
@@ -42,22 +51,48 @@ export function median(values: number[]): number | null {
 
 /** How far values lie from their mean, or null without any. */
 export function spreadOf(values: number[]): number | null {
-  if (values.length === 0) return null;
-  const middle = values.reduce((sum, value) => sum + value, 0) / values.length;
-  return Math.sqrt(values.reduce((sum, value) => sum + (value - middle) ** 2, 0) / values.length);
+  const middle = meanOf(values);
+  return middle === null ? null : Math.sqrt(meanOf(values.map((value) => (value - middle) ** 2))!);
 }
 
 /** The values that are known. */
 export const known = <T,>(values: (T | null | undefined)[]): T[] => values.filter((value) => value !== null && value !== undefined);
 
-/** A share with its Wilson interval. */
+/** A mean of `n` values between 0 and 1. */
+interface Mean {
+  mean: number;
+  variance: number;
+  n: number;
+}
+
+/** The 97.5th percentile of the normal distribution. */
+const Z = 1.959964;
+/** Wilson's interval, with the variance of the values where they are not all 0 or 1. */
+function intervalOf({ mean, variance, n }: Mean): [number, number] {
+  const square = Z ** 2;
+  const middle = mean + square / (2 * n);
+  const half = Z * Math.sqrt(variance / n + square / (4 * n ** 2));
+  return [Math.max(0, (middle - half) / (1 + square / n)), Math.min(1, (middle + half) / (1 + square / n))];
+}
+/** Newcombe's interval of how far the first mean is from the second. */
+function differenceOf(first: Mean, second: Mean): [number, number] {
+  const [[firstLow, firstHigh], [secondLow, secondHigh]] = [intervalOf(first), intervalOf(second)];
+  const delta = first.mean - second.mean;
+  return [
+    Math.max(-1, delta - Math.hypot(first.mean - firstLow, secondHigh - second.mean)),
+    Math.min(1, delta + Math.hypot(firstHigh - first.mean, second.mean - secondLow)),
+  ];
+}
+const partOf = ({ count, total }: Pick<Share, "count" | "total">): Mean => {
+  const mean = count / total;
+  return { mean, variance: mean * (1 - mean), n: total };
+};
+
+/** A share with its interval. */
 export function shareOf(count: number, total: number): Share {
   if (total === 0) return { count, total, share: 0, low: 0, high: 0 };
-  const share = count / total;
-  const square = 1.96 ** 2;
-  const middle = (share + square / (2 * total)) / (1 + square / total);
-  const half = (1.96 * Math.sqrt((share * (1 - share)) / total + square / (4 * total ** 2))) / (1 + square / total);
-  return { count, total, share, low: Math.max(0, middle - half), high: Math.min(1, middle + half) };
+  const [low, high] = intervalOf(partOf({ count, total }));
+  return { count, total, share: round(count / total), low: round(low), high: round(high) };
 }
 
 /** How far the second share is from the first. Without anyone on both sides there is no change. */
@@ -72,27 +107,27 @@ export function bandsOf(states: AgentState[]): Bands {
   return { support: count("support"), neutral: count("neutral"), oppose: count("oppose"), meanStance: average(stances) };
 }
 
-const noScore: Score = { score: null, label: "No clear answers", note: null };
+const noScore = (inDoubt: boolean): Score => ({ score: null, label: "No clear answers", note: null, inDoubt });
 
 export function consensusOf(states: AgentState[], doubtful: boolean): Score {
   const stances = known(states.map(({ stance }) => stance));
   const spread = spreadOf(stances);
-  if (spread === null) return noScore;
+  if (spread === null) return noScore(doubtful);
   const score = Math.max(0, 1 - spread);
   const label = score >= 0.8 ? "Strong agreement" : score >= 0.6 ? "Broad agreement" : score >= 0.4 ? "Mixed views" : "Divided";
   const note = stances.length < 2 ? agreementNotes.onePerson : score >= 0.8 && !doubtful ? agreementNotes.veryHigh : null;
-  return { score: round(score), label, note };
+  return { score: round(score), label, note, inDoubt: doubtful };
 }
 
-export function polarizationOf(states: AgentState[]): Score {
+export function polarizationOf(states: AgentState[], doubtful: boolean): Score {
   const stances = known(states.map(({ stance }) => stance));
-  if (stances.length === 0) return noScore;
+  if (stances.length === 0) return noScore(doubtful);
   const camp = (band: Band) => stances.filter((stance) => bandOf(stance) === band);
   const [support, oppose] = [camp("support"), camp("oppose")];
   // One camp alone is no split.
-  const distance = support.length > 0 && oppose.length > 0 ? average(support)! - average(oppose)! : 0;
+  const distance = support.length > 0 && oppose.length > 0 ? meanOf(support)! - meanOf(oppose)! : 0;
   const score = Math.min(1, 2 * (support.length / stances.length) * (oppose.length / stances.length) * distance);
-  return { score: round(score), label: score < 0.1 ? "Low" : score < 0.3 ? "Some" : score < 0.6 ? "High" : "Two camps", note: null };
+  return { score: round(score), label: score < 0.1 ? "Low" : score < 0.3 ? "Some" : score < 0.6 ? "High" : "Two camps", note: null, inDoubt: doubtful };
 }
 
 export const sentimentLabel = (mean: number): string =>
@@ -106,34 +141,83 @@ export function moodsOf(states: AgentState[]): Moods | null {
   return { positive: share((one) => one >= 0.2), neutral: share((one) => Math.abs(one) < 0.2), negative: share((one) => one <= -0.2) };
 }
 
-/** Whose view changed between two answers, against how many changed when they were asked twice. */
-export function mindsChangedOf(pairs: { from: Band; to: Band }[], changedTwice: number): MindsChanged | null {
+/** One answer of everyone, in the order of the people. Null where someone did not reply. */
+export type Answers = readonly (AgentState | null)[];
+
+/** The views on both sides of a time, of everyone who had a clear one at both. */
+const pairsOf = (before: Answers, after: Answers): { from: Band; to: Band }[] =>
+  before.flatMap((state, index) => {
+    const [from, to] = [state?.stance ?? null, after[index]?.stance ?? null];
+    return from === null || to === null ? [] : [{ from: bandOf(from), to: bandOf(to) }];
+  });
+
+/** Whose view changed between two answers, against how many changed when they were asked `again`. */
+export function mindsChangedOf(first: Answers, again: Answers, latest: Answers, doubtful: boolean): MindsChanged | null {
+  const pairs = pairsOf(first, latest);
   if (pairs.length === 0) return null;
-  const changed = shareOf(pairs.filter(({ from, to }) => from !== to).length, pairs.length);
-  const noise = shareOf(changedTwice, pairs.length);
-  const detectable = changed.share > noise.share;
+  const moved = (all: { from: Band; to: Band }[]) => shareOf(all.filter(({ from, to }) => from !== to).length, all.length);
+  const [changed, noise] = [moved(pairs), moved(pairsOf(first, again))];
+  const [low, high] = differenceOf(partOf(changed), partOf(noise));
+  const larger = low > 0;
   const count = (from: Band, to: Band) => pairs.filter((pair) => pair.from === from && pair.to === to).length;
   return {
     changed,
     noise,
-    detectable,
+    overNoise: { delta: round(changed.count / changed.total - noise.count / noise.total), low: round(low), high: round(high) },
+    detectable: larger && !doubtful,
+    inDoubt: doubtful,
     flows: bands.flatMap((from) => bands.map((to) => ({ from, to, count: count(from, to) }))),
-    note: !detectable
-      ? mindsChanged.withinNoise
-      : noise.count === 0
-        ? mindsChanged.noNoise(noise.total)
-        : mindsChanged.someNoise(noise.count, noise.total),
+    note:
+      changed.count === 0
+        ? mindsChanged.none
+        : larger && doubtful
+          ? mindsChanged.inDoubt
+          : mindsChanged.againstNoise(noise.count, noise.total, larger),
   };
 }
 
+/** Which way more of those who moved went than a fair coin would explain, or 0. */
+function directionOf(moves: number[]): -1 | 0 | 1 {
+  const [up, down] = [moves.filter((by) => by > 1e-9).length, moves.filter((by) => by < -1e-9).length];
+  let [term, chance] = [2 ** -(up + down), 0];
+  for (let heads = 0; heads <= Math.min(up, down); heads++) {
+    chance += term;
+    term *= (up + down - heads) / (heads + 1);
+  }
+  return 2 * chance >= 0.05 ? 0 : up > down ? 1 : -1;
+}
+
+/** A poll or round that gives the result, with both first answers of the same people. */
+export interface Asked {
+  first: Answers;
+  again: Answers;
+  latest: Answers;
+}
+
+/** Whether a change is more than answers that vary: it holds against either of the two first answers. */
+export function beyondNoise({ first, again, latest }: Asked, change: number | null, doubtful: boolean, value: (state: AgentState) => number | null): boolean | null {
+  if (change === null) return null;
+  const since = (before: Answers): number[] =>
+    latest.flatMap((state, index) => {
+      const earlier = before[index];
+      const [from, to] = [earlier && value(earlier), state && value(state)];
+      return from === null || to === null ? [] : [to - from];
+    });
+  const way = directionOf(since(first));
+  return way === directionOf(since(again)) && way * change > 0 && !doubtful;
+}
+
+/** Whether so many are missing that the others cannot speak for all. */
+export const isMany = (missing: number, all: number): boolean => missing > 0 && missing * 10 >= all;
+
 /**
- * Who is behind a number, of everyone who was asked. It is in doubt when a tenth of them are missing, or as many
- * as lie between the two counts that are compared.
+ * Who is behind a number, of everyone who was asked, which in the fake is everyone. It is in doubt when a tenth of them
+ * are missing, or as many as lie between the two counts that are compared.
  */
 export function responsesOf(clear: number, unclear: number, noReply: number, gap = Infinity): Responses {
   const missing = unclear + noReply;
   const asked = clear + missing;
-  return { asked, clear, unclear, noReply, inDoubt: missing > 0 && (missing * 10 >= asked || missing >= gap) };
+  return { asked, clear, unclear, noReply, notReached: 0, inDoubt: isMany(missing, asked) || (missing > 0 && missing >= gap) };
 }
 
 /** How far the first count is ahead of the second. */
@@ -149,16 +233,36 @@ export function leaderOf(counts: number[]): number | null {
 }
 
 /** What the polls of a run asked in all, and what came back. */
-export interface Asked {
+export interface Polled {
   points: number;
   unclear: number;
   discussion: boolean;
 }
 
+/** One warning for how people feel, their emotion and their confidence. */
+function missingMood({ sentiment, reliability }: Results): Warning[] {
+  const asked: [string, Responses | null][] = [
+    ["mood", sentiment.responses],
+    ["emotion", sentiment.emotionResponses],
+    ["confidence", reliability.confidenceResponses],
+  ];
+  const doubted = asked.flatMap(([name, responses]) => (responses?.inDoubt ? [{ name, responses }] : []));
+  if (doubted.length === 0) return [];
+  const names = doubted.map(({ name }) => name);
+  const list = [names.slice(0, -1).join(", "), names.at(-1)!].filter(Boolean).join(" or ");
+  const missing = ({ asked: all, clear }: Responses) => all - clear;
+  const most = doubted.map(({ responses }) => responses).reduce((one, other) => (missing(other) >= missing(one) ? other : one));
+  const message = doubted.every(({ responses }) => responses.clear === 0)
+    ? warnings.nobodyFelt(list)
+    : warnings.someFelt(missing(most), most.asked, list, names.length > 1);
+  return [{ kind: "missingMood", message, outcomeId: null, unusable: false }];
+}
+
 /** Every question of the last poll whose missing people could change its reading. */
-function missingAnswers({ support, decisions }: Results): Warning[] {
+function missingAnswers(results: Results): Warning[] {
+  const { support, decisions } = results;
   const found: Warning[] = [];
-  const add = (message: string, outcomeId: string | null) => found.push({ kind: "missingAnswers", message, outcomeId });
+  const add = (message: string, outcomeId: string | null) => found.push({ kind: "missingAnswers", message, outcomeId, unusable: false });
   const { asked, clear, inDoubt } = support.responses;
   if (inDoubt) add(clear === 0 ? warnings.nobodyOnStatement : warnings.someOnStatement(asked - clear, asked), null);
   for (const { kind, prompt, outcomeId, responses } of decisions) {
@@ -169,21 +273,21 @@ function missingAnswers({ support, decisions }: Results): Warning[] {
       outcomeId,
     );
   }
-  return found;
+  return [...found, ...missingMood(results)];
 }
 
 /** What makes the results of a run doubtful: first what concerns all of them, then its questions, then the rest. */
-export function warningsOf(results: Results, asked: Asked): Warning[] {
+export function warningsOf(results: Results, asked: Polled): Warning[] {
   const { reliability, support, decisions, status } = results;
   const found: Warning[] = [];
-  const add = (kind: WarningKind, message: string) => found.push({ kind, message, outcomeId: null });
+  const add = (kind: WarningKind, message: string) => found.push({ kind, message, outcomeId: null, unusable: kind === "lowCoverage" });
   if ((status === "failed" || status === "cancelled") && results.finalSource !== "poll") {
     add("incomplete", asked.discussion ? warnings.noPoll : warnings.endedEarly);
   }
-  found.push(...missingAnswers(results));
   if (status !== "running" && reliability.coverage < 0.8) {
     add("lowCoverage", warnings.lowCoverage(reliability.answered, reliability.planned));
   }
+  found.push(...missingAnswers(results));
   if (asked.unclear * 20 > asked.points) add("unclearAnswers", warnings.unclearAnswers(asked.unclear, asked.points));
   const inPoll = reliability.failedPollRate ?? 0;
   if (reliability.failedCallRate > 0.1 || inPoll > 0.1) {
@@ -198,19 +302,73 @@ export function warningsOf(results: Results, asked: Asked): Warning[] {
     const top = decision.options.find(({ latest }) => latest && latest.total >= 2 && latest.share >= 0.95);
     if (top) add("nearUnanimous", warnings.nearUnanimous(top.option, decision.prompt));
   }
-  if (results.mindsChanged?.detectable === false) add("withinNoise", warnings.withinNoise);
-  if (status === "completed" && results.themes.items.length === 0 && !results.report) add("missingAnalysis", warnings.missingAnalysis);
+  if (results.mindsChanged?.detectable === false && results.mindsChanged.changed.count > 0) add("withinNoise", warnings.withinNoise);
+  if (status === "completed") {
+    const missing = [...(results.themes.items.length === 0 ? ["themes"] : []), ...(results.report ? [] : ["the written report"])];
+    if (missing.length > 0) add("missingAnalysis", warnings.missingAnalysis(missing.join(" or ")));
+  }
   return found;
 }
 
 const inDoubt = ({ a, b }: ResponsesPair): boolean => !!a?.inDoubt || !!b?.inDoubt;
 
-function deltaOf(a: Share, b: Share, behind: ResponsesPair): ShareDelta {
+/** What holds for every difference between two runs. */
+interface Sides {
+  /** A run stopped early, or has no final poll. */
+  partial: boolean;
+  /** A run's result should not be used at all. */
+  unusable: boolean;
+}
+const doubted = (sides: Sides, responses: ResponsesPair): boolean => sides.unusable || inDoubt(responses);
+const caveatOf = ({ partial }: Sides, responses: ResponsesPair): ComparisonCaveat | null =>
+  inDoubt(responses) ? "missingAnswers" : partial ? "partialRun" : null;
+
+function deltaOf(a: Share, b: Share, doubtful: boolean): ShareDelta {
   if (a.total === 0 || b.total === 0) return { a, b, delta: null, low: null, high: null, clear: false };
-  const delta = b.share - a.share;
-  const low = delta - Math.hypot(b.share - b.low, a.high - a.share);
-  const high = delta + Math.hypot(b.high - b.share, a.share - a.low);
-  return { a, b, delta: round(delta), low: round(low), high: round(high), clear: !inDoubt(behind) && (low > 0 || high < 0) };
+  const [low, high] = differenceOf(partOf(b), partOf(a));
+  const delta = b.count / b.total - a.count / a.total;
+  return { a, b, delta: round(delta), low: round(low), high: round(high), clear: !doubtful && (low > 0 || high < 0) };
+}
+
+type Scale = Extract<Decision, { kind: "scale" }>;
+
+function scaleDeltaOf(a: Scale, b: Scale, sides: Sides): ScaleDelta {
+  const { prompt, min, max, decimals } = a;
+  const responses = { a: a.responses, b: b.responses };
+  const found = { prompt, min, max, decimals, a: a.mean, b: b.mean, responses, caveat: caveatOf(sides, responses) };
+  if (a.exactMean === null || b.exactMean === null) return { ...found, delta: null, low: null, high: null, clear: false };
+  const part = ({ exactMean, spread, answered }: Scale): Mean => ({
+    mean: (exactMean! - min) / (max - min),
+    variance: (spread! / (max - min)) ** 2,
+    n: answered,
+  });
+  const [low, high] = differenceOf(part(b), part(a));
+  const delta = round(b.exactMean - a.exactMean, decimals);
+  const end = (at: number): number => round(at * (max - min), decimals + 1);
+  return { ...found, delta, low: end(low), high: end(high), clear: !doubted(sides, responses) && delta !== 0 && (low > 0 || high < 0) };
+}
+
+/** Every question of both runs, compared or with the reason why not. Those of the fake have the same words, kinds and answers. */
+function questionsOf(first: Results, second: Results, sides: Sides): Pick<Comparison, "decisions" | "scales" | "notCompared"> {
+  const [decisions, scales, left]: [DecisionDelta[], ScaleDelta[], NotCompared[]] = [[], [], []];
+  const leaveOut = ({ prompt }: Decision, reason: LeftOutReason) => left.push(notCompared(prompt, reason));
+  for (const mine of first.decisions) {
+    const other = second.decisions.find(({ prompt }) => prompt === mine.prompt);
+    if (!other) leaveOut(mine, "onlyInFirst");
+    else if (mine.kind === "open") leaveOut(mine, "open");
+    else if (!mine.responses || !other.responses) leaveOut(mine, "noFinalPoll");
+    else if (mine.kind === "scale" && other.kind === "scale") scales.push(scaleDeltaOf(mine, other, sides));
+    else if (mine.kind === "choice" && other.kind === "choice") {
+      const responses = { a: mine.responses, b: other.responses };
+      const options = mine.options.map(({ option, latest }, at) => ({
+        option,
+        change: deltaOf(latest!, other.options[at].latest!, doubted(sides, responses)),
+      }));
+      decisions.push({ prompt: mine.prompt, options, responses, caveat: caveatOf(sides, responses) });
+    }
+  }
+  for (const other of second.decisions) if (!first.decisions.some(({ prompt }) => prompt === other.prompt)) leaveOut(other, "onlyInSecond");
+  return { decisions, scales, notCompared: left };
 }
 
 /** One run of a comparison: what was asked, and what came out. */
@@ -232,8 +390,10 @@ function otherDifferences(a: SimulationConfig, b: SimulationConfig): string[] {
   return parts.filter(([, of]) => JSON.stringify(of(a)) !== JSON.stringify(of(b))).map(([name]) => name);
 }
 
-function noteOf(first: Results, second: Results, found: Pick<Comparison, "factors" | "otherDifferences" | "support" | "supportResponses" | "decisions">): string {
-  const { factors, support, supportResponses } = found;
+type Found = Omit<Comparison, "a" | "b" | "seeds" | "caveat" | "note">;
+
+function noteOf(first: Results, second: Results, found: Found): string {
+  const { factors, support, supportResponses, unusable, chanceNote } = found;
   const sameSource = first.finalSource === second.finalSource;
   const polled = sameSource && first.finalSource === "poll";
   const finished = [first, second].map(({ status }) => status === "completed");
@@ -242,49 +402,58 @@ function noteOf(first: Results, second: Results, found: Pick<Comparison, "factor
     if (factors.length === 0) return polled && finished[0] && finished[1] ? comparison.sameSetup : comparison.sameSetupUnfinished;
     if (!sameSource) return comparison.differentPoints;
     if (support.delta === null) return comparison.nobodyClear(support.a.total === 0 && support.b.total === 0 ? "either side" : "one side");
-    if (inDoubt(supportResponses)) return comparison.inDoubt;
+    if (unusable.a || unusable.b || inDoubt(supportResponses)) return comparison.inDoubt;
     return support.clear ? comparison.clear : comparison.maybeChance;
   };
-  const note = [opening()];
+  const note = [...(unusable.a || unusable.b ? [comparison.unusable(unusable.a, unusable.b)] : []), opening()];
   if (!polled) note.push(comparison.sources(first.finalSource, second.finalSource));
   const inSupport = support.delta !== null && inDoubt(supportResponses);
-  const prompts = found.decisions
-    .filter(({ options, responses }) => inDoubt(responses) && options.some(({ change }) => change.delta !== null))
-    .map(({ prompt }) => prompt);
+  const prompts = [
+    ...found.decisions.filter(({ options }) => options.some(({ change }) => change.delta !== null)),
+    ...found.scales.filter(({ delta }) => delta !== null),
+  ].flatMap(({ prompt, responses }) => (inDoubt(responses) ? [prompt] : []));
   if (inSupport || prompts.length > 0) note.push(comparison.missing(inSupport, prompts));
   if (!finished[0] && !finished[1]) note.push(comparison.neitherCompleted);
   else if (!finished[0] || !finished[1]) note.push(comparison.notCompleted(finished[0] ? "second" : "first"));
+  if (chanceNote !== null) note.push(chanceNote);
   return note.join(" ");
 }
 
 /** The second run against the first. The setups of the fake have the same factors, in the same order. */
 export function compareRuns(a: Compared, b: Compared): Comparison {
   const [first, second] = [a.results, b.results];
-  const partial = [first, second].some(({ status, finalSource }) => status !== "completed" || finalSource === "lastRound");
-  const caveatOf = (responses: ResponsesPair): ComparisonCaveat | null => (inDoubt(responses) ? "missingAnswers" : partial ? "partialRun" : null);
+  const isUnusable = ({ reliability }: Results): boolean => reliability.warnings.some((warning) => warning.unusable);
+  const unusable = { a: isUnusable(first), b: isUnusable(second) };
+  const sides: Sides = {
+    partial: [first, second].some(({ status, finalSource }) => status !== "completed" || finalSource === "lastRound"),
+    unusable: unusable.a || unusable.b,
+  };
   const supportResponses = { a: first.support.responses, b: second.support.responses };
-  const support = deltaOf(first.support.latest.support, second.support.latest.support, supportResponses);
-  const decisions = first.decisions.flatMap((decision) => {
-    if (decision.kind !== "choice") return [];
-    const other = second.decisions.find((one) => one.kind === "choice" && one.prompt === decision.prompt);
-    if (other?.kind !== "choice") return [];
-    const responses = { a: decision.responses, b: other.responses };
-    const options = decision.options.flatMap(({ option, latest }, at) => {
-      const theirs = other.options[at].latest;
-      return latest && theirs ? [{ option, change: deltaOf(latest, theirs, responses) }] : [];
-    });
-    return options.length === 0 ? [] : [{ prompt: decision.prompt, options, responses, caveat: caveatOf(responses) }];
-  });
+  const support = deltaOf(first.support.latest.support, second.support.latest.support, doubted(sides, supportResponses));
+  const questions = questionsOf(first, second, sides);
   const factors = a.config.factors.flatMap(({ name, value }: Factor, at) => {
     const theirs = b.config.factors[at].value;
     return value === theirs ? [] : [{ name, a: value, b: theirs }];
   });
-  const found = { factors, otherDifferences: otherDifferences(a.config, b.config), support, supportResponses, decisions };
+  const compared = [support, ...questions.decisions.flatMap(({ options }) => options.map(({ change }) => change)), ...questions.scales];
+  const differences = compared.filter(({ delta }) => delta !== null).length;
+  const chance = [comparison.chance, ...(differences > 1 ? [comparison.chanceOfMany(differences)] : [])].join(" ");
+  const chanceNote = compared.some(({ clear }) => clear) ? chance : null;
+  const found: Found = {
+    factors,
+    otherDifferences: otherDifferences(a.config, b.config),
+    support,
+    supportResponses,
+    unusable,
+    differences,
+    chanceNote,
+    ...questions,
+  };
   return {
     a: a.id,
     b: b.id,
     seeds: { a: a.config.seed, b: b.config.seed },
-    caveat: caveatOf(supportResponses),
+    caveat: caveatOf(sides, supportResponses),
     note: noteOf(first, second, found),
     ...found,
   };

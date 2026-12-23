@@ -1,7 +1,7 @@
 import { Text, View } from "nsh";
 import type { Decision, Results } from "../../../api/types";
 import { isEmpty, known, nobodyAnswered, scaleRange, shareAndCount, shareText } from "../../../viz/format";
-import { changeText, plain, signed } from "../../../ui";
+import { changeText, exact, plain, signed } from "../../../ui";
 import { Histogram } from "../../../viz/Histogram";
 import { Bar, ChangeMark } from "../../../viz/marks";
 import { doubtAbout } from "../words/checks";
@@ -58,14 +58,14 @@ function ChoiceResult(props: { decision: Choice; running: boolean }) {
   );
 }
 
-const scaleChange = (change: number): string =>
-  Math.abs(change) < 0.05 ? "No change since the first answers" : `${signed(change, 1)} since the first answers`;
+const scaleChange = (change: number, decimals: number): string =>
+  change === 0 ? "No change since the first answers" : `${signed(change, decimals)} since the first answers`;
 
 function ScaleResult(props: { decision: Scale; running: boolean }) {
   const end = (value: number, label: string | null) => (label ? `${plain(value)}, ${label.toLowerCase()}` : plain(value));
   const missing = () => {
     const { baselineMean } = props.decision;
-    const first = baselineMean === null ? "" : ` The mean of the first answers was ${plain(baselineMean)} ${scaleRange(props.decision)}.`;
+    const first = baselineMean === null ? "" : ` The mean of the first answers was ${exact(baselineMean)} ${scaleRange(props.decision)}.`;
     return `${pending(props.running, props.decision)}${first}`;
   };
   return (
@@ -74,17 +74,17 @@ function ScaleResult(props: { decision: Scale; running: boolean }) {
         <View class="flex-row flex-wrap items-start gap-x-8 gap-y-3">
           <View class="w-[132px] gap-0.5">
             <Text class="text-2xl font-semibold tabular-nums text-foreground">
-              {plain(mean().value)}
+              {exact(mean().value)}
               <Text class="text-sm font-normal text-muted-foreground">{` ${scaleRange(props.decision)}`}</Text>
             </Text>
             <Text class="text-xs tabular-nums text-subtle-foreground">
               {`Mean of ${props.decision.answered} answers`}
             </Text>
             <If when={known(props.decision.median)}>
-              {(median) => <Text class="text-xs tabular-nums text-subtle-foreground">{`Median ${plain(median().value)}`}</Text>}
+              {(median) => <Text class="text-xs tabular-nums text-subtle-foreground">{`Median ${exact(median().value)}`}</Text>}
             </If>
             <If when={known(props.decision.change)}>
-              {(change) => <Text class="text-xs tabular-nums text-subtle-foreground">{scaleChange(change().value)}</Text>}
+              {(change) => <Text class="text-xs tabular-nums text-subtle-foreground">{scaleChange(change().value, props.decision.decimals)}</Text>}
             </If>
           </View>
           <View class="min-w-[240px] flex-1">

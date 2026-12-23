@@ -20,10 +20,10 @@ export function Changed(props: { results: Results; run: RunStore; missing: strin
     return now && !isEmpty(now.changed) ? now : null;
   };
   const moved = () => furthest(props.run.graph());
-  const lines = ({ changed, noise, detectable }: MindsChanged) => [
+  const lines = ({ changed, note }: MindsChanged) => [
     `${ofTotal(changed)} people ended with another view: ${percent(changed.share)}, ${intervalText(changed)}.`,
-    ...(noise ? [`${ofTotal(noise)} changed when asked twice with no discussion in between.`] : []),
-    ...(detectable === false ? ["That share is no smaller, so the discussion may have changed nothing."] : []),
+    // Without a change, the engine's note says the same once more.
+    ...(changed.count > 0 ? [note] : []),
   ];
   return (
     <If when={counted()} else={<Absent>{minds() === null ? props.missing : `${nobodyAnswered}.`}</Absent>}>

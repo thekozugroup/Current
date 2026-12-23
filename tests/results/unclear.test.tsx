@@ -148,7 +148,7 @@ test("the first answers and who is missing from them share a line, and leave roo
 test("figures stand level beside a question on two lines, in one size", async () => {
   const app = await openOn([split], "small");
   await openRun(app, split.name);
-  const figures = [["support", "68%"], ["decisions-1", "100%"], ["decisions-2", "/^\\d\\.\\d of 10$/"], ["trust", "/^2 warnings$/"], ["changed", "/ of 21$/"]];
+  const figures = [["support", "68%"], ["decisions-1", "100%"], ["decisions-2", "/^\\d\\.\\d of 10$/"], ["trust", "/^3 warnings$/"], ["changed", "/ of 21$/"]];
   await app.waitFor("id:open-decisions-1 >> text:13 of 13");
   const boxes = figures.map(([id, text]) => {
     const box = app.layout(`id:open-${id} >> text:${text}`);

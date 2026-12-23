@@ -38,7 +38,9 @@ export function ReportText(props: { report: Report; sample: boolean }) {
                 <Text role="header" class="select-text text-sm font-semibold text-foreground">
                   {finding().title}
                 </Text>
-                <Text class="select-text text-sm leading-5 text-foreground">{finding().detail}</Text>
+                <If when={finding().detail}>
+                  {(detail) => <Text class="select-text text-sm leading-5 text-foreground">{detail()}</Text>}
+                </If>
               </View>
               <View class="gap-2.5 border-l border-border pl-3">
                 <Each of={finding().evidence.slice(0, 2)}>{(quote) => <QuoteText quote={quote()} />}</Each>
@@ -48,7 +50,9 @@ export function ReportText(props: { report: Report; sample: boolean }) {
         </Each>
         <Points title="Risks" items={props.report.risks} />
         <Points title="Recommendations" items={props.report.recommendations} />
-        <Text class="select-text text-sm leading-5 text-muted-foreground">{props.report.confidenceNote}</Text>
+        <If when={props.report.confidenceNote}>
+          {(note) => <Text class="select-text text-sm leading-5 text-muted-foreground">{note()}</Text>}
+        </If>
       </View>
     </Detail>
   );

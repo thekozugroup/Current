@@ -22,7 +22,7 @@ test("the checks count what was found, grade nothing, and say that nobody real w
     );
     await openRun(app, full.name);
     await app.waitFor("id:open-trust >> text:Checks");
-    await app.waitFor("id:open-trust >> text:/^0 warnings$/");
+    await app.waitFor("id:open-trust >> text:/^1 warning$/");
     await app.waitFor("id:open-trust >> text:/changed when asked twice$/");
     await app.waitFor(`id:open-trust >> text:${size === "large" ? "Simulated people, not a forecast" : "Not a forecast"}`);
     await app.press("role:treeitem[Halfway]");
@@ -395,3 +395,33 @@ for (const colorScheme of ["light", "dark"] as const) {
     await shootStill(app, `results-reading-draft-${colorScheme}`);
   }, 400_000);
 }
+
+test("a run that stopped after its first answers calls them that, and says why there are no final ones", async () => {
+  const early: FakeRun = { name: "Stopped at first", status: "cancelled", reached: 0 };
+  const widgets: Widget[] = [
+    { kind: "decisions", size: "medium", outcome: 0 },
+    { kind: "decisions", size: "medium", outcome: 1 },
+    { kind: "trust", size: "small", outcome: null },
+  ];
+  const app = await openResults({ runs: [early, full] }, { storage: { "dashboard.layout": writeLayout(widgets) } });
+  await openRun(app, early.name);
+  await app.waitFor("id:open-decisions-1 >> text:First answers");
+  await app.waitFor("id:open-decisions-2 >> text:Mean of the first answers");
+  // Bars would stand for a final poll that nobody took.
+  expect(app.count("id:open-decisions-2 >> role:image")).toBe(0);
+  await app.press("id:open-decisions-2");
+  await app.waitFor("id:widget-detail >> text:/^No final result: nobody answered this in a final poll\\. The mean of the first answers was \\d/");
+  await app.waitFor("id:widget-detail >> text:28 of 28 gave a clear answer.");
+  await app.press("role:button[Done]");
+  await app.waitFor("id:widget-detail", { state: "gone" });
+  await app.press("id:open-trust");
+  await app.waitFor("id:widget-detail >> text:The run ended before the final poll asked how sure people are.");
+  expect(app.count("id:widget-detail >> text:/NaN|null/")).toBe(0);
+}, 60_000);
+
+test("a change of views is set against people who were asked twice, in the engine's words", async () => {
+  const app = await openResults({ runs: [full] }, only("changed", "small"));
+  await openRun(app, full.name);
+  await app.press("id:open-changed");
+  await app.waitFor("id:widget-detail >> text:Asking the same question twice changed 3 of 28 views. The change after the discussion cannot be told apart from that.");
+}, 60_000);

@@ -236,10 +236,10 @@ test("steps without a usable reply are counted of the steps, not of the calls", 
   const app = await openResults({ runs: [{ name: "One silent", people: 24, unclear: { views: 1, noReply: 1 } }], size: { width: 1180, height: 2400 } });
   await openRun(app, "One silent");
   await app.press("id:open-run");
-  // 24 people in the first answers, six rounds and the final poll.
+  // 24 people in the first answers, the same asked again, six rounds and the final poll.
   await app.waitFor("id:widget-detail >> text:Failed steps");
-  await app.waitFor("id:widget-detail >> text:2 of 192, 1%");
-  await app.waitFor("id:widget-detail >> text:190");
+  await app.waitFor("id:widget-detail >> text:3 of 216, 1%");
+  await app.waitFor("id:widget-detail >> text:213");
 });
 
 test("a segment in which nobody answered has no most common answer, and no tie", async () => {

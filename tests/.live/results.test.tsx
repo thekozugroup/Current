@@ -58,7 +58,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       "trust", "segments", "voices", "report", "posts", "activity", "run",
     ];
     for (const widget of widgets) expect(app.count(`id:widget-${widget}`)).toBe(1);
-    await app.waitFor("id:open-support >> text:14 of 28");
+    await app.waitFor("id:open-support >> text:16 of 28");
     await app.waitFor("id:open-posts >> text:/: most (replies|agreement|disagreement), \\d+$/");
     await app.scroll("id:overview", 1200);
     await shootStill(app, `results-dash-sample-${colorScheme}-2`);

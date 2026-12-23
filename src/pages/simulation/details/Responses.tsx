@@ -22,9 +22,9 @@ const columns: [string, "asked" | "clear" | "unclear" | "noReply"][] = [
  */
 export function ResponseCounts(props: { last: Responses | null; first: Responses | null; source: FinalSource; as: string }) {
   const rows = () => {
-    // Without a discussion the last answers are the first ones.
+    // Where the numbers are the first answers, they are not counted twice.
     const last = props.last && { name: lastNames[props.source], counts: props.last };
-    const first = props.first && props.source !== "baseline" ? { name: "First answers", counts: props.first } : null;
+    const first = props.first && (props.last === null || props.source !== "baseline") ? { name: "First answers", counts: props.first } : null;
     return [last, first].filter((row) => row !== null);
   };
   return (

@@ -3,7 +3,7 @@
  * these tests. They come from `metrics/mod.rs`, `metrics/compare.rs`, `engine/mod.rs` and `providers/mod.rs`
  * in `crates/current-core/src`.
  */
-import type { Phase, Results } from "../../src/api/types";
+import type { NotCompared, Phase, Results } from "../../src/api/types";
 
 /** Shortens a text to at most `max` characters, at the end of a word where possible. */
 export function clip(text: string, max: number): string {
@@ -40,11 +40,10 @@ export const agreementNotes = {
 
 /** What a change of views is worth, next to those who changed when they were asked twice. */
 export const mindsChanged = {
-  withinNoise: "Discussion had no detectable effect: views changed no more than when the same question was asked twice.",
-  noNoise: (total: number) =>
-    `Asking the same question twice changed none of ${total} views, so this change is more than the model varying its answers.`,
-  someNoise: (count: number, total: number) =>
-    `Asking the same question twice changed ${count} of ${total} views, so part of this change is noise.`,
+  none: "No views changed.",
+  inDoubt: "Too many people gave no clear position to say whether the discussion changed views.",
+  againstNoise: (count: number, total: number, larger: boolean) =>
+    `Asking the same question twice changed ${count === 0 ? "none" : count} of ${total} views. The change after the discussion ${larger ? "is larger than that" : "cannot be told apart from that"}.`,
 };
 
 const lastViews = "so these are the last views collected. Questions that only the final poll asks have no final result.";
@@ -63,7 +62,10 @@ export const warnings = {
   lowCoverage: (answered: number, planned: number) =>
     answered === 0
       ? `None of the ${planned} people gave a clear answer, so there are no final numbers.`
-      : `Only ${answered} of ${planned} people are behind the final numbers.`,
+      : `Only ${answered} of ${planned} people are behind the final numbers. Do not use this result.`,
+  nobodyFelt: (names: string) => `Nobody gave a clear answer on their ${names}, so there are no numbers for it.`,
+  someFelt: (missing: number, people: number, names: string, several: boolean) =>
+    `${several ? "Up to " : ""}${missing} of ${people} people gave no clear answer on their ${names}. They are left out of those numbers.`,
   unclearAnswers: (unclear: number, points: number) =>
     unclear >= points
       ? `None of the ${points} questions in the polls got a clear answer, even when asked twice, so there are no numbers for them.`
@@ -75,8 +77,8 @@ export const warnings = {
   lowSpread: "First answers were nearly the same. The model may be writing one opinion for everyone.",
   nearUnanimous: (option: string, prompt: string) =>
     `Nearly everyone answered “${clip(option, 60)}” to ${quotedLast(clip(prompt, 80))} Real groups rarely agree this much.`,
-  withinNoise: "Discussion moved views no more than asking the same question twice did.",
-  missingAnalysis: "The model could not produce themes or the written report. The numbers are not affected.",
+  withinNoise: "The change in views cannot be told apart from the model varying its answers.",
+  missingAnalysis: (missing: string) => `The model could not produce ${missing}. The numbers are not affected.`,
 };
 
 const measured: Record<Results["finalSource"], string> = {
@@ -87,6 +89,12 @@ const measured: Record<Results["finalSource"], string> = {
 
 /** What the note under a comparison is made of. */
 export const comparison = {
+  unusable: (first: boolean, second: boolean) =>
+    first && second
+      ? "Do not use this comparison: neither run’s result is usable."
+      : first
+        ? "Do not use this comparison: the first run’s result is not usable."
+        : "Do not use this comparison: the second run’s result is not usable.",
   sameSetup: "The setups are the same, so any difference shows how much results vary between runs.",
   sameSetupUnfinished:
     "The setups are the same, but these are not the final polls of two completed runs, so the difference does not show how much results vary between runs.",
@@ -96,7 +104,7 @@ export const comparison = {
   nobodyClear: (where: "either side" | "one side") =>
     `One factor differs, but no one took a clear position on ${where}, so support cannot be compared.`,
   inDoubt: "One factor differs, but the difference in support cannot be called clear.",
-  clear: "One factor differs, and the difference in support is larger than chance alone would explain.",
+  clear: "One factor differs, and the difference in support is larger than chance among these people would explain.",
   maybeChance: "One factor differs, and the difference in support is small enough to be chance.",
   sources: (first: Results["finalSource"], second: Results["finalSource"]) =>
     first === second
@@ -111,4 +119,20 @@ export const comparison = {
   },
   neitherCompleted: "Neither run was completed.",
   notCompleted: (which: "first" | "second") => `The ${which} run was not completed.`,
+  chance: "A clear difference is beyond chance among the people in these two runs. Whole runs vary too, so run each setup again to check.",
+  chanceOfMany: (differences: number) => `Of the ${differences} differences here, about 1 in 20 can look clear by chance.`,
 };
+
+/** Why a question is not compared, for the reasons that two simulations of the fake can have. */
+const notComparedReasons = {
+  open: "Answers in free text are not compared",
+  onlyInFirst: "Only the first run asks this question",
+  onlyInSecond: "Only the second run asks this question",
+  noFinalPoll: "A run without a final poll has no final answers to this question",
+};
+export type LeftOutReason = keyof typeof notComparedReasons;
+export const notCompared = (prompt: string, reason: LeftOutReason): NotCompared => ({
+  prompt,
+  reason,
+  message: `${notComparedReasons[reason]}: ${quotedLast(clip(prompt, 100))}`,
+});
