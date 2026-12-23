@@ -6,7 +6,7 @@ use futures_util::future::BoxFuture;
 
 use super::*;
 use crate::{
-    providers::{ChatReply, ChatRequest, ProviderError},
+    providers::{ChatReply, ChatRequest, KeyCheck, ProviderError},
     statement::Origin,
     storage::RunStart,
 };
@@ -21,6 +21,10 @@ impl ModelClient for Broken {
 
     fn models(&self) -> BoxFuture<'_, Result<Vec<String>, ProviderError>> {
         Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn check(&self) -> BoxFuture<'_, Result<KeyCheck, ProviderError>> {
+        Box::pin(async { Ok(KeyCheck::NoKey) })
     }
 }
 
