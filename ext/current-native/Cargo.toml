@@ -1,0 +1,20 @@
+[package]
+name = "current-native"
+version = "0.1.0"
+edition = "2024"
+description = "The bridge between Current's interface and its Rust core."
+license = "MIT"
+keywords = ["nshm"]
+publish = false
+
+# Built by `nsh` from its own directory, apart from the repository's workspace.
+[workspace]
+
+[dependencies]
+current-core = { path = "../../crates/current-core" }
+nsh-core = "0.10.1"
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", default-features = false, features = ["macros", "rt"] }

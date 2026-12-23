@@ -4,6 +4,7 @@ target/
 
 # Native Shell
 .nsh/
+.flatpak-builder/
 
 # Local data and secrets
 *.db
