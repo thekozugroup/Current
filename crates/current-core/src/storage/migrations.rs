@@ -219,6 +219,10 @@ pub(super) const MIGRATIONS: &[&str] = &[
     ",
 ];
 
+/// The error for a file that this version is too old for.
+pub const NEWER_DATA: &str =
+    "This data was saved by a newer version of Current. Update Current to open it.";
+
 /// Brings a database up to the newest schema. Each step commits on its own, and a copy
 /// of the file is kept before existing data is changed.
 pub(super) fn migrate(connection: &mut Connection, path: Option<&Path>) -> Result<(), ApiError> {
@@ -234,10 +238,7 @@ pub(super) fn migrate(connection: &mut Connection, path: Option<&Path>) -> Resul
         .transpose()?;
     let version = user_version(connection)?;
     if version > newest {
-        return Err(ApiError::new(
-            ErrorCode::Storage,
-            "This data was saved by a newer version of Current. Update Current to open it.",
-        ));
+        return Err(ApiError::new(ErrorCode::Storage, NEWER_DATA));
     }
     if version == newest {
         return Ok(());

@@ -24,6 +24,7 @@ use crate::{
     util::now,
 };
 
+pub use migrations::NEWER_DATA;
 pub use runs::INTERRUPTED;
 pub(crate) use runs::{Admission, ImportMeta, Pulse, RunData, RunStart, StepRecord, Writer};
 
