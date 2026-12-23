@@ -146,6 +146,7 @@ impl Store {
             && let Some(end) = ends.get(&simulation.id)
         {
             simulation.progress.message.clone_from(&end.message);
+            simulation.end_unsaved = true;
             simulation.error = Some(end.message.clone());
             simulation.error_reason = end.reason;
         }
@@ -912,6 +913,7 @@ fn simulation_row(row: &Row<'_>) -> rusqlite::Result<Simulation> {
         status: known.unwrap_or(SimulationStatus::Failed),
         config: from_json(row, "config")?,
         progress: from_json(row, "progress")?,
+        end_unsaved: false,
         error: match known {
             Some(_) => error,
             None => Some("The saved state of this simulation could not be read.".to_owned()),

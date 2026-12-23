@@ -285,7 +285,12 @@ pub struct SimulationSummary {
     pub rounds: u32,
     /// Agents it has.
     pub population_size: u32,
-    /// Why it failed. While it is `running`: why its end could not be saved yet. Null
+    /// Whether the run is over although the database does not have its end yet: it still counts
+    /// as `running`, and `error` says what keeps it from being saved. Current keeps trying.
+    #[serde(default)]
+    #[ts(optional, as = "Option<bool>")]
+    pub end_unsaved: bool,
+    /// Why it failed, or with `endUnsaved` why its end could not be saved yet. Null
     /// otherwise.
     pub error: Option<String>,
     /// What exactly went wrong, for code to branch on. Null when nothing depends on it.
@@ -423,7 +428,12 @@ pub struct RunState {
     /// Key numbers of a run that is over. Null before that, and when it ended without
     /// answers.
     pub headline: Option<Headline>,
-    /// Why it failed. While it is `running`: why its end could not be saved yet. Null
+    /// Whether the run is over although the database does not have its end yet: it still counts
+    /// as `running`, and `error` says what keeps it from being saved. Current keeps trying.
+    #[serde(default)]
+    #[ts(optional, as = "Option<bool>")]
+    pub end_unsaved: bool,
+    /// Why it failed, or with `endUnsaved` why its end could not be saved yet. Null
     /// otherwise.
     pub error: Option<String>,
     /// What exactly went wrong, for code to branch on. Null when nothing depends on it.

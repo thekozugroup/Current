@@ -445,7 +445,12 @@ pub struct Simulation {
     pub config: SimulationConfig,
     /// How far the run has come.
     pub progress: Progress,
-    /// Why it failed. While it is `running`: why its end could not be saved yet. Null
+    /// Whether the run is over although the database does not have its end yet: it still counts
+    /// as `running`, and `error` says what keeps it from being saved. Current keeps trying.
+    #[serde(default)]
+    #[ts(optional, as = "Option<bool>")]
+    pub end_unsaved: bool,
+    /// Why it failed, or with `endUnsaved` why its end could not be saved yet. Null
     /// otherwise.
     pub error: Option<String>,
     /// What exactly went wrong, for code to branch on. Null when nothing depends on it.
@@ -861,6 +866,7 @@ pub(crate) fn test_simulation() -> Simulation {
         status: SimulationStatus::Completed,
         config: SimulationConfig::default(),
         progress: Progress::default(),
+        end_unsaved: false,
         error: None,
         error_reason: None,
         remote_text: None,

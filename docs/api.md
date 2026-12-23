@@ -291,7 +291,8 @@ question counts the answers, whose texts are in `ungrouped`. Each comes with an
 numbers that the results do not have.
 
 **A run that cannot be saved.** When a run is over and its end cannot be stored yet, `status` is
-still `running` and `error` says why. Current keeps trying until it works.
+still `running`, `endUnsaved` is true and `error` says why. Current keeps trying until it
+works.
 
 **A result that must not be used.** Every warning has `unusable`. It is true for
 `copiedExample` and `lowCoverage` (fewer than 80% of the people). Say these above the numbers.

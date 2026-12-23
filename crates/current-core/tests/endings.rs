@@ -88,9 +88,22 @@ async fn the_end_of_a_run_is_stored_as_soon_as_that_works() {
     }
     let error = error.as_str().unwrap();
     assert!(error.contains("could not be saved yet"), "{error}");
+    for (route, body) in [
+        ("simulations/progress", json!({"id": id})),
+        ("simulations/get", json!({"id": id})),
+        ("simulations/list", json!({})),
+        ("library/read", json!({})),
+    ] {
+        let read = lab.call(route, body).await;
+        let one = [&read, &read[0], &read["simulations"][0]]
+            .into_iter()
+            .find(|one| one["id"] == id.as_str());
+        assert_eq!(one.unwrap()["endUnsaved"], true, "{route}: {read}");
+    }
     db.execute_batch("DROP TRIGGER no_end").unwrap();
     let state = lab.wait(&id).await;
     assert_eq!(state["status"], "completed", "{state}");
+    assert_eq!(state["endUnsaved"], false);
     assert_eq!(state["error"], Value::Null);
     assert_eq!(state["headline"]["support"]["total"], 12);
 }
