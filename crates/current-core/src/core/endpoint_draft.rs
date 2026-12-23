@@ -2,9 +2,10 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use super::endpoint_place::allow;
 use crate::{
     api::{types::ProviderDraft, validate},
-    error::{ApiError, ErrorReason, FieldError, HeldBack},
+    error::{ApiError, ErrorReason, HeldBack},
     keys::{self, Look},
     model::{Provider, ProviderKind},
     providers::{is_secret_header, normalize_base_url},
@@ -16,8 +17,7 @@ use crate::{
 pub(super) const USE_KEY_FIELD: &str = "Enter it in the API key field instead.";
 
 /// Puts a draft on top of a saved provider, like [`apply`]. Refuses to take a key that was
-/// saved for one host to another one, unless `confirmed` names the new host. Servers do move,
-/// but nobody should give a key away by accident.
+/// saved for one place to another one, unless `confirmed` names the new place, see [`allow`].
 pub(super) fn change(
     provider: Provider,
     secrets: ProviderSecrets,
@@ -32,47 +32,18 @@ pub(super) fn change(
         .map(|(name, _)| name.trim().to_owned())
         .collect();
     let (provider, secrets) = apply(provider, secrets, draft)?;
-    let host = |url: &str| {
-        let url = reqwest::Url::parse(url).ok()?;
-        let port = url.port().map(|port| format!(":{port}"));
-        Some(format!("{}{}", url.host_str()?, port.unwrap_or_default()))
-    };
     let key = secrets.api_key.is_some() && !new_key;
     let headers = (secrets.headers.keys()).any(|name| !new_headers.contains(name));
-    let (old, new) = (host(&old_url), host(&provider.base_url).unwrap_or_default());
-    let known = old.as_ref() == Some(&new)
-        || confirmed.is_some_and(|host| host.trim().eq_ignore_ascii_case(&new));
-    let held_back = match (key, headers) {
-        _ if known => None,
+    let saved = match (key, headers) {
         (true, true) => Some(HeldBack::Both),
         (true, false) => Some(HeldBack::Key),
         (false, true) => Some(HeldBack::Headers),
         (false, false) => None,
     };
-    let Some(held_back) = held_back else {
-        return Ok((provider, secrets));
-    };
-    let old = old.unwrap_or_else(|| "another address".to_owned());
-    let message = match held_back {
-        HeldBack::Key => format!(
-            "The saved key belongs to {old}. Enter the key for {new}, or confirm that the saved one may be sent there."
-        ),
-        HeldBack::Headers => format!(
-            "The saved header values belong to {old}. Enter those for {new}, or confirm that the saved ones may be sent there."
-        ),
-        HeldBack::Both => format!(
-            "The saved key and header values belong to {old}. Enter those for {new}, or confirm that the saved ones may be sent there."
-        ),
-    };
-    Err(ApiError {
-        host: Some(new),
-        held_back: Some(held_back),
-        ..ApiError::invalid(vec![FieldError {
-            field: "baseUrl".to_owned(),
-            message,
-            reason: Some(ErrorReason::StoredKeyNewHost),
-        }])
-    })
+    if let Some(saved) = saved {
+        allow(saved, &old_url, &provider.base_url, confirmed)?;
+    }
+    Ok((provider, secrets))
 }
 
 /// Puts a draft's values on top of a provider and checks the result. Secret values go

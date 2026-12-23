@@ -567,7 +567,7 @@ async fn endpoint_settings_have_limits() {
         assert!(error.message.len() < 200, "{error}");
         lab.call(
             "providers/update",
-            json!({"id": lab.provider, field: at_limit, "sendKeyTo": "h"}),
+            json!({"id": lab.provider, field: at_limit, "sendKeyTo": "http://h"}),
         )
         .await;
     }
@@ -700,6 +700,122 @@ async fn a_refusal_for_a_new_host_says_what_is_held_back() {
             (&error["heldBack"], &error["host"]),
             (&json!(held), &json!("two.test"))
         );
+    }
+}
+
+/// The same name without encryption is another place: anyone on the way could read the key.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stored_key_is_not_sent_unencrypted_before_that_is_confirmed() {
+    let (_dir, core) = core();
+    let (key, headers) = (json!(KEY), json!({"X-Token": "second-secret"}));
+    for (saved_key, saved_headers, held, words) in [
+        (
+            &key,
+            &json!({}),
+            "key",
+            "At http://one.test, the saved key would be sent without encryption. Keep https, or confirm that it may be sent this way.",
+        ),
+        (
+            &json!(""),
+            &headers,
+            "headers",
+            "At http://one.test, the saved header values would be sent without encryption. Keep https, or confirm that they may be sent this way.",
+        ),
+        (
+            &key,
+            &headers,
+            "both",
+            "At http://one.test, the saved key and header values would be sent without encryption. Keep https, or confirm that they may be sent this way.",
+        ),
+    ] {
+        let draft = json!({"name": "E", "kind": "openai", "baseUrl": "https://one.test/v1",
+                           "apiKey": saved_key, "headers": saved_headers});
+        let saved = send(&core, "providers/create", draft).await.unwrap();
+        let open = json!({"baseUrl": "http://one.test/v1", "defaultModel": "m"});
+        // The name alone was confirmed for the encrypted address.
+        for named in [Value::Null, json!("one.test"), json!("https://one.test")] {
+            for (route, mut body) in [
+                ("providers/update", open.clone()),
+                ("providers/test", json!({"draft": open})),
+                ("providers/models", json!({"draft": open})),
+            ] {
+                body["id"] = saved["id"].clone();
+                body["sendKeyTo"] = named.clone();
+                let error = send(&core, route, body).await.unwrap_err();
+                assert_eq!(error.message, words, "{route} {named}");
+                assert_eq!(error.reason, Some(ErrorReason::StoredKeyNewHost));
+                let error = serde_json::to_value(&error).unwrap();
+                assert_eq!(
+                    (&error["heldBack"], &error["host"]),
+                    (&json!(held), &json!("http://one.test"))
+                );
+            }
+        }
+        let confirmed = json!({"id": saved["id"], "baseUrl": "http://one.test/v1",
+                               "sendKeyTo": "http://one.test"});
+        let changed = send(&core, "providers/update", confirmed).await.unwrap();
+        assert_eq!(changed["baseUrl"], "http://one.test/v1");
+    }
+}
+
+/// A place is the scheme, the host and the port, however the port is written.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stored_key_stays_with_the_scheme_host_and_port_it_was_saved_for() {
+    let (_dir, core) = core();
+    for (from, to, asks) in [
+        ("https://a.test", "https://a.test:443", None),
+        ("https://a.test:443", "https://A.test", None),
+        ("http://a.test:80", "http://a.test", None),
+        ("https://a.test:8443", "https://a.test:8443", None),
+        // The same server, encrypted from now on.
+        ("http://a.test", "https://a.test", None),
+        ("http://a.test:80", "https://a.test:443", None),
+        ("http://a.test:8080", "https://a.test:8080", None),
+        ("http://a.test:8080", "https://a.test", Some("a.test")),
+        ("http://a.test", "https://a.test:8443", Some("a.test:8443")),
+        ("https://a.test", "http://a.test", Some("http://a.test")),
+        (
+            "https://a.test",
+            "http://a.test:443",
+            Some("http://a.test:443"),
+        ),
+        (
+            "https://a.test:8443",
+            "http://a.test:8443",
+            Some("http://a.test:8443"),
+        ),
+        ("https://a.test", "http://b.test", Some("http://b.test")),
+        (
+            "http://a.test",
+            "http://a.test:8080",
+            Some("http://a.test:8080"),
+        ),
+        // Nothing leaves this machine, so there the scheme does not matter.
+        ("https://localhost:1234", "http://localhost:1234", None),
+        ("http://127.0.0.1", "https://127.0.0.1", None),
+        (
+            "http://localhost:1234",
+            "http://localhost:1235",
+            Some("localhost:1235"),
+        ),
+        ("https://a.test", "http://localhost", Some("localhost")),
+    ] {
+        let draft = json!({"name": "E", "kind": "openai", "baseUrl": format!("{from}/v1"),
+                           "apiKey": KEY});
+        let saved = send(&core, "providers/create", draft).await.unwrap();
+        let mut change = json!({"id": saved["id"], "baseUrl": format!("{to}/v1")});
+        let refused = send(&core, "providers/update", change.clone()).await.err();
+        let host = refused.as_ref().and_then(|error| error.host.as_deref());
+        assert_eq!(host, asks, "{from} to {to}");
+        if let Some(error) = refused {
+            let unencrypted = error.message.contains("encrypt");
+            assert_eq!(
+                unencrypted,
+                to.starts_with("http://") && !to.contains("localhost")
+            );
+            change["sendKeyTo"] = json!(error.host);
+            send(&core, "providers/update", change).await.unwrap();
+        }
     }
 }
 

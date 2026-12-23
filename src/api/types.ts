@@ -138,7 +138,8 @@ export type ApiError = {
   reason?: ErrorReason | null;
   /**
    * With `stored_key_new_host`, the host that would get what is saved, with its port if it has
-   * one. Send it back as `sendKeyTo` to allow that. Null otherwise.
+   * one, and with `http://` before it when nothing sent there is encrypted. Send it back as
+   * `sendKeyTo` to allow that. Null otherwise.
    */
   host?: string | null;
   /** With `host`, what `sendKeyTo` would send there. Null otherwise. */

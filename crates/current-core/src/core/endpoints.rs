@@ -65,8 +65,8 @@ impl Core {
         self.provider(&id)
     }
 
-    /// Changes a provider. Fails when a stored key would go to another host from now on and
-    /// the request does not name that host.
+    /// Changes a provider. Fails when a stored key would go to another place from now on and
+    /// the request does not name it.
     pub fn update_provider(&self, request: ProviderUpdate) -> Result<Provider, ApiError> {
         let id = request.id;
         // The row is read under the same lock, so two changes at once do not mix.
@@ -99,7 +99,7 @@ impl Core {
     }
 
     /// Resolves a probe to the provider it describes. Fails when the draft would send a
-    /// stored key to another host and the probe does not name that host.
+    /// stored key to another place and the probe does not name it.
     fn probe(&self, probe: &ProviderProbe) -> Result<(Provider, ProviderSecrets), ApiError> {
         let mut check = validate::Checker::default();
         let model = probe.model.as_deref().unwrap_or_default();

@@ -42,7 +42,8 @@ pub enum ErrorReason {
     LooksLikeKey,
     /// The base URL has a user name, a password, parameters or a fragment.
     PartsInUrl,
-    /// A stored key or header value would go to another host. See `host` of the error.
+    /// A stored key or header value would go to another host, or to the same one without
+    /// encryption. See `host` of the error.
     StoredKeyNewHost,
     /// The endpoint rejected the key.
     KeyRejected,
@@ -106,7 +107,8 @@ pub struct ApiError {
     #[ts(optional = nullable)]
     pub reason: Option<ErrorReason>,
     /// With `stored_key_new_host`, the host that would get what is saved, with its port if it has
-    /// one. Send it back as `sendKeyTo` to allow that. Null otherwise.
+    /// one, and with `http://` before it when nothing sent there is encrypted. Send it back as
+    /// `sendKeyTo` to allow that. Null otherwise.
     #[serde(default)]
     #[ts(optional = nullable)]
     pub host: Option<String>,

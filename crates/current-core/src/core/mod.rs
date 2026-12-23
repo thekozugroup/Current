@@ -5,6 +5,7 @@
 mod active;
 mod endpoint_draft;
 mod endpoint_keys;
+mod endpoint_place;
 mod endpoint_proof;
 mod endpoint_warnings;
 mod endpoints;
