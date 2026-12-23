@@ -1,6 +1,6 @@
 import { Text, View, type ViewRef } from "nsh";
 import { Button as BaseButton } from "nsh/base";
-import { captionText, counted, createCuts, Cut, Tooltip } from "../../../ui";
+import { captionText, counted, createCuts, Cut } from "../../../ui";
 import type { PostView } from "../../../api/types";
 import { focusRing } from "../../../ui/styles";
 import { roundName } from "../../../viz/format";
@@ -40,7 +40,9 @@ export function PostRow(props: {
           <BaseButton
             accessibilityLabel={`Show ${props.post.agentName}`}
             ref={(view: ViewRef) => (author = view)}
-            tooltip={cuts.texts() ? <Tooltip label={cuts.texts()} /> : undefined}
+            tooltip={cuts.tooltip()}
+            onFocusIn={cuts.onFocusIn}
+            onFocusOut={cuts.onFocusOut}
             onPress={() => props.onSelectAuthor?.(props.post.agentId, () => author?.focus())}
             class={`group min-h-6 min-w-0 shrink justify-center rounded-(--radius-tick) ${focusRing}`}
           >

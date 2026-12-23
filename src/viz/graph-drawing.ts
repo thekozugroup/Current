@@ -23,12 +23,12 @@ const THIN = 1;
 /** The kinds of line between people: who follows whom, and what they did in a round. */
 export type LineKind = "follow" | InteractionKind;
 /**
- * Who follows whom is the ground the people stand on: light, until it is about a selected person.
+ * Who follows whom is the ground the people stand on: a hairline, until it is about a selected person.
  * What was done in a round differs by its line and has an arrow. The colours stay with the views, so a line has none:
  * who agrees with a post against the proposition does not support it.
  */
-const lineStyles: Record<LineKind, { name: string; color: "tick" | "subtle-foreground"; width: number; dash: number[] }> = {
-  follow: { name: "Follows", color: "tick", width: 0.75, dash: [] },
+const lineStyles: Record<LineKind, { name: string; color: "track" | "subtle-foreground"; width: number; dash: number[] }> = {
+  follow: { name: "Follows", color: "track", width: 0.5, dash: [] },
   reply: { name: "Replies to", color: "subtle-foreground", width: 1.75, dash: [1.75, 3] },
   agree: { name: "Agrees with", color: "subtle-foreground", width: 1.75, dash: [] },
   disagree: { name: "Disagrees with", color: "subtle-foreground", width: 1.75, dash: [7, 4] },
@@ -161,13 +161,13 @@ export interface DrawnPerson {
   view: Position | null;
 }
 
-/** How large that dot is: smaller than any view. */
-const DOT = 4;
+/** How large the dot of someone without a view is, by the mark they will get: smaller, and still larger than any line. */
+const dotOf = (radius: number): number => Math.max(3.5, radius * 0.65);
 
 /** Draws the dot of someone who has no view yet. */
-export function drawNoView(cx: CanvasRenderingContext2D, at: Point): void {
+export function drawNoView(cx: CanvasRenderingContext2D, at: Point, radius: number): void {
   cx.beginPath();
-  cx.arc(at.x, at.y, DOT, 0, Math.PI * 2);
+  cx.arc(at.x, at.y, dotOf(radius), 0, Math.PI * 2);
   cx.strokeStyle = token("background");
   cx.lineWidth = 3;
   cx.stroke();
@@ -179,7 +179,7 @@ export function drawNoView(cx: CanvasRenderingContext2D, at: Point): void {
 export function drawPeople(cx: CanvasRenderingContext2D, people: readonly DrawnPerson[], frame: Frame): void {
   for (const { node, view, radius } of people) {
     const at = onCanvas(node, frame);
-    if (view === null) drawNoView(cx, at);
+    if (view === null) drawNoView(cx, at, radius);
     else drawView(cx, view, at, radius, token("background"));
   }
 }

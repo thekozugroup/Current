@@ -206,13 +206,13 @@ test("a run nobody answered shows no made up numbers, in the widgets, their deta
   await app.waitFor("text:No clear answers");
   await openRun(app, "Silent");
   await app.waitFor("id:open-support >> text:/^Nobody gave a clear answer/");
+  // What has nothing at all to show is named once, at the end.
+  await app.waitFor("text:/^Not shown: .*Minds changed, Agreement and Segments \\(nobody gave a clear answer\\)$/");
+  for (const widget of ["agreement", "changed", "segments"]) expect(app.count(`id:open-${widget}`)).toBe(0);
   for (const [widget, text] of [
-    ["support", "Nobody gave a clear answer."],
+    ["support", "/^Nobody gave a clear answer on whether/"],
     ["sentiment", "Nobody said how they feel."],
-    ["agreement", "Nobody gave a clear answer."],
-    ["changed", "Nobody gave two clear views"],
     ["themes", "No views to tell where it leans"],
-    ["segments", "None"],
     ["decisions-all", "Nobody gave a clear answer, so there is no final result."],
     ["trust", "Nobody said how sure they are."],
   ]) {

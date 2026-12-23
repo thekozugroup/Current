@@ -31,7 +31,7 @@ export function GraphLegend(props: {
       </Each>
       <If when={props.waiting}>
         <View class="flex-row items-center gap-1.5">
-          <Canvas accessibilityElementsHidden style={{ width: 10, height: 10 }} draw={(cx) => drawNoView(cx, { x: 5, y: 5 })} />
+          <Canvas accessibilityElementsHidden style={{ width: 10, height: 10 }} draw={(cx) => drawNoView(cx, { x: 5, y: 5 }, 6)} />
           <Text class="text-xs text-muted-foreground">No view yet</Text>
         </View>
       </If>

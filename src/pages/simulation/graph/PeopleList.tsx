@@ -1,7 +1,7 @@
 import { computed, List, signal, Text, View, type ViewRef } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import type { Agent, Graph, GraphFrame } from "../../../api/types";
-import { createCuts, Cut, Input, rowSurface, Tooltip } from "../../../ui";
+import { createCuts, Cut, Input, rowSurface } from "../../../ui";
 import { positionNames, positionOf } from "../../../viz/format";
 import { BandMark } from "../../../viz/marks";
 
@@ -47,7 +47,9 @@ export function PeopleList(props: { graph: Graph; frame: GraphFrame; onSelect: (
             <View class="px-2 pb-0.5">
               <BaseButton
                 ref={(view: ViewRef) => (row = view)}
-                tooltip={cuts.texts() ? <Tooltip label={cuts.texts()} /> : undefined}
+                tooltip={cuts.tooltip()}
+                onFocusIn={cuts.onFocusIn}
+                onFocusOut={cuts.onFocusOut}
                 accessibilityLabel={spoken(agent())}
                 onPress={() => props.onSelect(agent().id, () => row?.focus())}
                 class={`flex-row items-center gap-2 px-2 py-1.5 ${rowSurface}`}
