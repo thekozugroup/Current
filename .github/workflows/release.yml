@@ -15,6 +15,13 @@ on:
       - "!packaging/macos/screen-mode.swift"
       - "!packaging/macos/window-buttons.py"
       - "assets/icon/**"
+      # What is compiled in, and how. The code itself is left out: CI builds it on every push.
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "ext/current-native/Cargo.toml"
+      - "vendor/**"
+      # In every download.
+      - "LICENSE"
       - "nsh.json"
       - "nsh.lock"
       - ".github/workflows/release.yml"
@@ -138,6 +145,9 @@ jobs:
           volume=$RUNNER_TEMP/volume
           hdiutil attach "downloads/Current-$VERSION-macos-universal.dmg" -nobrowse -readonly -mountpoint "$volume"
           ls -la "$volume"
+          # Finder reads the size of the window and the places of the icons from this file.
+          cmp packaging/macos/window.dsstore "$volume/.DS_Store"
+          test "$(readlink "$volume/Applications")" = /Applications
           codesign --verify --deep --strict --verbose=2 "$volume/Current.app"
           python3 packaging/smoke.py --version "$VERSION" --mcp "$volume/Current.app/Contents/MacOS/current-mcp" \
             --app "$volume/Current.app/Contents/MacOS/Current"

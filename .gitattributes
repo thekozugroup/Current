@@ -5,3 +5,5 @@
 vendor/** linguist-vendored linguist-generated
 src/api/types.ts linguist-generated
 nsh.lock linguist-generated
+# The layout of the disk image window, written by build-window.py.
+packaging/macos/window.dsstore binary

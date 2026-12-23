@@ -62,6 +62,7 @@ stage=$work/stage
 mkdir "$stage"
 ditto "$app" "$stage/Current.app"
 ln -s /Applications "$stage/Applications"
+cp packaging/macos/window.dsstore "$stage/.DS_Store"
 dmg=$dist/Current-$version-macos-universal.dmg
 # hdiutil fails now and then with "Resource busy" when the system is indexing the new volume.
 for attempt in 1 2 3; do
