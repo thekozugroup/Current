@@ -33,8 +33,8 @@ maps each route name to `{ request, response }`.
 | `providers/create` | `ProviderDraft` | `Provider` | Adds an endpoint. |
 | `providers/update` | `ProviderUpdate` | `Provider` | Changes an endpoint. |
 | `providers/delete` | `IdRequest` | `Deleted` | Deletes an endpoint and its saved key. Results of past runs stay. |
-| `providers/test` | `ProviderProbe` | `ProviderTestResult` | Sends one small request. Reports the time it took or the endpoint's error. |
-| `providers/models` | `ProviderProbe` | `ModelList` | Asks an endpoint which models it offers. Does not save them. |
+| `providers/test` | `ProviderProbe` | `ProviderTestResult` | Asks a model for one word or, when none is chosen, checks the address and the key. Reports the time it took or the endpoint's error. |
+| `providers/models` | `ProviderProbe` | `ModelList` | Asks an endpoint which models it offers for conversation, the newest first where it gives dates. Does not save them. |
 | `simulations/list` | `SimulationListRequest` | `Array<SimulationSummary>` | Simulations of one space or of all, newest first. |
 | `simulations/get` | `IdRequest` | `Simulation` | One simulation with its setup. |
 | `simulations/create` | `SimulationCreate` | `Simulation` | Creates a draft. With an `externalKey` that is taken, returns that simulation instead. |
@@ -109,6 +109,14 @@ model as an instruction. The same field stands next to `error` in a connection t
 simulation and its progress, and next to `message` in an entry of `reliability.issues`.
 
 ## Things worth knowing
+
+**Testing an endpoint.** `providers/test` asks a model for one word. Without a model, here and
+in the endpoint, it checks only the address and the key, and never picks a model itself.
+`keyChecked` is false when the endpoint answers without a key as well, so that a wrong one
+would go unnoticed. An endpoint can be saved without a test and without a model. Its
+`missing` then has `test`, `model` or both. `testedAt` stays until the format, the address, the
+key, its variable or a header changes, or until the endpoint rejects the key in a test.
+Settings that were tested before they are saved count as tested.
 
 **Drafts and runs.** `simulations/create` and `simulations/update` accept an unfinished
 setup and only reject values that are out of range. `simulations/run` checks that it is

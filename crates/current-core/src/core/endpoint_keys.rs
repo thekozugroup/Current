@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, time::Duration};
 
 use super::endpoint_warnings::{as_text, warnings};
 use crate::{
-    model::{KeySource, Provider},
+    model::{KeySource, Provider, ProviderStep},
     providers::{Endpoint, ProviderError, RetryPolicy, is_secret_header},
     secrets::{HIDDEN, ProviderSecrets, Secret},
 };
@@ -47,6 +47,13 @@ pub(super) fn public(
     provider.key_source = key_source(&provider, &secrets);
     provider.warnings = warnings(&provider, &secrets);
     provider.warning = as_text(&provider.warnings);
+    provider.missing = [
+        (provider.tested_at.is_none(), ProviderStep::Test),
+        (provider.default_model.is_empty(), ProviderStep::Model),
+    ]
+    .into_iter()
+    .filter_map(|(missing, step)| missing.then_some(step))
+    .collect();
     for (name, value) in &mut provider.headers {
         if is_secret_header(name) {
             HIDDEN.clone_into(value);

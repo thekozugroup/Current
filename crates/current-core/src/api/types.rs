@@ -194,7 +194,8 @@ pub struct ProviderProbe {
     pub id: Option<String>,
     /// Unsaved values.
     pub draft: Option<ProviderDraft>,
-    /// Model to test. Defaults to the provider's default, then the first one listed.
+    /// Model to test. Defaults to the provider's default. When there is none either, the test
+    /// checks only the address and the key.
     pub model: Option<String>,
     /// The new host that may get the stored key, as `host` of the refusal names it. Without
     /// it, nothing is sent when the draft names another host than the saved endpoint.
@@ -205,10 +206,16 @@ pub struct ProviderProbe {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderTestResult {
-    /// Whether the model replied.
+    /// Whether the endpoint replied as it should.
     pub ok: bool,
-    /// Model that was asked.
+    /// Model that was asked. Empty when the test was without one.
     pub model: String,
+    /// What a test without a model says about the key: true when the endpoint accepts it,
+    /// false when that stayed open, mostly because it lists its models to anyone. A wrong key
+    /// then shows only with a model. Null when there is no key, when a model replied, and when the test failed.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub key_checked: Option<bool>,
     /// Time to the reply.
     pub latency_ms: u32,
     /// What went wrong, in Current's words. Null when it worked.
@@ -233,7 +240,7 @@ pub struct ProviderTestResult {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelList {
-    /// Model ids, sorted.
+    /// Models for conversation, the newest first where the endpoint gives dates, by name if not.
     pub models: Vec<String>,
     /// Something to know although it worked, as in a connection test. Null when there is
     /// nothing.

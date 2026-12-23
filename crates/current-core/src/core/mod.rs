@@ -5,6 +5,7 @@
 mod active;
 mod endpoint_draft;
 mod endpoint_keys;
+mod endpoint_proof;
 mod endpoint_warnings;
 mod endpoints;
 mod outcomes;
@@ -25,7 +26,7 @@ use std::{
 
 use tokio_util::sync::CancellationToken;
 
-use self::{active::ActiveRuns, outcomes::Layout};
+use self::{active::ActiveRuns, endpoint_proof::Proven, outcomes::Layout};
 
 use crate::{
     api::{
@@ -58,6 +59,8 @@ pub struct Core {
     options: CoreOptions,
     /// Graph positions of the runs looked at last, by simulation id.
     layouts: Mutex<Vec<(String, Layout)>>,
+    /// Endpoint settings that passed a test.
+    proven: Proven,
 }
 
 /// What [`Core::give_space_back`] does, for the record of errors.
@@ -140,6 +143,7 @@ impl Core {
             closing: CancellationToken::new(),
             options,
             layouts: Mutex::default(),
+            proven: Proven::default(),
         });
         core.give_space_back();
         Ok(core)

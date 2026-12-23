@@ -93,9 +93,9 @@ routes! {
     "providers/update": ProviderUpdate => Provider = |core, body| core.update_provider(body)?;
     /// Deletes an endpoint and its saved key. Results of past runs stay.
     "providers/delete": IdRequest => Deleted = |core, body| core.delete_provider(&body.id)?;
-    /// Sends one small request. Reports the time it took or the endpoint's error.
+    /// Asks a model for one word or, when none is chosen, checks the address and the key. Reports the time it took or the endpoint's error.
     "providers/test": ProviderProbe => ProviderTestResult = |core, body| core.test_provider(body).await?;
-    /// Asks an endpoint which models it offers. Does not save them.
+    /// Asks an endpoint which models it offers for conversation, the newest first where it gives dates. Does not save them.
     "providers/models": ProviderProbe => ModelList = |core, body| core.list_models(body).await?;
 
     /// Simulations of one space or of all, newest first.

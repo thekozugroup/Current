@@ -815,7 +815,7 @@ export type MindsChanged = {
 
 /** Models an endpoint offers. */
 export type ModelList = {
-  /** Model ids, sorted. */
+  /** Models for conversation, the newest first where the endpoint gives dates, by name if not. */
   models: Array<string>;
   /**
    * Something to know although it worked, as in a connection test. Null when there is
@@ -1118,6 +1118,17 @@ export type Provider = {
   warning: string | null;
   /** The parts of `warning`, each with a word for code to branch on. */
   warnings?: Array<ProviderWarning>;
+  /**
+   * What is still to do before it is sure to work. It can be saved without, and a run
+   * needs only a model, which the simulation can name as well. Empty when nothing is.
+   */
+  missing?: Array<ProviderStep>;
+  /**
+   * When a connection test last passed with this format, address, key and these headers.
+   * Null when none did, when one of them changed since, or when the key was rejected later.
+   * RFC 3339 UTC.
+   */
+  testedAt?: string | null;
   /** Seconds to wait for one reply before trying again. */
   timeoutSecs: number;
   /** RFC 3339 UTC. */
@@ -1189,7 +1200,10 @@ export type ProviderProbe = {
   id?: string | null;
   /** Unsaved values. */
   draft?: ProviderDraft | null;
-  /** Model to test. Defaults to the provider's default, then the first one listed. */
+  /**
+   * Model to test. Defaults to the provider's default. When there is none either, the test
+   * checks only the address and the key.
+   */
   model?: string | null;
   /**
    * The new host that may get the stored key, as `host` of the refusal names it. Without
@@ -1198,12 +1212,21 @@ export type ProviderProbe = {
   sendKeyTo?: string | null;
 };
 
+/** Something still to do for an endpoint. */
+export type ProviderStep = "test" | "model";
+
 /** Outcome of a connection test. */
 export type ProviderTestResult = {
-  /** Whether the model replied. */
+  /** Whether the endpoint replied as it should. */
   ok: boolean;
-  /** Model that was asked. */
+  /** Model that was asked. Empty when the test was without one. */
   model: string;
+  /**
+   * What a test without a model says about the key: true when the endpoint accepts it,
+   * false when that stayed open, mostly because it lists its models to anyone. A wrong key
+   * then shows only with a model. Null when there is no key, when a model replied, and when the test failed.
+   */
+  keyChecked?: boolean | null;
   /** Time to the reply. */
   latencyMs: number;
   /** What went wrong, in Current's words. Null when it worked. */
@@ -2211,9 +2234,9 @@ export interface Routes {
   "providers/update": { request: ProviderUpdate; response: Provider };
   /** Deletes an endpoint and its saved key. Results of past runs stay. */
   "providers/delete": { request: IdRequest; response: Deleted };
-  /** Sends one small request. Reports the time it took or the endpoint's error. */
+  /** Asks a model for one word or, when none is chosen, checks the address and the key. Reports the time it took or the endpoint's error. */
   "providers/test": { request: ProviderProbe; response: ProviderTestResult };
-  /** Asks an endpoint which models it offers. Does not save them. */
+  /** Asks an endpoint which models it offers for conversation, the newest first where it gives dates. Does not save them. */
   "providers/models": { request: ProviderProbe; response: ModelList };
   /** Simulations of one space or of all, newest first. */
   "simulations/list": { request: SimulationListRequest; response: Array<SimulationSummary> };

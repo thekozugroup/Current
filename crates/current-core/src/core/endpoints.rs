@@ -20,10 +20,14 @@ use crate::{
     },
     error::{ApiError, ErrorCode},
     model::Provider,
-    providers::{self, ChatRequest, Gate, ModelClient, ProviderError, RetryPolicy, Role},
+    providers::{self, ChatRequest, Gate, KeyCheck, ModelClient, ProviderError, RetryPolicy, Role},
     secrets::ProviderSecrets,
     util::{new_id, now},
 };
+
+/// The error for an endpoint that has no list of models, when there is nothing else to ask.
+const NOT_LISTED: &str =
+    "This endpoint does not list its models. Check the base URL, or type the model name.";
 
 impl Core {
     /// Every configured provider, oldest first.
@@ -51,8 +55,9 @@ impl Core {
         self.secrets.change(
             &id,
             |secrets| {
-                let (provider, secrets) = apply(blank, secrets, draft)?;
+                let (mut provider, secrets) = apply(blank, secrets, draft)?;
                 validate::name(&provider.name, "name", 80)?;
+                provider.tested_at = self.proven.tested_at(&provider, &secrets, None);
                 Ok((secrets, provider))
             },
             |provider| self.store.save_provider(provider),
@@ -70,8 +75,11 @@ impl Core {
             |before| {
                 let current = self.store.provider(&id)?;
                 let host = request.send_key_to.as_deref();
+                let old = (current.clone(), before.clone());
                 let (mut provider, after) = change(current, before, request.changes, host)?;
                 validate::name(&provider.name, "name", 80)?;
+                let old = Some((&old.0, &old.1));
+                provider.tested_at = self.proven.tested_at(&provider, &after, old);
                 provider.updated_at = now();
                 Ok((after, provider))
             },
@@ -125,7 +133,9 @@ impl Core {
         providers::connect(endpoint)
     }
 
-    /// Sends one small request. An endpoint's error is part of the result, not an `Err`.
+    /// Asks a model for one word. Without a model, only checks the address and the key: which
+    /// model to use is for the user to say. An endpoint's error is part of the result, not an
+    /// `Err`.
     pub async fn test_provider(
         &self,
         request: ProviderProbe,
@@ -134,8 +144,8 @@ impl Core {
     }
 
     /// Like [`Core::test_provider`], and asks `gate` before every request. A test can take
-    /// more than one: the list of models, and another try without a parameter that the
-    /// endpoint does not know.
+    /// more than one: a list of models with and without the key, or another try without a
+    /// parameter that the endpoint does not know.
     pub async fn test_provider_through(
         &self,
         request: ProviderProbe,
@@ -143,23 +153,17 @@ impl Core {
     ) -> Result<ProviderTestResult, ApiError> {
         let (provider, secrets) = self.probe(&request)?;
         let named = request.model.as_deref().map(str::trim).unwrap_or_default();
-        let mut model = [named, provider.default_model.as_str()]
-            .into_iter()
-            .find(|model| !model.is_empty())
-            .or(provider.models.first().map(String::as_str))
-            .unwrap_or_default()
-            .to_owned();
-        let mut started = Instant::now();
+        let model = if named.is_empty() {
+            provider.default_model.clone()
+        } else {
+            named.to_owned()
+        };
+        let started = Instant::now();
         let outcome = async {
             let client = Self::quick_client(&provider, &secrets, gate)?;
             if model.is_empty() {
-                model = client.models().await?.into_iter().next().ok_or_else(|| {
-                    ProviderError::Setup(
-                        "The endpoint lists no models. Enter a model name.".to_owned(),
-                    )
-                })?;
+                return client.check().await.map(Some);
             }
-            started = Instant::now();
             client
                 .chat(&ChatRequest {
                     model: model.clone(),
@@ -170,8 +174,10 @@ impl Core {
                     json: false,
                 })
                 .await
+                .map(|_| None)
         }
         .await;
+        self.keep_test(request.id.as_deref(), &provider, &secrets, &outcome);
         if let Err(error) = &outcome
             && let Some(detail) = error.detail()
         {
@@ -181,13 +187,21 @@ impl Core {
         let warnings = warnings(&provider, &secrets);
         Ok(ProviderTestResult {
             ok: outcome.is_ok(),
+            key_checked: match &outcome {
+                Ok(Some(KeyCheck::Accepted)) => Some(true),
+                Ok(Some(KeyCheck::NotChecked)) => Some(false),
+                Ok(Some(KeyCheck::NoKey) | None) | Err(_) => None,
+            },
             latency_ms: u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX),
-            model,
             warning: as_text(&warnings),
             warnings,
             error_reason: outcome.as_ref().err().and_then(ProviderError::reason),
             remote_text: outcome.as_ref().err().and_then(ProviderError::remote_text),
-            error: outcome.err().map(|error| error.to_string()),
+            error: outcome.err().map(|error| match error {
+                ProviderError::NotFound { .. } if model.is_empty() => NOT_LISTED.to_owned(),
+                error => error.to_string(),
+            }),
+            model,
         })
     }
 
@@ -206,10 +220,7 @@ impl Core {
             }
             Err(error @ ProviderError::NotFound { .. }) => Err(ApiError {
                 remote_text: error.remote_text(),
-                ..ApiError::new(
-                    ErrorCode::Provider,
-                    "This endpoint does not list its models. Check the base URL, or type the model name.",
-                )
+                ..ApiError::new(ErrorCode::Provider, NOT_LISTED)
             }),
             Err(error) => (self.store.trace).noted("listing models", Err(error.into())),
         }

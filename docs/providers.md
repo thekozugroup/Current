@@ -9,7 +9,9 @@ Each model endpoint has a type, a base URL, a key if it needs one and the models
 3. Check the base URL.
 4. Enter an API key, or the name of an environment variable that holds it.
 5. Choose a model. Current can ask the endpoint for its list, or you can type the model name. The list has the newest models first if the endpoint gives dates, and by name if not. It leaves out models that are clearly not for conversation, such as those for embeddings, speech, images and moderation. You can still type the name of one.
-6. Test the connection. Current sends one small request and shows how long it took or what the endpoint said.
+6. Test the connection. Current asks the model for one word and shows how long it took or what the endpoint said. Without a model it checks only the address and the key. Some endpoints list their models to anyone; Current then says that the key was not checked.
+
+You can save an endpoint without a test or a model. Current shows what is missing until you add it.
 
 Presets contain no model names, because those change often.
 

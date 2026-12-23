@@ -29,7 +29,7 @@ pub struct Space {
 }
 
 /// Which wire protocol an endpoint speaks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum ProviderKind {
     /// Any endpoint with an OpenAI-compatible `/chat/completions` route.
@@ -70,6 +70,16 @@ pub struct ProviderWarning {
     pub message: String,
 }
 
+/// Something still to do for an endpoint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ProviderStep {
+    /// Test the connection.
+    Test,
+    /// Choose a default model.
+    Model,
+}
+
 /// A configured model endpoint. Never carries a key.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -100,6 +110,17 @@ pub struct Provider {
     #[serde(default)]
     #[ts(optional, as = "Option<Vec<ProviderWarning>>")]
     pub warnings: Vec<ProviderWarning>,
+    /// What is still to do before it is sure to work. It can be saved without, and a run
+    /// needs only a model, which the simulation can name as well. Empty when nothing is.
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<ProviderStep>>")]
+    pub missing: Vec<ProviderStep>,
+    /// When a connection test last passed with this format, address, key and these headers.
+    /// Null when none did, when one of them changed since, or when the key was rejected later.
+    /// RFC 3339 UTC.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub tested_at: Option<String>,
     /// Seconds to wait for one reply before trying again.
     pub timeout_secs: u32,
     /// RFC 3339 UTC.
@@ -139,6 +160,8 @@ impl Provider {
             key_source: KeySource::None,
             warning: None,
             warnings: Vec::new(),
+            missing: Vec::new(),
+            tested_at: None,
             timeout_secs: 120,
             created_at: at.clone(),
             updated_at: at,
@@ -147,7 +170,8 @@ impl Provider {
 }
 
 impl SimulationStatus {
-    pub(crate) fn as_str(self) -> &'static str {
+    /// The word for it in every answer and file.
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Draft => "draft",
             Self::Running => "running",

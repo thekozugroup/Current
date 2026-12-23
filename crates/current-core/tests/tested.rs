@@ -1,0 +1,190 @@
+//! Endpoints without a model or a test: what a test checks then, and what is still missing.
+#![allow(missing_docs, clippy::unwrap_used, clippy::expect_used)]
+
+mod common;
+
+use std::sync::Arc;
+
+use common::{KEY, options, send};
+use current_core::Core;
+use serde_json::{Value, json};
+use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate, matchers::any};
+
+/// Takes one key for a chat, and for its list of models too unless that is `open`.
+struct Endpoint {
+    open: bool,
+}
+
+impl Respond for Endpoint {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        let given = request.headers.get("authorization");
+        let known = given.is_some_and(|key| *key == format!("Bearer {KEY}"));
+        let list = request.url.path().ends_with("/models");
+        if !(known || list && self.open) {
+            return ResponseTemplate::new(401);
+        }
+        ResponseTemplate::new(200).set_body_json(if list {
+            json!({"data": [{"id": "model-a"}]})
+        } else {
+            json!({"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]})
+        })
+    }
+}
+
+struct Setting {
+    dir: tempfile::TempDir,
+    core: Arc<Core>,
+    server: MockServer,
+}
+
+impl Setting {
+    async fn new(open: bool) -> Self {
+        let server = MockServer::start().await;
+        Mock::given(any())
+            .respond_with(Endpoint { open })
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open(dir.path(), options()).unwrap();
+        Self { dir, core, server }
+    }
+
+    fn draft(&self) -> Value {
+        json!({"name": "Home", "kind": "openai", "baseUrl": format!("{}/v1", self.server.uri()), "apiKey": KEY})
+    }
+
+    async fn call(&self, route: &str, body: Value) -> Value {
+        send(&self.core, route, body).await.unwrap()
+    }
+
+    /// Whether a model was asked for anything.
+    async fn chatted(&self) -> bool {
+        let requests = self.server.received_requests().await.unwrap();
+        requests.iter().any(|one| one.method.as_str() == "POST")
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_test_without_a_model_never_picks_one() {
+    for open in [false, true] {
+        let setting = Setting::new(open).await;
+        // The first of a list would be a choice nobody made.
+        let mut draft = setting.draft();
+        draft["models"] = json!(["model-a"]);
+        let test = setting
+            .call("providers/test", json!({"draft": draft}))
+            .await;
+        assert_eq!((&test["ok"], &test["model"]), (&json!(true), &json!("")));
+        assert_eq!(test["keyChecked"], !open);
+        assert!(!setting.chatted().await);
+
+        let saved = setting.call("providers/create", draft).await;
+        assert_eq!(saved["defaultModel"], "");
+        // A key that nobody checked is no reason to call it tested.
+        let missing = if open {
+            json!(["test", "model"])
+        } else {
+            json!(["model"])
+        };
+        assert_eq!(saved["missing"], missing);
+        assert_eq!(saved["testedAt"].is_null(), open);
+
+        let probe = json!({"id": saved["id"], "model": "model-a"});
+        let test = setting.call("providers/test", probe).await;
+        assert_eq!(
+            (&test["ok"], &test["keyChecked"]),
+            (&json!(true), &Value::Null)
+        );
+        assert!(setting.chatted().await);
+        let list = setting.call("providers/list", json!({})).await;
+        assert_eq!(list[0]["missing"], json!(["model"]));
+        assert_eq!(list[0]["defaultModel"], "");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_endpoint_without_a_list_says_so_when_there_is_no_model() {
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(dir.path(), options()).unwrap();
+    let draft = json!({"kind": "openai", "baseUrl": server.uri()});
+    let test = send(&core, "providers/test", json!({"draft": draft}))
+        .await
+        .unwrap();
+    assert_eq!(test["ok"], false);
+    assert_eq!(
+        test["error"],
+        "This endpoint does not list its models. Check the base URL, or type the model name."
+    );
+}
+
+/// A test counts for the settings it was made with, whether they were saved before or after.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_test_counts_until_the_settings_change() {
+    let setting = Setting::new(false).await;
+    let untested = setting.call("providers/create", setting.draft()).await;
+    assert_eq!(untested["missing"], json!(["test", "model"]));
+    let id = untested["id"].clone();
+    let change = async |body: Value| {
+        let mut body = body;
+        body["id"] = id.clone();
+        setting.call("providers/update", body).await
+    };
+    let test = async |body: Value| {
+        let mut body = body;
+        body["id"] = id.clone();
+        setting.call("providers/test", body).await
+    };
+    let look = async || setting.call("providers/list", json!({})).await[0].clone();
+
+    assert_eq!(test(json!({})).await["ok"], true);
+    let at = look().await["testedAt"].clone();
+    assert!(at.is_string());
+    // These say nothing about whether it answers.
+    let body = json!({"name": "Work", "timeoutSecs": 30, "models": ["m"], "defaultModel": "m"});
+    let kept = change(body).await;
+    assert_eq!((&kept["testedAt"], &kept["missing"]), (&at, &json!([])));
+
+    for body in [
+        json!({"kind": "anthropic"}),
+        json!({"baseUrl": format!("{}/v2", setting.server.uri())}),
+        json!({"apiKey": "another one"}),
+        json!({"apiKey": ""}),
+        json!({"headers": {"X-Team": "red"}}),
+        json!({"headers": {"X-Title": "Red"}}),
+        json!({"apiKeyEnv": "NO_SUCH_VARIABLE"}),
+    ] {
+        let changed = change(body.clone()).await;
+        assert_eq!(changed["testedAt"], Value::Null, "{body}");
+        assert_eq!(changed["missing"], json!(["test"]), "{body}");
+        // Back to what passed. That still counts.
+        let mut back = setting.draft();
+        back["headers"] = json!({});
+        back["apiKeyEnv"] = json!("");
+        assert!(change(back).await["testedAt"].is_string(), "{body}");
+    }
+
+    // Tried in the form, then saved.
+    let draft = json!({"headers": {"X-Team": "blue"}});
+    assert_eq!(test(json!({"draft": draft})).await["ok"], true);
+    assert_eq!(look().await["headers"], json!({}));
+    assert!(change(draft).await["testedAt"].is_string());
+
+    // The key is taken back.
+    setting.server.reset().await;
+    let refused = ResponseTemplate::new(401);
+    let refuse = Mock::given(any()).respond_with(refused);
+    refuse.mount(&setting.server).await;
+    assert_eq!(test(json!({})).await["errorReason"], "key_rejected");
+    assert_eq!(look().await["missing"], json!(["test"]));
+
+    // What passed is not written down anywhere, and neither is the key.
+    for file in std::fs::read_dir(setting.dir.path()).unwrap() {
+        let path = file.unwrap().path();
+        if path.file_name().unwrap() != "secrets.json" && path.is_file() {
+            let text = std::fs::read(&path).unwrap();
+            let found = text.windows(KEY.len()).any(|part| part == KEY.as_bytes());
+            assert!(!found, "{}", path.display());
+        }
+    }
+}

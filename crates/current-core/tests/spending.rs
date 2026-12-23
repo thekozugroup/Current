@@ -306,9 +306,8 @@ impl Gate for Purse {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_test_of_an_endpoint_asks_before_each_of_its_requests() {
-    // Three requests: the list of models, one that is refused, and one without the
-    // parameter that was refused.
-    for left in 0..5 {
+    // Two requests: one that is refused, and one without the parameter that was refused.
+    for left in 0..4 {
         let lab = Lab::new("openai", Fault::NoSampling, 0).await;
         let purse = Arc::new(Purse {
             left: left.into(),
@@ -321,17 +320,18 @@ async fn a_test_of_an_endpoint_asks_before_each_of_its_requests() {
                 api_key: Some(common::KEY.to_owned()),
                 ..ProviderDraft::default()
             }),
+            model: Some("model-a".to_owned()),
             ..ProviderProbe::default()
         };
         let gate = Arc::clone(&purse) as Arc<dyn Gate>;
         let result = lab.core.test_provider_through(probe, Some(gate)).await;
         let result = result.unwrap();
-        assert_eq!(result.ok, left >= 3, "{result:?}");
-        if left < 3 {
+        assert_eq!(result.ok, left >= 2, "{result:?}");
+        if left < 2 {
             assert_eq!(result.error.as_deref(), Some("Nothing is left."));
         }
         let sent = purse.sent.load(Ordering::SeqCst);
-        assert_eq!(sent, left.min(3));
+        assert_eq!(sent, left.min(2));
         assert_eq!(received(&lab).await, u64::from(sent));
     }
 }

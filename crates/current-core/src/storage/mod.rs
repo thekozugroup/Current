@@ -348,11 +348,12 @@ impl Store {
     pub(crate) fn save_provider(&self, provider: &ProviderRow) -> Result<(), ApiError> {
         self.write(|t| {
         t.execute(
-            "INSERT INTO providers (id, name, kind, base_url, default_model, models, headers, api_key_env, timeout_secs, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+            "INSERT INTO providers (id, name, kind, base_url, default_model, models, headers, api_key_env, timeout_secs, created_at, updated_at, tested_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
              ON CONFLICT (id) DO UPDATE SET name = excluded.name, kind = excluded.kind, base_url = excluded.base_url,
                 default_model = excluded.default_model, models = excluded.models, headers = excluded.headers,
-                api_key_env = excluded.api_key_env, timeout_secs = excluded.timeout_secs, updated_at = excluded.updated_at",
+                api_key_env = excluded.api_key_env, timeout_secs = excluded.timeout_secs, updated_at = excluded.updated_at,
+                tested_at = excluded.tested_at",
             params![
                 provider.id,
                 provider.name,
@@ -365,10 +366,33 @@ impl Store {
                 provider.timeout_secs,
                 provider.created_at,
                 provider.updated_at,
+                provider.tested_at,
             ],
         )?;
         Ok(())
         })
+    }
+
+    /// Keeps when a provider was tested, unless somebody changed it since it was read. Says
+    /// whether it could: without `wait`, not while somebody else is writing.
+    pub(crate) fn set_tested(
+        &self,
+        provider: &ProviderRow,
+        at: Option<&str>,
+        wait: bool,
+    ) -> Result<bool, ApiError> {
+        let work = |t: &Transaction<'_>| {
+            t.execute(
+                "UPDATE providers SET tested_at = ?3 WHERE id = ?1 AND updated_at = ?2",
+                params![provider.id, provider.updated_at, at],
+            )?;
+            Ok(())
+        };
+        if wait {
+            self.write(work).map(|()| true)
+        } else {
+            Ok(self.write_if_free(work)?.is_some())
+        }
     }
 
     pub(crate) fn delete_provider(&self, id: &str) -> Result<(), ApiError> {
@@ -856,6 +880,7 @@ fn provider_row(row: &Row<'_>) -> rusqlite::Result<ProviderRow> {
         api_key_env: row.get("api_key_env")?,
         timeout_secs: row.get("timeout_secs")?,
         updated_at: row.get("updated_at")?,
+        tested_at: row.get("tested_at")?,
         ..blank
     })
 }
@@ -1056,6 +1081,26 @@ mod tests {
         let simulation = Store::open(dir.path()).unwrap().simulation("sim1").unwrap();
         assert_eq!(simulation.error.as_deref(), Some(INTERRUPTED));
         assert_eq!(simulation.error_reason, Some(ErrorReason::Interrupted));
+    }
+
+    /// An endpoint that worked before there was a note of it needs no test after an update.
+    #[test]
+    fn an_endpoint_that_completed_a_run_counts_as_tested() {
+        for (started, tested) in [("2026-02-01", Some("2026-02-02")), ("2025-12-01", None)] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("current.db");
+            database_of_version(&path, 7);
+            let old = Connection::open(&path).unwrap();
+            old.execute(
+                "UPDATE simulations SET started_at = ?1, finished_at = '2026-02-02',
+                    config = json_set(config, '$.providerId', 'p1')",
+                [started],
+            )
+            .unwrap();
+            drop(old);
+            let provider = Store::open(dir.path()).unwrap().provider("p1").unwrap();
+            assert_eq!(provider.tested_at.as_deref(), tested);
+        }
     }
 
     #[test]

@@ -336,7 +336,14 @@ fn quotation_marks_and_apostrophes_are_curly() {
         "tests.rs",
     ];
     // SQL.
-    const STARTS: [&str; 5] = ["SELECT ", "UPDATE ", "INSERT ", "DELETE ", "json_set("];
+    const STARTS: [&str; 6] = [
+        "SELECT ",
+        "UPDATE ",
+        "INSERT ",
+        "DELETE ",
+        "WITH people AS",
+        "json_set(",
+    ];
     // What a model is told about its reply, with keys as it has to write them. A person who
     // gets to read it sees curly marks, see `util::curly`.
     const FOR_MODELS: [&str; 14] = [

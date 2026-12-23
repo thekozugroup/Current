@@ -295,6 +295,15 @@ pub(super) const MIGRATIONS: &[&str] = &[
     CREATE INDEX posts_by_round ON posts(simulation_id, round);
     CREATE INDEX reactions_by_round ON reactions(agent_id, round);
     ",
+    // 13: when an endpoint was tested with the settings it has. One that completed a run since
+    // they last changed needs no test.
+    r"
+    ALTER TABLE providers ADD COLUMN tested_at TEXT;
+    UPDATE providers SET tested_at = (
+        SELECT max(finished_at) FROM simulations
+        WHERE status = 'completed' AND json_extract(config, '$.providerId') = providers.id
+            AND started_at > providers.updated_at);
+    ",
 ];
 
 /// The error for a file that this version is too old for.

@@ -188,7 +188,7 @@ async fn endpoints_can_be_tried_before_saving() {
     let test = lab.call("providers/test", json!({"draft": draft})).await;
     assert_eq!(
         (&test["ok"], &test["model"], &test["error"]),
-        (&json!(true), &json!("model-a"), &Value::Null)
+        (&json!(true), &json!(""), &Value::Null)
     );
     let models = lab.call("providers/models", json!({"draft": draft})).await;
     assert_eq!(models["models"], json!(["model-a", "model-b"]));
