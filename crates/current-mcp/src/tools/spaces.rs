@@ -5,13 +5,22 @@ use std::collections::HashMap;
 use current_core::SpaceCreate;
 
 use super::{Reply, reply};
-use crate::{error::ToolError, input, output, render::line, server::Server};
+use crate::{
+    error::ToolError,
+    input, output,
+    render::{clip, line},
+    server::Server,
+};
+
+/// Longest description kept, and longest one shown in lists.
+const DESCRIPTION: usize = 2000;
+const DESCRIPTION_SHOWN: usize = 300;
 
 fn space_out(space: current_core::Space) -> output::Space {
     output::Space {
         id: space.id,
         name: space.name,
-        description: space.description,
+        description: clip(&space.description, DESCRIPTION_SHOWN),
         simulations: space.simulation_count,
     }
 }
@@ -25,10 +34,15 @@ pub(super) fn list_spaces(server: &Server) -> Result<Reply, ToolError> {
     };
     for space in &spaces {
         text.push_str(&format!(
-            "\n- {} ({} simulations), id `{}`",
+            "\n- {} ({} simulations), id `{}`{}",
             line(&space.name),
             space.simulations,
-            space.id
+            space.id,
+            if space.description.is_empty() {
+                String::new()
+            } else {
+                format!(": {}", line(&space.description))
+            }
         ));
     }
     reply(text, &output::Spaces { spaces })
@@ -36,6 +50,13 @@ pub(super) fn list_spaces(server: &Server) -> Result<Reply, ToolError> {
 
 pub(super) fn create_space(server: &Server, args: input::CreateSpace) -> Result<Reply, ToolError> {
     let name = args.name.trim();
+    let long = |text: &String| text.chars().count() > DESCRIPTION;
+    if args.description.as_ref().is_some_and(long) {
+        return Err(ToolError::field(
+            "description",
+            "Shorten the description to 2,000 characters.",
+        ));
+    }
     if let Some(existing) = server.core.spaces()?.iter().find(|s| s.name == name) {
         return Err(ToolError::field(
             "name",
@@ -55,6 +76,14 @@ pub(super) fn create_space(server: &Server, args: input::CreateSpace) -> Result<
         ),
         &space,
     )
+}
+
+/// Finds a space that has to exist.
+pub(super) fn known_space(server: &Server, wanted: &str) -> Result<current_core::Space, ToolError> {
+    find_space(server, wanted)?.ok_or_else(|| {
+        ToolError::field("space", "There is no space with this id or name.")
+            .next("Call list_spaces.")
+    })
 }
 
 /// Finds a space by id or exact name. `None` when nothing matches.

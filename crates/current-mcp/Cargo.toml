@@ -10,15 +10,18 @@ publish.workspace = true
 [dependencies]
 current-core.workspace = true
 rmcp = { version = "3.17", default-features = false, features = ["server", "transport-io"] }
+rpassword = "7"
 schemars = "1"
 serde.workspace = true
 serde_json.workspace = true
 serde_path_to_error = "0.1"
-tokio = { workspace = true, features = ["io-std", "macros", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { workspace = true, features = ["io-std", "io-util", "macros", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-util = "0.7"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["ansi", "fmt", "std"] }
 
 [dev-dependencies]
+rusqlite = { version = "0.44", features = ["bundled"] }
 tempfile = "3"
 wiremock = "0.6"
 

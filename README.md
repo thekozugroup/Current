@@ -122,9 +122,11 @@ A run makes many model calls, and a paid endpoint charges for them. The form for
 
 ## Use it from an agent
 
-`current-mcp` is an MCP server that lets an agent create simulations, run them and read the results. It uses the same data folder as the app. Build it from a copy of this repository:
+`current-mcp` is an MCP server that lets an agent create simulations, run them, read the results and compare two runs. It uses the same data folder as the app, so a simulation made in one shows up in the other.
 
-<!-- TODO(orchestrator): if releases ship a current-mcp binary, add the download step here -->
+An agent cannot add or change an endpoint or a key: you add endpoints in the app's Settings or with `current-mcp providers add`. The server also caps how many runs and model calls an agent can start until you raise the limits.
+
+There are no release downloads yet, so build the server from a copy of this repository:
 
 ```sh
 cargo build --release -p current-mcp
@@ -142,7 +144,7 @@ Then point your MCP client at the binary in `target/release`:
 }
 ```
 
-The Flatpak app keeps its data in its own folder. To share it with the server, see [data folder](docs/providers.md#where-keys-are-stored). Tools and options are in [docs/mcp.md](docs/mcp.md).
+[docs/mcp.md](docs/mcp.md) has the configuration for each client, the tools, the limits and how to run the server next to the Flatpak app.
 
 ## Build from source
 

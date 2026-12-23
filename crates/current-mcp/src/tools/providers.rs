@@ -1,20 +1,17 @@
-//! Providers. No key is ever read from or written to the protocol.
+//! Model endpoints. Tools can list and test them. Only a person can add or change one,
+//! in the app or with `current-mcp providers`, because an endpoint receives an API key.
 
-use current_core::ProviderDraft;
-use serde::Serialize;
+use current_core::ProviderProbe;
 
-use super::{Reply, reply};
-use crate::{error::ToolError, input, output, render::line, server::Server};
+use super::{Context, Reply, blocking, reply, word};
+use crate::{
+    error::ToolError,
+    input, output,
+    render::{endpoint_error, line, quoted},
+    server::Server,
+};
 
-/// The word an enum of the core serialises to.
-pub(super) fn word(value: impl Serialize) -> String {
-    serde_json::to_value(value)
-        .ok()
-        .and_then(|value| value.as_str().map(str::to_owned))
-        .unwrap_or_default()
-}
-
-fn provider_out(provider: current_core::Provider) -> output::Provider {
+pub(crate) fn provider_out(provider: current_core::Provider) -> output::Provider {
     output::Provider {
         kind: word(provider.kind),
         key_source: word(provider.key_source),
@@ -23,8 +20,21 @@ fn provider_out(provider: current_core::Provider) -> output::Provider {
         base_url: provider.base_url,
         default_model: provider.default_model,
         api_key_env: provider.api_key_env,
+        // Names only: a value can be a credential.
         headers: provider.headers.into_keys().collect(),
     }
+}
+
+/// How the user adds an endpoint. The agent passes this on.
+fn how_to_add(server: &Server) -> String {
+    let folder = server
+        .data_dir
+        .as_ref()
+        .map(|dir| format!(" --data-dir \"{dir}\""))
+        .unwrap_or_default();
+    format!(
+        "Ask the user to add one in the Current app under Settings, or with `current-mcp providers add{folder}` in a terminal. You cannot do this yourself, because an endpoint receives the user's API key."
+    )
 }
 
 pub(super) fn list_providers(server: &Server) -> Result<Reply, ToolError> {
@@ -35,10 +45,9 @@ pub(super) fn list_providers(server: &Server) -> Result<Reply, ToolError> {
         .map(provider_out)
         .collect();
     let mut text = if providers.is_empty() {
-        "No providers yet. Add one with add_provider, or in the Current app under Settings."
-            .to_owned()
+        format!("No model endpoint is set up. {}", how_to_add(server))
     } else {
-        "Providers:".to_owned()
+        "Model endpoints:".to_owned()
     };
     for p in &providers {
         text.push_str(&format!(
@@ -46,111 +55,68 @@ pub(super) fn list_providers(server: &Server) -> Result<Reply, ToolError> {
             line(&p.name),
             p.kind,
             p.base_url,
-            p.default_model,
+            line(&p.default_model),
             p.key_source,
             p.id
         ));
+        if let (Some(name), "none") = (&p.api_key_env, p.key_source.as_str()) {
+            text.push_str(&format!(
+                ". The variable {name} is not set for this server: the user adds it to the MCP client's configuration"
+            ));
+        }
     }
     reply(text, &output::Providers { providers })
 }
 
-const KEY_PREFIXES: [&str; 14] = [
-    "sk-",
-    "sk_",
-    "gsk_",
-    "xai-",
-    "hf_",
-    "r8_",
-    "pplx-",
-    "nvapi-",
-    "csk-",
-    "fw_",
-    "AIza",
-    "ghp_",
-    "github_pat_",
-    "Bearer ",
-];
-
-/// A long run of letters mixed with digits, as keys have and names do not.
-fn has_random_run(value: &str, separator: impl Fn(char) -> bool, length: usize) -> bool {
-    value.split(separator).any(|part| {
-        part.len() >= length
-            && part.chars().any(|c| c.is_ascii_digit())
-            && part.chars().any(|c| c.is_ascii_alphabetic())
-    })
-}
-
-/// Whether a value given as a variable name is not one, most likely a pasted key.
-fn not_a_variable_name(value: &str) -> bool {
-    value.len() > 64
-        || value.starts_with(|c: char| c.is_ascii_digit())
-        || !value.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-        || KEY_PREFIXES.iter().any(|prefix| value.starts_with(prefix))
-        || has_random_run(value, |c| c == '_', 20)
-}
-
-pub(super) fn add_provider(server: &Server, args: input::AddProvider) -> Result<Reply, ToolError> {
-    let mut problems = Vec::new();
-    let variable = args
-        .api_key_env
-        .as_deref()
-        .map(str::trim)
-        .unwrap_or_default();
-    if !variable.is_empty() && not_a_variable_name(variable) {
-        problems.push((
-            "api_key_env".to_owned(),
-            "This looks like an API key, not the name of an environment variable. Keys must not travel through MCP. Set the key in this server's environment, pass the variable's name (such as OPENAI_API_KEY), and consider revoking a key that was pasted into a conversation.".to_owned(),
-        ));
-    }
-    for (name, value) in args.headers.iter().flatten() {
-        let looks_secret = current_core::providers::is_secret_header(name)
-            || KEY_PREFIXES.iter().any(|prefix| value.starts_with(prefix))
-            || has_random_run(value, |c| !c.is_ascii_alphanumeric(), 24);
-        if looks_secret {
-            problems.push((
-                "headers".to_owned(),
-                format!("Current treats the header \"{name}\" as a credential, and credentials must not travel through MCP. Use api_key_env for the key, or add the header in the Current app."),
-            ));
-        }
-    }
-    if args.default_model.trim().is_empty() {
-        problems.push(("default_model".to_owned(), "Name a model.".to_owned()));
-    }
-    let name = args.name.trim();
-    if server.core.providers()?.iter().any(|p| p.name == name) {
-        problems.push((
-            "name".to_owned(),
-            "A provider with this name exists. Use it, or choose another name.".to_owned(),
-        ));
-    }
-    if !problems.is_empty() {
-        return Err(ToolError::fields(problems));
-    }
-    let provider = provider_out(server.core.create_provider(ProviderDraft {
-        name: Some(args.name),
-        kind: Some(args.kind.into()),
-        base_url: Some(args.base_url),
-        default_model: Some(args.default_model),
-        headers: args.headers,
-        api_key_env: args.api_key_env,
-        ..ProviderDraft::default()
-    })?);
-    let warning = provider
-        .api_key_env
-        .as_ref()
-        .filter(|_| provider.key_source == "none")
-        .map(|name| {
-            format!("The environment variable {name} is not set for this server. Add it to the server's env in the MCP client configuration and restart the server.")
-        });
+pub(super) async fn test_provider(
+    server: &Server,
+    args: input::TestProvider,
+    context: &Context,
+) -> Result<Reply, ToolError> {
+    let test = blocking(server, move |server| {
+        let provider = find_provider(server, args.provider.as_deref())?;
+        let probe = ProviderProbe {
+            id: Some(provider.id.clone()),
+            draft: None,
+            model: args.model,
+        };
+        let tested =
+            tokio::runtime::Handle::current().block_on(server.core.test_provider(probe))?;
+        Ok((provider, tested))
+    });
+    let (provider, tested) = tokio::select! {
+        () = server.closing.cancelled() => return Err(ToolError::new("This server is closing.")),
+        () = context.ct.cancelled() => return Err(ToolError::new("The request was cancelled.")),
+        done = test => done?,
+    };
+    let result = output::TestedProvider {
+        provider: output::Ref {
+            id: provider.id,
+            name: provider.name,
+        },
+        model: tested.model,
+        ok: tested.ok,
+        latency_ms: tested.latency_ms,
+        untrusted_text: tested.error.iter().map(|_| "error".to_owned()).collect(),
+        error: tested.error.as_deref().map(endpoint_error),
+        warning: tested.warning,
+    };
     let mut text = format!(
-        "Added the provider \"{}\", id `{}`.",
-        line(&provider.name),
-        provider.id
+        "\"{}\" with model {}: ",
+        line(&result.provider.name),
+        line(&result.model)
     );
-    if let Some(warning) = &warning {
-        text.push_str(&format!("\n{warning}"));
+    match &result.error {
+        None => text.push_str(&format!("replied in {} ms.", result.latency_ms)),
+        Some(error) => text.push_str(&format!(
+            "no usable reply.\n\n{}\n\nNext: Tell the user. Only the user can change an endpoint, in the Current app under Settings or with `current-mcp providers`.",
+            quoted([error])
+        )),
     }
-    reply(text, &output::AddedProvider { provider, warning })
+    if let Some(warning) = &result.warning {
+        text.push_str(&format!("\n\nWarning: {}", line(warning)));
+    }
+    reply(text, &result)
 }
 
 /// Finds a provider by id or exact name, or takes the only one.
@@ -161,13 +127,10 @@ pub(super) fn find_provider(
     let mut providers = server.core.providers()?;
     let names = providers
         .iter()
-        .map(|p| format!("\"{}\"", p.name))
+        .map(|p| format!("\"{}\"", line(&p.name)))
         .collect::<Vec<_>>()
         .join(", ");
-    let none = || {
-        ToolError::field("provider", "No provider is set up.")
-            .next("Call add_provider, or add one in the Current app under Settings.")
-    };
+    let none = || ToolError::new("No model endpoint is set up.").next(how_to_add(server));
     if providers.is_empty() {
         return Err(none());
     }
@@ -194,33 +157,5 @@ pub(super) fn find_provider(
             "provider",
             "Several providers have this name. Use the id from list_providers.",
         )),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pasted_keys_are_told_apart_from_variable_names() {
-        for name in [
-            "OPENAI_API_KEY",
-            "openrouter_api_key",
-            "AZURE_OPENAI_GPT4_API_KEY_EASTUS2",
-            "TOKEN",
-        ] {
-            assert!(!not_a_variable_name(name), "{name}");
-        }
-        for key in [
-            "sk-abc",
-            "gsk_Zr8yQ1",
-            "AIzaSyA1234567890abcdefg",
-            "AKfjq3Lm9Zt2Qv8Xc4Bn7Ds1",
-            "0123456789abcdef0123456789abcdef",
-            "org_a81jf0qk2mzp4nd7sxe9rtb",
-            "has space",
-        ] {
-            assert!(not_a_variable_name(key), "{key}");
-        }
     }
 }

@@ -1,8 +1,8 @@
-//! Setting up simulations: list, create, duplicate and estimate.
+//! Setting up simulations: list, create, change, duplicate and estimate.
 
 use current_core::{
-    Simulation, SimulationConfig, SimulationCreate, SimulationDuplicate, SimulationUpdate,
-    SpaceCreate,
+    PostsRequest, Simulation, SimulationConfig, SimulationCreate, SimulationDuplicate,
+    SimulationStatus, SimulationUpdate, SpaceCreate,
 };
 use serde_json::{Map, Value};
 
@@ -10,31 +10,47 @@ use super::{
     Reply,
     providers::find_provider,
     reply,
-    spaces::{find_space, is_id, space_names},
+    setup::{apply, config_from, model_for, problems},
+    spaces::{find_space, is_id, known_space, space_names},
 };
 use crate::{
     error::{ToolError, tool_field},
     input, output,
-    render::{self, line, percent},
+    render::{self, clip, line, percent},
     server::Server,
 };
+
+const PAGE: u32 = 25;
+const LARGEST_PAGE: u32 = 100;
+/// Longest question in a list.
+const QUESTION: usize = 200;
 
 pub(super) fn list_simulations(
     server: &Server,
     args: input::ListSimulations,
 ) -> Result<Reply, ToolError> {
-    let space = match args.space.as_deref() {
-        None => None,
-        Some(wanted) => Some(find_space(server, wanted)?.ok_or_else(|| {
-            ToolError::field("space", "There is no space with this id or name.")
-                .next("Call list_spaces.")
-        })?),
-    };
+    let limit = args.limit.unwrap_or(PAGE);
+    if !(1..=LARGEST_PAGE).contains(&limit) {
+        return Err(ToolError::field(
+            "limit",
+            "Choose between 1 and 100 simulations.",
+        ));
+    }
+    let offset = args.offset.unwrap_or(0);
+    let space = args
+        .space
+        .as_deref()
+        .map(|wanted| known_space(server, wanted))
+        .transpose()?;
     let names = space_names(server)?;
-    let simulations: Vec<_> = server
+    let all = server
         .core
-        .simulations(space.as_ref().map(|s| s.id.as_str()))?
+        .simulations(space.as_ref().map(|s| s.id.as_str()))?;
+    let total = u32::try_from(all.len()).unwrap_or(u32::MAX);
+    let simulations: Vec<_> = all
         .into_iter()
+        .skip(offset as usize)
+        .take(limit as usize)
         .map(|s| output::SimulationRow {
             support: s.headline.as_ref().map(|h| h.support.share),
             status: render::status(s.status).to_owned(),
@@ -44,16 +60,18 @@ pub(super) fn list_simulations(
             },
             id: s.id,
             name: s.name,
-            question: s.question,
+            question: clip(&s.question, QUESTION),
             rounds: s.rounds,
             population_size: s.population_size,
             created_at: s.created_at,
         })
         .collect();
-    let mut text = if simulations.is_empty() {
-        "No simulations yet.".to_owned()
-    } else {
-        "Simulations, newest first:".to_owned()
+    let end = offset.saturating_add(u32::try_from(simulations.len()).unwrap_or(u32::MAX));
+    let next_offset = (end < total && !simulations.is_empty()).then_some(end);
+    let mut text = match (total, simulations.len()) {
+        (0, _) => "No simulations yet.".to_owned(),
+        (_, 0) => format!("There are {total} simulations, so none from offset {offset} on."),
+        (_, shown) => format!("{shown} of {total} simulations, newest first:"),
     };
     for s in &simulations {
         let support = s
@@ -61,98 +79,154 @@ pub(super) fn list_simulations(
             .map(|share| format!(", support {}", percent(share)))
             .unwrap_or_default();
         text.push_str(&format!(
-            "\n- {} / {} ({}{support}), id `{}`",
+            "\n- {} / {} ({}{support}), created {}, id `{}`",
             line(&s.space.name),
             line(&s.name),
             s.status,
+            s.created_at,
             s.id
         ));
     }
-    reply(text, &output::Simulations { simulations })
+    if let Some(next) = next_offset {
+        text.push_str(&format!("\n\nMore with offset {next}."));
+    }
+    let result = output::Simulations {
+        total,
+        next_offset,
+        simulations,
+    };
+    reply(text, &result)
 }
 
-/// A setup from tool arguments. Whatever is left out keeps the core's default.
-fn config_from(args: &input::NewSimulation, provider_id: String) -> SimulationConfig {
-    let defaults = SimulationConfig::default();
-    SimulationConfig {
-        question: args.question.clone(),
-        proposition: args.proposition.clone().unwrap_or_default(),
-        context: args.context.clone().unwrap_or_default(),
-        factors: args.factors.iter().map(factor_in).collect(),
-        population: current_core::Population {
-            size: args.population.size.unwrap_or(defaults.population.size),
-            segments: args
-                .population
-                .segments
-                .iter()
-                .map(|s| current_core::Segment {
-                    id: String::new(),
-                    name: s.name.clone(),
-                    description: s.description.clone(),
-                    share: s.share,
-                })
-                .collect(),
-        },
-        outcomes: args
-            .outcomes
-            .iter()
-            .map(|o| current_core::Outcome {
-                id: String::new(),
-                kind: o.kind.into(),
-                prompt: o.prompt.clone(),
-                options: o.options.clone(),
-                scale_min: o.scale_min,
-                scale_max: o.scale_max,
-                min_label: o.min_label.clone(),
-                max_label: o.max_label.clone(),
-            })
-            .collect(),
-        events: args.events.iter().map(event_in).collect(),
-        rounds: args.rounds.unwrap_or(defaults.rounds),
-        provider_id: Some(provider_id),
-        model: args.model.clone().unwrap_or_default(),
-        temperature: args.temperature.unwrap_or(defaults.temperature),
-        concurrency: args.concurrency.unwrap_or(defaults.concurrency),
-        active_share: args.active_share.unwrap_or(defaults.active_share),
-        stability_check: args.stability_check.unwrap_or(defaults.stability_check),
-        seed: args.seed,
+pub(super) fn cost(estimate: &current_core::Estimate) -> output::Cost {
+    output::Cost {
+        calls: estimate.calls,
+        prompt_tokens: estimate.prompt_tokens,
+        completion_tokens: estimate.completion_tokens,
     }
 }
 
-pub(super) fn factor_in(factor: &input::Factor) -> current_core::Factor {
-    current_core::Factor {
-        id: String::new(),
-        name: factor.name.clone(),
-        value: factor.value.clone(),
-        note: factor.note.clone(),
+/// Refuses a run that is expected to need more model calls than the user allows.
+pub(super) fn check_cost(server: &Server, cost: &output::Cost) -> Result<(), ToolError> {
+    let limit = server.limits.calls;
+    if cost.calls <= limit {
+        return Ok(());
     }
+    Err(ToolError::new(format!(
+        "Nothing was started: this run is expected to make {} model calls (about {} tokens sent and {} received), and the limit is {limit} calls for one run.",
+        cost.calls, cost.prompt_tokens, cost.completion_tokens
+    ))
+    .next("Either use fewer people or rounds, or ask the user to raise the limit with --max-calls-per-run or CURRENT_MCP_MAX_CALLS in the MCP client's configuration. You cannot raise it yourself."))
 }
 
-pub(super) fn event_in(event: &input::Event) -> current_core::Event {
-    current_core::Event {
-        id: String::new(),
-        round: event.round,
-        content: event.content.clone(),
-    }
-}
-
-/// The model a run of this setup will use.
-fn model_for(config: &SimulationConfig, provider: &current_core::Provider) -> String {
-    if config.model.is_empty() {
-        provider.default_model.clone()
-    } else {
-        config.model.clone()
-    }
-}
-
-pub(super) fn set_up(
+/// The endpoint a saved setup names, when it still exists.
+pub(super) fn provider_of(
     server: &Server,
-    args: &input::NewSimulation,
-) -> Result<output::Created, ToolError> {
-    let provider = find_provider(server, args.provider.as_deref())?;
-    let (space, space_created) = match find_space(server, &args.space)? {
+    config: &SimulationConfig,
+) -> Result<Option<current_core::Provider>, ToolError> {
+    let Some(id) = &config.provider_id else {
+        return Ok(None);
+    };
+    Ok(server.core.providers()?.into_iter().find(|p| &p.id == id))
+}
+
+/// A saved simulation with everything to know before running it.
+fn draft(server: &Server, simulation: &Simulation) -> Result<output::Draft, ToolError> {
+    let config = &simulation.config;
+    let provider = provider_of(server, config)?;
+    let estimate = server.core.estimate_for(&simulation.id, config.clone())?;
+    let problems = problems(config, provider.as_ref());
+    let mut warnings = estimate.warnings.clone();
+    if estimate.calls > server.limits.calls {
+        warnings.push(format!(
+            "This server allows {} model calls for one run, so it will refuse this one. Use fewer people or rounds, or ask the user to raise the limit.",
+            server.limits.calls
+        ));
+    }
+    Ok(output::Draft {
+        id: simulation.id.clone(),
+        name: simulation.name.clone(),
+        space: output::Ref {
+            name: space_names(server)?
+                .remove(&simulation.space_id)
+                .unwrap_or_default(),
+            id: simulation.space_id.clone(),
+        },
+        status: render::status(simulation.status).to_owned(),
+        ready: problems.is_empty(),
+        problems,
+        model: model_for(config, provider.as_ref()),
+        provider: provider.map(|p| output::Ref {
+            id: p.id,
+            name: p.name,
+        }),
+        population_size: config.population.size,
+        rounds: config.rounds,
+        estimate: cost(&estimate),
+        warnings,
+    })
+}
+
+pub(super) fn warning_lines(warnings: &[String]) -> String {
+    warnings
+        .iter()
+        .map(|warning| format!("\nWarning: {}", line(warning)))
+        .collect()
+}
+
+pub(super) fn problem_lines(problems: &[output::Problem]) -> String {
+    problems
+        .iter()
+        .map(|problem| format!("\n- `{}`: {}", problem.argument, problem.message))
+        .collect()
+}
+
+/// Size, cost, warnings, and either the problems or the next step.
+fn draft_text(draft: &output::Draft, next: &str) -> String {
+    let provider = draft
+        .provider
+        .as_ref()
+        .map_or("no endpoint".to_owned(), |p| {
+            format!("\"{}\"", line(&p.name))
+        });
+    let mut text = format!(
+        "\n{} people, {} rounds, model {} on {provider}, about {} model calls.{}",
+        draft.population_size,
+        draft.rounds,
+        if draft.model.is_empty() {
+            "not set".to_owned()
+        } else {
+            line(&draft.model)
+        },
+        draft.estimate.calls,
+        warning_lines(&draft.warnings),
+    );
+    if draft.ready {
+        text.push_str(&format!("\n\nNext: {next}"));
+    } else {
+        text.push_str(&format!(
+            "\n\nIt cannot run yet:{}\n\nNext: Fix these with update_simulation.",
+            problem_lines(&draft.problems)
+        ));
+    }
+    text
+}
+
+/// A simulation that was just saved.
+pub(super) struct Made {
+    pub(super) simulation: Simulation,
+    pub(super) space_created: bool,
+}
+
+/// Saves a setup in a space, which is created when its name is new.
+pub(super) fn make(
+    server: &Server,
+    place: &input::Place,
+    config: SimulationConfig,
+) -> Result<Made, ToolError> {
+    let (space, space_created) = match find_space(server, &place.space)? {
         Some(space) => (space, false),
-        None if is_id(args.space.trim()) => {
+        None if is_id(place.space.trim()) => {
             return Err(ToolError::field("space", "There is no space with this id.")
                 .next("Call list_spaces, or pass a name to create a space."));
         }
@@ -160,248 +234,325 @@ pub(super) fn set_up(
             let created = server
                 .core
                 .create_space(SpaceCreate {
-                    name: args.space.clone(),
+                    name: place.space.clone(),
                     description: None,
                 })
-                .map_err(|error| {
-                    let mut error = error;
-                    for field in &mut error.fields {
-                        if field.field == "name" {
-                            field.field = "space".to_owned();
-                        }
-                    }
-                    ToolError::from(error)
-                })?;
+                .map_err(|error| ToolError::from(error).renamed("name", "space"))?;
             (created, true)
         }
     };
     let made = server.core.create_simulation(SimulationCreate {
         space_id: space.id.clone(),
-        name: args.name.clone(),
-        config: Some(config_from(args, provider.id.clone())),
-        external_key: None,
+        name: place.name.clone(),
+        config: Some(config),
+        external_key: place.idempotency_key.clone(),
     });
-    let made = match made {
-        Ok(made) => made,
+    match made {
+        Ok(simulation) => Ok(Made {
+            simulation,
+            space_created,
+        }),
         Err(error) => {
             if space_created {
                 server.core.delete_space(&space.id)?;
             }
-            return Err(error.into());
+            Err(error.into())
         }
-    };
-    let estimate = server.core.estimate(made.config.clone())?;
-    Ok(output::Created {
-        model: model_for(&made.config, &provider),
-        id: made.id,
-        name: made.name,
-        space: output::Ref {
-            id: space.id,
-            name: space.name,
-        },
-        space_created,
-        status: render::status(made.status).to_owned(),
-        provider: output::Ref {
-            id: provider.id,
-            name: provider.name,
-        },
-        population_size: made.config.population.size,
-        rounds: made.config.rounds,
-        estimated_calls: estimate.calls,
-        warnings: estimate.warnings,
-    })
+    }
 }
 
-/// Removes what `set_up` made, when the run could not start.
-pub(super) fn undo(server: &Server, created: &output::Created) -> Result<(), ToolError> {
-    server.core.delete_simulation(&created.id)?;
-    if created.space_created {
-        server.core.delete_space(&created.space.id)?;
+/// Removes what [`make`] saved, when the run could not start.
+pub(super) fn undo(server: &Server, made: &Made) -> Result<(), ToolError> {
+    server.core.delete_simulation(&made.simulation.id)?;
+    if made.space_created {
+        server.core.delete_space(&made.simulation.space_id)?;
     }
     Ok(())
 }
 
-fn warning_lines(warnings: &[String]) -> String {
-    warnings
-        .iter()
-        .map(|warning| format!("\nWarning: {warning}"))
-        .collect()
+/// The simulation an earlier call with this key made.
+pub(super) fn earlier(
+    server: &Server,
+    place: &input::Place,
+) -> Result<Option<Simulation>, ToolError> {
+    match place.idempotency_key.as_deref().map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(key) => Ok(server.core.simulation_by_key(key)?),
+    }
 }
 
-pub(super) fn create_simulation(
+pub(super) fn create(
     server: &Server,
-    args: input::NewSimulation,
+    place: input::Place,
+    setup: input::Setup,
 ) -> Result<Reply, ToolError> {
-    let created = set_up(server, &args)?;
+    let _turn = place.idempotency_key.is_some().then(|| server.creating());
+    if let Some(simulation) = earlier(server, &place)? {
+        let draft = draft(server, &simulation)?;
+        let next = match simulation.status {
+            SimulationStatus::Draft => "run_simulation with this id.",
+            _ => "get_simulation with this id.",
+        };
+        let text = format!(
+            "This idempotency key was used before, so nothing was created and the other arguments were ignored. It belongs to \"{}\", id `{}`, which is {}.{}",
+            line(&draft.name),
+            draft.id,
+            draft.status,
+            draft_text(&draft, next)
+        );
+        let result = output::Created {
+            draft,
+            space_created: false,
+            existed: true,
+        };
+        return reply(text, &result);
+    }
+    let provider = find_provider(server, setup.provider.as_deref())?;
+    let made = make(server, &place, config_from(&setup, Some(provider.id)))?;
+    let draft = draft(server, &made.simulation)?;
     let text = format!(
-        "Created the draft \"{}\" in \"{}\"{}. Id `{}`.\n{} people, {} rounds, model {} on \"{}\", about {} model calls.{}\n\nNext: run_simulation with this id.",
-        line(&created.name),
-        line(&created.space.name),
-        if created.space_created {
+        "Created the draft \"{}\" in \"{}\"{}. Id `{}`.{}",
+        line(&draft.name),
+        line(&draft.space.name),
+        if made.space_created {
             " (new space)"
         } else {
             ""
         },
-        created.id,
-        created.population_size,
-        created.rounds,
-        created.model,
-        line(&created.provider.name),
-        created.estimated_calls,
-        warning_lines(&created.warnings),
+        draft.id,
+        draft_text(&draft, "run_simulation with this id."),
     );
-    reply(text, &created)
+    let result = output::Created {
+        draft,
+        space_created: made.space_created,
+        existed: false,
+    };
+    reply(text, &result)
+}
+
+/// What a failed or cancelled run left behind, in words. `None` when there is nothing.
+pub(super) fn run_data(
+    server: &Server,
+    simulation: &Simulation,
+) -> Result<Option<String>, ToolError> {
+    if !matches!(
+        simulation.status,
+        SimulationStatus::Failed | SimulationStatus::Cancelled
+    ) {
+        return Ok(None);
+    }
+    let answered = server
+        .core
+        .results(&simulation.id)?
+        .map_or(0, |results| results.answered);
+    let posts = server
+        .core
+        .posts(&PostsRequest {
+            id: simulation.id.clone(),
+            round: None,
+            agent_id: None,
+            theme_id: None,
+            kind: None,
+            offset: None,
+            limit: Some(1),
+        })?
+        .total;
+    Ok((answered > 0 || posts > 0).then(|| {
+        format!(
+            "{posts} posts and the answers of {answered} people from the {} run",
+            render::status(simulation.status)
+        )
+    }))
+}
+
+fn change_lines(changed: &[String]) -> String {
+    changed
+        .iter()
+        .map(|change| format!("\n- {change}"))
+        .collect()
+}
+
+pub(super) fn update(
+    server: &Server,
+    target: input::Target,
+    changes: input::Changes,
+) -> Result<Reply, ToolError> {
+    let before = server.core.simulation(&target.id)?;
+    let mut config = before.config.clone();
+    let mut changed = apply(server, &mut config, &changes)?;
+    let new_setup = !changed.is_empty();
+    if new_setup {
+        match before.status {
+            SimulationStatus::Running => {
+                return Err(ToolError::new(
+                    "This simulation is running, so its setup cannot change.",
+                )
+                .next(
+                    "Wait for it with get_simulation, or stop it with cancel_simulation first.",
+                ));
+            }
+            SimulationStatus::Completed => {
+                return Err(ToolError::new(
+                    "This simulation is completed, so its setup is fixed: its results belong to it.",
+                )
+                .next("Use duplicate_simulation with the same changes under `changes`."));
+            }
+            _ => {}
+        }
+    }
+    let space = target
+        .space
+        .as_deref()
+        .map(|wanted| known_space(server, wanted))
+        .transpose()?;
+    if let Some(name) = target.name.as_deref().map(str::trim)
+        && name != before.name
+    {
+        changed.push(format!("Name: \"{}\"", line(name)));
+    }
+    if let Some(space) = space.as_ref().filter(|space| space.id != before.space_id) {
+        changed.push(format!("Space: \"{}\"", line(&space.name)));
+    }
+    if changed.is_empty() {
+        return Err(ToolError::new("Nothing would change.").next("Pass at least one new value."));
+    }
+    let discarded = if new_setup {
+        run_data(server, &before)?
+    } else {
+        None
+    };
+    let after = server.core.update_simulation(SimulationUpdate {
+        id: before.id.clone(),
+        name: target.name,
+        space_id: space.map(|space| space.id),
+        config: new_setup.then_some(config),
+    })?;
+    if changes.proposition.is_none()
+        && !before.config.proposition.is_empty()
+        && after.config.proposition.is_empty()
+    {
+        changed.push(
+            "Statement removed, because it no longer fits: the model writes a new one".to_owned(),
+        );
+    }
+    let draft = draft(server, &after)?;
+    let lost = discarded
+        .as_ref()
+        .map(|what| format!("\nDeleted, because the setup changed: {what}."))
+        .unwrap_or_default();
+    let next = match after.status {
+        SimulationStatus::Completed => "get_results with this id.",
+        SimulationStatus::Running => "get_simulation with this id.",
+        _ => "run_simulation with this id.",
+    };
+    let text = format!(
+        "Changed \"{}\", id `{}`.{}{lost}\n{}",
+        line(&draft.name),
+        draft.id,
+        change_lines(&changed),
+        draft_text(&draft, next),
+    );
+    let result = output::Updated {
+        draft,
+        changed,
+        discarded,
+    };
+    reply(text, &result)
 }
 
 pub(super) fn duplicate(server: &Server, args: input::Duplicate) -> Result<Reply, ToolError> {
     let source = server.core.simulation(&args.id)?;
+    let changes = args.changes.unwrap_or_default();
+    // Checked before anything is copied, so that a mistake leaves nothing behind.
     let mut config = source.config.clone();
-    let mut changed = Vec::new();
-    if let Some(changes) = &args.changes {
-        apply_changes(server, &source, &mut config, changes, &mut changed)?;
-    }
-    if let Some(event) = config.events.iter().find(|e| e.round > config.rounds) {
-        return Err(ToolError::field(
-            "changes.events",
-            format!(
-                "An event is set in round {}, but there are {} rounds. Change the rounds or the events.",
-                event.round, config.rounds
-            ),
-        ));
-    }
+    apply(server, &mut config, &changes).map_err(|error| error.inside("changes"))?;
+    server
+        .core
+        .estimate(config)
+        .map_err(|error| ToolError::from(error).inside("changes"))?;
     let copy = server.core.duplicate_simulation(SimulationDuplicate {
         id: args.id.clone(),
         name: args.name,
         space_id: None,
     })?;
     // The copy carries the statement and seed that make the two comparable.
-    config.proposition = copy.config.proposition.clone();
-    config.seed = copy.config.seed;
-    let updated = server.core.update_simulation(SimulationUpdate {
-        id: copy.id.clone(),
-        name: None,
-        space_id: None,
-        config: Some(config),
+    let mut config = copy.config.clone();
+    let updated = apply(server, &mut config, &changes).and_then(|changed| {
+        let copy = server.core.update_simulation(SimulationUpdate {
+            id: copy.id.clone(),
+            name: None,
+            space_id: None,
+            config: Some(config),
+        })?;
+        Ok((copy, changed))
     });
-    let copy = match updated {
-        Ok(copy) => copy,
+    let (copy, changed) = match updated {
+        Ok(updated) => updated,
         Err(error) => {
             server.core.delete_simulation(&copy.id)?;
-            let mut error = error;
-            for field in &mut error.fields {
-                field.field = field.field.replacen("config.", "changes.", 1);
-            }
-            return Err(error.into());
+            return Err(error.inside("changes"));
         }
     };
-    let estimate = server.core.estimate(copy.config.clone())?;
-    let mut warnings = estimate.warnings;
-    if copy.config.proposition.is_empty() || copy.config.seed.is_none() {
-        warnings.push("The original has not run yet, so the two runs will write their own statement and seed. Run the original first, then duplicate it, to compare like with like.".to_owned());
+    let mut draft = draft(server, &copy)?;
+    let not_run = matches!(source.status, SimulationStatus::Draft)
+        && (copy.config.proposition.is_empty() || copy.config.seed.is_none());
+    if not_run {
+        draft.warnings.push("The original has not run yet, so the two runs will write their own statement and seed. Run the original first, then duplicate it, to compare like with like.".to_owned());
     }
-    let result = output::Duplicated {
-        id: copy.id,
-        name: copy.name,
-        source_id: args.id,
-        status: render::status(copy.status).to_owned(),
-        changed,
-        estimated_calls: estimate.calls,
-        warnings,
-    };
-    let changes = if result.changed.is_empty() {
-        "\nNo changes: the setup is the same.".to_owned()
-    } else {
-        result.changed.iter().map(|c| format!("\n- {c}")).collect()
-    };
     let text = format!(
-        "Created the draft \"{}\", id `{}`.{changes}{}\n\nNext: run_simulation with this id, then compare_simulations.",
-        line(&result.name),
-        result.id,
-        warning_lines(&result.warnings),
+        "Created the draft \"{}\", id `{}`.{}\n{}",
+        line(&draft.name),
+        draft.id,
+        if changed.is_empty() {
+            "\nNo changes: the setup is the same.".to_owned()
+        } else {
+            change_lines(&changed)
+        },
+        draft_text(
+            &draft,
+            "run_simulation with this id, then compare_simulations."
+        ),
     );
+    let result = output::Duplicated {
+        draft,
+        source_id: args.id,
+        changed,
+    };
     reply(text, &result)
 }
 
-fn apply_changes(
-    server: &Server,
-    source: &Simulation,
-    config: &mut SimulationConfig,
-    changes: &input::Changes,
-    changed: &mut Vec<String>,
-) -> Result<(), ToolError> {
-    let same = |a: &str, b: &str| a.trim().to_lowercase() == b.trim().to_lowercase();
-    for name in &changes.remove_factors {
-        let before = config.factors.len();
-        config.factors.retain(|f| !same(&f.name, name));
-        if config.factors.len() == before {
+pub(super) fn estimate(server: &Server, args: input::Estimate) -> Result<Reply, ToolError> {
+    let (id, name, estimate, problems) = match (args.id, args.setup) {
+        (Some(id), None) => {
+            let simulation = server.core.simulation(&id)?;
+            let provider = provider_of(server, &simulation.config)?;
+            let problems = problems(&simulation.config, provider.as_ref());
+            let estimate = server.core.estimate_for(&id, simulation.config)?;
+            let name = format!("\"{}\"", line(&simulation.name));
+            (Some(id), name, estimate, problems)
+        }
+        (None, Some(setup)) => {
+            let provider = find_provider(server, setup.provider.as_deref());
+            // Without an endpoint the numbers are the same. It is one more problem.
+            let provider = match provider {
+                Err(error) if setup.provider.is_some() => return Err(error.inside("setup")),
+                found => found.ok(),
+            };
+            let config = config_from(&setup, provider.as_ref().map(|p| p.id.clone()));
+            let problems = problems(&config, provider.as_ref());
+            let estimate = server
+                .core
+                .estimate(config)
+                .map_err(|error| ToolError::from(error).inside("setup"))?;
+            (None, "This setup".to_owned(), estimate, problems)
+        }
+        _ => {
             return Err(ToolError::field(
-                "changes.remove_factors",
-                format!("There is no factor named \"{}\".", line(name)),
+                "id",
+                "Give either `id` or `setup`, not both and not neither.",
             ));
         }
-        changed.push(format!("Removed the factor {}", line(name)));
-    }
-    for new in &changes.factors {
-        match config.factors.iter_mut().find(|f| same(&f.name, &new.name)) {
-            Some(factor) => {
-                changed.push(format!(
-                    "Factor {}: \"{}\" to \"{}\"",
-                    line(&factor.name),
-                    line(&factor.value),
-                    line(&new.value)
-                ));
-                factor.value = new.value.clone();
-                if new.note.is_some() {
-                    factor.note = new.note.clone();
-                }
-            }
-            None => {
-                changed.push(format!(
-                    "Added the factor {}: \"{}\"",
-                    line(&new.name),
-                    line(&new.value)
-                ));
-                config.factors.push(factor_in(new));
-            }
-        }
-    }
-    if let Some(events) = &changes.events {
-        config.events = events.iter().map(event_in).collect();
-        changed.push(format!("Events replaced, now {}", events.len()));
-    }
-    if let Some(rounds) = changes.rounds {
-        changed.push(format!("Rounds: {} to {rounds}", config.rounds));
-        config.rounds = rounds;
-    }
-    if let Some(size) = changes.population_size {
-        changed.push(format!(
-            "Population size: {} to {size}",
-            config.population.size
-        ));
-        config.population.size = size;
-    }
-    if let Some(wanted) = &changes.provider {
-        let provider = find_provider(server, Some(wanted))?;
-        if config.provider_id.as_deref() != Some(provider.id.as_str()) {
-            changed.push(format!(
-                "Provider: {} to {}",
-                source.provider_name.as_deref().unwrap_or("the original's"),
-                line(&provider.name)
-            ));
-            config.provider_id = Some(provider.id);
-            config.model.clear();
-        }
-    }
-    if let Some(model) = &changes.model {
-        changed.push(format!("Model: {}", line(model)));
-        config.model = model.clone();
-    }
-    Ok(())
-}
-
-pub(super) fn estimate(server: &Server, args: input::ById) -> Result<Reply, ToolError> {
-    let simulation = server.core.simulation(&args.id)?;
-    let estimate = server.core.estimate(simulation.config)?;
+    };
     let breakdown: Map<String, Value> = match serde_json::to_value(&estimate.breakdown) {
         Ok(Value::Object(map)) => map
             .into_iter()
@@ -410,11 +561,11 @@ pub(super) fn estimate(server: &Server, args: input::ById) -> Result<Reply, Tool
         _ => Map::new(),
     };
     let result = output::Estimate {
-        id: simulation.id,
-        calls: estimate.calls,
+        id,
+        cost: cost(&estimate),
         breakdown,
-        prompt_tokens: estimate.prompt_tokens,
-        completion_tokens: estimate.completion_tokens,
+        max_calls: server.limits.calls,
+        within_limit: estimate.calls <= server.limits.calls,
         segments: estimate
             .segments
             .into_iter()
@@ -423,15 +574,35 @@ pub(super) fn estimate(server: &Server, args: input::ById) -> Result<Reply, Tool
                 size: s.size,
             })
             .collect(),
+        problems,
         warnings: estimate.warnings,
     };
-    let text = format!(
-        "\"{}\" is expected to make {} model calls (before retries), with roughly {} tokens sent and {} received.{}",
-        line(&simulation.name),
-        result.calls,
-        result.prompt_tokens,
-        result.completion_tokens,
-        warning_lines(&result.warnings),
+    let mut text = format!(
+        "{name} is expected to make {} model calls (before retries), with roughly {} tokens sent and {} received. This server allows {} calls for one run{}.",
+        result.cost.calls,
+        result.cost.prompt_tokens,
+        result.cost.completion_tokens,
+        result.max_calls,
+        if result.within_limit {
+            ""
+        } else {
+            ", so it would refuse this one. Use fewer people or rounds, or ask the user to raise the limit"
+        }
     );
+    if !result.segments.is_empty() {
+        let sizes: Vec<_> = result
+            .segments
+            .iter()
+            .map(|s| format!("{} {}", line(&s.name), s.size))
+            .collect();
+        text.push_str(&format!("\nPeople per segment: {}.", sizes.join(", ")));
+    }
+    text.push_str(&warning_lines(&result.warnings));
+    if !result.problems.is_empty() {
+        text.push_str(&format!(
+            "\n\nIt cannot run yet:{}",
+            problem_lines(&result.problems)
+        ));
+    }
     reply(text, &result)
 }

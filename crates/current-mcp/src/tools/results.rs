@@ -3,20 +3,32 @@
 use current_core::{PostsRequest, SimulationStatus};
 use serde_json::Value;
 
-use super::{Reply, reply, runs::WAIT_MORE};
+use super::{
+    Reply, reply,
+    runs::{WAIT_MORE, cost_text, usage_out},
+    simulations::cost,
+};
 use crate::{
     error::ToolError,
     input, output,
-    render::{self, BASIS, clip, line, percent, points},
+    render::{self, BASIS, clip, line, percent, points, quoted},
     server::Server,
 };
+
+/// Posts on a page, and the page size up to which every post is shown whole.
+const PAGE: u32 = 20;
+/// Longest post in the text of a larger page.
+const POST_SHOWN: usize = 300;
 
 pub(super) fn get_results(server: &Server, args: input::GetResults) -> Result<Reply, ToolError> {
     let simulation = server.core.simulation(&args.id)?;
     let results = server.core.results(&args.id)?;
     let status = render::status(simulation.status);
     let next = match (simulation.status, results.is_some()) {
-        (SimulationStatus::Running, _) => Some(format!("These numbers are partial. {WAIT_MORE}")),
+        (SimulationStatus::Running, true) => Some(format!(
+            "The run is still going and these numbers will change. {WAIT_MORE}"
+        )),
+        (SimulationStatus::Running, false) => Some(format!("Nobody has answered yet. {WAIT_MORE}")),
         (SimulationStatus::Draft, _) => Some("Call run_simulation first.".to_owned()),
         (_, false) => Some("Nothing was collected. run_simulation starts it again.".to_owned()),
         _ => None,
@@ -27,24 +39,35 @@ pub(super) fn get_results(server: &Server, args: input::GetResults) -> Result<Re
     let mut text = match &summary {
         Some(summary) => render::summary_text(&simulation.name, simulation.status, summary),
         None => format!(
-            "\"{}\" is {status} and has no results yet.",
+            "\"{}\" is {status} and has no results.",
             line(&simulation.name)
         ),
     };
+    let estimate = cost(&server.core.estimate(simulation.config.clone())?);
+    let usage = usage_out(&simulation.usage);
+    let mut untrusted_text = summary
+        .as_ref()
+        .map(|_| render::untrusted("summary."))
+        .unwrap_or_default();
     let mut full = None;
     if args.detail == input::Detail::Full
         && let Some(results) = &results
     {
         text.push_str(&render::full_text(results));
+        untrusted_text.push("full".to_owned());
         full = match serde_json::to_value(results) {
             Ok(Value::Object(map)) => Some(map),
             _ => return Err(ToolError::new("The results could not be written.")),
         };
     }
+    text.push_str(&format!("\n{}", cost_text(&estimate, &usage)));
     if let Some(next) = &next {
-        text.push_str(&format!("\nNext: {next}"));
+        text.push_str(&format!("\n\nNext: {next}"));
     }
     let result = output::Results {
+        estimate,
+        usage,
+        untrusted_text,
         id: simulation.id,
         name: simulation.name,
         status: status.to_owned(),
@@ -57,7 +80,7 @@ pub(super) fn get_results(server: &Server, args: input::GetResults) -> Result<Re
 
 pub(super) fn transcript(server: &Server, args: input::Transcript) -> Result<Reply, ToolError> {
     let simulation = server.core.simulation(&args.id)?;
-    let limit = args.limit.unwrap_or(50);
+    let limit = args.limit.unwrap_or(PAGE);
     if !(1..=200).contains(&limit) {
         return Err(ToolError::field("limit", "Choose between 1 and 200 posts."));
     }
@@ -85,29 +108,40 @@ pub(super) fn transcript(server: &Server, args: input::Transcript) -> Result<Rep
     };
     let theme_id = match args.theme.as_deref().map(str::trim) {
         None => None,
+        Some(_) if themes.is_empty() => {
+            return Err(ToolError::field(
+                "theme",
+                if simulation.status == SimulationStatus::Running {
+                    "Themes are worked out after the discussion, so there are none yet."
+                } else {
+                    "This simulation has no themes."
+                },
+            )
+            .next("Read the transcript without `theme`."));
+        }
         Some(wanted) if wanted.eq_ignore_ascii_case("other") => Some("other".to_owned()),
         Some(wanted) => Some(
             themes
                 .iter()
                 .find(|t| t.id == wanted || t.title.eq_ignore_ascii_case(wanted))
                 .ok_or_else(|| {
-                    let titles: Vec<_> = themes.iter().map(|t| t.title.as_str()).collect();
                     ToolError::field(
                         "theme",
-                        if titles.is_empty() {
-                            "This simulation has no themes yet.".to_owned()
-                        } else {
-                            format!(
-                                "There is no such theme. Themes: {}, other.",
-                                titles.join(", ")
-                            )
-                        },
+                        "There is no such theme. Use one of the titles below, or other.",
+                    )
+                    .quote(
+                        themes
+                            .iter()
+                            .map(|theme| theme.title.as_str())
+                            .collect::<Vec<_>>()
+                            .join("; "),
                     )
                 })?
                 .id
                 .clone(),
         ),
     };
+    let filtered = args.round.is_some() || agent_id.is_some() || theme_id.is_some();
     let page = server.core.posts(&PostsRequest {
         id: args.id.clone(),
         round: args.round,
@@ -148,19 +182,38 @@ pub(super) fn transcript(server: &Server, args: input::Transcript) -> Result<Rep
         line(&simulation.name),
         page.total
     );
-    for post in &posts {
-        let to = post
-            .reply_to
-            .as_ref()
-            .map(|name| format!(" to {name}"))
-            .unwrap_or_default();
+    let whole = filtered || limit <= PAGE;
+    let mut cut = 0;
+    let lines: Vec<_> = posts
+        .iter()
+        .map(|post| {
+            let to = post
+                .reply_to
+                .as_ref()
+                .map(|name| format!(" to {name}"))
+                .unwrap_or_default();
+            let said = line(&post.text);
+            let long = !whole && said.chars().count() > POST_SHOWN;
+            cut += u32::from(long);
+            format!(
+                "- [round {}, stance {:+.1}, {} replies, {} agree, {} disagree] {} ({}){to}: {}",
+                post.round,
+                post.stance,
+                post.replies,
+                post.agrees,
+                post.disagrees,
+                post.author,
+                post.occupation,
+                if long { clip(&said, POST_SHOWN) } else { said }
+            )
+        })
+        .collect();
+    if !lines.is_empty() {
+        text.push_str(&format!("\n\n{}", quoted(lines)));
+    }
+    if cut > 0 {
         text.push_str(&format!(
-            "\n- [round {}] {} ({}, stance {:+.1}){to}: {}",
-            post.round,
-            post.author,
-            line(&post.occupation),
-            post.stance,
-            clip(&line(&post.text), 300)
+            "\n\n{cut} long posts were cut here. Use a filter or a limit of {PAGE} or less to read them whole."
         ));
     }
     if let Some(next) = next_offset {
@@ -171,6 +224,9 @@ pub(super) fn transcript(server: &Server, args: input::Transcript) -> Result<Rep
         total: page.total,
         offset,
         next_offset,
+        untrusted_text: ["author", "occupation", "text", "reply_to", "theme"]
+            .map(|field| format!("posts[].{field}"))
+            .to_vec(),
         posts,
     };
     reply(text, &result)
@@ -205,16 +261,40 @@ fn delta_text(change: &output::Delta) -> String {
 
 pub(super) fn compare(server: &Server, args: input::Compare) -> Result<Reply, ToolError> {
     let comparison = server.core.compare(&args.a, &args.b)?;
-    let name = |id: &str| -> Result<output::Ref, ToolError> {
+    let side = |id: &str| -> Result<output::Side, ToolError> {
         let simulation = server.core.simulation(id)?;
-        Ok(output::Ref {
+        let results = server.core.results(id)?;
+        Ok(output::Side {
+            status: render::status(simulation.status).to_owned(),
+            answered: results.as_ref().map_or(0, |r| r.answered),
+            planned: simulation.config.population.size,
             id: simulation.id,
             name: simulation.name,
         })
     };
+    let (a, b) = (side(&args.a)?, side(&args.b)?);
+    let partial: Vec<_> = [&a, &b]
+        .into_iter()
+        .filter(|side| side.status != "completed")
+        .map(|side| {
+            format!(
+                "\"{}\" is {} ({} of {} people answered)",
+                line(&side.name),
+                side.status,
+                side.answered,
+                side.planned
+            )
+        })
+        .collect();
+    let warning = (!partial.is_empty()).then(|| {
+        format!(
+            "Not like with like: {}. A difference can come from that alone.",
+            partial.join(", and ")
+        )
+    });
     let result = output::Comparison {
-        a: name(&args.a)?,
-        b: name(&args.b)?,
+        a,
+        b,
         factors: comparison
             .factors
             .into_iter()
@@ -241,11 +321,22 @@ pub(super) fn compare(server: &Server, args: input::Compare) -> Result<Reply, To
                     .collect(),
             })
             .collect(),
-        note: comparison.note,
+        // The core's note takes for granted that both runs finished.
+        note: if warning.is_some() {
+            "At least one run did not finish, so this does not show what the factors do. Run both to the end, then compare again.".to_owned()
+        } else {
+            comparison.note
+        },
+        warning,
         basis: BASIS.to_owned(),
     };
+    let lead = result
+        .warning
+        .as_ref()
+        .map(|warning| format!("Warning: {warning}\n\n"))
+        .unwrap_or_default();
     let mut text = format!(
-        "## \"{}\" against \"{}\"\n{BASIS}\n",
+        "{lead}## \"{}\" against \"{}\"\n{BASIS} Intervals cover sample size only.\n",
         line(&result.b.name),
         line(&result.a.name)
     );
@@ -264,7 +355,7 @@ pub(super) fn compare(server: &Server, args: input::Compare) -> Result<Reply, To
     if !result.other_differences.is_empty() {
         text.push_str(&format!(
             "\nAlso different: {}.",
-            result.other_differences.join(", ")
+            line(&result.other_differences.join(", "))
         ));
     }
     text.push_str(&format!("\n\nSupport: {}", delta_text(&result.support)));
