@@ -32,6 +32,15 @@ async function take(app: App, name: string, { width } = usual): Promise<void> {
   }
 }
 
+/** Scrolls the form down until `at` is in the window. */
+async function scrollTo(app: App, at: string, { height }: { height: number }): Promise<void> {
+  // GTK has no place for what is far below the window.
+  for (let place = app.layout(at); !place || place.y > height - 200; place = app.layout(at)) {
+    await app.scroll("id:setup-form", 1200);
+    await still(app);
+  }
+}
+
 async function newForm(setting: Setting): Promise<App> {
   const app = await openFake("../FakeApp.tsx", { library: true, ...setting });
   await app.waitFor("role:treeitem[Pricing changes]");
@@ -113,11 +122,7 @@ test("the most the form takes", async () => {
     ["label:Option 10 of outcome 8", "form-outcomes-most"],
     ["label:What happens in event 20", "form-events-most"],
   ] as const) {
-    // GTK has no place for what is far below the window.
-    for (let place = app.layout(at); !place || place.y > high.height - 200; place = app.layout(at)) {
-      await app.scroll("id:setup-form", 1200);
-      await still(app);
-    }
+    await scrollTo(app, at, high);
     await take(app, name, high);
   }
 }, 300_000);
@@ -125,6 +130,7 @@ test("the most the form takes", async () => {
 test("a removed outcome and a focused field", async () => {
   const app = await savedForm(libraryDraft, { size: high });
   await app.press("role:button[Add outcome]");
+  await still(app);
   await app.press("label:Remove outcome 1");
   await take(app, "form-removed", high);
   const plain = await newForm({ endpoints: 1 });
@@ -320,7 +326,9 @@ test("the endpoint sheet", async () => {
 }, 120_000);
 
 test("a key that only a test with a model checks", async () => {
-  const app = await openFake("../FakeApp.tsx", { library: true });
+  // Higher than usual: GTK turns a wheel over the middle of the form, where the field on several lines would keep it.
+  const size = { width: usual.width, height: 1000 };
+  const app = await openFake("../FakeApp.tsx", { library: true, size });
   await openSettings(app, "Endpoints");
   await app.press("role:button[Add endpoint…]");
   await app.press("id:endpoint-preset");
@@ -335,7 +343,7 @@ test("a key that only a test with a model checks", async () => {
   await take(app, "endpoints-key-unchecked");
   await app.press("id:sidebar-new-simulation");
   await app.waitFor("text:Choose a model in Settings to test the key.");
-  await app.scroll("id:setup-form", 1200);
+  await scrollTo(app, "id:setup-endpoint", size);
   await take(app, "form-key-unchecked");
 }, 120_000);
 

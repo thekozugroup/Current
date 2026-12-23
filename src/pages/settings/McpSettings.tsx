@@ -20,8 +20,9 @@ export function McpSettings() {
       <If when={found()?.missing}>
         <Snippet
           title="Build the server"
-          help="Not included in this copy. Run this in the source code, then use the path of target/release/current-mcp below."
+          help="Not included in this copy. Run this in the source code."
           text="cargo build --release -p current-mcp"
+          note="Then use the path of target/release/current-mcp below."
         />
       </If>
       <If when={found()?.server}>

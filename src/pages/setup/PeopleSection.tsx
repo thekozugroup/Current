@@ -1,7 +1,7 @@
 import { Text, untracked, View } from "nsh";
 import { Plus } from "nsh-icon-lucide";
 import { LIMITS } from "../../api/limits";
-import { Button, exactPercent, FieldLabel, grown, Input, Notice, NumberField, people } from "../../ui";
+import { Button, captionText, exactPercent, FieldLabel, grown, Input, Notice, NumberField, people } from "../../ui";
 import { addKey, errorKey, isSplitEvenly, newSegment, shareTotal, splitEvenly, type SegmentRow } from "./form";
 import { Anchor, ColumnLabel, RemoveButton, RemovedNotice, Section } from "./parts";
 import type { Uses } from "./setup";
@@ -102,7 +102,7 @@ export function PeopleSection(props: { setup: Uses<"draft" | "edits" | "problems
       <View class="gap-3">
         <View class="gap-1">
           <FieldLabel label="Segments (optional)" />
-          <Text class="text-xs text-subtle-foreground">
+          <Text class={`${captionText} text-subtle-foreground`}>
             Groups whose views may differ, such as staff and customers.
           </Text>
         </View>
@@ -160,7 +160,7 @@ export function PeopleSection(props: { setup: Uses<"draft" | "edits" | "problems
           </View>
           <If when={setup.suggestions.problem()}>
             {(problem) => (
-              <Text accessibilityLiveRegion="polite" class="text-xs text-subtle-foreground">
+              <Text accessibilityLiveRegion="polite" class={`${captionText} text-subtle-foreground`}>
                 {problem()}
               </Text>
             )}
@@ -170,12 +170,12 @@ export function PeopleSection(props: { setup: Uses<"draft" | "edits" | "problems
           {(failure) => <Notice live tone="danger" message={failure().message} remoteText={failure().remoteText} />}
         </If>
         <If when={setup.suggestions.hasReplaced()}>
-          <Notice live tone="plain" message="Your segments were replaced.">
+          <Notice live center tone="plain" message="Your segments were replaced.">
             <Button label="Undo" onPress={setup.suggestions.undo} />
           </Notice>
         </If>
         <If when={setup.suggestions.hasOffered()}>
-          <Notice live tone="plain" message="The suggested segments are ready.">
+          <Notice live center tone="plain" message="The suggested segments are ready.">
             <Button label="Keep mine" onPress={() => setup.suggestions.settle("keep")} />
             <Button label="Use suggestions" onPress={() => setup.suggestions.settle("use")} />
           </Notice>

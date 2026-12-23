@@ -3,7 +3,7 @@ import { Button as BaseButton } from "nsh/base";
 import { CircleAlert, CircleCheck } from "nsh-icon-lucide";
 import { shortcuts } from "../../shell/shortcuts";
 import { addEndpoint, providers, providersState } from "../../state/providers";
-import { Button, Column, focusRing, Icon, Notice, whole } from "../../ui";
+import { Button, captionText, Column, focusRing, Icon, Notice, whole } from "../../ui";
 import { CHARGE_NOTE, costText, mayCharge } from "./cost";
 import type { Uses } from "./setup";
 
@@ -91,7 +91,7 @@ export function FormFooter(props: { setup: Uses<"draft" | "problems" | "estimate
                 {line()}
               </Text>
               <If when={mayCharge(setup.draft.provider())}>
-                <Text class="text-xs text-subtle-foreground">{CHARGE_NOTE}</Text>
+                <Text class={`${captionText} text-subtle-foreground`}>{CHARGE_NOTE}</Text>
               </If>
             </If>
           </View>

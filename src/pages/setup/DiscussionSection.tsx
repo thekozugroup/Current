@@ -1,7 +1,7 @@
 import { Text, View } from "nsh";
 import { Plus } from "nsh-icon-lucide";
 import { LIMITS } from "../../api/limits";
-import { Button, FieldLabel, grown, Input, NumberField, RoundTicks, Select } from "../../ui";
+import { Button, captionText, FieldLabel, grown, Input, NumberField, RoundTicks, Select } from "../../ui";
 import { addKey, errorKey, newEvent, type EventRow } from "./form";
 import { Anchor, ColumnLabel, RemoveButton, RemovedNotice, Section } from "./parts";
 import type { Uses } from "./setup";
@@ -93,7 +93,7 @@ export function DiscussionSection(props: { setup: Uses<"draft" | "edits" | "prob
         <View class="gap-3">
           <View class="gap-1">
             <FieldLabel label="Events (optional)" />
-            <Text class="text-xs text-subtle-foreground">News that reaches everyone at the start of a round.</Text>
+            <Text class={`${captionText} text-subtle-foreground`}>News that reaches everyone at the start of a round.</Text>
           </View>
           <If when={rows().length > 0}>
             <View class="gap-1.5">

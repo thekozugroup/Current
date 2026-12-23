@@ -328,6 +328,8 @@ describe("taking something out", () => {
     const app = await newForm();
     await app.press("role:button[Add outcome]");
     await app.press("role:button[Add outcome]");
+    // The page slides to the new row by most of its height. A press meanwhile lands where its button was.
+    await still(app);
     // Nothing is written in this one.
     await app.press("label:Remove outcome 1");
     await app.waitFor("label:Remove outcome 2", { state: "gone" });
@@ -358,6 +360,7 @@ describe("taking something out", () => {
     await app.press("role:button[Add segment]");
     await typeInto(app, "Name of segment 1", "Members");
     await app.press("role:button[Add segment]");
+    await still(app);
     await app.press("label:Remove Members");
     expect(app.value("label:Share of segment 1 in percent")).toBe("100");
     await app.press("role:button[Undo]");
@@ -416,6 +419,7 @@ describe("the keyboard focus", () => {
   test("goes to the button that adds a row when the last one is taken out", async () => {
     const app = await newForm();
     await app.press("role:button[Add segment]");
+    await still(app);
     await app.press("label:Remove segment 1");
     await app.waitFor("label:Name of segment 1", { state: "gone" });
     await still(app);
@@ -426,7 +430,9 @@ describe("the keyboard focus", () => {
   test("stays among the options when one is taken out", async () => {
     const app = await newForm();
     await app.press("role:button[Add outcome]");
+    await still(app);
     await app.press("role:button[Add option to outcome 1]");
+    await still(app);
     await app.press("label:Remove option 2 of outcome 1");
     await still(app);
     await app.keyboard.press("n");
@@ -787,7 +793,8 @@ describe("a change made somewhere else", () => {
     await app.press("role:alertdialog >> role:button[Cancel]");
     await app.waitFor("role:alertdialog", { state: "gone" });
     await app.waitFor("id:setup-footer >> role:button[Save as copy]");
-    await app.type("id:setup-question", " or never".repeat(300));
+    // Typed key by key, this many would take a minute on a platform.
+    await app.paste("id:setup-question", { text: " or never".repeat(300) });
     await app.press("id:setup-footer >> role:button[Save as copy]");
     await app.waitFor("text:Shorten the question to 2,000 characters.");
     const asked = JSON.parse(app.storage()["test.asked"] ?? "{}") as Record<string, number>;

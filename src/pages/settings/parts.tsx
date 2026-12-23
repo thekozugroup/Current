@@ -1,5 +1,5 @@
 import { cleanup, Clipboard, signal, Text, View, type JSX } from "nsh";
-import { Button } from "../../ui";
+import { Button, captionText } from "../../ui";
 
 /** Tells a screen reader what changed on screen without a place of its own to say so. Empty says nothing. */
 export function Spoken(props: { text: string }) {
@@ -17,7 +17,7 @@ export function SettingRow(props: { label: string; hint?: string; children: JSX.
       <View class="min-w-0 flex-1 gap-1">
         <Text class="text-sm text-foreground">{props.label}</Text>
         <If when={!!props.hint}>
-          <Text class="select-text text-xs text-subtle-foreground">{props.hint}</Text>
+          <Text class={`select-text ${captionText} text-subtle-foreground`}>{props.hint}</Text>
         </If>
       </View>
       {props.children}
@@ -55,7 +55,7 @@ export function Snippet(props: { title: string; help?: string; text: string; /**
         <View class="min-w-0 flex-1 gap-1">
           <Text class="text-sm font-medium text-foreground">{props.title}</Text>
           <If when={!!props.help}>
-            <Text class="text-xs text-subtle-foreground">{props.help}</Text>
+            <Text class={`${captionText} text-subtle-foreground`}>{props.help}</Text>
           </If>
         </View>
         <CopyButton text={props.text} />
@@ -63,7 +63,7 @@ export function Snippet(props: { title: string; help?: string; text: string; /**
       <View class="rounded-(--radius-control) border border-border bg-muted px-3 py-2.5">
         <Text class="select-text font-mono text-(length:--text-caption) leading-4.5 text-foreground">{props.text}</Text>
       </View>
-      <If when={props.note}>{(note) => <Text class="text-xs text-subtle-foreground">{note()}</Text>}</If>
+      <If when={props.note}>{(note) => <Text class={`${captionText} text-subtle-foreground`}>{note()}</Text>}</If>
     </View>
   );
 }

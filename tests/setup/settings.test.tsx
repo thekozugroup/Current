@@ -137,6 +137,22 @@ describe("endpoints", () => {
     expect(app.shows("id:endpoint-env")).toBe(true);
   });
 
+  test("puts the cursor in the first field to fill in once a service is chosen", async () => {
+    const app = await settings("Endpoints");
+    await addCustom(app);
+    await still(app);
+    await app.keyboard.press("h");
+    expect(app.value("id:endpoint-url")).toBe("h");
+    await app.press("role:dialog >> role:button[Cancel]");
+    await app.waitFor("role:dialog", { state: "gone" });
+    await app.press("role:button[Add endpoint…]");
+    await app.press("id:endpoint-preset");
+    await choose(app, "role:option[OpenAI]");
+    await still(app);
+    await app.keyboard.press("k");
+    expect(app.value("id:endpoint-key")).toBe("k");
+  });
+
   const moveTo = async (address: string): Promise<App> => {
     const app = await settings("Endpoints", { endpoints: 1 });
     await app.press("role:button[Edit]");
@@ -475,6 +491,7 @@ describe("the other sections", () => {
   test("say how to build the MCP server when it is missing", async () => {
     const app = await settings("MCP server");
     await app.waitFor("text:cargo build --release -p current-mcp");
+    await app.waitFor("text:Then use the path of target/release/current-mcp below.");
   });
 
   test("name the folder's button as the system does", async () => {

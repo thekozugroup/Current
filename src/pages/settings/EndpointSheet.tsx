@@ -36,7 +36,10 @@ const edit = (form: EndpointForm, field: string, set: (value: string) => void) =
   form.touch(field);
 };
 
-function StartFrom(props: { form: EndpointForm }) {
+/** By when a list has closed and the system has moved the focus on from it, in milliseconds. */
+const LIST_CLOSED_AFTER = 100;
+
+function StartFrom(props: { form: EndpointForm; onChosen: () => void }) {
   const { form } = props;
   return (
     <View class="gap-1">
@@ -49,7 +52,9 @@ function StartFrom(props: { form: EndpointForm }) {
         value={form.picked()?.id ?? null}
         onChange={(id) => {
           const next = form.presets().find((one) => one.id === id);
-          if (next) form.start(next);
+          if (!next) return;
+          form.start(next);
+          props.onChosen();
         }}
       />
       <If when={form.asksForKey() ? undefined : form.picked()?.url}>
@@ -60,7 +65,7 @@ function StartFrom(props: { form: EndpointForm }) {
 }
 
 /** Where the endpoint is and how it is spoken to, which a known service answers by itself. */
-function Address(props: { form: EndpointForm }) {
+function Address(props: { form: EndpointForm; input?: (field: Focusable) => void }) {
   const { form } = props;
   const addressHint = () => `Leave out ${form.kind() === "anthropic" ? "/v1/messages" : "/chat/completions"}.`;
   return (
@@ -83,6 +88,7 @@ function Address(props: { form: EndpointForm }) {
           literal
           label="Base URL"
           testID="endpoint-url"
+          ref={props.input}
           placeholder="https://api.example.com/v1"
           hint={form.service() === null ? addressHint() : undefined}
           spokenHint={addressHint()}
@@ -108,7 +114,7 @@ function Address(props: { form: EndpointForm }) {
   );
 }
 
-function ApiKey(props: { form: EndpointForm }) {
+function ApiKey(props: { form: EndpointForm; input?: (field: Focusable) => void }) {
   const { form } = props;
   return (
     <View class="gap-2">
@@ -117,6 +123,7 @@ function ApiKey(props: { form: EndpointForm }) {
         masked
         label={form.asksForKey() ? "API key" : "API key (optional)"}
         testID="endpoint-key"
+        ref={props.input}
         placeholder={form.hasKey() ? "Saved. Leave empty to keep it." : ""}
         hint={
           form.removeKey()
@@ -153,7 +160,7 @@ function Name(props: { form: EndpointForm }) {
     <Input
       label="Name"
       testID="endpoint-name"
-      placeholder="OpenAI"
+      placeholder="Office server"
       error={form.errors().name}
       value={form.name()}
       onSubmit={() => void form.save()}
@@ -286,6 +293,12 @@ function SheetContent(props: { task: EndpointTask }) {
     closeEndpointSheet();
     onSaved?.(saved);
   });
+  let address: Focusable | undefined;
+  let key: Focusable | undefined;
+  /** Puts the cursor in the first field a chosen service leaves to fill in, once the list has closed. */
+  const toFirstField = (): void => {
+    setTimeout(() => (form.service() === null ? address : form.asksForKey() ? key : undefined)?.focus(), LIST_CLOSED_AFTER);
+  };
   const ready = () => form.started() && form.busy() === null;
   // Return saves, as the filled button says. A text field and a focused control take the key themselves.
   keymap.bind("enter", () => void (ready() && form.save()), { when: "notEditing" });
@@ -299,14 +312,14 @@ function SheetContent(props: { task: EndpointTask }) {
       <Scroll class="shrink">
         <View class="gap-4 px-5 pb-5">
           <If when={form.isNew}>
-            <StartFrom form={form} />
+            <StartFrom form={form} onChosen={toFirstField} />
           </If>
           <If when={form.started()}>
             <If when={form.service() === null}>
-              <Address form={form} />
+              <Address form={form} input={(field) => (address = field)} />
             </If>
             <If when={form.asksForKey()}>
-              <ApiKey form={form} />
+              <ApiKey form={form} input={(field) => (key = field)} />
             </If>
             <SuggestField
               label="Default model"
