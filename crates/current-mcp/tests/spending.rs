@@ -68,7 +68,7 @@ impl Till {
 
     /// Starts a run, waits, cancels it, and returns what it says it sent.
     fn start_and_cancel(&mut self, id: &str, pause: u64) -> usize {
-        let run = json!({"id": id, "discard_previous": true, "timeout_seconds": 0});
+        let run = json!({"id": id, "discard_previous": true, "wait_seconds": 0});
         self.client.ok("run_simulation", run);
         thread::sleep(Duration::from_millis(pause));
         self.client.ok("cancel_simulation", json!({"id": id}));
@@ -111,14 +111,20 @@ async fn the_server_counts_what_the_endpoint_receives() {
 
     // A new setup deletes what the last run used, and does not give it back.
     used += till.start_and_cancel(&draft, 200);
-    let change = json!({"id": draft, "rounds": 3});
+    let change = json!({"id": draft, "rounds": 3, "discard_previous": true});
     till.client.ok("update_simulation", change);
     assert_eq!(till.check("a run that was changed"), used);
+    // The same for a run that sent something and got no answer yet: there is nothing to agree
+    // to, but still something to count.
+    used += till.start_and_cancel(&draft, 30);
+    let change = json!({"id": draft, "rounds": 4, "discard_previous": true});
+    till.client.ok("update_simulation", change);
+    assert_eq!(till.check("a run without answers that was changed"), used);
 
     // A run that is deleted while it is going on is stopped first, so it costs what it sent
     // and not all that was set aside.
     till.behave(|now| now.delay = 400);
-    let run = json!({"id": draft, "timeout_seconds": 0});
+    let run = json!({"id": draft, "wait_seconds": 0});
     till.client.ok("run_simulation", run);
     thread::sleep(Duration::from_millis(600));
     let asked = Instant::now();
@@ -169,7 +175,7 @@ async fn retries_cannot_pass_a_limit() {
     assert!(most <= 40, "{draft}");
     let call = till.client.call(
         "run_simulation",
-        json!({"id": draft["id"], "timeout_seconds": 60}),
+        json!({"id": draft["id"], "wait_seconds": 60}),
     );
     let ended = &call["structuredContent"];
     assert_eq!(ended["status"], "failed", "{ended}");
@@ -204,7 +210,7 @@ async fn a_loop_of_starts_and_cancels_ends_at_the_total() {
     ] {
         let mut till = Till::open(total, slow.clone()).await;
         let draft = till.client.ok("create_simulation", setup);
-        let run = json!({"id": draft["id"], "discard_previous": true, "timeout_seconds": 0});
+        let run = json!({"id": draft["id"], "discard_previous": true, "wait_seconds": 0});
         let mut runs = 0;
         let message = loop {
             let started = till.client.call("run_simulation", run.clone());
@@ -240,7 +246,7 @@ async fn a_run_that_another_program_touched_costs_all_that_was_set_aside() {
         let draft = till.client.ok("create_simulation", many_at_once(what));
         let most = number(&draft["estimate"]["max_calls"]);
         let id = json!({"id": draft["id"]});
-        let run = json!({"id": draft["id"], "timeout_seconds": 0});
+        let run = json!({"id": draft["id"], "wait_seconds": 0});
         till.client.ok("run_simulation", run);
         thread::sleep(Duration::from_millis(400));
         let mut theirs = 0;
@@ -261,7 +267,8 @@ async fn a_run_that_another_program_touched_costs_all_that_was_set_aside() {
             _ => {
                 other.ok("cancel_simulation", id.clone());
                 if what == "changed" {
-                    other.ok("update_simulation", json!({"id": draft["id"], "rounds": 1}));
+                    let change = json!({"id": draft["id"], "rounds": 1, "discard_previous": true});
+                    other.ok("update_simulation", change);
                 } else {
                     let again = json!({"id": draft["id"], "discard_previous": true});
                     let done = other.ok("run_simulation", again);
@@ -328,10 +335,9 @@ async fn a_run_that_only_has_to_wait_is_told_so() {
         ..Behaviour::default()
     };
     let mut till = Till::open(150, behaviour).await;
-    let going = till.client.ok(
-        "simulate",
-        with(small("First"), json!({"timeout_seconds": 0})),
-    );
+    let going = till
+        .client
+        .ok("simulate", with(small("First"), json!({"wait_seconds": 0})));
     let most = number(&going["estimate"]["max_calls"]);
     let going = id(&going);
     assert!(most < 150 && 150 < 2 * most, "{most}");

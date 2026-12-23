@@ -59,10 +59,6 @@ pub(super) fn create_space(server: &Server, args: input::CreateSpace) -> Result<
             ),
         ));
     }
-    let in_use = |ids: &str| {
-        ToolError::field("name", format!("A space with this name exists, id {ids}."))
-            .next("Use that space, or choose another name.")
-    };
     let found = match server.core.find_or_create_space(&args.name) {
         Ok(found) => found,
         Err(error) if error.code == ErrorCode::Conflict => {
@@ -89,6 +85,57 @@ pub(super) fn create_space(server: &Server, args: input::CreateSpace) -> Result<
             space.id
         ),
         &space,
+    )
+}
+
+fn in_use(ids: &str) -> ToolError {
+    ToolError::field("name", format!("A space with this name exists, id {ids}."))
+        .next("Use that space, or choose another name.")
+}
+
+pub(super) fn rename_space(server: &Server, args: input::RenameSpace) -> Result<Reply, ToolError> {
+    let before = known_space(server, &args.space)?;
+    let name = args.name.trim();
+    if name == before.name {
+        return Err(ToolError::field("name", "The space has this name already."));
+    }
+    let others = ids_of(server, name)?;
+    if !others.is_empty() {
+        return Err(in_use(&others.join(", ")));
+    }
+    let space = space_out(server.core.update_space(SpaceUpdate {
+        id: before.id,
+        name: Some(args.name),
+        description: None,
+    })?);
+    reply(
+        format!(
+            "Renamed the space “{}” to “{}”, id `{}`.",
+            line(&before.name),
+            line(&space.name),
+            space.id
+        ),
+        &space,
+    )
+}
+
+pub(super) fn delete_space(server: &Server, args: input::DeleteSpace) -> Result<Reply, ToolError> {
+    let space = known_space(server, &args.space)?;
+    if !server.core.delete_empty_space(&space.id)? {
+        return Err(ToolError::new(format!(
+            "Nothing was deleted: “{}” has simulations in it.",
+            line(&space.name)
+        ))
+        .next("Move them with update_simulation, then try again. list_simulations shows them."));
+    }
+    let result = output::Deleted {
+        id: space.id,
+        name: space.name,
+        deleted: true,
+    };
+    reply(
+        format!("Deleted the empty space “{}”.", line(&result.name)),
+        &result,
     )
 }
 

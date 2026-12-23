@@ -1,10 +1,12 @@
 //! Markdown text blocks, and the compact summary they are made from.
 
-use current_core::{
-    self as core, Decision, FinalSource, Results, Share, Simulation, SimulationStatus,
-};
+use current_core::{self as core, Decision, Results, Share, Simulation};
+use serde::Serialize;
 
-use crate::output::{self, Summary};
+use crate::{
+    input::{AnswerKind, Status},
+    output::{self, FinalSource, Summary},
+};
 
 mod words;
 pub(crate) use words::{clip, line, quoted, visible};
@@ -34,14 +36,12 @@ pub(crate) fn points(delta: f64) -> String {
     format!("{value:+} points")
 }
 
-pub(crate) fn status(status: SimulationStatus) -> &'static str {
-    match status {
-        SimulationStatus::Draft => "draft",
-        SimulationStatus::Running => "running",
-        SimulationStatus::Completed => "completed",
-        SimulationStatus::Failed => "failed",
-        SimulationStatus::Cancelled => "cancelled",
-    }
+/// The word an enum serialises to, so that a text says what the structured result says.
+pub(crate) fn word(value: impl Serialize) -> String {
+    serde_json::to_value(value)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_default()
 }
 
 pub(crate) fn share(share: &Share) -> output::Share {
@@ -92,8 +92,8 @@ fn quote(quote: &core::Quote) -> output::Quote {
 }
 
 fn decision(decision: &Decision, polled: bool) -> output::Decision {
-    let empty = |kind: &str, prompt: &str| output::Decision {
-        kind: kind.to_owned(),
+    let empty = |kind: AnswerKind, prompt: &str| output::Decision {
+        kind,
         prompt: prompt.to_owned(),
         final_answers: polled,
         answered: 0,
@@ -130,7 +130,7 @@ fn decision(decision: &Decision, polled: bool) -> output::Decision {
                     change: option.change,
                 })
                 .collect(),
-            ..empty("choice", prompt)
+            ..empty(AnswerKind::Choice, prompt)
         },
         Decision::Scale {
             prompt,
@@ -153,7 +153,7 @@ fn decision(decision: &Decision, polled: bool) -> output::Decision {
             change: *change,
             min: Some(*min),
             max: Some(*max),
-            ..empty("scale", prompt)
+            ..empty(AnswerKind::Scale, prompt)
         },
         Decision::Open {
             prompt,
@@ -188,7 +188,7 @@ fn decision(decision: &Decision, polled: bool) -> output::Decision {
                 final_answers: *answered > 0 || behind.is_some(),
                 answered: *answered,
                 untrusted_groups: shown,
-                ..empty("open", prompt)
+                ..empty(AnswerKind::Open, prompt)
             }
         }
     }
@@ -199,12 +199,7 @@ pub(crate) fn summary(simulation: &Simulation, results: &Results) -> Summary {
     Summary {
         basis: BASIS.to_owned(),
         untrusted_proposition: simulation.proposition.clone(),
-        final_source: match results.final_source {
-            FinalSource::Poll => "poll",
-            FinalSource::LastRound => "lastRound",
-            FinalSource::Baseline => "baseline",
-        }
-        .to_owned(),
+        final_source: results.final_source.into(),
         answered: results.answered,
         planned: results.reliability.planned,
         support: output::Support {
@@ -236,7 +231,7 @@ pub(crate) fn summary(simulation: &Simulation, results: &Results) -> Summary {
         decisions: results
             .decisions
             .iter()
-            .map(|d| decision(d, results.final_source != FinalSource::LastRound))
+            .map(|d| decision(d, results.final_source != core::FinalSource::LastRound))
             .collect(),
         untrusted_themes: results
             .themes
@@ -344,7 +339,7 @@ fn decisions_text(summary: &Summary) -> String {
                 (None, None) => {}
             }
         }
-        if decision.kind == "open" {
+        if decision.kind == AnswerKind::Open {
             if !decision.untrusted_groups.is_empty() {
                 let answers = decision.untrusted_groups.iter().map(|group| {
                     let example = group.example.as_deref().unwrap_or_default();
@@ -392,17 +387,17 @@ fn report_text(report: &output::Report) -> String {
 }
 
 /// The summary as Markdown.
-pub(crate) fn summary_text(name: &str, state: SimulationStatus, summary: &Summary) -> String {
-    let mut text = format!("## {} ({})\n", line(name), status(state));
+pub(crate) fn summary_text(name: &str, state: Status, summary: &Summary) -> String {
+    let mut text = format!("## {} ({})\n", line(name), word(state));
     text.push_str(&format!("{} {LEGEND}\n", summary.basis));
     text.push_str(&format!(
         "{} of {} people answered.",
         summary.answered, summary.planned
     ));
-    text.push_str(match summary.final_source.as_str() {
-        "lastRound" => " The final poll did not happen: these numbers come from the last round people took part in.\n",
-        "baseline" => " These are first answers, without a discussion.\n",
-        _ => "\n",
+    text.push_str(match summary.final_source {
+        FinalSource::LastRound => " The final poll did not happen: these numbers come from the last round people took part in.\n",
+        FinalSource::Baseline => " These are first answers, without a discussion.\n",
+        FinalSource::Poll => "\n",
     });
     if !summary.untrusted_proposition.is_empty() {
         text.push_str(&format!(
@@ -536,10 +531,7 @@ pub(crate) fn full_text(results: &Results) -> String {
             .flows
             .iter()
             .filter(|flow| flow.count > 0)
-            .map(|flow| {
-                let band = |band: core::Band| format!("{band:?}").to_lowercase();
-                format!("{} {} to {}", flow.count, band(flow.from), band(flow.to))
-            })
+            .map(|flow| format!("{} {} to {}", flow.count, word(flow.from), word(flow.to)))
             .collect();
         if !flows.is_empty() {
             text.push_str(&format!("\nMoves between bands: {}.\n", flows.join(", ")));
@@ -550,10 +542,7 @@ pub(crate) fn full_text(results: &Results) -> String {
         .emotions
         .iter()
         .filter(|item| item.share.count > 0)
-        .map(|item| {
-            let name = format!("{:?}", item.emotion).to_lowercase();
-            format!("{name} {}", item.share.count)
-        })
+        .map(|item| format!("{} {}", item.emotion.as_str(), item.share.count))
         .collect();
     if !emotions.is_empty() {
         text.push_str(&format!("\nEmotions: {}.\n", emotions.join(", ")));

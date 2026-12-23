@@ -28,6 +28,10 @@ fn build<T: JsonSchema>(settings: SchemaSettings, arguments: bool) -> JsonObject
                 schema.insert("additionalProperties".to_owned(), Value::from(false));
             }
         }
+        // Said by the type: every number that has it is a count.
+        if !arguments && schema.get("minimum").is_some_and(|low| low == 0) {
+            schema.remove("minimum");
+        }
         single_types(schema, arguments);
     })
     .transform(&mut schema);
@@ -129,30 +133,56 @@ pub(crate) fn output<T: JsonSchema>() -> Arc<JsonObject> {
     ))
 }
 
-/// Keeps names, types and limits of nested arguments and drops their descriptions, for
-/// tools whose description refers to `create_simulation`. Its schema has them all.
-pub(crate) fn brief(schema: Arc<JsonObject>) -> Arc<JsonObject> {
-    fn strip(schema: &mut Value, keep: bool) {
-        let Some(object) = schema.as_object_mut() else {
-            return;
-        };
-        if !keep {
-            object.remove("description");
-        }
-        if let Some(Value::Object(properties)) = object.get_mut("properties") {
-            for property in properties.values_mut() {
-                strip(property, false);
+/// Keeps names and types, for a result whose fields another tool describes.
+pub(crate) fn plain(mut schema: Arc<JsonObject>) -> Arc<JsonObject> {
+    Arc::make_mut(&mut schema).remove("required");
+    for property in inner(Arc::make_mut(&mut schema)) {
+        strip(property, false);
+    }
+    schema
+}
+
+/// Keeps names, types and ranges of nested arguments, for tools whose description refers to
+/// `create_simulation`. Its schema has the descriptions, and the lengths inside lists. The
+/// server refuses unknown names and texts that are too long in any case.
+pub(crate) fn brief(mut schema: Arc<JsonObject>) -> Arc<JsonObject> {
+    for argument in inner(Arc::make_mut(&mut schema)) {
+        if let Some(argument) = argument.as_object_mut() {
+            for nested in inner(argument) {
+                strip(nested, false);
+            }
+            if let Some(items) = argument.get_mut("items") {
+                strip(items, true);
             }
         }
-        if let Some(items) = object.get_mut("items") {
-            strip(items, false);
+    }
+    schema
+}
+
+fn inner(schema: &mut JsonObject) -> impl Iterator<Item = &mut Value> {
+    schema
+        .get_mut("properties")
+        .and_then(Value::as_object_mut)
+        .into_iter()
+        .flat_map(|properties| properties.values_mut())
+}
+
+/// Leaves the shape of a schema and of everything in it.
+fn strip(schema: &mut Value, in_list: bool) {
+    let Some(object) = schema.as_object_mut() else {
+        return;
+    };
+    object.remove("description");
+    object.remove("additionalProperties");
+    if in_list {
+        for length in ["maxLength", "maxItems", "minItems"] {
+            object.remove(length);
         }
     }
-    let mut schema = (*schema).clone();
-    if let Some(Value::Object(properties)) = schema.get_mut("properties") {
-        for property in properties.values_mut() {
-            strip(property, true);
-        }
+    for property in inner(object) {
+        strip(property, in_list);
     }
-    Arc::new(schema)
+    if let Some(items) = object.get_mut("items") {
+        strip(items, true);
+    }
 }

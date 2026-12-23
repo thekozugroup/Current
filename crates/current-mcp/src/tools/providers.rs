@@ -3,13 +3,13 @@
 
 use std::sync::Arc;
 
-use current_core::{ProviderProbe, providers::Gate};
+use current_core::{KeySource, ProviderProbe, providers::Gate};
 
-use super::{Context, Reply, blocking, reply, word};
+use super::{Context, Reply, blocking, reply};
 use crate::{
     error::ToolError,
     input, output, program,
-    render::{line, quoted},
+    render::{line, quoted, word},
     server::{Server, TESTS},
 };
 
@@ -36,12 +36,7 @@ fn how_to_add() -> String {
 }
 
 pub(super) fn list_providers(server: &Server) -> Result<Reply, ToolError> {
-    let providers: Vec<_> = server
-        .core
-        .providers()?
-        .into_iter()
-        .map(provider_out)
-        .collect();
+    let providers = server.core.providers()?;
     let mut text = if providers.is_empty() {
         format!("No model endpoint is set up. {}", how_to_add())
     } else {
@@ -51,21 +46,24 @@ pub(super) fn list_providers(server: &Server) -> Result<Reply, ToolError> {
         text.push_str(&format!(
             "\n- {} ({}, {}, model {}, key: {}), id `{}`",
             line(&p.name),
-            p.kind,
+            word(p.kind),
             p.base_url,
             line(&p.default_model),
-            p.key_source,
+            word(p.key_source),
             p.id
         ));
         if !p.headers.is_empty() {
-            text.push_str(&format!(", headers: {}", p.headers.join(", ")));
+            // Names only: a value can be a credential.
+            let names: Vec<_> = p.headers.keys().map(String::as_str).collect();
+            text.push_str(&format!(", headers: {}", names.join(", ")));
         }
-        if let (Some(name), "none") = (&p.api_key_env, p.key_source.as_str()) {
+        if let (Some(name), KeySource::None) = (&p.api_key_env, p.key_source) {
             text.push_str(&format!(
                 ". The variable {name} is not set for this server: the user adds it to the MCP client’s configuration"
             ));
         }
     }
+    let providers = providers.into_iter().map(provider_out).collect();
     reply(text, &output::Providers { providers })
 }
 
@@ -164,6 +162,29 @@ fn is_closing() -> ToolError {
     ToolError::new("This server is closing.")
 }
 
+/// Why there is not one provider to choose.
+pub(crate) enum Miss {
+    None,
+    Several,
+}
+
+/// The provider with this id, or the only one with this exact name.
+pub(crate) fn pick(
+    mut providers: Vec<current_core::Provider>,
+    wanted: &str,
+) -> Result<current_core::Provider, Miss> {
+    let wanted = wanted.trim();
+    if let Some(at) = providers.iter().position(|p| p.id == wanted) {
+        return Ok(providers.swap_remove(at));
+    }
+    providers.retain(|p| p.name == wanted);
+    match providers.pop() {
+        None => Err(Miss::None),
+        Some(provider) if providers.is_empty() => Ok(provider),
+        Some(_) => Err(Miss::Several),
+    }
+}
+
 /// Finds a provider by id or exact name, or takes the only one.
 pub(super) fn find_provider(
     server: &Server,
@@ -188,19 +209,15 @@ pub(super) fn find_provider(
             )),
         };
     };
-    if let Some(at) = providers.iter().position(|p| p.id == wanted) {
-        return Ok(providers.swap_remove(at));
-    }
-    providers.retain(|p| p.name == wanted);
-    match providers.len() {
-        1 => providers.pop().ok_or_else(none),
-        0 => Err(ToolError::field(
-            "provider",
-            format!("There is no endpoint with this id or name. Endpoints: {names}."),
-        )),
-        _ => Err(ToolError::field(
-            "provider",
-            "Several endpoints have this name. Use the id from list_providers.",
-        )),
-    }
+    pick(providers, wanted).map_err(|miss| {
+        let message = match miss {
+            Miss::None => {
+                format!("There is no endpoint with this id or name. Endpoints: {names}.")
+            }
+            Miss::Several => {
+                "Several endpoints have this name. Use the id from list_providers.".to_owned()
+            }
+        };
+        ToolError::field("provider", message)
+    })
 }

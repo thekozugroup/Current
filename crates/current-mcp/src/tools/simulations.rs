@@ -21,9 +21,9 @@ use super::{
 use crate::{
     error::{ToolError, tool_field},
     input,
-    ledger::set_aside,
+    ledger::{set_aside, smaller_run},
     output,
-    render::{self, clip, line, percent},
+    render::{clip, line, percent, word},
     server::Server,
 };
 
@@ -50,9 +50,13 @@ pub(super) fn list_simulations(
         .map(|wanted| known_space(server, wanted))
         .transpose()?;
     let names = space_names(server)?;
-    let all = server
+    let mut all = server
         .core
         .simulations(space.as_ref().map(|s| s.id.as_str()))?;
+    let any = !all.is_empty();
+    if let Some(status) = args.status {
+        all.retain(|simulation| input::Status::from(simulation.status) == status);
+    }
     let total = u32::try_from(all.len()).unwrap_or(u32::MAX);
     let simulations: Vec<_> = all
         .into_iter()
@@ -63,7 +67,7 @@ pub(super) fn list_simulations(
             support_in_doubt: (s.headline.as_ref())
                 .and_then(|h| h.support_responses)
                 .map(|responses| responses.in_doubt),
-            status: render::status(s.status).to_owned(),
+            status: s.status.into(),
             space: output::Ref {
                 name: names.get(&s.space_id).cloned().unwrap_or_default(),
                 id: s.space_id,
@@ -79,6 +83,7 @@ pub(super) fn list_simulations(
     let end = offset.saturating_add(u32::try_from(simulations.len()).unwrap_or(u32::MAX));
     let next_offset = (end < total && !simulations.is_empty()).then_some(end);
     let mut text = match (total, simulations.len()) {
+        (0, _) if any => "No simulation has this status.".to_owned(),
         (0, _) => "No simulations yet.".to_owned(),
         (_, 0) => format!("There are {total} simulations, so none from offset {offset} on."),
         (_, shown) => format!("{shown} of {total} simulations, newest first:"),
@@ -92,13 +97,16 @@ pub(super) fn list_simulations(
             .support
             .map(|share| format!(", support {}{doubt}", percent(share)))
             // Every completed run has a poll behind it.
-            .or_else(|| (s.status == "completed").then(|| ", no clear answers on support".into()))
+            .or_else(|| {
+                (s.status == input::Status::Completed)
+                    .then(|| ", no clear answers on support".into())
+            })
             .unwrap_or_default();
         text.push_str(&format!(
             "\n- {} / {} ({}{support}), created {}, id `{}`",
             line(&s.space.name),
             line(&s.name),
-            s.status,
+            word(s.status),
             s.created_at,
             s.id
         ));
@@ -128,7 +136,8 @@ fn over_limit(server: &Server, estimate: &current_core::Estimate) -> Option<Stri
     let (most, limit) = (estimate.max_calls, server.ledger.limits.calls);
     if most > limit {
         return Some(format!(
-            "This run can send up to {most} requests to the endpoint and this server allows {limit} for one run, so it will refuse this one. Use fewer people or rounds, or ask the user to raise the limit."
+            "This run can send up to {most} requests to the endpoint and this server allows {limit} for one run, so it will refuse this one. {}",
+            smaller_run()
         ));
     }
     server.ledger.shortage(&server.core, most)
@@ -162,7 +171,7 @@ fn draft(server: &Server, simulation: &Simulation) -> Result<output::Draft, Tool
                 .unwrap_or_default(),
             id: simulation.space_id.clone(),
         },
-        status: render::status(simulation.status).to_owned(),
+        status: simulation.status.into(),
         revision: simulation.revision,
         ready: problems.is_empty(),
         problems,
@@ -297,7 +306,7 @@ fn existing(
         "This idempotency key was used before, so nothing was created and the other arguments were ignored. It belongs to “{}”, id `{}`, which is {}.{}",
         line(&draft.name),
         draft.id,
-        draft.status,
+        word(draft.status),
         draft_text(&draft, next)
     );
     let result = output::Created {
@@ -373,9 +382,18 @@ pub(super) fn run_data(
     Ok((answered > 0 || posts > 0).then(|| {
         format!(
             "{posts} posts and the answers of {answered} people from the {} run",
-            render::status(simulation.status)
+            word(simulation.status)
         )
     }))
+}
+
+/// The step that runs a failed or cancelled simulation again, as it has to be called.
+pub(super) fn run_again(server: &Server, simulation: &Simulation) -> Result<String, ToolError> {
+    Ok(match run_data(server, simulation)? {
+        Some(_) => "To start again from the beginning, call run_simulation with discard_previous: true. That deletes what was collected.",
+        None => "run_simulation starts again from the beginning.",
+    }
+    .to_owned())
 }
 
 fn change_lines(changed: &[String]) -> String {
@@ -461,12 +479,23 @@ fn try_update(
         return Err(ToolError::new("Nothing would change.").next("Pass at least one new value."));
     }
     let discarded = if new_setup {
-        // What the run sent is deleted with it, so it is counted first.
-        server.ledger.settle(&server.core);
         run_data(server, &before)?
     } else {
         None
     };
+    if let Some(what) = &discarded
+        && !target.discard_previous.unwrap_or(false)
+    {
+        return Err(ToolError::field(
+            "discard_previous",
+            format!("A new setup deletes {what}. Pass true to agree."),
+        )
+        .next(KEEP));
+    }
+    if new_setup {
+        // What the run sent is deleted with it, so it is counted first.
+        server.ledger.settle(&server.core);
+    }
     let after = match server.core.update_simulation(SimulationUpdate {
         id: before.id.clone(),
         name: target.name.clone(),
@@ -490,9 +519,10 @@ fn try_update(
         .map(|what| format!("\nDeleted, because the setup changed: {what}."))
         .unwrap_or_default();
     let next = match after.status {
-        SimulationStatus::Completed => "get_results with this id.",
-        SimulationStatus::Running => "get_simulation with this id.",
-        _ => "run_simulation with this id.",
+        SimulationStatus::Completed => "get_results with this id.".to_owned(),
+        SimulationStatus::Running => "get_simulation with this id.".to_owned(),
+        SimulationStatus::Draft => "run_simulation with this id.".to_owned(),
+        SimulationStatus::Failed | SimulationStatus::Cancelled => run_again(server, &after)?,
     };
     let text = format!(
         "Changed “{}”, id `{}`, now revision {}.{}{lost}\n{}",
@@ -500,7 +530,7 @@ fn try_update(
         draft.id,
         draft.revision,
         change_lines(&changed),
-        draft_text(&draft, next),
+        draft_text(&draft, &next),
     );
     let result = output::Updated {
         draft,
@@ -509,6 +539,9 @@ fn try_update(
     };
     reply(text, &result).map(Some)
 }
+
+/// What to do instead of agreeing to delete what a run collected.
+pub(super) const KEEP: &str = "Read what is there with get_results, or keep it and work with a copy made with duplicate_simulation.";
 
 const STATEMENT_GONE: &str =
     "Statement removed, because it no longer fits: the model writes a new one";
@@ -586,13 +619,22 @@ pub(super) fn duplicate(server: &Server, args: input::Duplicate) -> Result<Reply
     reply(text, &result)
 }
 
+/// What the time of a run depends on. How long one reply takes is up to the endpoint.
+fn time(calls: u32, concurrency: u32) -> String {
+    format!(
+        "Time: about {} times as long as one reply of the endpoint takes, with {concurrency} requests at once.",
+        calls.div_ceil(concurrency.max(1))
+    )
+}
+
 pub(super) fn estimate(server: &Server, args: input::Estimate) -> Result<Reply, ToolError> {
-    let (id, name, estimate) = match (args.id, args.setup) {
+    let (id, name, concurrency, estimate) = match (args.id, args.setup) {
         (Some(id), None) => {
             let simulation = server.core.simulation(&id)?;
+            let concurrency = simulation.config.concurrency;
             let estimate = server.core.estimate_for(&id, simulation.config)?;
             let name = format!("“{}”", line(&simulation.name));
-            (Some(id), name, estimate)
+            (Some(id), name, concurrency, estimate)
         }
         (None, Some(setup)) => {
             // Without an endpoint the numbers are the same. It is one more problem.
@@ -601,11 +643,12 @@ pub(super) fn estimate(server: &Server, args: input::Estimate) -> Result<Reply, 
                 found => found.ok(),
             };
             let config = config_from(&setup, provider.map(|p| p.id));
+            let concurrency = config.concurrency;
             let estimate = server
                 .core
                 .estimate(config)
                 .map_err(|error| ToolError::from(error).inside("setup"))?;
-            (None, "This setup".to_owned(), estimate)
+            (None, "This setup".to_owned(), concurrency, estimate)
         }
         _ => {
             return Err(ToolError::field(
@@ -641,6 +684,7 @@ pub(super) fn estimate(server: &Server, args: input::Estimate) -> Result<Reply, 
             })
             .collect(),
         warnings: estimate.warnings,
+        time: time(estimate.calls, concurrency),
     };
     let mut text = format!(
         "{name} plans {} requests to the endpoint and can send up to {}, with second questions after unclear answers. Requests that fail and are repeated count too, and the run ends when it has sent that many. That is roughly {} tokens sent and {} received. Limits compare with the upper number: this server allows {} for one run and has {} left in total{}.",
@@ -652,6 +696,7 @@ pub(super) fn estimate(server: &Server, args: input::Estimate) -> Result<Reply, 
         result.total_left,
         set_aside(result.total_set_aside),
     );
+    text.push_str(&format!("\n{}", result.time));
     if let Some(refusal) = refusal {
         text.push_str(&format!("\nWarning: {refusal}"));
     }

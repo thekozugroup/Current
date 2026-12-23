@@ -1,6 +1,6 @@
 //! Tool arguments. Doc comments become the descriptions a model reads.
 
-use current_core::{OutcomeKind, limits};
+use current_core::{OutcomeKind, SimulationStatus, limits};
 use rmcp::model::JsonObject;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -27,10 +27,48 @@ pub(crate) struct CreateSpace {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct RenameSpace {
+    /// Space, by id or exact name.
+    pub space: String,
+    /// New name. Must not be in use.
+    #[schemars(length(max = limits::SPACE_NAME))]
+    pub name: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct DeleteSpace {
+    /// Space, by id or exact name.
+    pub space: String,
+}
+
+// Without comments on the variants, the schema is a plain list of words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Status {
+    Draft,
+    Running,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+impl From<SimulationStatus> for Status {
+    fn from(status: SimulationStatus) -> Self {
+        match status {
+            SimulationStatus::Draft => Self::Draft,
+            SimulationStatus::Running => Self::Running,
+            SimulationStatus::Completed => Self::Completed,
+            SimulationStatus::Failed => Self::Failed,
+            SimulationStatus::Cancelled => Self::Cancelled,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct TestProvider {
-    /// Endpoint, by id or exact name. May be left out when only one is set up.
+    /// Endpoint, by id or exact name. Needed when there are several.
     pub provider: Option<String>,
-    /// Model to ask. Defaults to the endpoint’s default model.
+    /// Defaults to the endpoint’s default model.
     #[schemars(length(max = limits::MODEL))]
     pub model: Option<String>,
 }
@@ -39,6 +77,8 @@ pub(crate) struct TestProvider {
 pub(crate) struct ListSimulations {
     /// Only this space, by id or exact name. All spaces when left out.
     pub space: Option<String>,
+    /// Only those with this status.
+    pub status: Option<Status>,
     /// Simulations to return. Defaults to 25.
     #[schemars(range(min = 1, max = 100))]
     pub limit: Option<u32>,
@@ -62,7 +102,7 @@ pub(crate) struct Factor {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct Segment {
-    /// Name of the group, for example `Long-time customers`.
+    /// For example `Long-time customers`.
     #[schemars(length(max = limits::SEGMENT_NAME))]
     pub name: String,
     /// Who these people are.
@@ -76,16 +116,16 @@ pub(crate) struct Segment {
 
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 pub(crate) struct Population {
-    /// Number of simulated people. Defaults to 24.
+    /// Number of people. Defaults to 24.
     #[schemars(range(min = limits::MIN_PEOPLE, max = limits::MAX_PEOPLE))]
     pub size: Option<u32>,
-    /// Groups. Leave out for one general, varied population.
+    /// Leave out for one varied population.
     #[schemars(length(max = limits::SEGMENTS))]
     pub segments: Option<Vec<Segment>>,
 }
 
 // Without comments on the variants, the schema is a plain list of words.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum AnswerKind {
     Choice,
@@ -117,17 +157,17 @@ impl From<OutcomeKind> for AnswerKind {
 pub(crate) struct Outcome {
     /// `choice` picks one option, `scale` gives a number, `open` gives short text.
     pub kind: AnswerKind,
-    /// The question put to each simulated person, for example `What will you do?`.
+    /// The question to each person, for example `What will you do?`.
     #[schemars(length(max = limits::OUTCOME_PROMPT))]
     pub prompt: String,
     /// 2 to 10 options, for `choice` only.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[schemars(length(max = limits::OPTIONS), inner(length(max = limits::OPTION)))]
+    #[schemars(length(min = 2, max = limits::OPTIONS), inner(length(max = limits::OPTION)))]
     pub options: Vec<String>,
-    /// Lowest value of a `scale`. Defaults to 0.
+    /// Lowest value, for `scale`. Defaults to 0.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale_min: Option<f64>,
-    /// Highest value of a `scale`. Defaults to 10.
+    /// Highest value, for `scale`. Defaults to 10.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale_max: Option<f64>,
     /// What the lowest value means.
@@ -142,7 +182,7 @@ pub(crate) struct Outcome {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct Event {
-    /// Round in which it happens, counted from 1. Not after the last round.
+    /// Counted from 1. Not after the last round.
     #[schemars(range(min = 1, max = limits::ROUNDS))]
     pub round: u32,
     /// The news everyone hears, for example `A competitor announces a free tier`.
@@ -153,15 +193,14 @@ pub(crate) struct Event {
 /// Where a new simulation goes. Used together with [`Setup`].
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct Place {
-    /// Space (project) to put it in, by id or exact name. An unknown name creates the space.
+    /// Space, by id or exact name. A new name creates one.
     #[schemars(length(max = limits::SPACE_NAME))]
     pub space: String,
     /// Name of the simulation.
     #[schemars(length(max = limits::SIMULATION_NAME))]
     pub name: String,
-    /// A key you choose for this request. Pass one whenever the call
-    /// may be repeated, for example after a timeout: the same key returns the first
-    /// simulation and never creates or runs a second one.
+    /// A key of your choice. The same key returns the first simulation and never creates or
+    /// runs a second one, so pass one whenever the call may be repeated.
     #[schemars(length(max = limits::EXTERNAL_KEY))]
     pub idempotency_key: Option<String>,
 }
@@ -172,19 +211,19 @@ pub(crate) struct Setup {
     /// What you want to learn, for example `Would customers accept the new price?`.
     #[schemars(length(max = limits::QUESTION))]
     pub question: String,
-    /// Background the simulated people should know: an announcement, a policy, notes.
-    /// Only the first 12,000 characters are used.
+    /// What people should know: an announcement, a policy, notes. Only the first 12,000
+    /// characters are used.
     #[schemars(length(max = limits::BACKGROUND))]
     pub context: Option<String>,
-    /// The variables of the scenario, held true for everyone. Change one between runs
-    /// to see its effect.
+    /// Variables of the scenario, true for everyone. Change one between runs to see its
+    /// effect.
     #[serde(default)]
     #[schemars(length(max = limits::FACTORS))]
     pub factors: Vec<Factor>,
     /// Who takes part.
     #[serde(default)]
     pub population: Population,
-    /// What to measure, besides support, sentiment and themes, which are always measured.
+    /// What to measure besides support, sentiment and themes.
     #[serde(default)]
     #[schemars(length(max = limits::OUTCOMES))]
     pub outcomes: Vec<Outcome>,
@@ -195,13 +234,12 @@ pub(crate) struct Setup {
     /// Discussion rounds. Defaults to 6. With 0 people answer once and never talk.
     #[schemars(range(max = limits::ROUNDS))]
     pub rounds: Option<u32>,
-    /// Model endpoint, by id or exact name. May be left out when only one is set up.
+    /// Endpoint, by id or exact name. Needed when there are several.
     pub provider: Option<String>,
-    /// Model to use. Defaults to the endpoint’s default model.
+    /// Defaults to the endpoint’s default model.
     #[schemars(length(max = limits::MODEL))]
     pub model: Option<String>,
-    /// Statement that support is measured against. Written by the
-    /// model from the question when left out.
+    /// Statement that support is measured against. The model writes it when left out.
     #[schemars(length(max = limits::STATEMENT))]
     pub proposition: Option<String>,
     /// Sampling temperature. Defaults to 0.8.
@@ -220,12 +258,13 @@ pub(crate) struct Setup {
     pub seed: Option<u32>,
 }
 
-/// How long `simulate` waits.
+/// How long a call waits for a run. Used together with [`Setup`], [`Run`] or [`Get`].
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct Wait {
-    /// Longest to wait for the run, in seconds. Defaults to 45. The run goes on after that.
+    /// Longest to wait for the run, in seconds. Defaults to 45. 0 returns at once. If your
+    /// client gives up first, only the reply is lost: the run goes on.
     #[schemars(range(max = MAX_WAIT))]
-    pub timeout_seconds: Option<u32>,
+    pub wait_seconds: Option<u32>,
 }
 
 /// Parts of a setup that change. Every field left out stays as it is.
@@ -291,6 +330,8 @@ pub(crate) struct Target {
     pub name: Option<String>,
     /// Space to move it to, by id or exact name.
     pub space: Option<String>,
+    /// Needed when a new setup would delete what a failed or cancelled run collected.
+    pub discard_previous: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -300,7 +341,7 @@ pub(crate) struct Duplicate {
     /// Name of the copy. Defaults to the original name with “copy”.
     #[schemars(length(max = limits::SIMULATION_NAME))]
     pub name: Option<String>,
-    /// What to change in the copy. Same fields and shapes as in update_simulation.
+    /// What to change in the copy.
     pub changes: Option<Changes>,
 }
 
@@ -308,8 +349,8 @@ pub(crate) struct Duplicate {
 pub(crate) struct Estimate {
     /// A simulation that exists. Give this or `setup`.
     pub id: Option<String>,
-    /// A setup that is not saved, with the arguments of create_simulation except `space`,
-    /// `name` and `idempotency_key`.
+    /// A setup that is not saved: the arguments of create_simulation except `space`, `name`
+    /// and `idempotency_key`.
     pub setup: Option<Setup>,
 }
 
@@ -323,12 +364,7 @@ pub(crate) struct ById {
 pub(crate) struct Run {
     /// Simulation id.
     pub id: String,
-    /// Wait for the run and return its results. Defaults to true.
-    pub wait: Option<bool>,
-    /// Longest to wait, in seconds. Defaults to 45. The run goes on after that.
-    #[schemars(range(max = MAX_WAIT))]
-    pub timeout_seconds: Option<u32>,
-    /// Needed when a failed or cancelled run left results: they are deleted.
+    /// Needed when running again would delete what a failed or cancelled run collected.
     pub discard_previous: Option<bool>,
 }
 
@@ -336,9 +372,8 @@ pub(crate) struct Run {
 pub(crate) struct Get {
     /// Simulation id.
     pub id: String,
-    /// Longest to wait while it is running, in seconds. Defaults to 45. 0 returns at once.
-    #[schemars(range(max = MAX_WAIT))]
-    pub wait_seconds: Option<u32>,
+    /// Return the setup also while it is running.
+    pub setup: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize, JsonSchema)]
@@ -365,11 +400,12 @@ pub(crate) struct Transcript {
     /// Only this round. 0 is the first answers.
     #[schemars(range(max = limits::ROUNDS))]
     pub round: Option<u32>,
-    /// Only posts by this person, by exact name.
-    pub agent: Option<String>,
+    /// Only posts by this person, by exact name or author_id.
+    pub author: Option<String>,
     /// Only this theme, by title or theme id, or `other` for posts without one.
     pub theme: Option<String>,
-    /// Posts to return. Defaults to 20.
+    /// Posts to return. Defaults to 20. Long posts make a page end sooner: go on from
+    /// next_offset.
     #[schemars(range(min = 1, max = 200))]
     pub limit: Option<u32>,
     /// Posts to skip.

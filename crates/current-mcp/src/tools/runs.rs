@@ -10,16 +10,18 @@ use super::{
     providers::find_provider,
     reply,
     setup::{config_from, config_out, problems},
-    simulations::{cost, earlier, make, problem_lines, provider_of, run_data, undo, warning_lines},
+    simulations::{
+        KEEP, cost, earlier, make, problem_lines, provider_of, run_again, run_data, undo,
+        warning_lines,
+    },
     spaces::space_names,
-    word,
 };
 use crate::{
     error::ToolError,
     input::{self, DEFAULT_WAIT, MAX_WAIT},
     ledger::{already_completed, already_running},
     output,
-    render::{self, line, quoted},
+    render::{self, line, quoted, word},
     server::Server,
 };
 
@@ -65,12 +67,12 @@ pub(super) fn cost_text(estimate: &output::Cost, usage: &output::Usage) -> Strin
     )
 }
 
-fn seconds(argument: &str, wanted: Option<u32>) -> Result<u32, ToolError> {
+fn seconds(wanted: Option<u32>) -> Result<u32, ToolError> {
     match wanted {
         None => Ok(DEFAULT_WAIT),
         Some(wanted) if wanted <= MAX_WAIT => Ok(wanted),
         Some(_) => Err(ToolError::field(
-            argument,
+            "wait_seconds",
             format!("Wait at most {MAX_WAIT} seconds. Call get_simulation to wait longer."),
         )),
     }
@@ -137,10 +139,24 @@ async fn follow(
 /// How a call to `run_simulation` or `simulate` came to its run.
 struct Followed {
     state: RunState,
-    /// Seconds waited. `None` when the call did not wait.
-    waited: Option<u32>,
+    /// Seconds waited at most.
+    waited: u32,
     /// An idempotency key led to a simulation that was already there.
     existed: bool,
+    /// The space of the simulation is new.
+    space_created: bool,
+}
+
+fn space_of(
+    server: &Server,
+    simulation: &current_core::Simulation,
+) -> Result<output::Ref, ToolError> {
+    Ok(output::Ref {
+        name: space_names(server)?
+            .remove(&simulation.space_id)
+            .unwrap_or_default(),
+        id: simulation.space_id.clone(),
+    })
 }
 
 /// The result of `run_simulation` and `simulate`.
@@ -149,6 +165,7 @@ fn run_reply(server: &Server, followed: &Followed) -> Result<Reply, ToolError> {
         state,
         waited,
         existed,
+        space_created,
     } = followed;
     let simulation = server.core.simulation(&state.id)?;
     let status = simulation.status;
@@ -172,16 +189,19 @@ fn run_reply(server: &Server, followed: &Followed) -> Result<Reply, ToolError> {
             }
         )),
         SimulationStatus::Draft => Some("Call run_simulation to run it.".to_owned()),
-        SimulationStatus::Failed => Some("Check the endpoint with test_provider. get_results shows what was collected; run_simulation starts again from the beginning.".to_owned()),
-        SimulationStatus::Cancelled => {
-            Some("run_simulation starts again from the beginning.".to_owned())
-        }
+        SimulationStatus::Failed => Some(format!(
+            "Check the endpoint with test_provider. {}",
+            run_again(server, &simulation)?
+        )),
+        SimulationStatus::Cancelled => Some(run_again(server, &simulation)?),
         SimulationStatus::Completed => None,
     };
     let result = output::RunResult {
         id: state.id.clone(),
         name: simulation.name.clone(),
-        status: render::status(status).to_owned(),
+        space: space_of(server, &simulation)?,
+        space_created: *space_created,
+        status: status.into(),
         finished: !matches!(status, SimulationStatus::Running | SimulationStatus::Draft),
         existed: *existed,
         progress: progress_out(state),
@@ -196,7 +216,9 @@ fn run_reply(server: &Server, followed: &Followed) -> Result<Reply, ToolError> {
     let name = line(&result.name);
     let id = &result.id;
     let notes = format!(
-        "{}\n{}",
+        "\nIn the {}space “{}”.{}\n{}",
+        if *space_created { "new " } else { "" },
+        line(&result.space.name),
         warning_lines(&result.setup_warnings),
         cost_text(&result.estimate, &result.usage)
     );
@@ -218,24 +240,24 @@ fn run_reply(server: &Server, followed: &Followed) -> Result<Reply, ToolError> {
             None => failed,
         });
     }
-    let body = match (&result.summary, waited) {
-        (_, waited) if running => {
+    let body = match &result.summary {
+        _ if running => {
             let lead = match waited {
-                Some(seconds) if *seconds > 0 => format!("Still running after {seconds} s"),
-                _ => "Running".to_owned(),
+                0 => "Running".to_owned(),
+                seconds => format!("Still running after {seconds} s"),
             };
             format!(
                 "{lead}: “{name}”, id `{id}`. {} ({:.0}%).",
                 result.progress.message, result.progress.percent
             )
         }
-        (Some(summary), _) => format!(
+        Some(summary) => format!(
             "{}\nId `{id}`. get_transcript shows what was said.",
-            render::summary_text(&result.name, status, summary)
+            render::summary_text(&result.name, status.into(), summary)
         ),
-        (None, _) => format!(
+        None => format!(
             "“{name}” (id `{id}`) is {} and has no answers.",
-            result.status
+            word(result.status)
         ),
     };
     let next = result
@@ -255,17 +277,24 @@ fn begin(server: &Server, id: &str, discard: bool) -> Result<RunState, ToolError
         SimulationStatus::Running => return Err(already_running()),
         _ => {}
     }
-    if !discard && let Some(what) = run_data(server, &simulation)? {
+    let previous = run_data(server, &simulation)?;
+    if !discard && let Some(what) = &previous {
         return Err(ToolError::field(
             "discard_previous",
             format!("Running again deletes {what}. Pass true to agree."),
         )
-        .next("Read what is there with get_results, or keep it by running a copy made with duplicate_simulation."));
+        .next(KEEP));
     }
     server.start(&simulation).map_err(|error| {
         if error.is_about_arguments() {
-            error
-                .next("Fix these arguments with update_simulation, then call run_simulation again.")
+            error.next(format!(
+                "Fix these arguments with update_simulation{}, then call run_simulation again.",
+                if previous.is_some() {
+                    " and discard_previous: true"
+                } else {
+                    ""
+                }
+            ))
         } else {
             error
         }
@@ -275,54 +304,48 @@ fn begin(server: &Server, id: &str, discard: bool) -> Result<RunState, ToolError
 pub(super) async fn run(
     server: &Server,
     args: input::Run,
+    wait: input::Wait,
     context: &Context,
 ) -> Result<Reply, ToolError> {
-    let seconds = seconds("timeout_seconds", args.timeout_seconds)?;
+    let seconds = seconds(wait.wait_seconds)?;
     let discard = args.discard_previous.unwrap_or(false);
     let id = args.id;
-    let state = {
+    {
         let id = id.clone();
-        blocking(server, move |server| begin(server, &id, discard)).await?
-    };
-    let followed = if args.wait.unwrap_or(true) {
-        Followed {
-            state: follow(server, &id, seconds, context).await?,
-            waited: Some(seconds),
-            existed: false,
-        }
-    } else {
-        Followed {
-            state,
-            waited: None,
-            existed: false,
-        }
+        blocking(server, move |server| begin(server, &id, discard)).await?;
+    }
+    let followed = Followed {
+        state: follow(server, &id, seconds, context).await?,
+        waited: seconds,
+        existed: false,
+        space_created: false,
     };
     blocking(server, move |server| run_reply(server, &followed)).await
 }
 
 /// Makes and starts the simulation, or finds the one an earlier call with the same key
-/// made. Returns its id and whether it was there.
+/// made. Returns its id, whether it was there and whether its space is new.
 fn set_going(
     server: &Server,
     place: &input::Place,
     setup: &input::Setup,
-) -> Result<(String, bool), ToolError> {
+) -> Result<(String, bool, bool), ToolError> {
     let _turn = place.idempotency_key.is_some().then(|| server.creating());
     if let Some(simulation) = earlier(server, place)? {
-        return Ok((simulation.id, true));
+        return Ok((simulation.id, true, false));
     }
     let provider = find_provider(server, setup.provider.as_deref())?;
     let made = make(server, place, config_from(setup, Some(provider.id)))?;
     let id = made.simulation.id.clone();
     if !made.created {
         // Another process used the same key a moment ago.
-        return Ok((id, true));
+        return Ok((id, true, made.space_created));
     }
     if let Err(error) = server.start(&made.simulation) {
         undo(server, &made)?;
         return Err(error);
     }
-    Ok((id, false))
+    Ok((id, false, made.space_created))
 }
 
 pub(super) async fn simulate(
@@ -332,16 +355,18 @@ pub(super) async fn simulate(
     wait: input::Wait,
     context: &Context,
 ) -> Result<Reply, ToolError> {
-    let seconds = seconds("timeout_seconds", wait.timeout_seconds)?;
+    let seconds = seconds(wait.wait_seconds)?;
     // Cancelled before anything was made: leave no trace.
     if context.ct.is_cancelled() {
         return Err(ToolError::new("The request was cancelled."));
     }
-    let (id, existed) = blocking(server, move |server| set_going(server, &place, &setup)).await?;
+    let (id, existed, space_created) =
+        blocking(server, move |server| set_going(server, &place, &setup)).await?;
     let followed = Followed {
         state: follow(server, &id, seconds, context).await?,
-        waited: Some(seconds),
+        waited: seconds,
         existed,
+        space_created,
     };
     blocking(server, move |server| run_reply(server, &followed)).await
 }
@@ -349,11 +374,13 @@ pub(super) async fn simulate(
 pub(super) async fn get_simulation(
     server: &Server,
     args: input::Get,
+    wait: input::Wait,
     context: &Context,
 ) -> Result<Reply, ToolError> {
-    let seconds = seconds("wait_seconds", args.wait_seconds)?;
+    let seconds = seconds(wait.wait_seconds)?;
+    let with_setup = args.setup.unwrap_or(false);
     let state = follow(server, &args.id, seconds, context).await?;
-    blocking(server, move |server| detail(server, &state)).await
+    blocking(server, move |server| detail(server, &state, with_setup)).await
 }
 
 /// The setup in words, for clients that show only the text.
@@ -410,10 +437,11 @@ fn setup_text(config: &output::Config) -> String {
     text
 }
 
-fn detail(server: &Server, state: &RunState) -> Result<Reply, ToolError> {
+/// While a run is going on, whoever polls has seen its setup, so that comes on request only.
+fn detail(server: &Server, state: &RunState, with_setup: bool) -> Result<Reply, ToolError> {
     let simulation = server.core.simulation(&state.id)?;
     let provider = provider_of(server, &simulation.config)?;
-    let status = render::status(simulation.status);
+    let status = simulation.status;
     let estimate = server.core.estimate(simulation.config.clone())?;
     let problems = if simulation.status == SimulationStatus::Draft {
         problems(&estimate)
@@ -422,22 +450,25 @@ fn detail(server: &Server, state: &RunState) -> Result<Reply, ToolError> {
     };
     let next = match simulation.status {
         SimulationStatus::Draft if !problems.is_empty() => {
-            "Fix the problems with update_simulation."
+            "Fix the problems with update_simulation.".to_owned()
         }
-        SimulationStatus::Draft => "Call run_simulation to run it.",
-        SimulationStatus::Running => WAIT_MORE,
-        SimulationStatus::Completed => "Call get_results.",
-        SimulationStatus::Failed | SimulationStatus::Cancelled => {
-            "get_results shows what was collected. run_simulation starts again from the beginning."
-        }
+        SimulationStatus::Draft => "Call run_simulation to run it.".to_owned(),
+        SimulationStatus::Running => WAIT_MORE.to_owned(),
+        SimulationStatus::Completed => "Call get_results.".to_owned(),
+        SimulationStatus::Failed | SimulationStatus::Cancelled => format!(
+            "get_results shows what was collected. {}",
+            run_again(server, &simulation)?
+        ),
     };
     let progress = progress_out(state);
-    let config = config_out(&simulation);
+    let config =
+        (with_setup || status != SimulationStatus::Running).then(|| config_out(&simulation));
     let estimate = cost(&estimate);
     let usage = usage_out(&simulation.usage);
     let mut text = format!(
-        "“{}” is {status}. Id `{}`.",
+        "“{}” is {}. Id `{}`.",
         line(&simulation.name),
+        word(status),
         simulation.id,
     );
     if simulation.status == SimulationStatus::Running {
@@ -452,7 +483,9 @@ fn detail(server: &Server, state: &RunState) -> Result<Reply, ToolError> {
     if let Some(said) = &simulation.remote_text {
         text.push_str(&format!("\n\n{}\n", quoted([said])));
     }
-    text.push_str(&setup_text(&config));
+    if let Some(config) = &config {
+        text.push_str(&setup_text(config));
+    }
     text.push_str(&format!("\n\n{}", cost_text(&estimate, &usage)));
     if !problems.is_empty() {
         text.push_str(&format!(
@@ -466,13 +499,8 @@ fn detail(server: &Server, state: &RunState) -> Result<Reply, ToolError> {
         (!model.is_empty()).then_some(model)
     });
     let result = output::SimulationDetail {
-        space: output::Ref {
-            name: space_names(server)?
-                .remove(&simulation.space_id)
-                .unwrap_or_default(),
-            id: simulation.space_id.clone(),
-        },
-        status: status.to_owned(),
+        space: space_of(server, &simulation)?,
+        status: status.into(),
         finished: !matches!(
             simulation.status,
             SimulationStatus::Running | SimulationStatus::Draft
@@ -490,7 +518,7 @@ fn detail(server: &Server, state: &RunState) -> Result<Reply, ToolError> {
         revision: simulation.revision,
         error: simulation.error,
         untrusted_endpoint_text: simulation.remote_text,
-        next: Some(next.to_owned()),
+        next: Some(next),
         id: simulation.id,
         name: simulation.name,
     };
@@ -511,16 +539,18 @@ pub(super) async fn cancel(
         .await?;
     }
     let state = follow(server, &id, STOPPING, context).await?;
-    let status = render::status(state.status);
     let text = if state.status == SimulationStatus::Running {
         format!(
             "Asked the run `{id}` to stop. It has not confirmed yet. If the program that started it is gone, it takes up to 90 seconds until the run counts as failed.\n\nNext: {WAIT_MORE}"
         )
     } else {
-        format!("The run is {status}. What was collected is kept.")
+        format!(
+            "The run is {}. What was collected is kept.",
+            word(state.status)
+        )
     };
     let result = output::Cancelled {
-        status: status.to_owned(),
+        status: state.status.into(),
         progress: progress_out(&state),
         id,
     };
@@ -560,9 +590,9 @@ mod tests {
 
     #[test]
     fn a_call_waits_as_long_as_the_instructions_say() {
-        assert_eq!(seconds("wait_seconds", None).unwrap(), 45);
-        assert_eq!(seconds("wait_seconds", Some(0)).unwrap(), 0);
-        assert_eq!(seconds("wait_seconds", Some(600)).unwrap(), 600);
-        assert!(seconds("wait_seconds", Some(601)).is_err());
+        assert_eq!(seconds(None).unwrap(), 45);
+        assert_eq!(seconds(Some(0)).unwrap(), 0);
+        assert_eq!(seconds(Some(600)).unwrap(), 600);
+        assert!(seconds(Some(601)).is_err());
     }
 }

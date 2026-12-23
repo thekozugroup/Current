@@ -13,7 +13,10 @@ use std::{
 use current_core::{Core, Provider, ProviderDraft, ProviderKind, ProviderProbe};
 use serde_json::{Value, json};
 
-use crate::{program, render};
+use crate::{
+    program, render,
+    tools::{Miss, pick},
+};
 
 pub(crate) const HELP: &str = "\
 Set up the model endpoints that simulations run on.
@@ -381,22 +384,16 @@ fn perform(action: Action, data_dir: Option<PathBuf>) -> Result<Answer, String> 
 }
 
 fn find(core: &Core, wanted: &str) -> Result<Provider, String> {
-    let mut providers = core.providers().map_err(words)?;
-    if let Some(at) = providers.iter().position(|p| p.id == wanted) {
-        return Ok(providers.swap_remove(at));
-    }
-    providers.retain(|p| p.name == wanted.trim());
-    match (providers.pop(), providers.is_empty()) {
-        (Some(provider), true) => Ok(provider),
-        (Some(_), false) => Err(format!(
+    pick(core.providers().map_err(words)?, wanted).map_err(|miss| match miss {
+        Miss::Several => format!(
             "Several endpoints have this name. Use the id from {}.",
             program::command("providers list --json")
-        )),
-        (None, _) => Err(format!(
+        ),
+        Miss::None => format!(
             "There is no endpoint with this name. See {}.",
             program::command("providers list")
-        )),
-    }
+        ),
+    })
 }
 
 /// An endpoint for scripts. Holds no key and no header value.

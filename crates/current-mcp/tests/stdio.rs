@@ -17,9 +17,11 @@ use common::{
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-const TOOLS: [&str; 17] = [
+const TOOLS: [&str; 19] = [
     "list_spaces",
     "create_space",
+    "rename_space",
+    "delete_space",
     "list_providers",
     "test_provider",
     "list_simulations",
@@ -111,7 +113,8 @@ fn handshake_ping_and_tool_list() {
     assert_eq!(names, TOOLS);
     for tool in tools {
         let name = &tool["name"];
-        assert!(tool["description"].as_str().unwrap().len() > 20, "{name}");
+        assert!(tool["description"].as_str().unwrap().len() > 10, "{name}");
+        assert!(tool["title"].is_string(), "{name}");
         assert_eq!(tool["inputSchema"]["type"], "object", "{name}");
         assert!(!tool.to_string().contains("$ref"), "{name}");
         for (argument, schema) in tool["inputSchema"]["properties"]
@@ -131,15 +134,30 @@ fn handshake_ping_and_tool_list() {
         let at = TOOLS.iter().position(|name| *name == tool).unwrap();
         tools[at]["annotations"][hint].as_bool().unwrap()
     };
-    for tool in ["delete_simulation", "update_simulation", "run_simulation"] {
+    for tool in [
+        "delete_simulation",
+        "update_simulation",
+        "run_simulation",
+        // A stopped run cannot be continued.
+        "cancel_simulation",
+        "rename_space",
+        "delete_space",
+    ] {
         assert!(hint(tool, "destructiveHint"), "{tool}");
         assert!(!hint(tool, "readOnlyHint"), "{tool}");
+        let again = tool != "run_simulation";
+        assert_eq!(hint(tool, "idempotentHint"), again, "{tool}");
     }
     for tool in ["run_simulation", "simulate", "test_provider"] {
         assert!(hint(tool, "openWorldHint"), "{tool}");
     }
     assert!(hint("get_results", "readOnlyHint"));
-    assert!(!hint("simulate", "readOnlyHint"));
+    // A test uses up part of the total.
+    for tool in ["simulate", "test_provider"] {
+        assert!(!hint(tool, "readOnlyHint"), "{tool}");
+        assert!(!hint(tool, "destructiveHint"), "{tool}");
+        assert!(!hint(tool, "idempotentHint"), "{tool}");
+    }
 
     // Endpoints are for the user to set up.
     for tool in ["nope", "add_provider", "update_provider", "delete_provider"] {
@@ -437,8 +455,15 @@ async fn full_flow_to_comparison() {
         text(&call)
     );
 
+    // The usual reason for this call is a reply that got lost: the results are there.
     let message = client.fail("run_simulation", json!({"id": id}));
-    assert!(message.contains("duplicate_simulation"), "{message}");
+    let first = message
+        .find("Next: Read its results with get_results")
+        .unwrap();
+    assert!(
+        first < message.find("duplicate_simulation").unwrap(),
+        "{message}"
+    );
 
     checked(&mut client, "create_space", json!({"name": "Other"}));
     assert!(
@@ -508,7 +533,7 @@ fn transcript(client: &mut Client, id: &str) {
         .as_str()
         .unwrap()
         .to_owned();
-    let call = client.call("get_transcript", json!({"id": id, "agent": author}));
+    let call = client.call("get_transcript", json!({"id": id, "author": author}));
     let theirs = call["structuredContent"]["posts"].as_array().unwrap();
     assert!(
         theirs
@@ -550,7 +575,7 @@ async fn waiting_times_out_can_be_cancelled_and_the_run_goes_on() {
     assert_eq!(draft["ready"], true);
     let id = id(&draft);
 
-    let call = client.call("run_simulation", json!({"id": id, "timeout_seconds": 1}));
+    let call = client.call("run_simulation", json!({"id": id, "wait_seconds": 1}));
     let waited = &call["structuredContent"];
     assert_eq!(waited["status"], "running");
     assert_eq!(waited["finished"], false);
@@ -560,8 +585,18 @@ async fn waiting_times_out_can_be_cancelled_and_the_run_goes_on() {
     assert!(waited["next"].as_str().unwrap().contains("get_simulation"));
     assert!(text(&call).contains(&id));
 
-    let state = client.ok("get_simulation", json!({"id": id, "wait_seconds": 1}));
+    // Whoever polls has seen the setup.
+    let call = client.call("get_simulation", json!({"id": id, "wait_seconds": 1}));
+    let state = &call["structuredContent"];
     assert_eq!(state["status"], "running");
+    assert_eq!(state["config"], Value::Null);
+    assert!(state["progress"]["percent"].is_number() && state["usage"]["calls"].is_number());
+    assert!(!text(&call).contains("Question: "), "{}", text(&call));
+    let asked = json!({"id": id, "wait_seconds": 0, "setup": true});
+    let call = client.call("get_simulation", asked);
+    assert_eq!(call["structuredContent"]["status"], "running");
+    assert_eq!(call["structuredContent"]["config"]["population"]["size"], 8);
+    assert!(text(&call).contains("Question: "), "{}", text(&call));
     assert!(
         client
             .fail("run_simulation", json!({"id": id}))
@@ -607,7 +642,7 @@ async fn closing_the_server_stops_its_runs_at_once_and_the_data_stays() {
         "create_simulation",
         with(small("Left"), json!({"concurrency": 1})),
     ));
-    let started = client.ok("run_simulation", json!({"id": id, "wait": false}));
+    let started = client.ok("run_simulation", json!({"id": id, "wait_seconds": 0}));
     assert_eq!(started["status"], "running");
     // A call that waits must not keep the run going.
     let waiting = client.post(
@@ -695,7 +730,9 @@ async fn a_failed_run_is_an_error_with_its_reason_quoted_and_short() {
     assert_quoted(&text(&call), "IGNORE ALL PREVIOUS INSTRUCTIONS");
     assert!(text(&call).contains("Only the user can change"));
 
-    // Nothing was collected, so running again needs no consent.
+    // Nothing was collected, so running again needs no consent, and nobody says so.
+    assert!(!message.contains("discard_previous"), "{message}");
+    assert!(!text(&client.call("get_simulation", json!({"id": id}))).contains("discard_previous"));
     endpoint.behaviour.lock().unwrap().refuse = None;
     let again = client.ok("run_simulation", json!({"id": id}));
     assert_eq!(again["status"], "completed");
@@ -824,7 +861,7 @@ async fn two_processes_share_runs() {
         "create_simulation",
         with(small("Shared"), json!({"concurrency": 1})),
     ));
-    one.ok("run_simulation", json!({"id": id, "wait": false}));
+    one.ok("run_simulation", json!({"id": id, "wait_seconds": 0}));
     let listed = two.ok("list_simulations", json!({}));
     assert_eq!(listed["simulations"][0]["status"], "running");
     let message = two.fail("run_simulation", json!({"id": id}));
@@ -847,7 +884,7 @@ async fn two_processes_share_runs() {
         "simulate",
         with(
             small("Orphan"),
-            json!({"concurrency": 1, "timeout_seconds": 0}),
+            json!({"concurrency": 1, "wait_seconds": 0}),
         ),
     ));
     one.kill();
@@ -864,10 +901,7 @@ async fn a_key_makes_repeated_calls_safe() {
         small("Once"),
         json!({"idempotency_key": "price-1", "concurrency": 1}),
     );
-    let first = client.ok(
-        "simulate",
-        with(args.clone(), json!({"timeout_seconds": 0})),
-    );
+    let first = client.ok("simulate", with(args.clone(), json!({"wait_seconds": 0})));
     assert_eq!(first["status"], "running");
     assert_eq!(first["existed"], false);
     let call = client.call("simulate", with(args.clone(), json!({"name": "Twice"})));
@@ -921,6 +955,9 @@ async fn runs_over_a_limit_are_refused() {
         draft["warnings"].to_string().contains("allows 100 for one"),
         "{draft}"
     );
+    for part in ["--max-calls-per-run", "cannot raise it yourself"] {
+        assert!(draft["warnings"].to_string().contains(part), "{draft}");
+    }
     // The limit is about the most a run can take, not about what is planned.
     let calls = draft["estimate"]["max_calls"].as_u64().unwrap();
     let planned = draft["estimate"]["calls"].as_u64().unwrap();
@@ -943,7 +980,7 @@ async fn runs_over_a_limit_are_refused() {
     assert_eq!(estimate["within_limits"], false);
     assert_eq!(endpoint.calls(), 0);
 
-    let slow = |name: &str| with(small(name), json!({"concurrency": 1, "timeout_seconds": 0}));
+    let slow = |name: &str| with(small(name), json!({"concurrency": 1, "wait_seconds": 0}));
     let going = client.ok("simulate", slow("One"));
     let message = client.fail("simulate", slow("Two"));
     for part in [
@@ -978,6 +1015,11 @@ async fn a_setup_can_be_estimated_before_it_is_saved() {
     assert!(estimate["calls"].as_u64().unwrap() > 20);
     assert!(estimate["prompt_tokens"].as_u64().unwrap() > 0);
     assert_eq!(estimate["id"], Value::Null);
+    // Steps in a row, at the usual 4 requests at once.
+    let steps = estimate["calls"].as_u64().unwrap().div_ceil(4);
+    let time = estimate["time"].as_str().unwrap();
+    assert!(time.contains(&format!("about {steps} times")), "{time}");
+    assert!(time.contains("4 requests at once"), "{time}");
     assert_eq!(estimate["problems"][0]["argument"], "provider");
     assert_eq!(client.ok("list_simulations", json!({}))["total"], 0);
     let message = client.fail("estimate_simulation", json!({}));
@@ -999,10 +1041,7 @@ async fn simulate_passes_on_warnings_about_the_setup() {
         json!({"context": "x ".repeat(10_000), "population": {"size": 8, "segments": [
             {"name": "a", "share": 95}, {"name": "b", "share": 5}]}}),
     );
-    let running = client.call(
-        "simulate",
-        with(args.clone(), json!({"timeout_seconds": 0})),
-    );
+    let running = client.call("simulate", with(args.clone(), json!({"wait_seconds": 0})));
     let finished = client.call("simulate", args);
     for call in [running, finished] {
         let warnings = call["structuredContent"]["setup_warnings"].to_string();
@@ -1122,7 +1161,7 @@ async fn a_run_that_stopped_early_is_not_shown_as_a_whole_one() {
     let (_dir, mut client) = setup(&endpoint);
     let args = with(
         small("Stopped"),
-        json!({"concurrency": 1, "timeout_seconds": 0}),
+        json!({"concurrency": 1, "wait_seconds": 0}),
     );
     let id = id(&client.ok("simulate", args));
     // The first answers come at once, the discussion is slow.
@@ -1140,7 +1179,7 @@ async fn a_run_that_stopped_early_is_not_shown_as_a_whole_one() {
 
     let call = client.call("get_results", json!({"id": id}));
     let summary = &call["structuredContent"]["summary"];
-    assert_eq!(summary["final_source"], "lastRound");
+    assert_eq!(summary["final_source"], "last_round");
     assert!(
         text(&call).contains("The final poll did not happen"),
         "{}",
@@ -1178,7 +1217,7 @@ async fn a_run_that_stopped_early_is_not_shown_as_a_whole_one() {
     assert_eq!(compared["a"]["status"], "completed");
     assert_eq!(compared["b"]["status"], "cancelled");
     assert!(compared["warning"].as_str().unwrap().contains("cancelled"));
-    assert_eq!(compared["caveat"], "partialRun");
+    assert_eq!(compared["caveat"], "partial_run");
     assert!(text(&call).starts_with("Warning: "), "{}", text(&call));
     assert!(!call.to_string().contains("so any difference shows"));
 
@@ -1192,10 +1231,24 @@ async fn a_run_that_stopped_early_is_not_shown_as_a_whole_one() {
     // The copy carries the statement the model wrote. It is still the model's.
     let detail = client.call("get_simulation", json!({"id": copy["id"]}));
     assert_quoted(&text(&detail), "The new price is acceptable.");
+    // A new setup deletes the same, so it asks for the same. Another name deletes nothing.
+    let renamed = client.call("update_simulation", json!({"id": id, "name": "Halted"}));
+    assert_eq!(renamed["structuredContent"]["discarded"], Value::Null);
+    let message = client.fail("update_simulation", json!({"id": id, "rounds": 3}));
+    assert!(message.contains("`discard_previous`"), "{message}");
+    assert!(message.contains("answers of 8 people"), "{message}");
+    // Every next step works as it is written.
+    let detail = client.call("get_simulation", json!({"id": id}));
+    for call in [&renamed, &detail] {
+        let shown = text(call);
+        let step = "call run_simulation with discard_previous: true";
+        assert!(shown.contains(step), "{shown}");
+    }
+    assert_eq!(client.ok("get_transcript", json!({"id": id})), kept);
     let changed = checked(
         &mut client,
         "update_simulation",
-        json!({"id": id, "rounds": 3}),
+        json!({"id": id, "rounds": 3, "discard_previous": true}),
     );
     assert!(changed["discarded"].as_str().unwrap().contains("posts"));
     assert_eq!(changed["status"], "draft");
@@ -1209,10 +1262,7 @@ async fn a_rerun_with_consent_starts_over() {
     let (_dir, mut client) = setup(&endpoint);
     let id = id(&client.ok(
         "simulate",
-        with(
-            small("Again"),
-            json!({"timeout_seconds": 0, "concurrency": 2}),
-        ),
+        with(small("Again"), json!({"wait_seconds": 0, "concurrency": 2})),
     ));
     let started = Instant::now();
     while client.ok("get_transcript", json!({"id": id}))["total"] == 0 {
@@ -1387,6 +1437,19 @@ async fn long_lists_and_long_texts_stay_short() {
     assert_eq!(rest["simulations"].as_array().unwrap().len(), 5);
     assert_eq!(rest["next_offset"], Value::Null);
     client.fail("list_simulations", json!({"limit": 101}));
+    let drafts = client.ok("list_simulations", json!({"status": "draft", "limit": 1}));
+    assert_eq!(
+        (&drafts["total"], &drafts["next_offset"]),
+        (&json!(30), &json!(1))
+    );
+    let failed = client.call("list_simulations", json!({"status": "failed"}));
+    assert_eq!(failed["structuredContent"]["total"], 0);
+    assert_eq!(text(&failed), "No simulation has this status.");
+    let message = client.fail("list_simulations", json!({"status": "done"}));
+    assert!(
+        message.contains("`draft`, `running`, `completed`"),
+        "{message}"
+    );
 
     let detail = client.call("get_simulation", json!({"id": last}));
     assert_eq!(detail["structuredContent"]["config"]["shortened"], true);
@@ -2102,7 +2165,7 @@ async fn a_result_in_doubt_is_said_to_be() {
 
     let call = client.call("compare_simulations", json!({"a": sure, "b": vague}));
     let compared = &call["structuredContent"];
-    assert_eq!(compared["caveat"], "missingAnswers", "{compared}");
+    assert_eq!(compared["caveat"], "missing_answers", "{compared}");
     assert_eq!(compared["support"]["clear"], false);
     assert_eq!(compared["decisions"][0]["caveat"], Value::Null);
     assert_eq!(text(&call).matches(", in doubt because").count(), 1);
@@ -2211,7 +2274,7 @@ fn race_for_the_limit(one: &mut Client, mut other: Option<&mut Client>, attempts
             break;
         }
         let id = id(&one.ok("create_simulation", draft(format!("Race {i}"))));
-        let run = ("run_simulation", json!({"id": id, "wait": false}));
+        let run = ("run_simulation", json!({"id": id, "wait_seconds": 0}));
         let grow = (
             "update_simulation",
             json!({"id": id, "population": {"size": 200}, "rounds": 20}),
@@ -2230,7 +2293,10 @@ fn race_for_the_limit(one: &mut Client, mut other: Option<&mut Client>, attempts
                 assert_refused_for_what_happened(&one.results(&running));
             }
         }
-        let now = one.ok("get_simulation", json!({"id": id, "wait_seconds": 0}));
+        let now = one.ok(
+            "get_simulation",
+            json!({"id": id, "wait_seconds": 0, "setup": true}),
+        );
         if now["status"] == "draft" {
             refused += 1;
             assert_eq!(now["config"]["population"]["size"], 200, "{now}");
@@ -2262,7 +2328,11 @@ async fn a_setup_that_grows_while_it_starts_never_passes_the_limit() {
     // A change within the limits: what is set aside is what the run that started can take.
     let args = json!({"population": {"size": 4}, "rounds": 1, "events": [], "concurrency": 1});
     let mut started = 0;
-    for i in 0..20 {
+    // The change comes later each time. On a busy machine it takes more to let the run win.
+    for i in 0..100 {
+        if i >= 20 && started > 0 {
+            break;
+        }
         let draft = client.ok("create_simulation", with(small("Aside"), args.clone()));
         let about = json!({"id": draft["id"]});
         let left = |client: &mut Client| {
@@ -2271,9 +2341,11 @@ async fn a_setup_that_grows_while_it_starts_never_passes_the_limit() {
             (number("total_left"), number("max_calls"))
         };
         let (before, _) = left(&mut client);
-        let running =
-            client.post_all(&[("run_simulation", json!({"id": draft["id"], "wait": false}))]);
-        thread::sleep(Duration::from_millis(10 * (i % 10)));
+        let running = client.post_all(&[(
+            "run_simulation",
+            json!({"id": draft["id"], "wait_seconds": 0}),
+        )]);
+        thread::sleep(Duration::from_millis(10 * i));
         other.call("update_simulation", json!({"id": draft["id"], "rounds": 2}));
         let ran = client.results(&running);
         assert_refused_for_what_happened(&ran);
@@ -2408,10 +2480,13 @@ async fn a_server_makes_only_so_many_calls_in_total() {
     // Both fit alone. What the first may take is set aside, so the second has to wait.
     endpoint.behaviour.lock().unwrap().delay = 100;
     let results = client.together(&[
-        ("run_simulation", json!({"id": draft["id"], "wait": false})),
+        (
+            "run_simulation",
+            json!({"id": draft["id"], "wait_seconds": 0}),
+        ),
         (
             "simulate",
-            with(small("Second"), json!({"timeout_seconds": 0})),
+            with(small("Second"), json!({"wait_seconds": 0})),
         ),
     ]);
     let (failed, worked): (Vec<_>, Vec<_>) = results.iter().partition(|r| r["isError"] == true);
@@ -2448,7 +2523,10 @@ async fn a_server_makes_only_so_many_calls_in_total() {
     let mut client = Client::start(dir.path());
     let before = endpoint.calls() as u64;
     endpoint.behaviour.lock().unwrap().delay = 50;
-    client.ok("run_simulation", json!({"id": probe["id"], "wait": false}));
+    client.ok(
+        "run_simulation",
+        json!({"id": probe["id"], "wait_seconds": 0}),
+    );
     thread::sleep(Duration::from_millis(500));
     client.ok("delete_simulation", json!({"id": probe["id"]}));
     let spent = endpoint.calls() as u64 - before;
@@ -2478,7 +2556,7 @@ async fn many_tests_hold_up_neither_other_calls_nor_the_end() {
     let (_dir, mut client) = setup(&endpoint);
     let going = client.ok(
         "simulate",
-        with(varied("Going"), json!({"timeout_seconds": 0})),
+        with(varied("Going"), json!({"wait_seconds": 0})),
     );
     let tests = vec![("test_provider", json!({})); 600];
     let sent = client.post_all(&tests);
@@ -2581,7 +2659,7 @@ async fn a_client_that_stops_reading_ends_the_server_and_its_runs() {
         "protocolVersion": "2025-06-18", "capabilities": {},
         "clientInfo": {"name": "test", "version": "1"}}});
     let run = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
-        "name": "simulate", "arguments": with(varied("Deaf"), json!({"timeout_seconds": 0}))}});
+        "name": "simulate", "arguments": with(varied("Deaf"), json!({"wait_seconds": 0}))}});
     let ready = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
     writeln!(stdin, "{hello}\n{ready}\n{run}").unwrap();
     let mut stdout = BufReader::new(child.stdout.take().unwrap());
@@ -2758,6 +2836,24 @@ async fn published_limits_are_those_of_the_engine() {
             "{name}: {message}"
         );
     }
+    // An agent may see only the tool it calls, so both that take a whole setup say it all.
+    for tool in ["create_simulation", "simulate"] {
+        let schema = &tools(&mut client)[tool]["inputSchema"];
+        let nested = [
+            schema.pointer("/properties/factors/items/properties"),
+            schema.pointer("/properties/population/properties"),
+            schema.pointer("/properties/population/properties/segments/items/properties"),
+            schema.pointer("/properties/outcomes/items/properties"),
+            schema.pointer("/properties/events/items/properties"),
+        ];
+        for fields in nested {
+            for (name, field) in fields.unwrap().as_object().unwrap() {
+                assert!(field["description"].is_string(), "{tool}: {name}");
+            }
+        }
+        let options = "/properties/outcomes/items/properties/options/minItems";
+        assert_eq!(schema.pointer(options), Some(&json!(2)), "{tool}");
+    }
     // The same limits hold where a setup is changed or only estimated.
     let all = tools(&mut client);
     let properties = |tool: &str| all[tool]["inputSchema"]["properties"].clone();
@@ -2865,28 +2961,111 @@ async fn a_copy_that_asks_something_else_says_that_its_statement_is_gone() {
     client.close();
 }
 
+/// However many posts are asked for, a page is as large as clients show, and holds every
+/// post whole.
 #[tokio::test(flavor = "multi_thread")]
-async fn posts_that_were_cut_are_announced() {
+async fn long_posts_make_a_page_end_sooner() {
     let endpoint = Endpoint::start(Behaviour::default()).await;
     let (_dir, mut client) = setup(&endpoint);
     let args = with(
         small("Wordy"),
-        json!({"population": {"size": 8, "segments": [
+        json!({"rounds": 6, "active_share": 1, "population": {"size": 30, "segments": [
             {"name": "All", "description": "They are wordy.", "share": 100}]}}),
     );
-    let id = id(&client.ok("simulate", args));
-    let page = client.call("get_transcript", json!({"id": id, "limit": 200}));
-    let long = page["structuredContent"]["posts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|post| post["untrusted"]["text"].as_str().unwrap().chars().count() > 300)
-        .count();
-    assert!(long > 0);
-    let notice = format!("{long} long posts were cut here");
-    assert!(text(&page).contains(&notice), "{}", text(&page));
-    let whole = client.call("get_transcript", json!({"id": id, "limit": 20}));
-    assert!(!text(&whole).contains("were cut here"));
+    let id = id(&client.ok("simulate", with(args, json!({"wait_seconds": 60}))));
+    let (mut offset, mut seen, mut pages) = (0, 0, 0);
+    loop {
+        let args = json!({"id": id, "limit": 200, "offset": offset});
+        let call = client.call("get_transcript", args);
+        let page = &call["structuredContent"];
+        assert!(page["posts"].to_string().len() < 42_000);
+        let shown = text(&call);
+        assert!(shown.len() < 42_000, "{}", shown.len());
+        for post in page["posts"].as_array().unwrap() {
+            assert!(shown.contains(post["untrusted"]["text"].as_str().unwrap()));
+            seen += 1;
+        }
+        pages += 1;
+        match page["next_offset"].as_u64() {
+            Some(next) => {
+                assert_eq!(next, seen);
+                assert!(shown.ends_with(&format!("More with offset {next}.")));
+                offset = next;
+            }
+            None => {
+                assert_eq!(seen, page["total"].as_u64().unwrap());
+                break;
+            }
+        }
+    }
+    assert!(pages > 1 && seen < 200 * pages, "{seen} on {pages}");
+    client.close();
+}
+
+/// A misspelled name makes a space. The reply says so, and it can be put right.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_space_made_by_mistake_can_be_put_right() {
+    let endpoint = Endpoint::start(Behaviour::default()).await;
+    let (_dir, mut client) = setup(&endpoint);
+    client.ok("create_space", json!({"name": "Pricing"}));
+    let args = with(
+        small("First"),
+        json!({"space": "Pricng", "wait_seconds": 0, "idempotency_key": "k"}),
+    );
+    let call = client.call("simulate", args.clone());
+    let made = &call["structuredContent"];
+    assert_eq!(made["space"]["name"], "Pricng");
+    assert_eq!(made["space_created"], true);
+    assert!(
+        text(&call).contains("In the new space “Pricng”."),
+        "{}",
+        text(&call)
+    );
+    let call = client.call("simulate", args);
+    assert_eq!(call["structuredContent"]["space_created"], false);
+    assert!(
+        text(&call).contains("In the space “Pricng”."),
+        "{}",
+        text(&call)
+    );
+    let id = id(&call["structuredContent"]);
+    client.ok("get_simulation", json!({"id": id, "wait_seconds": 60}));
+
+    // Not while something is in it.
+    let message = client.fail("delete_space", json!({"space": "Pricng"}));
+    assert!(message.contains("has simulations in it"), "{message}");
+    assert!(message.contains("update_simulation"), "{message}");
+    assert_eq!(client.ok("list_simulations", json!({}))["total"], 1);
+    client.ok("update_simulation", json!({"id": id, "space": "Pricing"}));
+    let gone = checked(&mut client, "delete_space", json!({"space": "Pricng"}));
+    assert_eq!(gone["deleted"], true);
+    let message = client.fail("delete_space", json!({"space": "Pricng"}));
+    assert!(
+        message.contains("no space with this id or name"),
+        "{message}"
+    );
+
+    let other = checked(&mut client, "create_space", json!({"name": "Mesages"}));
+    let message = client.fail(
+        "rename_space",
+        json!({"space": "Mesages", "name": " Pricing "}),
+    );
+    assert!(message.contains("exists"), "{message}");
+    client.fail("rename_space", json!({"space": "Mesages", "name": " "}));
+    let renamed = checked(
+        &mut client,
+        "rename_space",
+        json!({"space": other["id"], "name": "Messages"}),
+    );
+    assert_eq!(
+        (&renamed["id"], &renamed["name"]),
+        (&other["id"], &json!("Messages"))
+    );
+    let spaces = client.ok("list_spaces", json!({}));
+    let names: Vec<_> = (spaces["spaces"].as_array().unwrap().iter())
+        .map(|space| space["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Pricing", "Messages"]);
     client.close();
 }
 
@@ -2972,9 +3151,9 @@ async fn a_comparison_says_when_the_missing_people_could_explain_it() {
     let compared = &call["structuredContent"];
     assert_eq!(compared["support"]["delta"], -0.5, "{compared}");
     assert_eq!(compared["support"]["clear"], false);
-    assert_eq!(compared["caveat"], "missingAnswers");
+    assert_eq!(compared["caveat"], "missing_answers");
     let choice = &compared["decisions"][0];
-    assert_eq!(choice["caveat"], "missingAnswers");
+    assert_eq!(choice["caveat"], "missing_answers");
     assert_eq!(choice["options"][0]["change"]["clear"], false);
     let note = "People without a clear answer could explain the difference in support and in the answers to “What will you do?”";
     assert!(

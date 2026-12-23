@@ -1,46 +1,63 @@
 //! Reading results: metrics, posts and comparisons.
 
-use current_core::{ComparisonCaveat, PostsRequest, SimulationStatus};
+use current_core::{PostsRequest, SimulationStatus};
 use serde_json::Value;
 
 use super::{
     Reply, reply,
     runs::{WAIT_MORE, cost_text, usage_out},
-    simulations::cost,
+    simulations::{cost, run_again},
 };
 use crate::{
     error::ToolError,
-    input, output,
-    render::{self, BASIS, clip, line, percent, points, quoted},
+    input,
+    output::{self, Caveat},
+    render::{self, BASIS, line, percent, points, quoted, word},
     server::Server,
 };
 
-/// Posts on a page, and the page size up to which every post is shown whole.
+/// Posts on a page.
 const PAGE: u32 = 20;
-/// Longest post in the text of a larger page.
-const POST_SHOWN: usize = 300;
+/// Most bytes of posts on a page. Claude Code, for one, shows a result up to 50,000
+/// characters or 25,000 tokens. Bytes, because one character of some scripts is a token.
+const PAGE_BYTES: usize = 40_000;
+
+/// The posts that fit on one page, but at least one.
+fn fitting(posts: Vec<output::Post>) -> Vec<output::Post> {
+    let mut size = 0;
+    let fits = posts.iter().take_while(|post| {
+        let first = size == 0;
+        size += serde_json::to_string(post).map_or(0, |text| text.len());
+        first || size <= PAGE_BYTES
+    });
+    let count = fits.count();
+    posts.into_iter().take(count).collect()
+}
 
 pub(super) fn get_results(server: &Server, args: input::GetResults) -> Result<Reply, ToolError> {
     let simulation = server.core.simulation(&args.id)?;
     let results = server.core.results(&args.id)?;
-    let status = render::status(simulation.status);
     let next = match (simulation.status, results.is_some()) {
         (SimulationStatus::Running, true) => Some(format!(
             "The run is still going and these numbers will change. {WAIT_MORE}"
         )),
         (SimulationStatus::Running, false) => Some(format!("Nobody has answered yet. {WAIT_MORE}")),
         (SimulationStatus::Draft, _) => Some("Call run_simulation first.".to_owned()),
-        (_, false) => Some("Nothing was collected. run_simulation starts it again.".to_owned()),
+        (_, false) => Some(format!(
+            "Nobody answered. {}",
+            run_again(server, &simulation)?
+        )),
         _ => None,
     };
     let summary = results
         .as_ref()
         .map(|results| render::summary(&simulation, results));
     let mut text = match &summary {
-        Some(summary) => render::summary_text(&simulation.name, simulation.status, summary),
+        Some(summary) => render::summary_text(&simulation.name, simulation.status.into(), summary),
         None => format!(
-            "“{}” is {status} and has no results.",
-            line(&simulation.name)
+            "“{}” is {} and has no results.",
+            line(&simulation.name),
+            word(simulation.status)
         ),
     };
     let estimate = cost(&server.core.estimate(simulation.config.clone())?);
@@ -64,7 +81,7 @@ pub(super) fn get_results(server: &Server, args: input::GetResults) -> Result<Re
         usage,
         id: simulation.id,
         name: simulation.name,
-        status: status.to_owned(),
+        status: simulation.status.into(),
         summary,
         untrusted_full: full,
         next,
@@ -84,7 +101,7 @@ pub(super) fn transcript(server: &Server, args: input::Transcript) -> Result<Rep
         .results(&args.id)?
         .map(|results| results.themes.items)
         .unwrap_or_default();
-    let agent_id = match args.agent.as_deref().map(str::trim) {
+    let agent_id = match args.author.as_deref().map(str::trim) {
         None => None,
         Some(wanted) => Some(
             server
@@ -94,8 +111,8 @@ pub(super) fn transcript(server: &Server, args: input::Transcript) -> Result<Rep
                 .into_iter()
                 .find(|a| a.id == wanted || a.name.eq_ignore_ascii_case(wanted))
                 .ok_or_else(|| {
-                    ToolError::field("agent", "Nobody in this simulation has this id or name.")
-                        .next("Read the transcript without `agent` to see who wrote.")
+                    ToolError::field("author", "Nobody in this simulation has this id or name.")
+                        .next("Read the transcript without `author` to see who wrote.")
                 })?
                 .id,
         ),
@@ -135,7 +152,6 @@ pub(super) fn transcript(server: &Server, args: input::Transcript) -> Result<Rep
                 .clone(),
         ),
     };
-    let filtered = args.round.is_some() || agent_id.is_some() || theme_id.is_some();
     let page = server.core.posts(&PostsRequest {
         id: args.id.clone(),
         round: args.round,
@@ -170,6 +186,7 @@ pub(super) fn transcript(server: &Server, args: input::Transcript) -> Result<Rep
             author_id: view.post.agent_id,
         })
         .collect();
+    let posts = fitting(posts);
     let shown = u32::try_from(posts.len()).unwrap_or(u32::MAX);
     let end = offset.saturating_add(shown);
     let next_offset = (end < page.total && shown > 0).then_some(end);
@@ -178,8 +195,6 @@ pub(super) fn transcript(server: &Server, args: input::Transcript) -> Result<Rep
         line(&simulation.name),
         page.total
     );
-    let whole = filtered || limit <= PAGE;
-    let mut cut = 0;
     let lines: Vec<_> = posts
         .iter()
         .map(|post| {
@@ -189,9 +204,6 @@ pub(super) fn transcript(server: &Server, args: input::Transcript) -> Result<Rep
                 .as_ref()
                 .map(|name| format!(" to {name}"))
                 .unwrap_or_default();
-            let said = line(&words.text);
-            let long = !whole && said.chars().count() > POST_SHOWN;
-            cut += u32::from(long);
             format!(
                 "- [round {}, stance {}, {} replies, {} agree, {} disagree] {} ({}){to}: {}",
                 post.round,
@@ -202,17 +214,12 @@ pub(super) fn transcript(server: &Server, args: input::Transcript) -> Result<Rep
                 post.disagrees,
                 words.author,
                 words.occupation,
-                if long { clip(&said, POST_SHOWN) } else { said }
+                line(&words.text)
             )
         })
         .collect();
     if !lines.is_empty() {
         text.push_str(&format!("\n\n{}", quoted(lines)));
-    }
-    if cut > 0 {
-        text.push_str(&format!(
-            "\n\n{cut} long posts were cut here. Use a filter or a limit of {PAGE} or less to read them whole."
-        ));
     }
     if let Some(next) = next_offset {
         text.push_str(&format!("\n\nMore with offset {next}."));
@@ -238,7 +245,7 @@ fn delta(change: &current_core::ShareDelta) -> output::Delta {
     }
 }
 
-fn delta_text(change: &output::Delta, caveat: Option<ComparisonCaveat>) -> String {
+fn delta_text(change: &output::Delta, caveat: Option<Caveat>) -> String {
     let side = |share: &output::Share| match share.total {
         0 => "no clear answers".to_owned(),
         _ => percent(share.share),
@@ -252,7 +259,7 @@ fn delta_text(change: &output::Delta, caveat: Option<ComparisonCaveat>) -> Strin
         points(delta),
         points(low),
         points(high),
-        if caveat == Some(ComparisonCaveat::MissingAnswers) {
+        if caveat == Some(Caveat::MissingAnswers) {
             ", in doubt because of people without a clear answer"
         } else if change.clear {
             ""
@@ -268,7 +275,7 @@ pub(super) fn compare(server: &Server, args: input::Compare) -> Result<Reply, To
         let simulation = server.core.simulation(id)?;
         let results = server.core.results(id)?;
         Ok(output::Side {
-            status: render::status(simulation.status).to_owned(),
+            status: simulation.status.into(),
             answered: results.as_ref().map_or(0, |r| r.answered),
             planned: simulation.config.population.size,
             id: simulation.id,
@@ -278,12 +285,12 @@ pub(super) fn compare(server: &Server, args: input::Compare) -> Result<Reply, To
     let (a, b) = (side(&args.a)?, side(&args.b)?);
     let partial: Vec<_> = [&a, &b]
         .into_iter()
-        .filter(|side| side.status != "completed")
+        .filter(|side| side.status != input::Status::Completed)
         .map(|side| {
             format!(
                 "“{}” is {} ({} of {} people answered)",
                 line(&side.name),
-                side.status,
+                word(side.status),
                 side.answered,
                 side.planned
             )
@@ -322,10 +329,10 @@ pub(super) fn compare(server: &Server, args: input::Compare) -> Result<Reply, To
                         change: delta(&o.change),
                     })
                     .collect(),
-                caveat: d.caveat,
+                caveat: d.caveat.map(Caveat::from),
             })
             .collect(),
-        caveat: comparison.caveat,
+        caveat: comparison.caveat.map(Caveat::from),
         note: comparison.note,
         warning,
         basis: BASIS.to_owned(),
@@ -374,4 +381,45 @@ pub(super) fn compare(server: &Server, args: input::Compare) -> Result<Reply, To
     }
     text.push_str(&format!("\n\n{}", line(&result.note)));
     reply(text, &result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn post(text: &str) -> output::Post {
+        output::Post {
+            seq: 1,
+            round: 1,
+            author_id: "a".to_owned(),
+            stance: None,
+            replies: 0,
+            agrees: 0,
+            disagrees: 0,
+            untrusted: output::PostWords {
+                author: "Ana".to_owned(),
+                occupation: "Clerk".to_owned(),
+                text: text.to_owned(),
+                reply_to: None,
+                theme: None,
+            },
+        }
+    }
+
+    #[test]
+    fn a_page_ends_before_it_is_too_large_to_show() {
+        let page = |text: String| {
+            let posts = fitting((0..200).map(|_| post(&text)).collect());
+            (posts.len(), serde_json::to_string(&posts).unwrap().len())
+        };
+        let (short, _) = page("Yes.".to_owned());
+        assert_eq!(short, 200);
+        let (long, size) = page("a".repeat(600));
+        assert!((40..100).contains(&long), "{long}");
+        assert!(size < 41_000, "{size}");
+        let (wide, _) = page("\u{6587}".repeat(600));
+        assert!(wide < long);
+        // One that is too large alone still comes, or nobody could go on.
+        assert_eq!(page("a".repeat(50_000)).0, 1);
+    }
 }

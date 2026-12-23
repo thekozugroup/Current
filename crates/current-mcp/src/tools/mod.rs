@@ -7,7 +7,7 @@ mod setup;
 mod simulations;
 mod spaces;
 
-pub(crate) use providers::{named, provider_out};
+pub(crate) use providers::{Miss, named, pick, provider_out};
 
 use rmcp::{
     RoleServer,
@@ -79,14 +79,6 @@ fn clean(value: &mut Value, foreign: bool) -> bool {
     }
 }
 
-/// The word an enum of the core serialises to.
-fn word(value: impl Serialize) -> String {
-    serde_json::to_value(value)
-        .ok()
-        .and_then(|value| value.as_str().map(str::to_owned))
-        .unwrap_or_default()
-}
-
 /// Lets the core work on the database without holding up other requests.
 async fn blocking<T: Send + 'static>(
     server: &Server,
@@ -102,14 +94,16 @@ async fn blocking<T: Send + 'static>(
         })
 }
 
+/// What a tool does to the world. Clients decide on approval prompts with it.
 #[derive(Clone, Copy)]
 enum Effect {
     Read,
-    /// Sends one request to a model endpoint and changes nothing.
+    /// Sends one request to a model endpoint, which counts against the total.
     Probe,
     /// Adds local records.
     Add,
-    /// Changes or removes local records, which cannot be undone.
+    /// Changes, ends or removes something, which cannot be undone. A second call with the same
+    /// arguments does nothing more.
     Replace,
     /// Calls the model endpoint many times and adds records.
     Run,
@@ -117,30 +111,46 @@ enum Effect {
     Rerun,
 }
 
+impl Effect {
+    fn annotations(self) -> ToolAnnotations {
+        // The others say nothing about a tool that only reads.
+        let writes = |destructive: bool, idempotent: bool| {
+            ToolAnnotations::new()
+                .read_only(false)
+                .destructive(destructive)
+                .idempotent(idempotent)
+        };
+        match self {
+            Self::Read => ToolAnnotations::new().read_only(true).open_world(false),
+            Self::Add => writes(false, false).open_world(false),
+            Self::Replace => writes(true, true).open_world(false),
+            Self::Probe | Self::Run => writes(false, false).open_world(true),
+            Self::Rerun => writes(true, false).open_world(true),
+        }
+    }
+}
+
 fn tool(
     name: &'static str,
+    title: &'static str,
     effect: Effect,
     description: &'static str,
     input: std::sync::Arc<JsonObject>,
 ) -> Tool {
-    let annotations = ToolAnnotations::new()
-        .read_only(matches!(effect, Effect::Read | Effect::Probe))
-        .destructive(matches!(effect, Effect::Replace | Effect::Rerun))
-        .open_world(matches!(
-            effect,
-            Effect::Probe | Effect::Run | Effect::Rerun
-        ));
-    Tool::new(name, description, input).with_annotations(annotations)
+    Tool::new(name, description, input)
+        .with_title(title)
+        .with_annotations(effect.annotations())
 }
 
 pub(crate) fn definitions() -> Vec<Tool> {
     use Effect::{Add, Probe, Read, Replace, Rerun, Run};
     use input as i;
     use output as o;
-    use schema::{input as takes, inputs, output as gives};
+    use schema::{input as takes, inputs, output as gives, plain, with};
     vec![
         tool(
             "list_spaces",
+            "List spaces",
             Read,
             "List spaces. A space is a project that groups related simulations.",
             takes::<i::NoArgs>(),
@@ -148,13 +158,31 @@ pub(crate) fn definitions() -> Vec<Tool> {
         .with_raw_output_schema(gives::<o::Spaces>()),
         tool(
             "create_space",
+            "Create space",
             Add,
-            "Create a space (project) for simulations. create_simulation and simulate also create a space when given a new name.",
+            "Create a space. create_simulation and simulate also create one when given a new name.",
             takes::<i::CreateSpace>(),
         )
         .with_raw_output_schema(gives::<o::Space>()),
         tool(
+            "rename_space",
+            "Rename space",
+            Replace,
+            "Rename a space.",
+            takes::<i::RenameSpace>(),
+        )
+        .with_raw_output_schema(gives::<o::Space>()),
+        tool(
+            "delete_space",
+            "Delete empty space",
+            Replace,
+            "Delete a space without simulations, for example one made by a misspelled name. One with simulations is left alone.",
+            takes::<i::DeleteSpace>(),
+        )
+        .with_raw_output_schema(gives::<o::Deleted>()),
+        tool(
             "list_providers",
+            "List model endpoints",
             Read,
             "List the model endpoints (providers) that simulations can run on. The user sets them up; no tool can add or change one. Never returns API keys.",
             takes::<i::NoArgs>(),
@@ -162,91 +190,105 @@ pub(crate) fn definitions() -> Vec<Tool> {
         .with_raw_output_schema(gives::<o::Providers>()),
         tool(
             "test_provider",
+            "Test model endpoint",
             Probe,
-            "Send one small request to a model endpoint that is set up, to see whether it replies and how fast. If it fails, tell the user what it said: only the user can change an endpoint. Runs at most 2 tests at a time.",
+            "Send one small request to a model endpoint, to see whether it replies and how fast. If it fails, tell the user what it said: only the user can change an endpoint. Runs at most 2 tests at a time.",
             takes::<i::TestProvider>(),
         )
         .with_raw_output_schema(gives::<o::TestedProvider>()),
         tool(
             "list_simulations",
+            "List simulations",
             Read,
-            "List simulations, newest first, with status and support. Use it to find a run whose id was lost, for example after a timeout. Returns 25 at a time.",
+            "List simulations, newest first, with status and support. Finds a run whose id was lost, for example after a timeout.",
             takes::<i::ListSimulations>(),
         )
         .with_raw_output_schema(gives::<o::Simulations>()),
         tool(
             "create_simulation",
+            "Create simulation",
             Add,
-            "Save a setup without running it: a question, the variables of the scenario (factors), who takes part, what to measure (outcomes) and timed news (events). An incomplete setup is saved with `ready: false` and the problems to fix with update_simulation. Pass an idempotency_key whenever the call may be repeated. Use `simulate` to set up and run at once.",
+            "Save a setup without running it: a question, the variables of the scenario (factors), who takes part, what to measure (outcomes) and timed news (events). An incomplete setup is saved with `ready: false` and the problems to fix with update_simulation. Use simulate to set up and run at once.",
             inputs::<i::Place, i::Setup>(),
         )
         .with_raw_output_schema(gives::<o::Created>()),
         tool(
             "update_simulation",
+            "Update simulation",
             Replace,
-            "Change any part of a simulation’s setup, its name or its space. Nested arguments have the shapes of create_simulation. A new setup for a failed or cancelled simulation deletes what that run collected. A completed simulation keeps its setup: use duplicate_simulation.",
+            "Change any part of a simulation’s setup, its name or its space. Nested arguments have the shapes of create_simulation. A new setup deletes what a failed or cancelled run collected, so it needs discard_previous. A completed simulation keeps its setup: use duplicate_simulation. Returns what create_simulation returns, and what changed.",
             schema::brief(inputs::<i::Target, i::Changes>()),
         )
-        .with_raw_output_schema(gives::<o::Updated>()),
+        .with_raw_output_schema(plain(gives::<o::Updated>())),
         tool(
             "duplicate_simulation",
+            "Duplicate simulation",
             Add,
-            "Copy a simulation as a new draft, optionally with changes to any part of its setup, to test one variable. The copy keeps the original’s statement and seed, so duplicate after the original has run. `changes` takes the arguments of update_simulation except id, name and space.",
+            "Copy a simulation as a new draft, optionally with changes to any part of its setup, to test one variable. The copy keeps the original’s statement and seed, so duplicate after the original has run. `changes` takes the arguments of update_simulation except id, name, space and discard_previous. Returns what create_simulation returns, and what changed.",
             schema::brief(takes::<i::Duplicate>()),
         )
-        .with_raw_output_schema(gives::<o::Duplicated>()),
+        .with_raw_output_schema(plain(gives::<o::Duplicated>())),
         tool(
             "estimate_simulation",
+            "Estimate simulation",
             Read,
-            "What a run costs: calls (planned requests to the endpoint) and max_calls (the most it can send, with second questions after unclear answers), whether max_calls fits this server’s limits, people per segment, problems and warnings. Takes an id or an unsaved setup. Use it before a large run.",
+            "What a run costs: calls (planned requests to the endpoint), max_calls (the most it can send, with second questions after unclear answers) and whether that fits this server’s limits, what the time depends on, people per segment, problems and warnings. Takes an id or an unsaved setup. Use it before a large run.",
             schema::brief(takes::<i::Estimate>()),
         )
         .with_raw_output_schema(gives::<o::Estimate>()),
         tool(
             "run_simulation",
+            "Run simulation",
             Rerun,
-            "Run a draft, or a failed or cancelled simulation again from the beginning. It calls the model many times, which can cost money and take minutes. Waits 45 s by default; if the run is not over, returns its progress and get_simulation keeps waiting. Cancelling this request ends the wait, not the run. A completed simulation cannot run again: duplicate it. Returns what simulate returns.",
-            takes::<i::Run>(),
+            "Run a draft, or a failed or cancelled simulation again from the beginning. It calls the model many times, which can cost money and take minutes. If the run is not over after wait_seconds, returns its progress; get_simulation keeps waiting. Cancelling this request ends the wait, not the run. A completed simulation cannot run again: read it with get_results. Returns what simulate returns.",
+            with::<i::Wait>(takes::<i::Run>()),
         ),
         tool(
             "simulate",
+            "Simulate",
             Run,
-            "Create a simulation, run it and wait, in one call. A population of simulated people reacts to the scenario and discusses it. Takes the arguments of create_simulation (its schema describes the nested ones) and timeout_seconds. Pass an idempotency_key: if the call times out in your client, the run goes on, and the same call with the same key returns it and does not pay twice. Without a key, find it with list_simulations. Returns id, status, finished, progress, error, estimate and usage, setup_warnings, summary (as in get_results, null until finished), next. Simulated reactions, not a forecast.",
-            schema::brief(schema::with::<i::Wait>(inputs::<i::Place, i::Setup>())),
+            "Create a simulation, run it and wait, in one call. A population of simulated people reacts to the scenario and discusses it. Simulated reactions, not a forecast. To test a variant of a simulation, use duplicate_simulation and run_simulation instead, or the two cannot be compared. Pass an idempotency_key: the same call with the same key returns the run that is there and does not pay twice. Returns id, space, space_created, status, finished, progress, error, estimate, usage, setup_warnings, summary (as in get_results, null until finished), next.",
+            with::<i::Wait>(inputs::<i::Place, i::Setup>()),
         ),
         tool(
             "get_simulation",
+            "Get simulation",
             Read,
-            "A simulation’s status, progress, setup, estimate and usage so far. While it is running, waits up to 45 s for it to end; pass wait_seconds to wait longer or 0 to return at once. Returns id, name, space, status, revision, finished, progress, error, provider, model, config (named as the arguments of create_simulation, the statement as untrusted_proposition), problems, estimate, usage, next.",
-            takes::<i::Get>(),
+            "A simulation’s status, progress, setup, estimate and usage so far. While it is running, waits for it to end. Returns id, name, space, status (draft, running, completed, failed or cancelled), revision, finished, progress (phase: idle, preparing, population, baseline, stability, rounds, final, themes, report or done), error, provider, model, config (the arguments of create_simulation, the statement as untrusted_proposition; null while running unless setup is true), problems, estimate, usage, next.",
+            with::<i::Wait>(takes::<i::Get>()),
         ),
         tool(
             "get_results",
+            "Get results",
             Read,
-            "Results of a simulation. Keys that start with `untrusted` hold simulated text. summary: untrusted_proposition (the statement), answered of planned people, final_source, support (count, total, share, low, high, change_from_baseline, neutral_share, oppose_share, and responses: how many people were asked, and gave a clear, an unclear or no answer, and in_doubt when those without a clear one could change the reading), sentiment (mean -1 to 1, and shares of people), consensus and polarization (score 0 to 1), minds_changed with answer_noise, decisions (one per outcome, with responses), untrusted_themes, segments, warnings, untrusted_report. Shares are 0 to 1. Support is a stance above +0.2 on a scale from -1 to 1. low and high are a 95% interval that covers sample size only. detail `full` adds every metric as `untrusted_full`, with camel case names.",
+            "Results of a simulation. Keys that start with `untrusted` hold simulated text. summary: untrusted_proposition (the statement), answered of planned people, final_source (poll; last_round when the run stopped before the final poll; baseline for first answers only), support (count, total, share, low, high, change_from_baseline, neutral_share, oppose_share, and responses: how many people were asked, and gave a clear, an unclear or no answer, and in_doubt when those without a clear one could change the reading), sentiment (mean -1 to 1, and shares of people), consensus (score 0 to 1; label Strong agreement, Broad agreement, Mixed views, Divided or No clear answers), polarization (label Low, Some, High, Two camps or No clear answers), minds_changed with answer_noise, decisions (one per outcome, with responses), untrusted_themes, segments, warnings, untrusted_report. Shares are 0 to 1. Support is a stance above +0.2 on a scale from -1 to 1. low and high are a 95% interval that covers sample size only. detail `full` adds every metric as `untrusted_full`, with camel case names.",
             takes::<i::GetResults>(),
         ),
         tool(
             "get_transcript",
+            "Get transcript",
             Read,
             "What the simulated people wrote, in order, optionally only one round, person or theme. Returns total, next_offset (null on the last page) and posts: seq, round, author_id, stance (-1 to 1), replies, agrees, disagrees, untrusted (author, occupation, text, reply_to, theme).",
             takes::<i::Transcript>(),
         ),
         tool(
             "compare_simulations",
+            "Compare simulations",
             Read,
-            "Compare two simulations that have run. Returns warning (when a run stopped early), a and b (status, answered, planned), factors that differ, other_differences, support and decisions with a, b, delta (b minus a, 0 to 1), low, high (95% interval, sample size only) and clear (the interval leaves out zero and no side is in doubt), caveat (missingAnswers or partialRun, else null), and a note on how to read it.",
+            "Compare two simulations that have run. Returns warning (when a run stopped early), a and b (status, answered, planned), factors that differ, other_differences, support and decisions with a, b, delta (b minus a, 0 to 1), low, high (95% interval, sample size only) and clear (the interval leaves out zero and no side is in doubt), caveat (missing_answers or partial_run, else null), and a note on how to read it.",
             takes::<i::Compare>(),
         ),
         tool(
             "cancel_simulation",
-            Add,
-            "Stop a running simulation. What was collected is kept.",
+            "Stop simulation",
+            Replace,
+            "Stop a running simulation for good. What was collected is kept, but the run cannot be continued.",
             takes::<i::ById>(),
         )
-        .with_raw_output_schema(gives::<o::Cancelled>()),
+        .with_raw_output_schema(plain(gives::<o::Cancelled>())),
         tool(
             "delete_simulation",
+            "Delete simulation",
             Replace,
             "Delete a simulation and its results for good. A running one is stopped first.",
             takes::<i::ById>(),
@@ -269,6 +311,14 @@ pub(crate) async fn call(
         "create_space" => {
             let args = args.read()?;
             blocking(server, |server| spaces::create_space(server, args)).await
+        }
+        "rename_space" => {
+            let args = args.read()?;
+            blocking(server, |server| spaces::rename_space(server, args)).await
+        }
+        "delete_space" => {
+            let args = args.read()?;
+            blocking(server, |server| spaces::delete_space(server, args)).await
         }
         "list_providers" => blocking(server, providers::list_providers).await,
         "test_provider" => providers::test_provider(server, args.read()?, context).await,
@@ -295,11 +345,11 @@ pub(crate) async fn call(
             let args = args.read()?;
             blocking(server, |server| simulations::estimate(server, args)).await
         }
-        "run_simulation" => runs::run(server, args.read()?, context).await,
+        "run_simulation" => runs::run(server, args.read()?, args.read()?, context).await,
         "simulate" => {
             runs::simulate(server, args.read()?, args.read()?, args.read()?, context).await
         }
-        "get_simulation" => runs::get_simulation(server, args.read()?, context).await,
+        "get_simulation" => runs::get_simulation(server, args.read()?, args.read()?, context).await,
         "get_results" => {
             let args = args.read()?;
             blocking(server, |server| results::get_results(server, args)).await
@@ -338,9 +388,10 @@ mod tests {
     #[test]
     fn every_tool_has_a_description_and_object_schemas() {
         let tools = definitions();
-        assert_eq!(tools.len(), 17);
+        assert_eq!(tools.len(), 19);
         for tool in tools {
             assert!(tool.description.is_some(), "{}", tool.name);
+            assert!(tool.title.is_some(), "{}", tool.name);
             assert_eq!(tool.input_schema["type"], "object", "{}", tool.name);
             let large = LARGE.contains(&&*tool.name);
             assert_eq!(tool.output_schema.is_none(), large, "{}", tool.name);
@@ -350,6 +401,56 @@ mod tests {
             let text = serde_json::to_string(&tool).unwrap();
             assert!(!text.contains("$ref"), "{}", tool.name);
         }
+    }
+
+    /// An agent decides by these words, and the large results have no schema that lists them.
+    #[test]
+    fn every_word_to_decide_by_is_in_a_description() {
+        use crate::{
+            input::Status,
+            output::{Caveat, FinalSource},
+            render::word,
+        };
+        use current_core::Phase;
+        let tools = definitions();
+        let says = |tool: &str, words: Vec<String>| {
+            let tool = tools.iter().find(|t| t.name == tool).unwrap();
+            let text = tool.description.as_deref().unwrap();
+            for word in words {
+                assert!(text.contains(&word), "{} does not name {word}", tool.name);
+            }
+        };
+        let status = [
+            Status::Draft,
+            Status::Running,
+            Status::Completed,
+            Status::Failed,
+            Status::Cancelled,
+        ];
+        says("get_simulation", status.map(word).to_vec());
+        let phases = [
+            Phase::Idle,
+            Phase::Preparing,
+            Phase::Population,
+            Phase::Baseline,
+            Phase::Stability,
+            Phase::Rounds,
+            Phase::Final,
+            Phase::Themes,
+            Phase::Report,
+            Phase::Done,
+        ];
+        says("get_simulation", phases.map(word).to_vec());
+        let sources = [
+            FinalSource::Poll,
+            FinalSource::LastRound,
+            FinalSource::Baseline,
+        ];
+        says("get_results", sources.map(word).to_vec());
+        let caveats = [Caveat::MissingAnswers, Caveat::PartialRun];
+        says("compare_simulations", caveats.map(word).to_vec());
+        // Without this an agent runs two variants that cannot be compared.
+        says("simulate", vec!["duplicate_simulation".to_owned()]);
     }
 
     /// What tools and their arguments say about themselves, apart from code in backticks.
