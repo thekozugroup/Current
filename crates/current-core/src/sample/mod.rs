@@ -237,7 +237,7 @@ fn config() -> SimulationConfig {
 
 fn unknown(key: &str) -> ApiError {
     ApiError::internal(format!(
-        "The sample refers to “{key}”, which does not exist."
+        "The sample refers to “{key}” and there is no such thing in it."
     ))
 }
 

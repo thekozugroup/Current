@@ -17,7 +17,7 @@ use crate::{
         PostKind, ReactionKind, SimulationStatus, Stage,
     },
     storage::RunData,
-    util::{clip, round_to},
+    util::{clip, quoted_last, round_to},
 };
 
 /// Segments smaller than this show counts instead of percentages.
@@ -1327,25 +1327,31 @@ impl Asked {
 
 /// Warnings for each question whose reading the people without a clear answer could change.
 fn missing_answers(results: &Results) -> Vec<Warning> {
-    let warning = |responses: &Responses, question: &str, left_out: &str, id: Option<&String>| {
-        Warning {
-            kind: WarningKind::MissingAnswers,
-            message: format!(
-                "{} of {} people gave no clear answer {question}. They are left out of the {left_out}.",
-                responses.missing(),
-                responses.asked
-            ),
-            outcome_id: id.cloned(),
-        }
+    let warning = |message: String, id: Option<&String>| Warning {
+        kind: WarningKind::MissingAnswers,
+        message,
+        outcome_id: id.cloned(),
+    };
+    let some = |responses: &Responses, question: &str, left_out: &str| {
+        format!(
+            "{} of {} people gave no clear answer {question} They are left out of the {left_out}.",
+            responses.missing(),
+            responses.asked
+        )
     };
     const SHARES: &str = "shares, so the real split may differ";
     const MEAN: &str = "mean, so the real one may differ";
-    let named = |prompt: &str| format!("to “{}”", clip(prompt, 80));
     let support = &results.support;
     let mut found = Vec::new();
     if support.responses.in_doubt {
-        let question = "on whether they support the statement";
-        found.push(warning(&support.responses, question, SHARES, None));
+        // Without a single clear answer there is no share, split or mean to speak of.
+        let message = if support.responses.clear == 0 {
+            "Nobody gave a clear answer on whether they support the statement, so there is no result for it.".to_owned()
+        } else {
+            let question = "on whether they support the statement.";
+            some(&support.responses, question, SHARES)
+        };
+        found.push(warning(message, None));
     }
     for decision in &results.decisions {
         let (id, prompt, responses, left_out) = match decision {
@@ -1371,7 +1377,15 @@ fn missing_answers(results: &Results) -> Vec<Warning> {
         if let Some(responses) = responses
             && responses.in_doubt
         {
-            found.push(warning(responses, &named(prompt), left_out, Some(id)));
+            let prompt = quoted_last(&clip(prompt, 80));
+            let message = if responses.clear == 0 {
+                format!(
+                    "Nobody gave a clear answer to this question, so it has no result: {prompt}"
+                )
+            } else {
+                some(responses, &format!("to {prompt}"), left_out)
+            };
+            found.push(warning(message, Some(id)));
         }
     }
     found
@@ -1425,19 +1439,32 @@ fn finish_reliability(results: &mut Results, asked: &Asked) {
     if results.status != SimulationStatus::Running && r.coverage < 0.8 {
         warn(
             WarningKind::LowCoverage,
-            format!(
-                "Only {} of {} people are behind the final numbers.",
-                r.answered, r.planned
-            ),
+            match r.answered {
+                0 => format!(
+                    "None of the {} people gave a clear answer, so there are no final numbers.",
+                    r.planned
+                ),
+                _ => format!(
+                    "Only {} of {} people are behind the final numbers.",
+                    r.answered, r.planned
+                ),
+            },
         );
     }
     if asked.unclear * 20 > asked.points {
         warn(
             WarningKind::UnclearAnswers,
-            format!(
-                "{} of {} questions in the polls got no clear answer, even when asked twice. They are left out of the numbers.",
-                asked.unclear, asked.points
-            ),
+            if asked.unclear >= asked.points {
+                format!(
+                    "None of the {} questions in the polls got a clear answer, even when asked twice, so there are no numbers for them.",
+                    asked.points
+                )
+            } else {
+                format!(
+                    "{} of {} questions in the polls got no clear answer, even when asked twice. They are left out of the numbers.",
+                    asked.unclear, asked.points
+                )
+            },
         );
     }
     let failed_in_poll = r.failed_poll_rate.unwrap_or_default();
@@ -1483,9 +1510,9 @@ fn finish_reliability(results: &mut Results, asked: &Asked) {
             warn(
                 WarningKind::NearUnanimous,
                 format!(
-                    "Nearly everyone answered “{}” to “{}”. Real groups rarely agree this much.",
+                    "Nearly everyone answered “{}” to {} Real groups rarely agree this much.",
                     clip(&top.option, 60),
-                    clip(prompt, 80)
+                    quoted_last(&clip(prompt, 80))
                 ),
             );
         }

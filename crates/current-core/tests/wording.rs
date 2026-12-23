@@ -204,9 +204,88 @@ async fn people_read_endpoint_and_never_provider() {
         assert!(!plain.to_lowercase().contains("provider"), "{text}");
         assert!(!text.contains('!') && !text.contains('\u{2014}'), "{text}");
         assert!(!text.contains(['"', '\'']), "{text}");
+        one_mark(text);
         about_endpoints += usize::from(text.to_lowercase().contains("endpoint"));
     }
     assert!(about_endpoints > 30, "{about_endpoints}");
+}
+
+/// A quoted text that ends in a mark is not followed by another one.
+fn one_mark(text: &str) {
+    for end in ['?', '!', '.'] {
+        for mark in ['.', ','] {
+            assert!(!text.contains(&format!("{end}”{mark}")), "{text}");
+        }
+    }
+}
+
+/// Warnings, notes and exports that quote questions with a mark at their end.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_quoted_question_ends_its_sentence() {
+    let questions = [
+        "What will you do on the first Saturday?",
+        "Finish the sentence: I will go there.",
+        "Pick one!",
+    ];
+    let mut texts = Vec::new();
+    // Everyone is clear, some are, no one is.
+    let mut run = async |clear: usize| {
+        let lab = Lab::scripted(move |ask, mut reply| {
+            let who: usize = ask.system.bytes().map(usize::from).sum();
+            for key in ["q1", "q2", "q3"] {
+                if reply.get(key).is_some() {
+                    reply[key] = json!(if who % 4 < clear {
+                        "Yes"
+                    } else {
+                        "Hard to say"
+                    });
+                }
+            }
+            reply
+        })
+        .await;
+        let mut ids = Vec::new();
+        for value in ["4.50", "3.00"] {
+            let mut config = lab.config();
+            config["population"] = json!({"size": 40});
+            config["rounds"] = json!(0);
+            config["events"] = json!([]);
+            config["proposition"] = json!("The new price of 4.50 is acceptable.");
+            config["factors"] = json!([{"name": "Price now?", "value": value}]);
+            config["outcomes"] = questions
+                .iter()
+                .map(|prompt| json!({"prompt": prompt, "options": ["Yes", "No"]}))
+                .collect();
+            let (id, state, results) = lab.run(config).await;
+            assert_eq!(state["status"], "completed", "{state}");
+            sentences(&results, &mut texts);
+            for format in ["markdown", "json"] {
+                let body = json!({"id": id, "format": format});
+                let file = lab.call("simulations/export", body).await;
+                texts.push(file["content"].as_str().unwrap().to_owned());
+            }
+            ids.push(id);
+        }
+        let both = json!({"a": ids[0], "b": ids[1]});
+        sentences(&lab.call("simulations/compare", both).await, &mut texts);
+    };
+    run(4).await;
+    run(2).await;
+    run(0).await;
+    for text in &texts {
+        one_mark(text);
+    }
+    let all = texts.join("\n");
+    let first = questions[0];
+    for part in [
+        format!("Nearly everyone answered “Yes” to “{first}” Real groups"),
+        format!("people gave no clear answer to “{first}” They are left out"),
+        format!("Nobody gave a clear answer to this question, so it has no result: “{first}”"),
+        "could explain the difference in the answers to “".to_owned(),
+        format!("” and “{}”", questions[2]),
+    ] {
+        assert!(all.contains(&part), "{part}");
+    }
 }
 
 /// The texts in a source file, as written there. Comments and tests are left out.
@@ -278,7 +357,7 @@ fn quotation_marks_and_apostrophes_are_curly() {
     ];
     let mut folders = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
     let mut read = 0;
-    let mut straight = Vec::new();
+    let (mut straight, mut doubled) = (Vec::new(), Vec::new());
     while let Some(folder) = folders.pop() {
         for entry in std::fs::read_dir(folder).unwrap() {
             let path = entry.unwrap().path();
@@ -302,9 +381,14 @@ fn quotation_marks_and_apostrophes_are_curly() {
                 if text.contains(['"', '\'']) && !exempt {
                     straight.push(format!("{name}: {text}"));
                 }
+                // What is quoted may end in a mark of its own, see `util::quoted_last`.
+                if text.contains("}”.") || text.contains("}”,") {
+                    doubled.push(format!("{name}: {text}"));
+                }
             }
         }
     }
     assert!(read > 1_000, "{read}");
     assert!(straight.is_empty(), "{straight:#?}");
+    assert!(doubled.is_empty(), "{doubled:#?}");
 }

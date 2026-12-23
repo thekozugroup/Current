@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     model::{Factor, Outcome, Simulation, SimulationStatus},
-    util::{clip, one_line, round_to},
+    util::{clip, one_line, quoted_last, round_to},
 };
 
 /// Most characters of a question that the note repeats.
@@ -95,6 +95,8 @@ pub fn compare(a: (&Simulation, &Results), b: (&Simulation, &Results)) -> Compar
         "Several factors differ. Change one at a time to see what each does."
     } else if mine.final_source != theirs.final_source {
         "One factor differs, but the two sides were measured at different points, so the difference cannot be put down to it."
+    } else if support.a.total == 0 && support.b.total == 0 {
+        "One factor differs, but no one took a clear position on either side, so support cannot be compared."
     } else if support.delta.is_none() {
         "One factor differs, but no one took a clear position on one side, so support cannot be compared."
     } else if in_doubt(&support_responses) {
@@ -172,26 +174,32 @@ fn doubts(
     support_responses: &ResponsesPair,
     decisions: &[DecisionDelta],
 ) -> Option<String> {
-    let mut places = Vec::new();
-    if support.delta.is_some() && in_doubt(support_responses) {
-        places.push("in support".to_owned());
-    }
     let compared =
         |decision: &&DecisionDelta| decision.options.iter().any(|o| o.change.delta.is_some());
-    for decision in decisions.iter().filter(compared) {
-        if in_doubt(&decision.responses) {
-            let prompt = clip(&one_line(&decision.prompt), PROMPT_IN_NOTE);
-            places.push(format!("in the answers to “{prompt}”"));
-        }
-    }
-    let last = places.pop()?;
-    let list = if places.is_empty() {
-        last
-    } else {
-        format!("{} and {last}", places.join(", "))
+    // Joined by "and" alone, because no comma may follow a quoted question.
+    let mut prompts: Vec<String> = decisions
+        .iter()
+        .filter(compared)
+        .filter(|decision| in_doubt(&decision.responses))
+        .map(|decision| clip(&one_line(&decision.prompt), PROMPT_IN_NOTE))
+        .collect();
+    let answers = prompts.pop().map(|last| {
+        let others: String = (prompts.iter())
+            .map(|prompt| format!("“{prompt}” and "))
+            .collect();
+        format!("in the answers to {others}{}", quoted_last(&last))
+    });
+    let place = match (
+        support.delta.is_some() && in_doubt(support_responses),
+        answers,
+    ) {
+        (true, Some(answers)) => format!("in support and {answers}"),
+        (true, None) => "in support.".to_owned(),
+        (false, Some(answers)) => answers,
+        (false, None) => return None,
     };
     Some(format!(
-        " People without a clear answer could explain the difference {list}."
+        " People without a clear answer could explain the difference {place}"
     ))
 }
 

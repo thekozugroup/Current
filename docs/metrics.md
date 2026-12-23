@@ -88,8 +88,9 @@ it: how many were asked, how many answers were clear, how many stayed unclear an
 people gave no reply at all. When those without a clear answer are at least 10% of the people
 asked, or at least as many as the gap between the first and the second option (for support:
 between support and oppose), a warning names the question and its counts are marked as in
-doubt. The same rule marks the first answers, the numbers in the list of simulations and both
-sides of a comparison.
+doubt. When nobody gave a clear answer, the warning says that there is no result. The same
+rule marks the first answers, the numbers in the list of simulations and both sides of a
+comparison.
 
 What is computed from no answers is shown as no answers or no data, not as 0. A change needs
 clear answers on both sides.

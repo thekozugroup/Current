@@ -27,10 +27,10 @@ maps each route name to `{ request, response }`.
 | `spaces/update` | `SpaceUpdate` | `Space` | Renames a space or changes its notes. |
 | `spaces/delete` | `IdRequest` | `Deleted` | Deletes a space with all its simulations. |
 | `providers/presets` | `Empty` | `Array<ProviderPreset>` | Starting values for common endpoints. |
-| `providers/list` | `Empty` | `Array<Provider>` | Every configured provider, oldest first. |
-| `providers/create` | `ProviderDraft` | `Provider` | Adds a provider. |
-| `providers/update` | `ProviderUpdate` | `Provider` | Changes a provider. |
-| `providers/delete` | `IdRequest` | `Deleted` | Deletes a provider and its saved key. Results of past runs stay. |
+| `providers/list` | `Empty` | `Array<Provider>` | Every endpoint, oldest first. |
+| `providers/create` | `ProviderDraft` | `Provider` | Adds an endpoint. |
+| `providers/update` | `ProviderUpdate` | `Provider` | Changes an endpoint. |
+| `providers/delete` | `IdRequest` | `Deleted` | Deletes an endpoint and its saved key. Results of past runs stay. |
 | `providers/test` | `ProviderProbe` | `ProviderTestResult` | Sends one small request. Reports the time it took or the endpoint's error. |
 | `providers/models` | `ProviderProbe` | `ModelList` | Asks an endpoint which models it offers. Does not save them. |
 | `simulations/list` | `SimulationListRequest` | `Array<SimulationSummary>` | Simulations of one space or of all, newest first. |
@@ -43,9 +43,9 @@ maps each route name to `{ request, response }`.
 | `simulations/cancel` | `IdRequest` | `RunState` | Asks a run to stop. What was collected is kept. The status changes within seconds. |
 | `simulations/progress` | `IdRequest` | `RunState` | Status, progress and cost of a run. Cheap to poll. |
 | `simulations/results` | `IdRequest` | `Results \| null` | Every metric and the written report. Null until the first answers are in. |
-| `simulations/graph` | `IdRequest` | `Graph` | Agents with their position, follow links and the state of everyone at each point of the run. |
+| `simulations/graph` | `IdRequest` | `Graph` | People with their position, follow links and the state of everyone at each point of the run. |
 | `simulations/posts` | `PostsRequest` | `PostList` | Posts, filtered by round, author, theme or kind. |
-| `simulations/agent` | `AgentRequest` | `AgentDetail` | One agent with their views over time, posts and connections. |
+| `simulations/agent` | `AgentRequest` | `AgentDetail` | One person with their views over time, posts and connections. |
 | `simulations/estimate` | `EstimateRequest` | `Estimate` | Model calls and tokens a setup will need, head counts per segment, warnings, and what keeps it from running. |
 | `simulations/compare` | `CompareRequest` | `Comparison` | Differences between two simulations, with intervals. |
 | `simulations/export` | `ExportRequest` | `ExportedFile` | A Markdown report or a JSON file, as text for the caller to save. |
@@ -127,12 +127,14 @@ ends as `failed`, says so in `error` and keeps what it has. Retries count agains
 so a run on an endpoint that fails often can stop there although its estimate fits. Without
 `maxCalls` there is no limit.
 
-**What a run has sent.** `usage.calls` counts each request before it is sent, also those that
-fail, are repeated, or are cut off because the run is stopped. It is written to the database
-each time, so it is never too low, even when Current is killed in the middle of a run. It can
-be too high by the requests that were counted but had not left yet when the run was stopped,
-at most `concurrency`. What cannot be counted, because the database cannot be written, is not
-sent, and the run ends as `failed`.
+**What a run has sent.** `usage.calls` counts each request before it is sent, also those
+that fail, are repeated, or are cut off because the run is stopped. It is written to the
+database each time, so it is never too low, even when Current is killed in the middle of a
+run. It can be higher than the number of requests that arrived, for two reasons. A request
+that fails before it reaches the endpoint, for example because the connection was dead, is
+counted too, so the count is higher by one for each such failure. And when a run is stopped,
+requests can have been counted that had not left yet, at most `concurrency`. What cannot be
+counted, because the database cannot be written, is not sent, and the run ends as `failed`.
 
 **Creating once.** Send an `externalKey` of up to 128 characters with
 `simulations/create` when a request may be repeated. If a simulation with that key exists,
@@ -208,10 +210,12 @@ then counts who ever took a clear position. People a stopped run did not get to 
 asked. When those without a clear answer are at least 10% of the people asked, or at least
 as many as lie between the first and the second option (for support: between support and
 oppose), `inDoubt` is true and a `missingAnswers` warning names the question. Its
-`outcomeId` is `null` for support. The question then gets no `nearUnanimous` warning.
-`inDoubt` is there wherever the counts are, also for the first answers, which have no
-warning of their own. The list of simulations has `supportResponses` and `topDecisionResponses` beside
-its numbers, which are `null` for runs from before they were stored with `inDoubt`.
+`outcomeId` is `null` for support. When `clear` is 0, the warning says that there is no
+result, because there is no share or mean to doubt. The question then gets no
+`nearUnanimous` warning. `inDoubt` is there wherever the counts are, also for the first
+answers, which have no warning of their own. The list of simulations has `supportResponses`
+and `topDecisionResponses` beside its numbers, which are `null` for runs from before they
+were stored with `inDoubt`.
 
 **Mood, voices and posts.** `sentiment` has `positive`, `neutral` and `negative` as shares of
 the people who said how they feel at the end, and `baseline` with the same three for the first
@@ -267,12 +271,12 @@ letters, digits and underscores, not starting with a digit.
 **Keys in the wrong field.** `name`, `apiKeyEnv` and the names of `headers` are refused when
 they look like a key. In `baseUrl`, `defaultModel`, `models` and the header values that are
 shown, a known kind of key is refused. Another long mix of letters and digits can be an id,
-so it is saved, and `warning` says so for as long as it is there. A refused text is not
-repeated in the error and not saved. `baseUrl` takes no user name, password, query or
+so it is saved, and `warning` says so for as long as it is there. The ids of accounts and
+resources that belong in the address of a known service bring no warning. A refused text is
+not repeated in the error and not saved. `baseUrl` takes no user name, password, query or
 fragment. See [Where keys are stored](providers.md#where-keys-are-stored) for what is
-guaranteed and what is not recognised. Saving, changing or deleting an
-endpoint waits up to 10 seconds for another program that is doing the same, then fails with
-`busy`.
+guaranteed and what is not recognised. Saving, changing or deleting an endpoint waits up to
+10 seconds for another program that is doing the same, then fails with `busy`.
 
 **Extra headers.** Every header value is treated like a key: it is kept in `secrets.json`,
 reads `[hidden]`, and sending `[hidden]` back keeps the stored value. Only the values of

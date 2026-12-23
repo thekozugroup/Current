@@ -30,7 +30,7 @@ use crate::{
     secrets::{HIDDEN, ProviderSecrets, Secret, SecretStore},
     statement::{self, Origin},
     storage::{RunData, RunStart, Store, same_revision},
-    util::{clip, new_id, now, one_line, round_to},
+    util::{clip, new_id, now, one_line, quoted_last, round_to},
 };
 
 const DEFAULT_TIMEOUT: u32 = 120;
@@ -949,7 +949,7 @@ impl Core {
         }
         for factor in origin.outdated(&config.proposition, &config.factors) {
             estimate.warnings.push(format!(
-                "Your statement mentions “{}”, but “{}” has another value now. Change the statement, or clear it to have a new one written.",
+                "Your statement mentions “{}” while “{}” has another value now. Change the statement, or clear it to have a new one written.",
                 clip(&one_line(&factor.value), 80),
                 clip(&one_line(&factor.name), 80)
             ));
@@ -1199,29 +1199,31 @@ fn in_the_open(provider: &Provider) -> Option<String> {
         .map(|(_, value)| value)
         // Names are checked when they are entered. Earlier versions did not.
         .chain(provider.headers.keys());
-    let found: Vec<&str> = [
-        (
-            "the base URL",
-            keys::find_in_url(&provider.base_url).is_some(),
-        ),
+    let found: Vec<(&str, Look)> = [
+        ("the base URL", keys::find_in_url(&provider.base_url)),
         (
             "a model name",
-            models.into_iter().any(|model| keys::find(model).is_some()),
+            models.filter_map(|model| keys::find(model)).max(),
         ),
         (
             "a header",
-            values.into_iter().any(|value| keys::find(value).is_some()),
+            values.filter_map(|value| keys::find(value)).max(),
         ),
     ]
     .into_iter()
-    .filter_map(|(place, found)| found.then_some(place))
+    .filter_map(|(place, look)| Some((place, look?)))
     .collect();
-    (!found.is_empty()).then(|| {
-        format!(
-            "Something in {} looks like a key. It is stored and shown as it is. If it is a key, enter it in the API key field instead.",
-            found.join(" and ")
-        )
-    })
+    let surest = found.iter().map(|(_, look)| *look).max()?;
+    let places: Vec<&str> = found.iter().map(|(place, _)| *place).collect();
+    let harmless = if surest == Look::Id {
+        " It may be an account id, which is fine."
+    } else {
+        ""
+    };
+    Some(format!(
+        "Something in {} looks like a key.{harmless} It is stored and shown as it is. If it is a key, enter it in the API key field instead.",
+        places.join(" and ")
+    ))
 }
 
 /// A warning when something goes over the network in the clear, and what. Allowed, because
@@ -1461,7 +1463,7 @@ fn apply(
             check.require(
                 secret.is_some(),
                 "headers",
-                format!("Enter a value for the header “{shown}”."),
+                format!("Enter a value for the header {}", quoted_last(&shown)),
             );
             if let Some(secret) = secret {
                 secrets.headers.insert(name.clone(), secret);

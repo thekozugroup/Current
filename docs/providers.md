@@ -99,9 +99,11 @@ All other fields are stored in the database and shown as they are, so Current ch
 | Name of the endpoint | Refused | Refused |
 | Name of an environment variable | Refused | Refused |
 | Name of a header | Refused | Refused |
-| Base URL | Refused, and so is anything before an `@`, after a `?` or after a `#` | Warning, except in the host name |
+| Base URL | Refused, and so is anything before an `@`, after a `?` or after a `#` | Warning, except in the host name and for the ids below |
 | Model names | Refused | Warning |
 | Value of a header that is shown | Refused | Warning, except for the ids of organizations and projects |
+
+An id in an address is no key. The account id in the addresses of Cloudflare's AI Gateway and Workers AI, the name of an Azure resource and a UUID between two slashes bring no warning. For 32 hexadecimal digits or a UUID anywhere else, the warning adds that it may be an account id, which is fine.
 
 Names made of words stay allowed, such as `HF_TOKEN` or `hf_token_for_production2024`, and so does the commit of a model after an `@`. A key that is short or built in an unusual way is not recognised in these fields. Enter keys only in the API key field or as the value of a header.
 

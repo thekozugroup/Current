@@ -21,7 +21,7 @@ use crate::{
     metrics::Headline,
     model::{Progress, Provider, Simulation, SimulationConfig, SimulationStatus, Space, Usage},
     statement::{self, Origin},
-    util::now,
+    util::{now, quoted_last},
 };
 
 pub use migrations::NEWER_DATA;
@@ -169,7 +169,8 @@ impl Store {
                 [] => insert_space(t, id, name, "").map(|()| (id.to_owned(), true)),
                 [only] => Ok((only.clone(), false)),
                 _ => Err(ApiError::conflict(format!(
-                    "Several spaces are named “{name}”. Use the id of the one you mean."
+                    "Several spaces are named {} Use the id of the one you mean.",
+                    quoted_last(name)
                 ))),
             }
         })

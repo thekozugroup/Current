@@ -1818,13 +1818,13 @@ export interface Routes {
   "spaces/delete": { request: IdRequest; response: Deleted };
   /** Starting values for common endpoints. */
   "providers/presets": { request: Empty; response: Array<ProviderPreset> };
-  /** Every configured provider, oldest first. */
+  /** Every endpoint, oldest first. */
   "providers/list": { request: Empty; response: Array<Provider> };
-  /** Adds a provider. */
+  /** Adds an endpoint. */
   "providers/create": { request: ProviderDraft; response: Provider };
-  /** Changes a provider. */
+  /** Changes an endpoint. */
   "providers/update": { request: ProviderUpdate; response: Provider };
-  /** Deletes a provider and its saved key. Results of past runs stay. */
+  /** Deletes an endpoint and its saved key. Results of past runs stay. */
   "providers/delete": { request: IdRequest; response: Deleted };
   /** Sends one small request. Reports the time it took or the endpoint's error. */
   "providers/test": { request: ProviderProbe; response: ProviderTestResult };
@@ -1850,11 +1850,11 @@ export interface Routes {
   "simulations/progress": { request: IdRequest; response: RunState };
   /** Every metric and the written report. Null until the first answers are in. */
   "simulations/results": { request: IdRequest; response: Results | null };
-  /** Agents with their position, follow links and the state of everyone at each point of the run. */
+  /** People with their position, follow links and the state of everyone at each point of the run. */
   "simulations/graph": { request: IdRequest; response: Graph };
   /** Posts, filtered by round, author, theme or kind. */
   "simulations/posts": { request: PostsRequest; response: PostList };
-  /** One agent with their views over time, posts and connections. */
+  /** One person with their views over time, posts and connections. */
   "simulations/agent": { request: AgentRequest; response: AgentDetail };
   /** Model calls and tokens a setup will need, head counts per segment, warnings, and what keeps it from running. */
   "simulations/estimate": { request: EstimateRequest; response: Estimate };

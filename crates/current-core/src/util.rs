@@ -48,6 +48,19 @@ pub(crate) fn clip(text: &str, max: usize) -> String {
     )
 }
 
+/// A person's text in quotation marks, as the last words of a sentence. A text that ends in
+/// a mark of its own ends the sentence with it: `“Why?”`, never `“Why?”.`. For the same
+/// reason no other mark may follow a quoted text, so sentences are built to have it last or
+/// to go on without a comma.
+pub(crate) fn quoted_last(text: &str) -> String {
+    let stop = if text.ends_with(['?', '!', '.']) {
+        ""
+    } else {
+        "."
+    };
+    format!("“{text}”{stop}")
+}
+
 /// Collapses runs of whitespace so text fits on one prompt line.
 pub(crate) fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -299,6 +312,19 @@ mod tests {
         assert_eq!(clip("éééé", 4), "éééé");
         assert_eq!(clip("one two three four", 12), "one two…");
         assert_eq!(clip("éééééééé", 4), "ééé…");
+    }
+
+    #[test]
+    fn a_quoted_text_ends_a_sentence_with_one_mark() {
+        for (text, shown) in [
+            ("Buy", "“Buy”."),
+            ("Buy?", "“Buy?”"),
+            ("Buy!", "“Buy!”"),
+            ("I buy.", "“I buy.”"),
+            ("Buy the…", "“Buy the…”."),
+        ] {
+            assert_eq!(quoted_last(text), shown);
+        }
     }
 
     #[test]

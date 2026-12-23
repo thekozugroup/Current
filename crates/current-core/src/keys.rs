@@ -5,6 +5,9 @@ use std::ops::RangeInclusive;
 /// How sure it is that a text has a key in it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Look {
+    /// Nothing but 32 hexadecimal digits or a UUID. Accounts and resources have such ids,
+    /// and a few services have such keys.
+    Id,
     /// A long mix of letters and digits. Ids can look like that too.
     Likely,
     /// Starts like the keys of a known service, and goes on like one.
@@ -113,16 +116,47 @@ pub(crate) fn find(text: &str) -> Option<Look> {
 }
 
 /// Like [`find`], for an address. A host name can have random labels and is no secret, so
-/// only the form of a known key counts there.
+/// only the form of a known key counts there. Nor is the id of an account or a resource in
+/// the path, where the address of a service is known to have one.
 pub(crate) fn find_in_url(url: &str) -> Option<Look> {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     let (authority, path) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
     let (user, host) = authority.rsplit_once('@').unwrap_or(("", authority));
-    let host = (host.split(['.', ':']))
+    let host_look = (host.split(['.', ':']))
         .filter_map(look)
         .filter(|look| *look == Look::Known)
         .max();
-    host.max(find(user)).max(find(path))
+    let (path, rest) = path.split_at(path.find(['?', '#']).unwrap_or(path.len()));
+    let mut before = String::new();
+    let mut surest = host_look.max(find(user)).max(find(rest));
+    for segment in path.split('/').skip(1) {
+        let look = find(segment);
+        let expected = is_uuid(segment) || holds_account(host, &before);
+        if !(look == Some(Look::Id) && expected) {
+            surest = surest.max(look);
+        }
+        before.push('/');
+        before.push_str(segment);
+    }
+    surest
+}
+
+/// Whether the next part of a path at this host is the id of an account. Cloudflare's
+/// addresses have one in the middle.
+fn holds_account(host: &str, before: &str) -> bool {
+    let name = host.split(':').next().unwrap_or_default();
+    [
+        ("gateway.ai.cloudflare.com", "/v1"),
+        ("api.cloudflare.com", "/client/v4/accounts"),
+    ]
+    .iter()
+    .any(|(at, path)| name.eq_ignore_ascii_case(at) && before == *path)
+}
+
+/// A UUID as it is usually written, in groups of 8, 4, 4, 4 and 12 digits.
+fn is_uuid(text: &str) -> bool {
+    text.split('-').map(str::len).eq([8, 4, 4, 4, 12])
+        && text.chars().all(|c| c == '-' || c.is_ascii_hexdigit())
 }
 
 fn look(word: &str) -> Option<Look> {
@@ -142,6 +176,9 @@ fn look(word: &str) -> Option<Look> {
         .any(|rest| mixed(rest, 12) || hexadecimal(rest));
     if known {
         return Some(Look::Known);
+    }
+    if is_uuid(word) || (word.len() == 32 && word.chars().all(|c| c.is_ascii_hexdigit())) {
+        return Some(Look::Id);
     }
     let likely = word.split('.').any(hexadecimal) || (word.len() >= 24 && mixed(word, 16)) || {
         let part = longest_part(word);
@@ -277,12 +314,21 @@ mod tests {
             "0123456789abcdef0123456789abcdef",
             "deadbeefDEADBEEFdeadbeefDEADBEEF",
             "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+        ] {
+            assert_eq!(find(key), Some(Look::Id), "{key}");
+        }
+        for key in [
             "Zx81kQ02mVb7LpR4tYw9Nc3J",
             "a8f3k2m9x4q7z1w6e5r0t8y3",
             "K7QX2M9PL4VN8RT3WY6ZB1CD",
             "AbCdEfGhIjKlMnOpQrStUvWx",
         ] {
             assert_eq!(find(key), Some(Look::Likely), "{key}");
+        }
+        // One digit more, or a word before it, is no form of an id.
+        let digits = HEX.repeat(2);
+        for key in [format!("{digits}0"), format!("x.{digits}")] {
+            assert_eq!(find(&key), Some(Look::Likely), "{key}");
         }
         for name in [
             // Variables.
@@ -403,7 +449,6 @@ mod tests {
         ];
         // Nothing says whose they are, so they can also be ids.
         let unnamed = [
-            ("Azure and SambaNova", ("", HEX, 32, "")),
             ("Azure, newer", ("", ALPHANUMERIC, 84, "")),
             ("Together, older", ("", HEX, 64, "")),
             ("Mistral, AI21 and DeepInfra", ("", ALPHANUMERIC, 32, "")),
@@ -411,9 +456,15 @@ mod tests {
             ("Zhipu", ("", HEX, 32, ".abcdEFGH1234abcd")),
             ("Nebius", ("v1.", URL_SAFE, 120, "")),
         ];
+        // These have the form of an account's id.
+        let ids = [("Azure and SambaNova", ("", HEX, 32, ""))];
         let mut rng = Rng::new(11, &[4]);
         let mut bad = Vec::new();
-        for (formats, look) in [(&formats[..], Look::Known), (&unnamed[..], Look::Likely)] {
+        for (formats, look) in [
+            (&formats[..], Look::Known),
+            (&unnamed[..], Look::Likely),
+            (&ids[..], Look::Id),
+        ] {
             for (name, format) in formats {
                 let rate = missed(&mut rng, *format, look);
                 println!("{name} | {rate:.2} %");
@@ -503,6 +554,53 @@ mod tests {
             format!("https://sk-{id}@x.test"),
         ] {
             assert_eq!(find_in_url(&url), Some(Look::Known), "{url}");
+        }
+    }
+
+    /// The addresses of some services have the id of an account or a resource in them.
+    #[test]
+    fn the_id_of_an_account_in_an_address_is_no_key() {
+        let mut rng = Rng::new(13, &[1]);
+        let id = random(&mut rng, HEX, 32);
+        let uuid = "f47ac10b-58cc-4372-a567-0e02b2c3d479";
+        for url in [
+            format!("https://gateway.ai.cloudflare.com/v1/{id}/my-gw/openai"),
+            format!("https://Gateway.AI.Cloudflare.com:443/v1/{id}"),
+            format!("https://api.cloudflare.com/client/v4/accounts/{id}/ai/v1"),
+            format!("https://{id}.openai.azure.com/openai/v1"),
+            format!("https://{id}.cognitiveservices.azure.com/openai/deployments/gpt-4o"),
+            format!("https://{id}.services.ai.azure.com/models"),
+            format!("https://x.test/projects/{uuid}/v1"),
+            format!("https://x.test/{}", uuid.to_uppercase()),
+        ] {
+            assert_eq!(find_in_url(&url), None, "{url}");
+        }
+        // Elsewhere it may be one, and nobody can tell.
+        for url in [
+            format!("https://x.test/{id}/v1"),
+            format!("https://gateway.ai.cloudflare.com/{id}/v1"),
+            format!("https://gateway.ai.cloudflare.com/v1/my-gw/{id}"),
+            format!("https://api.cloudflare.com/v1/{id}"),
+            format!("https://api.cloudflare.com.x.test/client/v4/accounts/{id}"),
+            format!("https://x.test/v1?id={uuid}"),
+            format!("https://{uuid}@x.test/v1"),
+        ] {
+            assert_eq!(find_in_url(&url), Some(Look::Id), "{url}");
+        }
+        // A known key, or another long mix, is what it is in these places too.
+        let mixed = random(&mut rng, ALPHANUMERIC, 40);
+        for (key, look) in [
+            (format!("sk-{id}"), Look::Known),
+            (format!("dapi{id}"), Look::Known),
+            (mixed, Look::Likely),
+            (id.repeat(2), Look::Likely),
+        ] {
+            for url in [
+                format!("https://gateway.ai.cloudflare.com/v1/{key}/my-gw"),
+                format!("https://api.cloudflare.com/client/v4/accounts/{key}/ai"),
+            ] {
+                assert_eq!(find_in_url(&url), Some(look), "{url}");
+            }
         }
     }
 

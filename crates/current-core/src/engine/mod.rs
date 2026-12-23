@@ -44,7 +44,7 @@ use crate::{
     },
     report::{themes, written},
     storage::{Pulse, StepRecord, Store, Writer},
-    util::{Rng, clip, new_id, one_line},
+    util::{Rng, clip, new_id, one_line, quoted_last},
 };
 
 pub(crate) use estimate::estimate;
@@ -510,7 +510,7 @@ impl Run {
         if let Some(value) = value {
             self.note(
                 Phase::Preparing,
-                format!("The statement contains “{}”, the value of a factor. Write your own statement before you compare runs with other values.", clip(&value, 80)).into(),
+                format!("The statement contains the value of a factor: {} Write your own statement before you compare runs with other values.", quoted_last(&clip(&value, 80))).into(),
             )?;
         }
         self.writer().brief(&proposition, &brief)?;
@@ -779,7 +779,9 @@ impl Run {
             0 => format!("None of the {people} people"),
             _ => format!("Only {answered} of {people} people"),
         };
-        let what = if stage == Stage::Final {
+        let what = if stage != Stage::Final && answered == 0 {
+            "gave a clear answer, so there is no result."
+        } else if stage == Stage::Final {
             "gave a clear answer in the final poll, so there is no final result. The numbers below come from the last round of discussion."
         } else {
             "gave a clear answer, so there is no result for the group. The numbers below stand only for those who did."

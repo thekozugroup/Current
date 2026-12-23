@@ -811,6 +811,40 @@ async fn a_key_in_the_wrong_field_is_refused_and_forgotten() {
         assert!(error.message.contains("not allowed there"), "{error}");
         assert!(!format!("{error:?}").contains(name), "{error:?}");
     }
+    // What may be the id of an account says so, unless something else is worse.
+    let hex = "0123456789abcdef".repeat(2);
+    let mixed = "4fJ29dkF7jQ0x8LmP3vR6tYw";
+    let fine = "It may be an account id, which is fine.";
+    for (url, model, expected) in [
+        (
+            format!("https://gateway.ai.cloudflare.com/v1/{hex}/gw/openai"),
+            "m",
+            None,
+        ),
+        (
+            format!("https://api.cloudflare.com/client/v4/accounts/{hex}/ai/v1"),
+            "m",
+            None,
+        ),
+        (
+            format!("https://{hex}.openai.azure.com/openai/v1"),
+            "m",
+            None,
+        ),
+        (
+            "https://x.test/f47ac10b-58cc-4372-a567-0e02b2c3d479/v1".to_owned(),
+            "m",
+            None,
+        ),
+        (format!("https://x.test/{hex}/v1"), "m", Some(true)),
+        (format!("https://x.test/{hex}/v1"), mixed, Some(false)),
+        (format!("https://x.test/{mixed}/v1"), "m", Some(false)),
+    ] {
+        let body = json!({"name": "E", "kind": "openai", "baseUrl": url, "defaultModel": model});
+        let saved = lab.call("providers/create", body).await;
+        let warning = saved["warning"].as_str();
+        assert_eq!(warning.map(|text| text.contains(fine)), expected, "{saved}");
+    }
     // An organization's id looks like a key and is none.
     let id = format!("org-{}", "4fJ29dkF7jQ0x8LmP3vR6tYw");
     let saved = lab

@@ -59,7 +59,9 @@ pub(crate) fn counts(responses: &Responses) -> String {
         responses.clear,
         responses.unclear,
         responses.no_reply,
-        if responses.in_doubt {
+        if responses.in_doubt && responses.clear == 0 {
+            ", so there is no result"
+        } else if responses.in_doubt {
             ", so the result is in doubt"
         } else {
             ""

@@ -961,7 +961,7 @@ fn people_without_a_clear_answer_are_counted_beside_the_number() {
         missing(&r)[1..],
         [(
             Some("buy"),
-            "11 of 24 people gave no clear answer to “Buy?”. They are left out of the shares, so the real split may differ."
+            "11 of 24 people gave no clear answer to “Buy?” They are left out of the shares, so the real split may differ."
         )]
     );
     // As many support as oppose the statement, so two people could tip it.
@@ -978,10 +978,119 @@ fn people_without_a_clear_answer_are_counted_beside_the_number() {
         ),
         "{export}"
     );
+    assert!(!export.contains("there is no result"), "{export}");
     // With everyone's clear answer, agreement is worth a warning again.
     let r = run(&split(24, 0, 0, 0));
     assert!(missing(&r).is_empty());
     assert!(kinds(&r).contains(&WarningKind::NearUnanimous));
+}
+
+/// Without a single clear answer there is no share, split or mean, so no text has one.
+#[test]
+fn nobodys_clear_answer_is_no_result() {
+    let mut d = split(0, 0, 9, 2);
+    d.config.outcomes.push(Outcome {
+        id: "price".into(),
+        prompt: "What is it worth?".into(),
+        kind: OutcomeKind::Scale,
+        scale_min: Some(0.0),
+        scale_max: Some(10.0),
+        ..Outcome::default()
+    });
+    for s in d.states.iter_mut().filter(|s| s.stage == Stage::Final) {
+        s.stance = None;
+        // Something else is clear, so the poll still counts.
+        s.confidence = Some(0.5);
+        s.unclear = vec!["stance".into(), "buy".into(), "price".into()];
+    }
+    let r = run(&d);
+    assert_eq!(r.final_source, FinalSource::Poll);
+    assert_eq!(
+        missing(&r),
+        [
+            (
+                None,
+                "Nobody gave a clear answer on whether they support the statement, so there is no result for it."
+            ),
+            (
+                Some("buy"),
+                "Nobody gave a clear answer to this question, so it has no result: “Buy?”"
+            ),
+            (
+                Some("price"),
+                "Nobody gave a clear answer to this question, so it has no result: “What is it worth?”"
+            ),
+        ]
+    );
+    let export = crate::report::export::markdown(&crate::model::test_simulation(), &r);
+    assert_eq!(
+        export
+            .matches("Answers in the final poll: 11 asked, 0 clear, 9 unclear, 2 without a reply, so there is no result.")
+            .count(),
+        3,
+        "{export}"
+    );
+    for word in [
+        "in doubt",
+        "real split",
+        "real one",
+        "left out of the shares",
+    ] {
+        assert!(!export.contains(word), "{word}: {export}");
+    }
+
+    // Not one answer to anything, from anybody.
+    for s in d.states.iter_mut() {
+        s.stance = None;
+        s.confidence = None;
+        s.sentiment = None;
+        s.emotion = None;
+        s.answers.clear();
+        s.unclear = [
+            "stance",
+            "sentiment",
+            "emotion",
+            "confidence",
+            "buy",
+            "price",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+    }
+    let r = run(&d);
+    let said = |kind| {
+        (r.reliability.warnings.iter())
+            .find(|w| w.kind == kind)
+            .map(|w| w.message.as_str())
+    };
+    assert_eq!(
+        said(WarningKind::LowCoverage),
+        Some("None of the 11 people gave a clear answer, so there are no final numbers.")
+    );
+    assert_eq!(
+        said(WarningKind::UnclearAnswers),
+        Some(
+            "None of the 120 questions in the polls got a clear answer, even when asked twice, so there are no numbers for them."
+        )
+    );
+
+    // Nor is there anything the missing people could explain.
+    let setup = crate::model::test_simulation();
+    let mut other = setup.clone();
+    other.config.factors = vec![crate::model::Factor {
+        name: "Price".into(),
+        value: "5".into(),
+        ..Default::default()
+    }];
+    let clear = run(&split(5, 5, 0, 0));
+    for (theirs, side) in [(&clear, "one side"), (&r, "either side")] {
+        let note = compare((&setup, &r), (&other, theirs)).note;
+        assert!(!note.contains("could explain"), "{note}");
+        if r.final_source == theirs.final_source {
+            let expected = format!("no one took a clear position on {side}, so support cannot");
+            assert!(note.contains(&expected), "{note}");
+        }
+    }
 }
 
 #[test]
@@ -1195,6 +1304,14 @@ fn every_point_has_its_own_agreement() {
     let scores: Vec<_> = r.opinion.iter().map(|p| p.consensus.score).collect();
     assert_eq!(scores, [Some(0.0), Some(1.0), Some(0.5)]);
     assert_eq!(r.opinion[2].consensus, r.consensus);
+    let export = crate::report::export::markdown(&crate::model::test_simulation(), &r);
+    let (_, table) = export
+        .split_once("| Point | Support | Neutral | Oppose | Consensus | News |")
+        .unwrap();
+    let shown: Vec<&str> = (table.lines().skip(2).take(3))
+        .map(|row| row.split(" | ").nth(4).unwrap())
+        .collect();
+    assert_eq!(shown, ["0.00", "1.00", "0.50"], "{export}");
 
     let r = run(&data(&[0.3; 4], &[]));
     assert_eq!(r.opinion.len(), 1);
@@ -1231,6 +1348,22 @@ fn agreement_at_a_point_looks_at_what_was_known_by_then() {
         .collect();
     assert_eq!(noted, [true, true, false]);
     assert_eq!(r.opinion[2].consensus, r.consensus);
+
+    // A failure counts from its own round on.
+    d.issues = vec![failed(1)];
+    let noted: Vec<_> = (run(&d).opinion.iter())
+        .map(|p| p.consensus.note.is_some())
+        .collect();
+    assert_eq!(noted, [true, false, false]);
+
+    // Those who have a view already are not missing, whatever failed later.
+    d.issues = vec![Issue {
+        agent_id: Some("a5".into()),
+        ..failed(2)
+    }];
+    let r = run(&d);
+    assert!(r.opinion.iter().all(|p| p.consensus.note.is_some()));
+    assert_eq!(r.support.responses.no_reply, 0);
 
     // What failed after the last round with views counts for the end, not for the start.
     d.issues = vec![failed(3)];
@@ -1276,6 +1409,14 @@ fn moods_have_the_limits_of_the_label() {
         };
         let shares = [mood.positive, mood.neutral, mood.negative];
         assert_eq!(shares.map(|share| share.unwrap().count), expected);
+    }
+    let export = crate::report::export::markdown(&crate::model::test_simulation(), &run(&d));
+    for row in [
+        "| Sentiment: positive | 1 of 5 (20%) |",
+        "| Sentiment: neutral | 2 of 5 (40%) |",
+        "| Sentiment: negative | 2 of 5 (40%) |",
+    ] {
+        assert!(export.contains(row), "{row} is missing from\n{export}");
     }
     // No one says how they feel at the end, then at the start.
     for (stage, now, before) in [(Stage::Final, false, true), (Stage::Baseline, true, false)] {
@@ -1692,7 +1833,7 @@ fn a_comparison_names_every_difference_the_missing_people_could_explain() {
         run(&d)
     };
     let (unsure, sure) = (side(0, 20), side(20, 0));
-    let doubt = " People without a clear answer could explain the difference in support and in the answers to “Buy?”.";
+    let doubt = " People without a clear answer could explain the difference in support and in the answers to “Buy?”";
     for (a, b) in [(&unsure, &sure), (&sure, &unsure)] {
         let found = compare((&setup, a), (&other, b));
         assert_eq!(found.support.delta.map(f64::abs), Some(0.5));
@@ -1736,7 +1877,7 @@ fn a_comparison_names_every_difference_the_missing_people_could_explain() {
     let nobody = run(&positions);
     let text = note((&setup, &nobody), (&other, &unsure));
     assert!(
-        text.contains("could explain the difference in the answers to “Buy?”."),
+        text.contains("could explain the difference in the answers to “Buy?”"),
         "{text}"
     );
     let mut answers = split(20, 20, 0, 0);

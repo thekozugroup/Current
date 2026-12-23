@@ -20,7 +20,7 @@ use crate::{
     metrics::{Comparison, Results},
     model::{Provider, Simulation, Space},
     providers::{ProviderPreset, presets},
-    util::clip,
+    util::{clip, quoted_last},
 };
 
 /// Receives every route. Used to write the contract.
@@ -43,7 +43,7 @@ macro_rules! routes {
                 })*
                 _ => Err(ApiError::new(
                     ErrorCode::NotFound,
-                    format!("There is no route named “{route}”."),
+                    format!("There is no route named {}", quoted_last(route)),
                 )),
             }
         }
@@ -71,13 +71,13 @@ routes! {
 
     /// Starting values for common endpoints.
     "providers/presets": Empty => Vec<ProviderPreset> = |_core, _body| presets();
-    /// Every configured provider, oldest first.
+    /// Every endpoint, oldest first.
     "providers/list": Empty => Vec<Provider> = |core, _body| core.providers()?;
-    /// Adds a provider.
+    /// Adds an endpoint.
     "providers/create": ProviderDraft => Provider = |core, body| off_worker(core, move |core| core.create_provider(body)).await?;
-    /// Changes a provider.
+    /// Changes an endpoint.
     "providers/update": ProviderUpdate => Provider = |core, body| off_worker(core, move |core| core.update_provider(body)).await?;
-    /// Deletes a provider and its saved key. Results of past runs stay.
+    /// Deletes an endpoint and its saved key. Results of past runs stay.
     "providers/delete": IdRequest => Deleted = |core, body| off_worker(core, move |core| core.delete_provider(&body.id)).await?;
     /// Sends one small request. Reports the time it took or the endpoint's error.
     "providers/test": ProviderProbe => ProviderTestResult = |core, body| core.test_provider(body).await?;
@@ -104,11 +104,11 @@ routes! {
     "simulations/progress": IdRequest => RunState = |core, body| core.run_state(&body.id)?;
     /// Every metric and the written report. Null until the first answers are in.
     "simulations/results": IdRequest => Option<Results> = |core, body| core.results(&body.id)?;
-    /// Agents with their position, follow links and the state of everyone at each point of the run.
+    /// People with their position, follow links and the state of everyone at each point of the run.
     "simulations/graph": IdRequest => Graph = |core, body| core.graph(&body.id)?;
     /// Posts, filtered by round, author, theme or kind.
     "simulations/posts": PostsRequest => PostList = |core, body| core.posts(&body)?;
-    /// One agent with their views over time, posts and connections.
+    /// One person with their views over time, posts and connections.
     "simulations/agent": AgentRequest => AgentDetail = |core, body| core.agent(&body.id, &body.agent_id)?;
     /// Model calls and tokens a setup will need, head counts per segment, warnings, and what keeps it from running.
     "simulations/estimate": EstimateRequest => Estimate = |core, body| match (&body.id, body.config) {

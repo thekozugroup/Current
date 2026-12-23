@@ -275,7 +275,7 @@ async fn unclear_answers_do_not_pass_for_agreement() {
         assert_eq!(
             about[0]["message"],
             format!(
-                "{unclear} of 24 people gave no clear answer to “What will you do?”. They are left out of the shares, so the real split may differ."
+                "{unclear} of 24 people gave no clear answer to “What will you do?” They are left out of the shares, so the real split may differ."
             )
         );
         let kinds = warnings(&results);
@@ -308,6 +308,7 @@ async fn a_poll_without_any_clear_answer_fails_the_run() {
             "{error}"
         );
         assert!(!error.contains("Reason:"), "{error}");
+        assert!(!error.contains("those who did"), "{error}");
         let source = ["baseline", "lastRound"][rounds];
         assert_eq!(results["finalSource"], source, "{results}");
         assert_eq!(results["reliability"]["failedPollRate"], 0.0);
@@ -892,7 +893,7 @@ async fn a_comparison_says_when_the_missing_people_could_explain_it() {
     assert_eq!(choice["options"][0]["change"]["clear"], false);
     let note = found["note"].as_str().unwrap();
     assert!(
-        note.contains("People without a clear answer could explain the difference in support and in the answers to “What will you do?”."),
+        note.contains("People without a clear answer could explain the difference in support and in the answers to “What will you do?”"),
         "{note}"
     );
     assert!(!note.contains("larger than chance"), "{note}");
