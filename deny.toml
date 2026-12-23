@@ -19,8 +19,6 @@ ignore = [
   # rsa can leak a private key through timing. It is part of Native Shell's JavaScript `crypto` module, which
   # Current does not use, and Current holds no RSA key. Remove this when Native Shell moves to rsa 0.10.
   { id = "RUSTSEC-2023-0071", reason = "unused code of Native Shell's crypto module" },
-  # Not a vulnerability: chrono has no maintainer any more. current-core uses it for timestamps.
-  { id = "RUSTSEC-2026-0543", reason = "unmaintained, no known flaw; replace with jiff or time" },
 ]
 
 [licenses]

@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use jiff::Timestamp;
 
 use crate::error::{ApiError, ErrorCode};
 
@@ -17,12 +17,18 @@ pub(crate) fn new_id() -> String {
 
 /// The current time as an RFC 3339 UTC string.
 pub(crate) fn now() -> String {
-    format_time(Utc::now())
+    format_time(Timestamp::now())
 }
 
-/// Formats a time the way it is stored.
-pub(crate) fn format_time(time: DateTime<Utc>) -> String {
-    time.to_rfc3339_opts(SecondsFormat::Millis, true)
+/// The current time in whole seconds since 1970.
+pub(crate) fn unix_seconds() -> i64 {
+    Timestamp::now().as_second()
+}
+
+/// Formats a time the way it is stored. Lists are sorted by this text, so it always has
+/// three decimals, and `Z` for UTC.
+fn format_time(time: Timestamp) -> String {
+    format!("{time:.3}")
 }
 
 /// Shortens text to at most `max` characters, at a word boundary where possible.
@@ -211,6 +217,35 @@ impl Rng {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Instants with the text the first versions of Current stored for them.
+    const STORED: [(i64, u32, &str); 6] = [
+        (0, 0, "1970-01-01T00:00:00.000Z"),
+        (951_782_400, 1_000_000, "2000-02-29T00:00:00.001Z"),
+        (1_704_067_199, 999_999_999, "2023-12-31T23:59:59.999Z"),
+        (1_782_000_000, 500_000, "2026-06-21T00:00:00.000Z"),
+        (1_798_017_499, 257_900_000, "2026-12-23T09:18:19.257Z"),
+        (4_102_444_800, 120_000_000, "2100-01-01T00:00:00.120Z"),
+    ];
+
+    #[test]
+    fn stored_times_keep_their_exact_text() {
+        for (seconds, nanos, text) in STORED {
+            let time = Timestamp::new(seconds, nanos.cast_signed()).unwrap();
+            assert_eq!(format_time(time), text);
+        }
+        assert_eq!(now().len(), STORED[0].2.len());
+    }
+
+    #[test]
+    fn stored_times_can_be_read_back() {
+        for (seconds, nanos, text) in STORED {
+            let time: Timestamp = text.parse().unwrap();
+            assert_eq!(time.as_second(), seconds, "{text}");
+            assert_eq!(time.as_millisecond() % 1000, i64::from(nanos / 1_000_000));
+            assert_eq!(format_time(time), text);
+        }
+    }
 
     #[test]
     fn same_seed_gives_the_same_sequence() {

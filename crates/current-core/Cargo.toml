@@ -8,10 +8,10 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 directories = "6"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 httpdate = "1"
+jiff = { version = "1", default-features = false, features = ["std"] }
 reqwest = { version = "0.13", default-features = false, features = ["charset", "http2", "json", "rustls", "system-proxy"] }
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde.workspace = true

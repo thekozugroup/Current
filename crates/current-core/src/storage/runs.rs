@@ -1,6 +1,5 @@
 //! Reading and writing what a run produces.
 
-use chrono::Utc;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use super::{STALE_AFTER_SECS, Store, found, from_json, from_word, json, word};
@@ -13,7 +12,7 @@ use crate::{
     },
     report::Report,
     statement::Origin,
-    util::now,
+    util::{now, unix_seconds},
 };
 
 /// Everything stored about one run. Metrics are computed from this and nothing else.
@@ -149,7 +148,7 @@ impl Store {
                     start.provider_name,
                     start.model,
                     start.token,
-                    Utc::now().timestamp(),
+                    unix_seconds(),
                     now(),
                 ],
             )?;
@@ -172,7 +171,7 @@ impl Store {
     /// Marks runs whose process is gone as failed. `mine` are runs this process is
     /// working on, which are alive even if the computer was asleep.
     pub(crate) fn sweep_stale(&self, mine: &[String]) -> Result<(), ApiError> {
-        let limit = Utc::now().timestamp() - STALE_AFTER_SECS;
+        let limit = unix_seconds() - STALE_AFTER_SECS;
         let connection = self.lock();
         let stale: Vec<String> = connection
             .prepare_cached(
@@ -297,7 +296,7 @@ impl Writer<'_> {
             .query_row(
                 "UPDATE simulations SET heartbeat_at = ?3
                  WHERE id = ?1 AND run_token = ?2 AND status = 'running' RETURNING cancel_requested",
-                params![self.id, self.token, Utc::now().timestamp()],
+                params![self.id, self.token, unix_seconds()],
                 |row| row.get(0),
             )
             .optional()?;
