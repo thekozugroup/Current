@@ -34,6 +34,16 @@ export function windowOf(app: App, page: string): { width: number; height: numbe
   return { width: Math.round(x + width), height: Math.round(y + height) };
 }
 
+/** The texts that a widget draws past its own edge. Headless only: a platform takes seconds to say where every text is. */
+export function pastTheirWidget(app: App, widgets: readonly string[]): string[] {
+  return widgets.flatMap((id) => {
+    const card = app.layout(`id:widget-${id}`)!;
+    return Array.from({ length: app.count(`id:widget-${id} >> text:/./`) }, (_, nth) => app.layout(`id:widget-${id} >> text:/./ >> nth=${nth}`)!)
+      .filter((text) => text.y + text.height > card.y + card.height || text.x < card.x || text.x + text.width > card.x + card.width + 0.5)
+      .map(({ x, y }) => `${id} at ${x}, ${y}`);
+  });
+}
+
 /** How often each route was asked for since the app opened. */
 export const requestsOf = (app: App): Partial<Record<RouteName, number>> =>
   JSON.parse(app.storage()["test.requests"] ?? "{}") as Partial<Record<RouteName, number>>;

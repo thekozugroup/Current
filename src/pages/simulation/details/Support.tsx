@@ -1,9 +1,8 @@
 import { Text, View } from "nsh";
+import { Part, readingWidth } from "../../../ui";
 import type { Results } from "../../../api/types";
 import { intervalText, isEmpty, nobodyAnswered, pointName, shareText } from "../../../viz/format";
 import { StackedBar } from "../../../viz/OpinionChart";
-import { Part } from "../../../viz/Part";
-import { readingWidth } from "../../../viz/styles";
 import { doubtAbout } from "../words/checks";
 import { sinceFirst } from "../words/reading";
 import { Detail, Lines } from "./Detail";
@@ -22,8 +21,8 @@ export function Support(props: { results: Results; statement: string }) {
   const lines = () => {
     const { support: latest } = support().latest;
     const found = isEmpty(latest) ? `${nobodyAnswered}.` : `Support: ${shareText(latest)}, ${intervalText(latest)}.`;
-    const { change } = support();
-    return change === null ? [found] : [found, `${sinceFirst(change)}.`];
+    const { change, changeBeyondNoise } = support();
+    return change === null ? [found] : [found, sinceFirst(change, changeBeyondNoise)];
   };
   return (
     <Detail>
@@ -32,14 +31,16 @@ export function Support(props: { results: Results; statement: string }) {
           <Text class={`${readingWidth} select-text text-sm leading-5 text-foreground`}>{`Statement: \u201c${props.statement}\u201d`}</Text>
         </If>
         <Doubt warning={doubtAbout(props.results, null)} ofEveryone={supportOfEveryone(support().latest, support().responses)} />
-        <If when={props.results.opinion.length > 1}>
+        <If when={props.results.opinion.length > 1 && !isEmpty(support().baseline.support)}>
           <Part title="First answers">
             <StackedBar bands={support().baseline} label={barLabel("First answers", support().baseline)} />
           </Part>
         </If>
-        <Part title={lastName()}>
-          <StackedBar bands={support().latest} label={barLabel(lastName(), support().latest)} />
-        </Part>
+        <If when={!isEmpty(support().latest.support)}>
+          <Part title={lastName()}>
+            <StackedBar bands={support().latest} label={barLabel(lastName(), support().latest)} />
+          </Part>
+        </If>
         <Lines lines={lines()} />
         <ResponseCounts last={support().responses} first={support().baselineResponses} source={props.results.finalSource} as="a position on the statement" />
       </View>

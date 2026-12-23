@@ -1,22 +1,27 @@
-import { cleanup, computed, signal, Text, View, type ViewRef } from "nsh";
+import { cleanup, computed, effect, signal, Text, View, type ViewRef } from "nsh";
 import type { Results, Simulation } from "../../../api/types";
-import { Button } from "../../../ui";
+import { Button, captionText, grown } from "../../../ui";
 import type { RunStore } from "../run-store";
-import { isSpare } from "../words/readings";
+import { inList } from "../../../viz/format";
+import { lackOf, leftOutWidgets } from "../words/lacks";
+import { isSpare, isToCome, whyNothing } from "../words/readings";
 import { Gallery } from "./Gallery";
-import { columnsFor, defaultLayout, GAP, isPresent, place, spanOf, type Widget, widgetId } from "./layout";
-import { editing, followSpare, layout, setColumns, setEditing } from "./layout-store";
-import { titleLines, titleOf, WidgetCard } from "./WidgetCard";
+import { columnsFor, defaultLayout, GAP, kindName, MIN_UNIT, place, spanOf, type Widget, widgetId, type WidgetSize } from "./layout";
+import { announcement, editing, followDashboard, layout, setColumns, setEditing } from "./layout-store";
+import { titleLines, titleOf, WidgetCard, type WidgetPart } from "./WidgetCard";
 import { WidgetDetail } from "./WidgetDetail";
 
 /** Whether a widget that takes one row begins with a figure: every small one, and a scale. */
-const hasFigure = ({ kind, size, outcome }: Widget, results: Results | null): boolean =>
-  size === "small" || (size === "medium" && kind === "decisions" && outcome !== null && results?.decisions[outcome]?.kind === "scale");
+const hasFigure = ({ kind, size, outcome }: Widget, results: Results): boolean =>
+  size === "small" || (size === "medium" && kind === "decisions" && outcome !== null && results.decisions[outcome]?.kind === "scale");
+
+/** How far down a widget begins that no bar covers. */
+const TOOLBARS = 44;
 
 /** The widgets of a simulation on a grid of squares, and those that can be added to it. */
 export function Dashboard(props: {
   simulation: Simulation;
-  results: Results | null;
+  results: Results;
   run: RunStore;
   onShowPosts: (themeId: string) => void;
   onShowPerson: (agentId: string) => void;
@@ -32,14 +37,25 @@ export function Dashboard(props: {
     if (editing()) setTimeout(() => setEditing(false), 0);
   });
 
-  /** Whether one sentence is all a widget has here, which a small one has room for. */
-  const isEmptyHere = (widget: Widget) =>
-    props.results !== null &&
-    isPresent(widget, props.results.decisions.length) &&
-    isSpare(widget, props.simulation, props.results);
+  /** Why this simulation will never fill a widget, or `null`. */
+  const neverFor = (widget: Widget) => lackOf(widget, props.simulation) ?? whyNothing(widget, props.simulation, props.results);
+  const isLater = (widget: Widget) => neverFor(widget) === null && isToCome(widget, props.simulation, props.results);
+  /** Whether a widget has no place on the page: its data is not there yet, or will never be. */
+  const isLeftOut = (widget: Widget) => neverFor(widget) !== null || isLater(widget);
+  /** The size a widget is drawn at whatever size it has: small where one sentence is all it says, and one row for a chart of one point. */
+  const fixedSize = (widget: Widget): WidgetSize | null => {
+    if (isLeftOut(widget)) return null;
+    if (isSpare(widget, props.simulation, props.results)) return "small";
+    return widget.kind === "opinion" && props.results.opinion.length < 2 ? "medium" : null;
+  };
   // The default closes the holes that these leave. A signal is not written while a page is being drawn.
   let unfollow: (() => void) | null = null;
-  const start = setTimeout(() => (unfollow = followSpare(() => defaultLayout.filter(isEmptyHere).map(({ kind }) => kind))), 0);
+  const start = setTimeout(() => {
+    unfollow = followDashboard(() => ({
+      drawn: Object.fromEntries(defaultLayout.map((widget) => [widget.kind, fixedSize(widget)]).filter(([, size]) => size !== null)),
+      gone: defaultLayout.filter(isLeftOut).map(({ kind }) => kind),
+    }));
+  }, 0);
   cleanup(() => {
     clearTimeout(start);
     setTimeout(() => unfollow?.(), 0);
@@ -47,11 +63,25 @@ export function Dashboard(props: {
   // Every widget asks for these, so they are worked out once for all.
   const shown = computed(() =>
     (layout() ?? [])
-      .filter((widget) => editing() || props.results === null || isPresent(widget, props.results.decisions.length))
-      .map((widget): Widget => (isEmptyHere(widget) ? { ...widget, size: "small" } : widget)),
+      .filter((widget) => editing() || !isLeftOut(widget))
+      .map((widget): Widget => ({ ...widget, size: fixedSize(widget) ?? widget.size })),
   );
+  /** What the page leaves out, and why. Edit mode has every widget, each with its reason. */
+  const notes = () => {
+    if (editing()) return [];
+    const all = layout() ?? [];
+    const never = all.flatMap((widget) => {
+      const lack = neverFor(widget);
+      return lack === null ? [] : [{ name: kindName(widget.kind), lack }];
+    });
+    const later = all.filter(isLater);
+    return [
+      later.length > 0 ? `No data yet: ${inList(later.map(({ kind }) => kindName(kind)))}` : "",
+      leftOutWidgets(never),
+    ].filter(Boolean);
+  };
   const grid = computed(() => {
-    const { columns, unit } = columnsFor(width());
+    const { columns, unit } = columnsFor(width(), grown(MIN_UNIT));
     const { places, rows } = place(shown().map(({ size }) => size), columns);
     const along = (units: number) => units * unit + (units - 1) * GAP;
     // Figures stand level along a row, so a question on two lines moves its neighbours' figures down with its own.
@@ -79,6 +109,33 @@ export function Dashboard(props: {
       ),
     };
   });
+  const parts = new Map<string, ViewRef>();
+  let showGallery = (): void => {};
+  /** Puts the focus on a part of a widget once the change under way is on screen. */
+  const focusOn = (id: string, part: WidgetPart) => setTimeout(() => parts.get(`${id}/${part}`)?.focus(), 0);
+  /** The focus goes to the widget that takes the place of `id`, else to the one before it, and to the gallery when none is left. */
+  const focusAfter = (id: string, part: WidgetPart, to: "self" | "next") => {
+    if (to === "self") return void focusOn(id, part);
+    const order = shown().map(widgetId);
+    const at = order.indexOf(id);
+    const next = order[at + 1] ?? order[at - 1];
+    if (next) focusOn(next, part);
+    else if (editing()) setTimeout(() => showGallery(), 0);
+  };
+  /** Ending edit mode takes its buttons away. The focus goes to the first widget in view, so that the page stays where it is. */
+  const focusInView = async () => {
+    for (const widget of shown()) {
+      const view = parts.get(`${widgetId(widget)}/open`);
+      const place = await view?.measure();
+      if (place && place.pagePosition.y >= TOOLBARS) return view?.focus();
+    }
+  };
+  let wasEditing = false;
+  effect(() => {
+    const now = editing();
+    if (wasEditing && !now) setTimeout(() => void focusInView(), 0);
+    wasEditing = now;
+  });
   const reveal = (id: string) => (view: ViewRef) => {
     if (added !== id) return;
     added = null;
@@ -91,7 +148,7 @@ export function Dashboard(props: {
         style={{ height: grid().height }}
         onLayout={({ bounds }) => {
           width.set(bounds.size.width);
-          setColumns(columnsFor(bounds.size.width).columns);
+          setColumns(columnsFor(bounds.size.width, grown(MIN_UNIT)).columns);
         }}
       >
         <If when={width() > 0}>
@@ -105,14 +162,23 @@ export function Dashboard(props: {
                 results={props.results}
                 run={props.run}
                 frame={grid().frames.get(widgetId(widget()))?.frame ?? { left: 0, top: 0, width: 0, height: 0 }}
+                order={shown().map(widgetId)}
                 rowLines={grid().frames.get(widgetId(widget()))?.lines ?? 1}
                 onOpen={() => opened.set(widget())}
+                onPart={(part, view) => parts.set(`${widgetId(widget())}/${part}`, view)}
+                onGone={(part, to) => focusAfter(widgetId(widget()), part, to)}
               />
             )}
           </Each>
         </If>
       </View>
-      <If when={layout() !== null && shown().length === 0}>
+      <Text role="status" accessibilityLiveRegion="polite" class="absolute size-px overflow-hidden opacity-0">{announcement()}</Text>
+      <If when={notes().length > 0}>
+        <View testID="left-out-widgets" class="gap-1">
+          <Each of={notes()}>{(note) => <Text class={`${captionText} text-muted-foreground`}>{note()}</Text>}</Each>
+        </View>
+      </If>
+      <If when={layout()?.length === 0}>
         <Text class="py-6 text-center text-sm text-muted-foreground">
           {editing() ? "No widgets. Press “Add widget” to choose some." : "No widgets. Press “Edit widgets” to add some."}
         </Text>
@@ -125,7 +191,10 @@ export function Dashboard(props: {
           </View>
         }
       >
-        <Gallery decisions={props.results?.decisions ?? []} onAdded={(id) => (added = id)} onReady={props.onGallery} />
+        <Gallery decisions={props.results.decisions} onAdded={(id) => (added = id)} onReady={(show) => {
+          showGallery = show;
+          props.onGallery(show);
+        }} />
       </If>
       <WidgetDetail
         widget={opened()}

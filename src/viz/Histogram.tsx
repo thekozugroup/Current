@@ -1,10 +1,11 @@
 import { Text, View } from "nsh";
 import type { Bin } from "../api/types";
-import { people, plain } from "../ui";
+import { exact, people } from "../ui";
 
 const HEIGHT = 48;
 
-const binName = (bin: Bin): string => (bin.from === bin.to ? plain(bin.from) : `${plain(bin.from)} to ${plain(bin.to)}`);
+/** What a column of a scale holds: "7", or "0.2 to 0.3". */
+export const binName = (bin: Bin): string => (bin.from === bin.to ? exact(bin.from) : `${exact(bin.from)} to ${exact(bin.to)}`);
 
 /** How many people gave each answer on a scale, with the scale's ends named under it. */
 export function Histogram(props: { bins: Bin[]; minLabel: string; maxLabel: string }) {
@@ -25,11 +26,11 @@ export function Histogram(props: { bins: Bin[]; minLabel: string; maxLabel: stri
               </Text>
               <View class="justify-end self-stretch border-b border-tick" style={{ height: HEIGHT }}>
                 <View
-                  class="rounded-t-(--radius-tick) bg-subtle-foreground"
+                  class="rounded-t-(--radius-tick) bg-mark"
                   style={{ height: (bin().count / most()) * (HEIGHT - 1) }}
                 />
               </View>
-              <Text class="text-xs tabular-nums text-subtle-foreground">{plain(bin().from)}</Text>
+              <Text class="text-xs tabular-nums text-subtle-foreground">{exact(bin().from)}</Text>
             </View>
           )}
         </Each>

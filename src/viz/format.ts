@@ -1,5 +1,5 @@
 import type { Band, Emotion, FinalSource, Phase, Progress, Responses, Share, SimulationStatus, Stage } from "../api/types";
-import { decimal, people, percent, plain, whole } from "../ui/numbers";
+import { decimal, exact, people, percent, whole } from "../ui/numbers";
 import { STANCE_LIMIT } from "./limits";
 
 /** "3", "3 and 5", "3, 5 and 7". */
@@ -32,9 +32,7 @@ export const isEmpty = (share: Share): boolean => share.total === 0;
 export const nobodyAnswered = "Nobody gave a clear answer";
 /** Why a number that needs people's feelings is not there. */
 export const nobodyFelt = "Nobody said how they feel";
-/** A share with its count, for where the total stands elsewhere: "54% · 15". */
-export const shareAndCount = ({ share, count }: Pick<Share, "share" | "count">): string => `${percent(share)} · ${whole(count)}`;
-/** The same with the total: "54% · 15 of 28". `empty` is what a share of nobody says. */
+/** A share with its count and the total: "54% · 15 of 28". `empty` is what a share of nobody says. */
 export const shareText = (share: Share, empty = "No clear answers"): string =>
   isEmpty(share) ? empty : `${percent(share.share)} · ${ofTotal(share)}`;
 /** "95% interval 36–71%". */
@@ -43,26 +41,33 @@ export const intervalText = (share: Share): string =>
 
 /* Who is not in a share */
 
-/** How many of the people asked are in no share. */
-export const leftOut = ({ unclear, noReply }: Responses): number => unclear + noReply;
-/** "11 unclear, 1 no reply". Only for a question that somebody is missing from. */
-export const leftOutText = ({ unclear, noReply }: Responses): string =>
-  [unclear > 0 ? `${whole(unclear)} unclear` : "", noReply > 0 ? `${whole(noReply)} no reply` : ""].filter(Boolean).join(", ");
+/** Everyone a question was for: those who were asked, and those a stopped run did not get to. */
+export const everyone = ({ asked, notReached }: Responses): number => asked + notReached;
+/** How many of them are in no share. */
+export const leftOut = ({ unclear, noReply, notReached }: Responses): number => unclear + noReply + notReached;
+/** "11 unclear, 1 no reply, 3 not asked". Only for a question that somebody is missing from. */
+export const leftOutText = ({ unclear, noReply, notReached }: Responses): string =>
+  [
+    unclear > 0 ? `${whole(unclear)} unclear` : "",
+    noReply > 0 ? `${whole(noReply)} no reply` : "",
+    notReached > 0 ? `${whole(notReached)} not asked` : "",
+  ].filter(Boolean).join(", ");
 /** "11 of 24 left out". */
-export const leftOutOf = (responses: Responses): string => `${whole(leftOut(responses))} of ${whole(responses.asked)} left out`;
+export const leftOutOf = (responses: Responses): string => `${whole(leftOut(responses))} of ${whole(everyone(responses))} left out`;
 /** Who is missing, in sentences. */
 export function leftOutSentence(responses: Responses): string {
-  const { asked, unclear, noReply } = responses;
+  const { unclear, noReply, notReached } = responses;
   const why = [
     unclear > 0 ? `${whole(unclear)} gave no clear answer` : "",
     noReply > 0 ? `${whole(noReply)} did not reply` : "",
-  ].filter(Boolean).join(" and ");
-  return `Left out: ${whole(leftOut(responses))} of the ${people(asked)} asked. ${why}.`;
+    notReached > 0 ? `${whole(notReached)} ${notReached === 1 ? "was" : "were"} not asked` : "",
+  ].filter(Boolean);
+  return `Left out: ${whole(leftOut(responses))} of ${people(everyone(responses))}. ${inList(why)}.`;
 }
 
 /** What a mean is out of. On a scale that goes below zero, "of 3" would say the wrong thing. */
 export const scaleRange = ({ min, max }: { min: number; max: number }): string =>
-  min < 0 ? `from ${plain(min)} to ${plain(max)}` : `of ${plain(max)}`;
+  min < 0 ? `from ${exact(min)} to ${exact(max)}` : `of ${exact(max)}`;
 
 /** "3 min 20 s", "0.9 s". */
 export function duration(ms: number): string {

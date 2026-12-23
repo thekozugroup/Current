@@ -1,6 +1,5 @@
 import { View } from "nsh";
-import { captionText } from "../../../ui";
-import { Cut } from "../../../viz/Cut";
+import { captionText, Cut } from "../../../ui";
 import { StanceMark } from "../../../viz/marks";
 
 /** What someone said on a widget, with who and what it is about. */

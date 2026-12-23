@@ -1,19 +1,18 @@
 import { signal, Text, View, type ViewRef } from "nsh";
-import { Button as BaseButton, type ButtonProps } from "nsh/base";
+import { Button as BaseButton } from "nsh/base";
 import { Ellipsis, Minus } from "nsh-icon-lucide";
 import type { Results, Simulation } from "../../../api/types";
-import { captionText, ContextMenu, Icon, Menu, type MenuEntry, Tooltip } from "../../../ui";
-import { focusRing } from "../../../ui/styles";
-import { Cut, safeWidth } from "../../../viz/Cut";
+import { captionText, ContextMenu, CornerButton, Cut, focusRing, grown, Icon, Menu, type MenuEntry, safeWidth, Tooltip } from "../../../ui";
 import { leftOutSentence } from "../../../viz/format";
 import type { RunStore } from "../run-store";
-import { noOutcome, readDecision } from "../words/decisions";
+import { readDecision } from "../words/decisions";
+import { lackOf } from "../words/lacks";
 import { isMissing, spoken } from "../words/reading";
 import { readingOf } from "../words/readings";
 import { Face } from "./faces";
-import { isPresent, kindName, moveWidget, removeWidget, resizeWidget, sizeNames, sizesOf, type Widget, widgetId } from "./layout";
-import { changeLayout, editing, layout, setEditing } from "./layout-store";
-import { PADDING, TITLE_GAP, TITLE_HEIGHT, widgetCorner } from "./parts";
+import { kindName, moveWidget, removeWidget, resizeWidget, sizeNames, sizesOf, type Widget, widgetId } from "./layout";
+import { changeLayout, editing, setEditing } from "./layout-store";
+import { PADDING, TITLE_GAP, titleLine, widgetCorner } from "./parts";
 
 /** What a widget is called on the dashboard: one that shows a single outcome has that outcome's question. */
 export function titleOf(widget: Widget, results: Results | null): string {
@@ -24,18 +23,26 @@ export function titleOf(widget: Widget, results: Results | null): string {
 /** The width inside a widget's edge. */
 const innerWidth = (width: number): number => width - PADDING * 2 - 2;
 
-/** How many lines a title takes. A question gives its answers their meaning, so it may take a second one. */
-export const titleLines = (title: string, width: number): number => (safeWidth(title, 12) > innerWidth(width) ? 2 : 1);
+/** Where a widget went, as in "Tone, 4 of 11". */
+const movedText = (title: string, at: number, order: readonly string[]): string => `${title}, ${at + 1} of ${order.length}`;
+const removedText = (title: string): string => `Removed: ${title}`;
 
-/** Everything that can be done with a widget. */
-function menuOf(widget: Widget): MenuEntry[] {
+/** Kept free beside a title, for the button that opens the menu. */
+const MORE_ROOM = 20;
+/** How many lines a title takes. A question gives its answers their meaning, so it may take a second one. */
+export const titleLines = (title: string, width: number): number => (safeWidth(title, grown(12)) > innerWidth(width) - MORE_ROOM ? 2 : 1);
+
+/** The parts of a widget that can have the focus. */
+export type WidgetPart = "open" | "more" | "remove";
+
+/** Everything that can be done with a widget called `title`, among those on screen in `order`. `onGone` hears first when that takes away the button that opened this. */
+function menuOf(widget: Widget, title: string, order: readonly string[], onGone: (part: WidgetPart, to: "self" | "next") => void): MenuEntry[] {
   const id = widgetId(widget);
-  const all = layout() ?? [];
-  const at = all.findIndex((one) => widgetId(one) === id);
+  const at = order.indexOf(id);
   const sizes = sizesOf(widget);
   const move = (step: -1 | 1) => () => {
-    const target = widgetId(all[at + step]);
-    changeLayout((now) => moveWidget(now, id, target, step < 0 ? "before" : "after"));
+    onGone("more", "self");
+    changeLayout((now) => moveWidget(now, id, order[at + step], step < 0 ? "before" : "after"), () => movedText(title, at + step, order));
   };
   const entries: MenuEntry[] = [];
   if (sizes.length > 1) {
@@ -43,34 +50,28 @@ function menuOf(widget: Widget): MenuEntry[] {
       entries.push({
         label: sizeNames[size],
         checked: size === widget.size,
-        onSelect: () => changeLayout((now) => resizeWidget(now, id, size)),
+        onSelect: () => {
+          if (size === widget.size) return;
+          onGone("more", "self");
+          changeLayout((now) => resizeWidget(now, id, size), () => `${title} is now ${sizeNames[size].toLowerCase()}`);
+        },
       });
     }
     entries.push("separator");
   }
   entries.push(
     { label: "Move Earlier", disabled: at <= 0, onSelect: move(-1) },
-    { label: "Move Later", disabled: at < 0 || at === all.length - 1, onSelect: move(1) },
-    { label: "Remove Widget", onSelect: () => changeLayout((now) => removeWidget(now, id)) },
+    { label: "Move Later", disabled: at < 0 || at === order.length - 1, onSelect: move(1) },
+    {
+      label: "Remove Widget",
+      onSelect: () => {
+        onGone("more", "next");
+        changeLayout((now) => removeWidget(now, id), () => removedText(title));
+      },
+    },
   );
   if (!editing()) entries.push("separator", { label: "Edit Widgets", onSelect: () => setEditing(true) });
   return entries;
-}
-
-/** A button on a corner of a widget. Its words are a tooltip, and name the widget when they are read aloud. */
-function CornerButton(props: Pick<ButtonProps, "testID" | "hasPopup" | "onPress" | "children"> & { label: string; spokenLabel: string; class: string }) {
-  return (
-    <BaseButton
-      testID={props.testID}
-      hasPopup={props.hasPopup}
-      accessibilityLabel={props.spokenLabel}
-      tooltip={<Tooltip label={props.label} />}
-      onPress={() => props.onPress?.()}
-      class={`size-6 items-center justify-center ${props.class} ${focusRing}`}
-    >
-      {props.children}
-    </BaseButton>
-  );
 }
 
 /** One widget: a card that opens its detail, with a menu, and in edit mode a button that removes it. */
@@ -80,19 +81,25 @@ export function WidgetCard(props: {
   results: Results | null;
   run: RunStore;
   frame: { left: number; top: number; width: number; height: number };
+  /** The widgets on screen by their ids, in order. */
+  order: readonly string[];
   /** The lines of the longest title over a figure in its row. */
   rowLines: number;
   onOpen: () => void;
   ref?: (view: ViewRef) => void;
+  /** Given each of the parts that can have the focus. */
+  onPart: (part: WidgetPart, view: ViewRef) => void;
+  /** Called before a change that removes the part with the focus, with where the focus belongs: here again, or on the next widget. */
+  onGone: (part: WidgetPart, to: "self" | "next") => void;
 }) {
   /** Where a widget that is dragged over this one would go. */
   const landing = signal<"before" | "after" | null>(null);
   const id = widgetId(props.widget);
   const title = () => titleOf(props.widget, props.results);
-  /** Said when the simulation has no such outcome. */
+  /** Said when the simulation can never have what the widget shows. */
   const absent = () => {
-    const { widget, results } = props;
-    return widget.outcome !== null && results && !isPresent(widget, results.decisions.length) ? noOutcome(widget.outcome) : null;
+    const lack = lackOf(props.widget, props.simulation);
+    return lack === null ? null : `This simulation has ${lack}`;
   };
   const reading = () => readingOf(props.widget, props.simulation, props.results);
   const tooltip = () => {
@@ -102,13 +109,13 @@ export function WidgetCard(props: {
   const lines = () => titleLines(title(), props.frame.width);
   const room = () => ({
     width: innerWidth(props.frame.width),
-    height: props.frame.height - PADDING * 2 - TITLE_HEIGHT * lines() - TITLE_GAP - 2,
+    height: props.frame.height - PADDING * 2 - titleLine() * lines() - TITLE_GAP - 2,
   });
-  const drop = () => Math.max(0, props.rowLines - lines()) * TITLE_HEIGHT;
+  const drop = () => Math.max(0, props.rowLines - lines()) * titleLine();
   const side = (x: number, width: number) => (x > width / 2 ? "after" : "before") as "before" | "after";
   return (
     <ContextMenu
-      entries={menuOf(props.widget)}
+      entries={menuOf(props.widget, title(), props.order, props.onGone)}
       trigger={
         <View
           ref={props.ref}
@@ -126,24 +133,35 @@ export function WidgetCard(props: {
           onDragLeave={() => landing.set(null)}
           onDrop={({ value, x, width }) => {
             landing.set(null);
-            changeLayout((now) => moveWidget(now, value as string, id, side(x, width)));
+            changeLayout(
+              (now) => moveWidget(now, value as string, id, side(x, width)),
+              (next) => {
+                const at = next.findIndex((one) => widgetId(one) === value);
+                return movedText(titleOf(next[at], props.results), at, next.map(widgetId));
+              },
+            );
           }}
         >
           <If when={landing() !== null}>
-            <View class={`absolute inset-y-2 w-1 rounded-full bg-primary ${landing() === "before" ? "-left-2.5" : "-right-2.5"}`} />
+            <View class={`absolute inset-y-2 w-1 rounded-full bg-control ${landing() === "before" ? "-left-2.5" : "-right-2.5"}`} />
           </If>
           <If when={editing()}>
             <CornerButton
+              ref={(view) => props.onPart("remove", view)}
               testID={`remove-${id}`}
               label="Remove widget"
               spokenLabel={`Remove ${title()}`}
-              onPress={() => changeLayout((now) => removeWidget(now, id))}
+              onPress={() => {
+                props.onGone("remove", "next");
+                changeLayout((now) => removeWidget(now, id), () => removedText(title()));
+              }}
               class="absolute -left-2 -top-2 z-10 rounded-full border border-border bg-secondary hover:bg-secondary-hover active:bg-secondary-active"
             >
               <Icon icon={Minus} size={14} class="text-foreground" />
             </CornerButton>
           </If>
           <BaseButton
+            ref={(view: ViewRef) => props.onPart("open", view)}
             testID={`open-${id}`}
             accessibilityLabel={`${title()}, ${absent() ?? spokenFor(props.widget, reading(), props.simulation, props.results)}`}
             disabled={editing()}
@@ -152,7 +170,9 @@ export function WidgetCard(props: {
             class={`flex-1 ${widgetCorner} border border-border bg-card hover:border-tick ${editing() ? "border-tick" : ""} ${focusRing}`}
             style={{ padding: PADDING, gap: TITLE_GAP }}
           >
-            <Cut class={`${captionText} font-semibold text-muted-foreground`} lines={lines()}>{title()}</Cut>
+            <View style={{ paddingRight: MORE_ROOM }}>
+              <Cut class={`${captionText} font-semibold text-muted-foreground`} lines={lines()}>{title()}</Cut>
+            </View>
             <If
               when={absent()}
               else={
@@ -160,7 +180,7 @@ export function WidgetCard(props: {
               }
             >
               {(sentence) => (
-                <View class="flex-1 justify-end opacity-60">
+                <View class="flex-1 justify-end">
                   <Text class="text-sm text-muted-foreground">{sentence()}</Text>
                 </View>
               )}
@@ -169,9 +189,10 @@ export function WidgetCard(props: {
           <View class="absolute right-2 top-2">
             <Menu
               align="end"
-              entries={menuOf(props.widget)}
+              entries={menuOf(props.widget, title(), props.order, props.onGone)}
               trigger={
                 <CornerButton
+                  ref={(view) => props.onPart("more", view)}
                   testID={`more-${id}`}
                   hasPopup
                   label="More"

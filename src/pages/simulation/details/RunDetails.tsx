@@ -1,10 +1,8 @@
 import { Text, View } from "nsh";
 import type { Simulation } from "../../../api/types";
-import { percent, RemoteText, whole } from "../../../ui";
+import { Part, percent, readingWidth, RemoteText, whole } from "../../../ui";
 import { Cell, DataTable, TableLine } from "../../../viz/DataTable";
 import { duration } from "../../../viz/format";
-import { Part } from "../../../viz/Part";
-import { readingWidth } from "../../../viz/styles";
 import { endpointOf, removedEndpoint, sampleModel } from "../words/run";
 
 /** The model, the calls and the time. */
@@ -41,7 +39,7 @@ export function RunDetails(props: { simulation: Simulation; plannedCalls: number
         <Each of={lines()} key={([name]) => name}>
           {(line) => (
             <TableLine>
-              <Cell class="w-[240px]" muted>{line()[0]}</Cell>
+              <Cell width={240} muted>{line()[0]}</Cell>
               <Cell class="min-w-0 flex-1">{line()[1]}</Cell>
             </TableLine>
           )}

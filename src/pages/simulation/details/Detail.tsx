@@ -1,9 +1,8 @@
 import { Text, View, type JSX } from "nsh";
-import { captionText } from "../../../ui";
+import { captionText, readingWidth } from "../../../ui";
 import type { Quote } from "../../../api/types";
 import { roundName } from "../../../viz/format";
 import { StanceMark } from "../../../viz/marks";
-import { readingWidth } from "../../../viz/styles";
 
 /** What a widget opens to, under the name of the widget. `note` says in one line what to know before reading it. */
 export function Detail(props: { note?: string; action?: JSX.Element; children: JSX.Element }) {

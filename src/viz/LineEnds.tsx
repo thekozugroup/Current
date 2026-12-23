@@ -1,10 +1,10 @@
 import { Text, View } from "nsh";
 import type { OpinionPoint } from "../api/types";
-import { captionText } from "../ui";
+import { captionText, grown } from "../ui";
 import { pointName } from "./format";
 
 /** Two caption lines. */
-export const LINE_ENDS_HEIGHT = 30;
+export const lineEndsHeight = (): number => grown(30);
 
 /** The first and the last value of a line over the run, under its ends. */
 export function LineEnds(props: { points: OpinionPoint[]; text: (point: OpinionPoint) => string }) {

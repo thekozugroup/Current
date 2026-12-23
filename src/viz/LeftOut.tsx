@@ -1,15 +1,17 @@
-import { View } from "nsh";
+import { context, View } from "nsh";
 import { TriangleAlert } from "nsh-icon-lucide";
 import type { Responses } from "../api/types";
-import { captionText, Icon, whole } from "../ui";
-import { Cut, safeWidth } from "./Cut";
+import { captionText, Cut, grown, Icon, safeWidth, whole } from "../ui";
 import { leftOut, leftOutOf, leftOutText } from "./format";
 import { BandMark } from "./marks";
+
+/** Whether each number has its own mark of caution. They are `plain` on a page that has said not to use any. */
+export const CautionMarks = context<"marked" | "plain">("marked");
 
 /** A line with the mark that says to be careful with a number. */
 export function Caution(props: { children: string; lines?: number }) {
   return (
-    <View class="flex-row items-start gap-1.5">
+    <View testID="caution" class="flex-row items-start gap-1.5">
       <View class="pt-px">
         <Icon icon={TriangleAlert} size={13} class="text-warning" />
       </View>
@@ -32,7 +34,7 @@ function lineText(responses: Responses, form: LeftOutForm): string {
 }
 
 /** How wide the line gets at most, with its mark. */
-export const leftOutWidth = (responses: Responses, form: LeftOutForm): number => 24 + Math.ceil(safeWidth(lineText(responses, form), 12));
+export const leftOutWidth = (responses: Responses, form: LeftOutForm): number => (responses.inDoubt ? 21 : 16) + Math.ceil(safeWidth(lineText(responses, form), grown(12)));
 
 /**
  * The people who are missing from a number, on one line under it: "4 left out" where there is little room, "3 unclear,
@@ -44,7 +46,7 @@ export function LeftOutLine(props: { responses: Responses | null | undefined; fo
     <If when={ifLeftOut(props.responses)}>
       {(responses) => (
         <If
-          when={responses().inDoubt}
+          when={responses().inDoubt && CautionMarks() === "marked"}
           else={
             <View class="flex-row items-center gap-1.5">
               <BandMark band="unclear" size={8} />

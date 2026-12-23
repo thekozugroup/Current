@@ -1,8 +1,8 @@
 /** The arrangement of the widgets: where they go, what changes it, and what is kept. */
 import { describe, expect, test } from "nsh/test";
 import {
-  addWidget, columnsFor, defaultFor, defaultLayout, GAP, isPresent, missingWidgets, moveWidget, outcomeSettings, place, readLayout, removeWidget,
-  resizeWidget, sizesOf, spanOf, type Widget, widgetId, widgetKinds, type WidgetSize, writeLayout,
+  addWidget, columnsFor, defaultFor, defaultLayout, GAP, missingWidgets, moveWidget, outcomeSettings, place, readLayout, removeWidget,
+  resizeWidget, sizesOf, spanOf, type Unfilled, type Widget, widgetId, type WidgetKind, widgetKinds, type WidgetSize, writeLayout,
 } from "../../src/pages/simulation/dashboard/layout";
 
 const ids = (layout: readonly Widget[]) => layout.map(widgetId);
@@ -44,11 +44,14 @@ describe("placing widgets", () => {
     ]);
   });
 
-  test("the default gives the four headline figures the first row of four columns", () => {
-    expect(place(defaultLayout.map(({ size }) => size), 4).places.slice(0, 6)).toEqual([
-      { column: 0, row: 0 }, { column: 1, row: 0 }, { column: 2, row: 0 }, { column: 3, row: 0 },
-      { column: 0, row: 1 }, { column: 2, row: 1 },
-    ]);
+  test("the default begins with the report's headline, and has the first figure beside it", () => {
+    for (let columns = 3; columns <= 8; columns++) {
+      const layout = defaultFor(columns);
+      expect(`${widgetId(layout[0])} ${layout[0].size}`).toBe("report medium");
+      expect(layout[1].kind).toBe("support");
+      const { places } = place(layout.map(({ size }) => size), columns);
+      expect(places.slice(0, 2)).toEqual([{ column: 0, row: 0 }, { column: 2, row: 0 }]);
+    }
   });
 
   test("the default has the same widgets at every width and leaves no hole", () => {
@@ -58,18 +61,33 @@ describe("placing widgets", () => {
       for (const widget of layout) expect(sizesOf(widget).includes(widget.size)).toBe(true);
       const units = layout.reduce((sum, { size }) => sum + spanOf(size).columns * spanOf(size).rows, 0);
       expect(`${columns}: ${place(layout.map(({ size }) => size), columns).rows * columns - units} free`).toBe(`${columns}: 0 free`);
-      expect(layout[0].kind).toBe("support");
     }
   });
 
-  test("the default closes up around widgets that have nothing to show", () => {
-    for (const spare of [["decisions"], ["report", "themes"], ["decisions", "segments"], ["changed", "voices", "posts", "activity"]] as const) {
+  test("the default closes up around widgets that have nothing to show, small or left out", () => {
+    const discussed: WidgetKind[] = ["changed", "voices", "posts", "activity"];
+    const small = (...kinds: WidgetKind[]) => Object.fromEntries(kinds.map((kind) => [kind, "small"] as const));
+    const cases: Unfilled[] = [
+      { drawn: {}, gone: ["report", "themes"] },
+      { drawn: {}, gone: ["decisions"] },
+      { drawn: {}, gone: ["segments"] },
+      { drawn: {}, gone: ["decisions", "segments"] },
+      { drawn: {}, gone: ["report", "themes", "decisions", "segments"] },
+      { drawn: { opinion: "medium" }, gone: discussed },
+      { drawn: { opinion: "medium" }, gone: ["decisions", "segments", ...discussed] },
+      { drawn: { opinion: "medium" }, gone: ["report", "themes", ...discussed] },
+      { drawn: small("support", "sentiment", "agreement", "changed", "opinion", "tone", "segments"), gone: ["posts"] },
+    ];
+    for (const { drawn, gone } of cases) {
       for (let columns = 3; columns <= 8; columns++) {
-        const layout = defaultFor(columns, spare);
-        const sizes = layout.map(({ kind, size }) => ((spare as readonly string[]).includes(kind) ? "small" : size));
+        const sizes = defaultFor(columns, { drawn, gone })
+          .filter(({ kind }) => !gone.includes(kind))
+          .map(({ kind, size }) => drawn[kind] ?? size);
         const units = sizes.reduce((sum, size) => sum + spanOf(size).columns * spanOf(size).rows, 0);
         const free = place(sizes, columns).rows * columns - units;
-        expect(`${spare.join()} in ${columns}: ${free <= 2 ? "closed" : `${free} free`}`).toBe(`${spare.join()} in ${columns}: closed`);
+        const name = `${Object.keys(drawn).join()} drawn otherwise, ${gone.join()} gone, in ${columns}`;
+        // The last row need not be full, but no more than half of it is empty.
+        expect(`${name}: ${free <= Math.max(2, columns / 2) ? "closed" : `${free} free`}`).toBe(`${name}: closed`);
       }
     }
   });
@@ -94,12 +112,12 @@ describe("changing the layout", () => {
   });
 
   test("takes only a size the widget has", () => {
-    expect(resizeWidget(defaultLayout, "support", "medium")[0].size).toBe("medium");
-    expect(resizeWidget(defaultLayout, "support", "large")[0].size).toBe("small");
+    expect(resizeWidget(defaultLayout, "support", "medium")[1].size).toBe("medium");
+    expect(resizeWidget(defaultLayout, "support", "large")[1].size).toBe("small");
   });
 
   test("moves before and after another, in both directions", () => {
-    const start = defaultLayout.slice(0, 4);
+    const start = (["support", "sentiment", "agreement", "changed"] as const).map((kind): Widget => ({ kind, size: "small", outcome: null }));
     expect(ids(moveWidget(start, "changed", "sentiment", "before"))).toEqual(["support", "changed", "sentiment", "agreement"]);
     expect(ids(moveWidget(start, "support", "agreement", "after"))).toEqual(["sentiment", "agreement", "support", "changed"]);
     expect(ids(moveWidget(start, "support", "support", "after"))).toEqual(ids(start));
@@ -120,9 +138,6 @@ describe("changing the layout", () => {
     expect(offered(3).length).toBe(4);
     expect(offered(8).length).toBe(9);
     expect(outcomeSettings(3)).toEqual([null, 0, 1, 2]);
-    const third: Widget = { kind: "decisions", size: "small", outcome: 2 };
-    expect([0, 1, 3, 8].map((outcomes) => isPresent(third, outcomes))).toEqual([false, false, true, true]);
-    expect(isPresent({ ...third, outcome: null, size: "large" }, 0)).toBe(true);
   });
 });
 

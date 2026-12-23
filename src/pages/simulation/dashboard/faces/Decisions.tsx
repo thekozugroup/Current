@@ -1,13 +1,13 @@
 import { computed, Text, View } from "nsh";
 import type { Decision, Responses } from "../../../../api/types";
-import { captionText, counted, exact, plain } from "../../../../ui";
-import { Cut, safeWidth } from "../../../../viz/Cut";
-import { known, scaleRange, shareAndCount } from "../../../../viz/format";
+import { captionText, counted, Cut, exact, grown, safeWidth, shareAndCount } from "../../../../ui";
+import { known, scaleRange } from "../../../../viz/format";
+import { binName } from "../../../../viz/Histogram";
 import { hasLeftOut, ifLeftOut, type LeftOutForm, LeftOutLine, leftOutWidth } from "../../../../viz/LeftOut";
-import { planLists, planRows, type RowPlan } from "../../../../viz/share-rows";
+import { planHeight, planLists, planRows, type RowPlan } from "../../../../viz/share-rows";
 import { answersOf, isFirstOnly, meanOf, noOutcomes, ofKind, readDecision, type Scale, sinceFirstMean } from "../../words/decisions";
 import { isMissing } from "../../words/reading";
-import { CAPTION_LINE, type FaceProps, FigureFace, Foot, Nothing, ShareList, SplitFace, TEXT_LINE, textOf } from "../parts";
+import { captionLine, type FaceProps, FigureFace, Foot, FOOT_GAP, Nothing, ShareList, SplitFace, textLine, textOf } from "../parts";
 
 const asItems = (decision: Decision) =>
   answersOf(decision).map(({ name, share }) => ({ name, share: share.share, value: shareAndCount(share) }));
@@ -28,17 +28,17 @@ function ScaleBars(props: { decision: Scale; height: number }) {
   return (
     <View
       role="image"
-      accessibilityLabel={props.decision.distribution.filter((bin) => bin.count > 0).map((bin) => `${plain(bin.from)}: ${bin.count}`).join(", ")}
+      accessibilityLabel={props.decision.distribution.filter((bin) => bin.count > 0).map((bin) => `${binName(bin)}: ${bin.count}`).join(", ")}
       class="gap-1"
     >
       <View class="flex-row items-end gap-0.5 border-b border-tick" style={{ height: props.height }}>
         <Each of={props.decision.distribution} key={(_, index) => index}>
-          {(bin) => <View class="flex-1 rounded-t-(--radius-tick) bg-subtle-foreground" style={{ height: (bin().count / most()) * (props.height - 1) }} />}
+          {(bin) => <View class="flex-1 rounded-t-(--radius-tick) bg-mark" style={{ height: (bin().count / most()) * (props.height - 1) }} />}
         </Each>
       </View>
       <View class="flex-row justify-between gap-3">
-        <Cut class={`${captionText} min-w-0 shrink tabular-nums text-muted-foreground`}>{plain(props.decision.min)}</Cut>
-        <Cut class={`${captionText} min-w-0 shrink tabular-nums text-muted-foreground`}>{plain(props.decision.max)}</Cut>
+        <Cut class={`${captionText} min-w-0 shrink tabular-nums text-muted-foreground`}>{exact(props.decision.min)}</Cut>
+        <Cut class={`${captionText} min-w-0 shrink tabular-nums text-muted-foreground`}>{exact(props.decision.max)}</Cut>
       </View>
     </View>
   );
@@ -54,7 +54,7 @@ const promptOf = (decision: Decision): string => `${isFirstOnly(decision) ? "Fir
 function promptLines(decision: Decision, running: boolean, width: number): number {
   const reading = readDecision(decision, running);
   const beside = !isMissing(reading) && hasLeftOut(reading.responses) ? leftOutWidth(reading.responses, besideForm(reading.responses)) + PROMPT_SPACE : 0;
-  return safeWidth(promptOf(decision), 12) > width - beside ? 2 : 1;
+  return safeWidth(promptOf(decision), grown(12)) > width - beside ? 2 : 1;
 }
 
 /** One outcome of the large widget: its question and what people answered. */
@@ -104,7 +104,7 @@ function ScaleLine(props: { decision: Scale }) {
   return (
     <If when={known(meanOf(props.decision))}>
       {(mean) => (
-        <View class="h-4 flex-row items-center gap-2.5">
+        <View class="flex-row items-center gap-2.5" style={{ height: textLine() }}>
           <Cut class="min-w-0 flex-1 text-sm tabular-nums text-foreground">{`${exact(mean().value)} ${scaleRange(props.decision)} on average`}</Cut>
           <View accessibilityElementsHidden class="h-2 w-10 justify-center">
             <View class="h-px bg-track" />
@@ -121,22 +121,27 @@ function ScaleLine(props: { decision: Scale }) {
 
 const SHOWN_OUTCOMES = 4;
 const PART_GAP = 14;
+const MOST_PART_GAP = 32;
 const PROMPT_GAP = 6;
 /** Between a question and who is missing from it. */
 const PROMPT_SPACE = 12;
 /** The lines under the lists, each with the space over it: how many outcomes are left, and who is missing from one. */
-const REST_FOOT = CAPTION_LINE + 9;
-const NOTE_LINE = CAPTION_LINE + 4;
+const restFoot = (): number => captionLine() + FOOT_GAP;
+const noteLine = (): number => captionLine() + FOOT_GAP;
 /** The ends of a scale under its bars, with the space over them. */
-const UNDER_BARS = CAPTION_LINE + 11;
+const underBars = (): number => captionLine() + 11;
 
-/** How the answers of each outcome are laid out when together with their questions they have `height`. */
-function plansFor(decisions: readonly Decision[], running: boolean, width: number, height: number): RowPlan[] {
-  const prompts = decisions.reduce((sum, decision) => sum + promptLines(decision, running, width) * CAPTION_LINE + PROMPT_GAP, 0);
+/** How the answers of each outcome are laid out, and how far apart, when together with their questions they have `height`. */
+function plansFor(decisions: readonly Decision[], running: boolean, width: number, height: number): { plans: RowPlan[]; gap: number } {
+  const prompts = decisions.reduce((sum, decision) => sum + promptLines(decision, running, width) * captionLine() + PROMPT_GAP, 0);
   const lists = decisions.map((decision) => (isMissing(readDecision(decision, running)) ? [] : asItems(decision).map(textOf)));
   // A scale, or a reason why there is nothing, is one line.
-  const lines = lists.filter((items) => items.length === 0).length * TEXT_LINE;
-  return planLists(lists, width, height - prompts - lines - PART_GAP * (decisions.length - 1));
+  const lines = lists.filter((items) => items.length === 0).length * textLine();
+  const gaps = decisions.length - 1;
+  const plans = planLists(lists, width, height - prompts - lines - PART_GAP * gaps);
+  const left = height - prompts - lines - plans.reduce((sum, plan) => sum + planHeight(plan), 0);
+  // What is left over parts the outcomes, up to where they would fall apart.
+  return { plans, gap: gaps === 0 ? 0 : Math.max(PART_GAP, Math.min(MOST_PART_GAP, Math.floor(left / gaps))) };
 }
 
 function AllOutcomes(props: FaceProps) {
@@ -144,13 +149,13 @@ function AllOutcomes(props: FaceProps) {
   const all = () => props.results.decisions;
   const shown = () => all().slice(0, SHOWN_OUTCOMES);
   const rest = () => all().length - shown().length;
-  const plans = computed(() => plansFor(shown(), running(), props.room.width, props.room.height - (rest() > 0 ? REST_FOOT : 0)));
+  const planned = computed(() => plansFor(shown(), running(), props.room.width, props.room.height - (rest() > 0 ? restFoot() : 0)));
   return (
     <If when={all().length > 0} else={<Nothing>{noOutcomes}</Nothing>}>
       <View class="flex-1 justify-between">
-        <View style={{ gap: PART_GAP }}>
+        <View style={{ gap: planned().gap }}>
           <Each of={shown()} key={(decision) => decision.outcomeId}>
-            {(decision, index) => <DecisionPart decision={decision()} running={running()} plan={plans()[index()]} />}
+            {(decision, index) => <DecisionPart decision={decision()} running={running()} plan={planned().plans[index()]} />}
           </Each>
         </View>
         <If when={rest() > 0}>
@@ -167,12 +172,12 @@ function OneOutcome(props: FaceProps & { decision: Decision }) {
   const items = () => withOther(props.decision);
   /** Whether a line under the answers says that they are the first ones, or who is missing. */
   const noted = () => isFirstOnly(props.decision) || hasLeftOut(reading().responses);
-  const plan = () => planRows(items().map(textOf), props.room.width, props.room.height - (noted() ? NOTE_LINE : 0), { restElsewhere: noted() });
+  const plan = () => planRows(items().map(textOf), props.room.width, props.room.height - (noted() ? noteLine() : 0), { restElsewhere: noted() });
   /** What stands on that line before who is missing. */
   const before = () => [plan().rest > 0 ? `and ${plan().rest} more` : "", isFirstOnly(props.decision) ? "First answers" : ""].filter(Boolean).join(" · ");
   const form = () => {
     const { responses } = reading();
-    return hasLeftOut(responses) && safeWidth(before(), 12) + PROMPT_SPACE + leftOutWidth(responses, "parts") <= props.room.width ? "parts" : "count";
+    return hasLeftOut(responses) && safeWidth(before(), grown(12)) + PROMPT_SPACE + leftOutWidth(responses, "parts") <= props.room.width ? "parts" : "count";
   };
   return (
     <If
@@ -180,7 +185,7 @@ function OneOutcome(props: FaceProps & { decision: Decision }) {
       else={
         <SplitFace {...props}>
           {({ height }) => (
-            <If when={isFirstOnly(props.decision) ? null : ofKind(props.decision, "scale")}>{(scale) => <ScaleBars decision={scale()} height={height - UNDER_BARS} />}</If>
+            <If when={isFirstOnly(props.decision) ? null : ofKind(props.decision, "scale")}>{(scale) => <ScaleBars decision={scale()} height={height - underBars()} />}</If>
           )}
         </SplitFace>
       }

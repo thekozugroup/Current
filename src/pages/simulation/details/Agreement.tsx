@@ -1,16 +1,16 @@
 import { Text, View } from "nsh";
-import { captionText, decimal } from "../../../ui";
+import { captionText, decimal, Part, readingWidth } from "../../../ui";
 import type { Results } from "../../../api/types";
 import { AgreementScale, agreementLine } from "../../../viz/AgreementScale";
 import { Cell, DataTable, HeadCell, TableLine } from "../../../viz/DataTable";
 import { known, nobodyAnswered } from "../../../viz/format";
 import { agreementSteps } from "../../../viz/limits";
 import { LineEnds } from "../../../viz/LineEnds";
-import { Part } from "../../../viz/Part";
 import { ScoreLine } from "../../../viz/ScoreLine";
-import { readingWidth } from "../../../viz/styles";
+import { doubtAbout } from "../words/checks";
 import { agreementText } from "../words/reading";
 import { Absent, Detail } from "./Detail";
+import { Doubt } from "./Responses";
 
 /** From which value to which a word for agreement holds: "0.4 to 0.6". */
 const rangeOf = (index: number): string => {
@@ -27,7 +27,7 @@ export function Agreement(props: { results: Results }) {
     <If when={known(consensus().score)} else={<Absent>{`${nobodyAnswered}.`}</Absent>}>
       {(score) => (
         <Detail>
-          <View class={`${readingWidth} gap-6`}>
+          <View class="gap-6">
             <View class="gap-3">
               <Text class="text-2xl font-semibold tabular-nums text-foreground">
                 {decimal(score().value, 2)}
@@ -35,12 +35,13 @@ export function Agreement(props: { results: Results }) {
               </Text>
               <AgreementScale score={score().value} />
             </View>
-            <Text class="select-text text-sm leading-5 text-foreground">
+            <Text class={`${readingWidth} select-text text-sm leading-5 text-foreground`}>
               At 1, everyone holds the same view. At 0, they are split into two opposite halves.
             </Text>
             <If when={consensus().note}>
-              {(note) => <Text class="select-text text-sm leading-5 text-foreground">{note()}</Text>}
+              {(note) => <Text class={`${readingWidth} select-text text-sm leading-5 text-foreground`}>{note()}</Text>}
             </If>
+            <Doubt warning={doubtAbout(props.results, null)} />
             <If when={props.results.opinion.length > 1}>
               <Part title="Over the run">
                 <ScoreLine height={96} {...agreementLine(props.results.opinion)} />
@@ -51,7 +52,7 @@ export function Agreement(props: { results: Results }) {
             <If when={known(polarization().score)}>
               {(polarized) => (
                 <Part title="Polarization">
-                  <Text class="select-text text-sm leading-5 text-foreground">
+                  <Text class={`${readingWidth} select-text text-sm leading-5 text-foreground`}>
                     {`${decimal(polarized().value, 2)}, ${polarizationPhrase(polarization().label)}. 0 means no opposing camps, 1 means two equal ones.${polarization().note ? ` ${polarization().note}` : ""}`}
                   </Text>
                 </Part>
@@ -83,13 +84,13 @@ export function AgreementWords(props: { results: Results }) {
         <DataTable label="Words for agreement">
           <TableLine head>
             <HeadCell class="flex-1">Word</HeadCell>
-            <HeadCell class="w-[120px]" align="right">Agreement</HeadCell>
+            <HeadCell width={120} align="right">Agreement</HeadCell>
           </TableLine>
           <Each of={agreementSteps.map((step, index) => ({ ...step, index })).reverse()} key={({ word }) => word}>
             {(step) => (
               <TableLine>
                 <Cell class="flex-1">{`${step().word}${isNow(step().index) ? ", this simulation" : ""}`}</Cell>
-                <Cell class="w-[120px]" align="right">{rangeOf(step().index)}</Cell>
+                <Cell width={120} align="right">{rangeOf(step().index)}</Cell>
               </TableLine>
             )}
           </Each>

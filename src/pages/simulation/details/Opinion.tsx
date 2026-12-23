@@ -1,11 +1,13 @@
 import { signal, Text, View } from "nsh";
 import type { OpinionPoint, Results } from "../../../api/types";
-import { Button } from "../../../ui";
+import { Button, grown, whole } from "../../../ui";
 import { opinionSummary } from "../../../viz/chart-geometry";
-import { bandNames, bandOrder, pointName, shareText } from "../../../viz/format";
+import { bandNames, bandOrder, leftOut, pointName, shareText } from "../../../viz/format";
 import { BandMark, NewsDot } from "../../../viz/marks";
 import { OpinionChart, StackedBar } from "../../../viz/OpinionChart";
+import { hasLeftOut, LeftOutLine } from "../../../viz/LeftOut";
 import { Cell, DataTable, HeadCell, TableLine } from "../../../viz/DataTable";
+import { ifInDoubt } from "../words/reading";
 import { Detail } from "./Detail";
 
 /** The news of a run, each under the round it reached people in. */
@@ -32,17 +34,21 @@ export function EventList(props: { points: OpinionPoint[] }) {
 }
 
 function OpinionTable(props: { points: OpinionPoint[] }) {
+  const missing = () => props.points.some(({ responses }) => hasLeftOut(responses));
   return (
     <DataTable label="Opinion over rounds">
       <TableLine head>
         <HeadCell class="flex-1">Point</HeadCell>
         <Each of={[...bandOrder]} key={(band) => band}>
           {(band) => (
-            <HeadCell class="w-[132px]" align="right">
+            <HeadCell width={132} align="right">
               {bandNames[band()]}
             </HeadCell>
           )}
         </Each>
+        <If when={missing()}>
+          <HeadCell width={64} align="right">Left out</HeadCell>
+        </If>
       </TableLine>
       <Each of={props.points} key={(point) => `${point.stage}-${point.round}`}>
         {(point) => (
@@ -50,12 +56,15 @@ function OpinionTable(props: { points: OpinionPoint[] }) {
             <Cell class="flex-1">{pointName(point())}</Cell>
             <Each of={[...bandOrder]} key={(band) => band}>
               {(band) => (
-                <View class="w-[132px] flex-row items-center justify-end gap-2">
+                <View class="flex-row items-center justify-end gap-2" style={{ width: grown(132) }}>
                   <BandMark band={band()} />
                   <Text class="text-sm tabular-nums text-foreground">{shareText(point().bands[band()])}</Text>
                 </View>
               )}
             </Each>
+            <If when={missing()}>
+              <Cell width={64} align="right">{whole(leftOut(point().responses))}</Cell>
+            </If>
           </TableLine>
         )}
       </Each>
@@ -91,6 +100,7 @@ export function Opinion(props: { results: Results }) {
           <OpinionTable points={points()} />
         </If>
         <EventList points={points()} />
+        <LeftOutLine responses={ifInDoubt(props.results.support.responses)} form="parts" />
       </Detail>
     </If>
   );

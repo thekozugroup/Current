@@ -1,11 +1,11 @@
 /** What a person can read and do without knowing how it was made, with pictures of the places that say it. */
 import { expect, test, type App } from "nsh/test";
 import { type Widget, writeLayout } from "../../src/pages/simulation/dashboard/layout";
-import { textWidth } from "../../src/viz/Cut";
+import { textWidth } from "../../src/ui/cut";
 import { popupsGone } from "../open-fake";
 import type { FakeRun } from "./fake-results";
 import { shootStill, still } from "../shoot";
-import { atPoint, openResults, openRun, requestsOf } from "./open-results";
+import { openResults, openRun, requestsOf } from "./open-results";
 
 const full: FakeRun = { name: "Close the street all week" };
 const halfway: FakeRun = { name: "Halfway", status: "running", reached: 3 };
@@ -37,46 +37,6 @@ test("the checks count what was found, grade nothing, and say that nobody real w
   }
 }, 90_000);
 
-test("the legend names the lines that are on screen, and no others", async () => {
-  const app = await openResults({ runs: [full] });
-  await openRun(app, full.name, "Simulation");
-  await atPoint(app, "Final poll");
-  await app.waitFor("id:graph-legend >> text:Follows");
-  expect(app.shows("id:graph-legend >> text:Replies to")).toBe(false);
-  await app.press("id:frame-3");
-  await atPoint(app, "Round 3");
-  await app.waitFor("id:graph-legend >> text:Replies to");
-  await app.waitFor("id:graph-legend >> text:Agrees with");
-  await app.waitFor("id:graph-legend >> text:Follows");
-}, 400_000);
-
-test("in a crowd the legend names follow lines only when a person's are shown", async () => {
-  const app = await openResults({ runs: [{ name: "Crowd", people: 200, segments: 5 }] });
-  await openRun(app, "Crowd", "Simulation");
-  await app.waitFor("id:graph-legend >> text:Select a person to see who they follow");
-  expect(app.shows("id:graph-legend >> text:Follows")).toBe(false);
-  await app.press("text:People");
-  await app.press("role:button[/^Bram Berg, /]");
-  await app.waitFor("id:graph-legend >> text:Follows");
-}, 400_000);
-
-test("the inputs are whole at the default window, with the statement, and leave the graph half the height", async () => {
-  const app = await openResults({ runs: [full], size: { width: 1176, height: 776 } });
-  await openRun(app, full.name, "Simulation");
-  await app.waitFor("id:agent-graph");
-  for (const label of ["Question", "Statement", "Background", "Factors", "People", "Events", "Model"]) {
-    await app.waitFor(`id:inputs-outputs >> text:${label}`);
-  }
-  await app.waitFor("id:inputs-outputs >> text:Harbour Street should be closed to cars.");
-  await app.waitFor("id:inputs-outputs >> text:2: Closure, Buses");
-  await app.waitFor("id:inputs-outputs >> text:1, in round 3");
-  const content = app.layout("role:tabpanel")!;
-  const graph = app.layout("id:agent-graph")!;
-  expect(content.y + content.height - graph.y >= content.height / 2).toBe(true);
-  await app.press("id:show-setup");
-  await app.waitFor("id:back-to-results");
-}, 400_000);
-
 test("both tabs say the same about an outcome, during a run and after it", async () => {
   const app = await openResults({ runs: [halfway, full], size: tall });
   for (const { name } of [halfway, full]) {
@@ -96,10 +56,14 @@ test("both tabs say the same about an outcome, during a run and after it", async
   }
 }, 400_000);
 
-test("a run that waits for its first call says when it has numbers, and shows no time that has not passed", async () => {
+test("a run that waits for its first call says once when it has numbers, and shows no empty widgets", async () => {
   const app = await openResults({ runs: [{ name: "Starting", status: "running", reached: -1, phase: "preparing" }], size: tall });
   await openRun(app, "Starting");
-  await app.waitFor("id:open-run >> text:After the first answers");
+  await app.waitFor("text:Numbers appear after the first answers.");
+  expect(app.shows("id:widget-grid")).toBe(false);
+  await app.press("id:page-menu");
+  await app.waitFor("text:Duplicate");
+  expect(app.shows("text:Edit Widgets")).toBe(false);
   expect(app.shows("text:/0\\.0 s/")).toBe(false);
   expect(app.shows("text:When the run starts")).toBe(false);
 }, 400_000);
@@ -216,7 +180,7 @@ test("a notable post says what it has most of, and the posts are not read again 
   await app.waitFor("id:widget-detail >> text:Most replies");
   await app.waitFor("id:widget-detail >> text:/ · \\d+ repl(y|ies), \\d+ agreements?, \\d+ disagreements?$/ >> nth=0");
   // Five posts, of which those that follow by their score have no label.
-  expect(app.count("id:widget-detail >> role:button[Show person]")).toBe(5);
+  expect(app.count("id:widget-detail >> text:Show person")).toBe(5);
   expect(app.count("id:widget-detail >> text:/^Most /") <= 3).toBe(true);
   expect(requestsOf(app)["simulations/results"]! > 0).toBe(true);
   expect(requestsOf(app)["simulations/posts"]).toBe(undefined);
@@ -249,15 +213,41 @@ test("figures, meanings and notes line up along a row", async () => {
   expect(new Set(levels.map(Math.round)).size).toBe(1);
 }, 400_000);
 
-test("a widget with nothing to show is one small square, and the others close up around it", async () => {
-  const app = await openResults({ runs: [{ name: "Statement only", outcomes: 0, analysis: false }, full], size: tall });
+test("a report that nobody wrote takes no more room than a line, and says why it is not there", async () => {
+  const app = await openResults({ runs: [{ name: "Statement only", outcomes: 0, analysis: false }, { name: "Broken off", status: "failed", reached: 2 }], size: tall });
   await openRun(app, "Statement only");
-  await app.waitFor("id:widget-decisions-all >> text:No outcomes in this simulation");
-  const unit = app.layout("id:widget-tone")!.height;
-  for (const kind of ["decisions-all", "report"]) {
-    const { width, height } = app.layout(`id:widget-${kind}`)!;
-    expect(Math.abs(width - unit) <= 1 && Math.abs(height - unit) <= 1).toBe(true);
+  await app.waitFor("id:left-out-widgets >> text:/^Not shown: Report \\(the model returned no usable report\\), .*Core themes \\(the model returned no usable themes\\)/");
+  for (const kind of ["report", "themes", "decisions-all"]) expect(app.shows(`id:widget-${kind}`)).toBe(false);
+  await app.press("role:treeitem[Broken off]");
+  // Nobody stopped this one, so no place says so.
+  await app.waitFor("id:left-out-widgets >> text:/^Not shown: Report and Core themes \\(failed after round 2 of 6\\)$/");
+  expect(app.shows("text:/[Ss]topped/")).toBe(false);
+}, 400_000);
+
+test("first answers alone are one bar in one row, not a chart with nothing in it", async () => {
+  const app = await openResults({ runs: [{ name: "Survey", rounds: 0 }], size: tall });
+  await openRun(app, "Survey");
+  await app.waitFor("id:open-opinion >> text:First answers. No discussion");
+  expect(Math.abs(app.layout("id:widget-opinion")!.height - app.layout("id:widget-support")!.height) <= 1).toBe(true);
+}, 400_000);
+
+test("the report's headline is on the first screen, in a small window too", async () => {
+  for (const size of [{ width: 880, height: 560 }, { width: 1176, height: 780 }]) {
+    const app = await openResults({ runs: [full], size });
+    await openRun(app, full.name);
+    await app.waitFor("id:open-report >> text:Read report");
+    const { y, height } = app.layout("id:widget-report")!;
+    expect(y > 0 && y + height <= size.height).toBe(true);
+    expect(top(app, "id:widget-support")).toBe(y);
   }
+}, 400_000);
+
+test("while a run goes on, widgets come with their data and one line names the rest", async () => {
+  const app = await openResults({ runs: [{ name: "Halfway", status: "running", reached: 2 }], size: tall });
+  await openRun(app, "Halfway");
+  await app.waitFor("id:left-out-widgets >> text:No data yet: Report and Core themes");
+  await app.waitFor("id:widget-opinion");
+  for (const kind of ["report", "themes"]) expect(app.shows(`id:widget-${kind}`)).toBe(false);
 }, 400_000);
 
 test("the setup of a finished run leads back to the tab it was opened from", async () => {
@@ -346,16 +336,13 @@ test("a change says what it is compared with, and in which unit", async () => {
   const large = await openResults({ runs: [full] }, only("decisions", "large"));
   await openRun(large, full.name);
   await large.waitFor("id:open-decisions-all >> text:/^[+−]\\d\\.\\d since first$/");
-  const segments = await openResults({ runs: [full] }, only("segments", "large"));
-  await openRun(segments, full.name);
-  await segments.waitFor("id:open-segments >> text:/^Change\\s+in points$/");
   // Beside someone who is missing there is one line, so the words are fewer and whole.
   const missing: FakeRun = { ...full, unclear: { views: 1 } };
   const support = await openResults({ runs: [missing] }, only("support", "small"));
   await openRun(support, missing.name);
-  const short = "id:open-support >> text:/^(Up|Down) \\d+ since first$/";
+  const short = "id:open-support >> text:/^(Up|Down) \\d+, may be noise$/";
   await support.waitFor(short);
-  const words = support.texts().find((text) => /since first$/.test(text))!;
+  const words = support.texts().find((text) => /may be noise$/.test(text))!;
   // The card's edges take 34 points.
   expect(textWidth(words, 12) * 1.04 <= support.layout("id:open-support")!.width - 34).toBe(true);
 }, 400_000);

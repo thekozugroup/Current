@@ -1,6 +1,7 @@
 /** Where a run stands, and why something of it is missing. */
 import type { Results, Simulation } from "../../../api/types";
 import { providers } from "../../../state/providers";
+import { plain } from "../../../ui";
 import { endedEarly, nobodyFelt } from "../../../viz/format";
 import type { Subject } from "./subject";
 
@@ -23,10 +24,30 @@ export function stoppedAt({ progress }: Simulation, results: Results | null): st
   return progress.round > 0 ? `after round ${progress.round}` : null;
 }
 
-/** The same in full, as every place says it: "Stopped after round 4 of 6". */
+/** The same in full, as every place says it: "Stopped after round 4 of 6", or "Failed" for a run that nobody stopped. */
 export function stoppedText(simulation: Simulation, results: Results | null): string {
   const where = stoppedAt(simulation, results);
-  return where ? `Stopped ${where} of ${simulation.config.rounds}` : "Stopped before round 1 ended";
+  const { rounds } = simulation.config;
+  const ended = simulation.status === "failed" ? "Failed" : "Stopped";
+  if (where) return `${ended} ${where} of ${rounds}`;
+  return rounds === 0 ? `${ended} during the first answers` : `${ended} before round 1 ended`;
+}
+
+const MINUTE = 60_000;
+/** A time as exactly as it can be known beforehand: in minutes, then in fives of them, then in half hours. */
+function roughly(ms: number): string {
+  const minutes = ms / MINUTE;
+  if (minutes < 0.75) return "Less than a minute";
+  if (minutes < 9.5) return `About ${Math.round(minutes)} min`;
+  if (minutes < 57.5) return `About ${Math.round(minutes / 5) * 5} min`;
+  return `About ${plain(Math.round(minutes / 30) / 2)} h`;
+}
+
+/** How long a run goes on, from the time its calls have taken, or `null` while that cannot be told. */
+export function timeLeft({ progress, usage }: Simulation, plannedCalls: number | null): string | null {
+  if (plannedCalls === null || usage.calls === 0 || usage.durationMs === 0) return null;
+  const whole = (usage.durationMs / usage.calls) * Math.max(plannedCalls, usage.calls);
+  return `${roughly(whole * (1 - progress.fraction))} left`;
 }
 
 /** Up to which point the numbers of an unfinished run go, or `null` for a finished one. */
@@ -67,7 +88,7 @@ export function reasonFor(kind: Subject, simulation: Simulation, results: Result
   if (kind === "changed" && results && simulation.config.rounds > 0 && results.opinion.length > 1) return "Nobody gave two clear views";
   if (kind === "tone" && results) return nobodyFelt;
   if (kind === "posts" && results && results.engagement.rounds.length > 0) return "No replies or reactions";
-  if (simulation.config.rounds === 0) return "No discussion";
+  if (simulation.config.rounds === 0 && !endedEarly(simulation.status)) return "No discussion";
   if (simulation.status === "completed") return "Nothing to count";
   return stoppedText(simulation, results);
 }

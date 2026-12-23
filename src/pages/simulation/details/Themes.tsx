@@ -3,7 +3,9 @@ import type { Results } from "../../../api/types";
 import { Button, captionText, counted } from "../../../ui";
 import { ofTotal } from "../../../viz/format";
 import { Bar, LeanTrack } from "../../../viz/marks";
+import { warningsAbout } from "../words/checks";
 import { Absent, Entry, QuoteText, Detail } from "./Detail";
+import { Doubt } from "./Responses";
 
 /** The reasons behind the numbers, from the posts. */
 export function Themes(props: { results: Results; running: boolean; onShowPosts: (themeId: string) => void }) {
@@ -15,6 +17,7 @@ export function Themes(props: { results: Results; running: boolean; onShowPosts:
   };
   return (
     <Detail>
+      <Doubt warning={warningsAbout(props.results, "unsortedText")} />
       <If when={items().length > 0} else={<Absent>{reason()}</Absent>}>
         <View class="-mb-5">
           <Each of={items()} key={(theme) => theme.id}>
@@ -27,7 +30,7 @@ export function Themes(props: { results: Results; running: boolean; onShowPosts:
                       {`${ofTotal(theme().authors)} people who posted`}
                     </Text>
                   </View>
-                  <LeanTrack lean={theme().lean} />
+                  <LeanTrack lean={theme().lean} inDoubt={theme().leanInDoubt} />
                 </View>
                 <Each of={theme().quotes.slice(0, 1)}>{(quote) => <QuoteText quote={quote()} />}</Each>
                 <View class="items-start">

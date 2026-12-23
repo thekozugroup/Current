@@ -1,8 +1,7 @@
 import { Text, View } from "nsh";
 import type { Simulation } from "../../../api/types";
-import { statusNames, counted } from "../../../ui";
+import { counted, Cut, statusNames } from "../../../ui";
 import { dayText, duration } from "../../../viz/format";
-import { Cut } from "../../../viz/Cut";
 import { endpointOf } from "../words/run";
 
 /** Who was asked, how long, by which model and when. */

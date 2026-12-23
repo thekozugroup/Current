@@ -121,7 +121,7 @@ export function Bar(props: { share: number; class?: string }) {
   return (
     <View accessibilityElementsHidden class={`h-1.5 rounded-full bg-muted ${props.class ?? "flex-1"}`}>
       <View
-        class="h-1.5 rounded-full bg-subtle-foreground"
+        class="h-1.5 rounded-full bg-mark"
         style={{ width: `${Math.max(0, Math.min(1, props.share)) * 100}%`, minWidth: props.share > 0 ? 3 : 0 }}
       />
     </View>
@@ -131,8 +131,11 @@ export function Bar(props: { share: number; class?: string }) {
 /** Which way the people behind a theme lean. */
 export const leanNames: Record<Band, string> = { support: "Leans support", neutral: "Mixed", oppose: "Leans oppose" };
 
+/** Said of a lean that too many views are missing from. */
+export const unsureLean = "but many views are missing";
+
 /** Where the people behind a theme stand on average: a dot on a line from oppose to support. */
-export function LeanTrack(props: { lean: number | null }) {
+export function LeanTrack(props: { lean: number | null; /** Set when so many views are missing that they could lean another way. */ inDoubt: boolean }) {
   return (
     <If when={known(props.lean)} else={<Text class={`${captionText} text-muted-foreground`}>No views to tell where it leans</Text>}>
       {(lean) => (
@@ -145,7 +148,7 @@ export function LeanTrack(props: { lean: number | null }) {
               style={{ left: `${((lean().value + 1) / 2) * 90}%` }}
             />
           </View>
-          <Text class={`${captionText} text-muted-foreground`}>{leanNames[bandOf(lean().value)]}</Text>
+          <Text class={`${captionText} text-muted-foreground`}>{`${leanNames[bandOf(lean().value)]}${props.inDoubt ? `, ${unsureLean}` : ""}`}</Text>
         </View>
       )}
     </If>

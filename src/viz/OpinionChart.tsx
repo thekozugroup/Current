@@ -1,22 +1,21 @@
 import { Canvas, signal, Text, token, View, type CanvasRenderingContext2D } from "nsh";
 import type { Band, Bands, OpinionPoint } from "../api/types";
-import { captionText, focusRing } from "../ui/styles";
+import { captionText, Cut, focusRing, grown } from "../ui";
 import { axisLabels, bandCenters, nearest, opinionSummary, pointSummary, spreadLabels, stretches } from "./chart-geometry";
 import { bandNames, bandOrder, inList, isEmpty, nobodyAnswered, pointName, shareText } from "./format";
 import { BandMark, bandColor, canvasFont, NewsDot } from "./marks";
-import { Cut } from "./Cut";
 import { figureWidth } from "./share-rows";
 
 const PLOT_HEIGHT = 200;
 /** What the axis takes under the plot. */
-export const AXIS_HEIGHT = 30;
-const LEFT = 38;
+export const axisHeight = (): number => grown(30);
+const left = (): number => grown(38);
 /** Room for half of a round tick at the last point. */
 const RIGHT = 6;
-const LABEL_GAP = 34;
+const labelGap = (): number => grown(34);
 
 const xOf = (index: number, count: number, width: number): number =>
-  LEFT + (index / Math.max(1, count - 1)) * (width - LEFT - RIGHT);
+  left() + (index / Math.max(1, count - 1)) * (width - left() - RIGHT);
 
 /** How far to each side a point stands out that has no answers next to it. */
 const ALONE = 4;
@@ -78,19 +77,19 @@ function EndLabels(props: { bands: Bands }) {
   const tops = () =>
     spreadLabels(
       bandCenters(props.bands).map((center) => center * PLOT_HEIGHT),
-      LABEL_GAP,
+      labelGap(),
       0,
       PLOT_HEIGHT,
     );
   return (
     <If
       when={!isEmpty(props.bands.support)}
-      else={<Text class="w-[128px] shrink-0 self-start pl-3 text-xs text-muted-foreground">{nobodyAnswered}</Text>}
+      else={<Text class="shrink-0 self-start pl-3 text-xs text-muted-foreground" style={{ width: grown(128) }}>{nobodyAnswered}</Text>}
     >
-      <View class="w-[128px] shrink-0" style={{ height: PLOT_HEIGHT }}>
+      <View class="shrink-0" style={{ width: grown(128), height: PLOT_HEIGHT }}>
         <Each of={[...bandOrder]} key={(band) => band}>
           {(band, index) => (
-            <View class="absolute left-3 right-0" style={{ top: tops()[index()] - 15 }}>
+            <View class="absolute left-3 right-0" style={{ top: tops()[index()] - grown(15) }}>
               <View class="flex-row items-center gap-1.5">
                 <BandMark band={band()} />
                 <Text class="text-sm font-medium text-foreground">{bandNames[band()]}</Text>
@@ -105,10 +104,10 @@ function EndLabels(props: { bands: Bands }) {
 }
 
 /** What stands beside the shares of a point: its edges, a mark with its space, the longest name and a gap. */
-const CARD_REST = 22 + 15 + 52 + 12;
+const cardRest = (): number => 22 + 15 + grown(52) + 12;
 /** How wide the card of a point is, so that each share stays on one line. */
 export const cardWidth = (bands: Bands): number =>
-  CARD_REST + Math.ceil(Math.max(...bandOrder.map((band) => figureWidth(shareText(bands[band]), 11))));
+  cardRest() + Math.ceil(Math.max(...bandOrder.map((band) => figureWidth(shareText(bands[band]), grown(11)))));
 
 /** The three shares at the point under the pointer. */
 function PointCard(props: { point: OpinionPoint; x: number; width: number }) {
@@ -163,7 +162,7 @@ export function OpinionChart(props: {
         focusable={!props.embedded}
         captureKeys={["left", "right"]}
         class={`flex-1 rounded-(--radius-tick) ${focusRing}`}
-        style={{ height: plot() + AXIS_HEIGHT }}
+        style={{ height: plot() + axisHeight() }}
         onLayout={({ bounds }) => width.set(bounds.size.width)}
         onMouseMove={(e) => picked.set(nearest(xs(), e.position.x))}
         onMouseLeave={() => picked.set(null)}
@@ -179,7 +178,7 @@ export function OpinionChart(props: {
             const points = props.points;
             const x = points.map((_, index) => xOf(index, points.length, size.width));
             const y = (share: number) => share * plot();
-            cx.font = canvasFont(11);
+            cx.font = canvasFont(grown(11));
             cx.textBaseline = "middle";
 
             drawBands(cx, points, x, plot(), props.surface ?? "background");
@@ -191,11 +190,11 @@ export function OpinionChart(props: {
               [1, "0%"],
             ] as const) {
               cx.fillStyle = token("subtle-foreground");
-              cx.fillText(label, LEFT - 8, Math.min(plot() - 5, Math.max(6, y(share))));
+              cx.fillText(label, left() - 8, Math.min(plot() - 5, Math.max(6, y(share))));
             }
             cx.fillStyle = token(props.surface ?? "background");
             cx.globalAlpha = 0.45;
-            cx.fillRect(LEFT, plot() / 2 - 0.5, size.width - LEFT - RIGHT, 1);
+            cx.fillRect(left(), plot() / 2 - 0.5, size.width - left() - RIGHT, 1);
             cx.globalAlpha = 1;
 
             points.forEach((point, index) => {
@@ -213,8 +212,8 @@ export function OpinionChart(props: {
 
             cx.textAlign = "center";
             cx.fillStyle = token("subtle-foreground");
-            for (const { text, center } of axisLabels(points, x, [LEFT - 1, size.width], (text) => cx.measureText(text).width)) {
-              cx.fillText(text, center, plot() + 22);
+            for (const { text, center } of axisLabels(points, x, [left() - 1, size.width], (text) => cx.measureText(text).width)) {
+              cx.fillText(text, center, plot() + 12 + grown(10));
             }
           }}
         />

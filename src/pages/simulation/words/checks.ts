@@ -1,6 +1,6 @@
 /** What was checked about a run, in a few words. */
 import type { Results, Simulation, Warning } from "../../../api/types";
-import { finalSourceNotes, leftOut, leftOutText, ofTotal } from "../../../viz/format";
+import { everyone, finalSourceNotes, leftOut, leftOutText, ofTotal } from "../../../viz/format";
 import { NARROW_SPREAD } from "../../../viz/limits";
 import { counted, decimal, percent, whole } from "../../../ui/numbers";
 import { pollOf } from "./decisions";
@@ -10,12 +10,21 @@ import type { Missing, Reading } from "./reading";
 export const doubtAbout = ({ reliability }: Results, outcomeId: string | null): Warning | undefined =>
   reliability.warnings.find((warning) => warning.kind === "missingAnswers" && warning.outcomeId === outcomeId);
 
+/** The core's words on what else is missing: how people feel, or posts and answers that could not be sorted. */
+export const warningsAbout = ({ reliability }: Results, kind: "missingMood" | "unsortedText", outcomeId: string | null = null): Warning | undefined =>
+  reliability.warnings.find((warning) => warning.kind === kind && warning.outcomeId === outcomeId);
+
+/** What makes the whole result one that should not be used. */
+export const unusableBecause = ({ reliability }: Results): Warning[] => reliability.warnings.filter(({ unusable }) => unusable);
+
 /** What to know about the method itself, whatever was found. */
 export const limitOfMethod = "Simulated people, not a forecast";
 /** The same where a line has room for less. */
 const limitInShort = "Not a forecast";
 /** Said in place of any finding about the example, which no model wrote. */
 export const sampleUnchecked = "Example data. Nothing was checked.";
+
+const checksToCome = "The other checks follow when the run finishes";
 
 /** What the checks found, in numbers. It is no verdict on the result: nothing here can tell whether real people would answer the same. */
 export function readChecks({ sample, status }: Simulation, results: Results): Reading | Missing {
@@ -28,19 +37,24 @@ export function readChecks({ sample, status }: Simulation, results: Results): Re
     complete && noise && noise.count > 0
       ? `${ofTotal(noise)} changed when asked twice`
       : `${answered} of ${planned} answered${running ? " so far" : ""}`;
+  const about = { note: limitOfMethod, shortNote: limitInShort };
+  // Without a warning its count would be the largest thing here, and read as a promise.
+  if (warnings.length === 0) {
+    return { figure: whole(answered), unit: `of ${whole(planned)}`, countUnit: true, meaning: `Answered${running ? " so far" : ""}, no warnings`, ...about, tooltip: running ? checksToCome : fact };
+  }
+  const unusable = unusableBecause(results).length > 0;
   return {
     figure: whole(warnings.length),
     unit: warnings.length === 1 ? "warning" : "warnings",
-    meaning: fact,
-    note: limitOfMethod,
-    shortNote: limitInShort,
-    tooltip: running ? "The other checks follow when the run finishes" : fact,
+    meaning: unusable ? "Do not use this result" : fact,
+    ...(unusable ? { note: fact } : about),
+    tooltip: running ? checksToCome : fact,
   };
 }
 
 export interface Check {
   name: string;
-  /** The name where a line is too short to tell one question from another. */
+  /** The name on a widget, whose lines are too short for the whole one. */
   short?: string;
   value: string;
   why: string;
@@ -48,7 +62,7 @@ export interface Check {
 
 /** Whether nobody gave a clear answer to any question, so that there is nothing to be careful with. */
 export const nobodyClear = ({ support, decisions }: Results): boolean =>
-  support.responses.asked > 0 && support.responses.clear === 0 && decisions.every((decision) => (pollOf(decision)?.clear ?? 0) === 0);
+  everyone(support.responses) > 0 && support.responses.clear === 0 && decisions.every((decision) => (pollOf(decision)?.clear ?? 0) === 0);
 
 /**
  * How many clear answers are behind each question that somebody is missing from, the one that misses most first. Counts
@@ -62,7 +76,7 @@ function clearAnswers({ support, decisions, status }: Results): Check[] {
       short: decision.prompt,
       responses: pollOf(decision),
     })),
-  ].flatMap(({ name, short, responses }) => (responses && responses.asked > 0 ? [{ name, short, responses }] : []));
+  ].flatMap(({ name, short, responses }) => (responses && everyone(responses) > 0 ? [{ name, short, responses }] : []));
   const missing = questions.filter(({ responses }) => leftOut(responses) > 0);
   if (questions.length > 0 && missing.length === 0) {
     const unasked = decisions.length + 1 - questions.length;
@@ -70,11 +84,11 @@ function clearAnswers({ support, decisions, status }: Results): Check[] {
       unasked === 0
         ? "Every question got a clear answer from everyone who was asked."
         : `${counted(unasked, "question was", "questions were")} not asked${status === "running" ? " yet" : ""}. Everyone gave a clear answer to the others.`;
-    return [{ name: "Left out of a number", value: "Nobody", why }];
+    return [{ name: "Left out of a number", short: "Left out", value: "Nobody", why }];
   }
   return missing
-    .sort((a, b) => leftOut(b.responses) / b.responses.asked - leftOut(a.responses) / a.responses.asked)
-    .map(({ name, short, responses }) => ({ name, short, value: `${responses.clear} of ${responses.asked}`, why: `Left out: ${leftOutText(responses)}.` }));
+    .sort((a, b) => leftOut(b.responses) / everyone(b.responses) - leftOut(a.responses) / everyone(a.responses))
+    .map(({ name, short, responses }) => ({ name, short, value: `${responses.clear} of ${everyone(responses)}`, why: `Left out: ${leftOutText(responses)}.` }));
 }
 
 /** What the spread of the first views says about the people, with the two ends of its scale. */
@@ -108,7 +122,7 @@ export function checksOf(results: Results): Check[] {
     ...clearAnswers(results),
   ];
   if (failedPollRate !== null) {
-    checks.push({ name: "Failed in the final poll", value: percent(failedPollRate), why: "The more fail, the fewer people the final numbers stand for." });
+    checks.push({ name: "Failed in the final poll", short: "Failed polls", value: percent(failedPollRate), why: "The more fail, the fewer people the final numbers stand for." });
   }
   if (mindsChanged?.noise) {
     checks.push({ name: "Answer noise", value: ofTotal(mindsChanged.noise), why: "Views that changed when people were asked twice. If many did, small changes mean little." });
@@ -117,13 +131,13 @@ export function checksOf(results: Results): Check[] {
     confidenceCheck(results),
     { name: "Repeated posts", value: percent(repeatedPosts), why: "Copies make a view look more common than it is." },
     baselineSpread === null
-      ? { name: "Spread of first views", value: "None", why: "Nobody gave a clear first answer." }
-      : { name: "Spread of first views", value: decimal(baselineSpread, 2), why: spreadNote(baselineSpread) },
-    { name: "Answers not understood", value: String(unclearAnswers), why: "They count as missing. The more there are, the fewer people a number stands for." },
-    { name: "Changes without a reason", value: String(keptStances), why: "The earlier view was kept. Many of them can hide real movement." },
+      ? { name: "Spread of first views", short: "First spread", value: "None", why: "Nobody gave a clear first answer." }
+      : { name: "Spread of first views", short: "First spread", value: decimal(baselineSpread, 2), why: spreadNote(baselineSpread) },
+    { name: "Answers not understood", short: "Not understood", value: String(unclearAnswers), why: "They count as missing. The more there are, the fewer people a number stands for." },
+    { name: "Changes without a reason", short: "No reason given", value: String(keptStances), why: "The earlier view was kept. Many of them can hide real movement." },
   );
   if (copiedExamples > 0) {
-    checks.push({ name: "Copies of the example", value: String(copiedExamples), why: "The model repeated the format it was shown instead of answering." });
+    checks.push({ name: "Copies of the example", short: "Copied examples", value: String(copiedExamples), why: "The model repeated the format it was shown instead of answering." });
   }
   checks.push({ name: "Failed steps", value: percent(failedCallRate), why: "A step is one task for the model, such as an answer or a post. Each failure leaves a gap." });
   if (finalSource !== "poll") checks.push({ name: "Final poll", value: "None", why: finalSourceNotes[finalSource] ?? "" });

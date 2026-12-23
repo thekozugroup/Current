@@ -1,11 +1,10 @@
 import { Text, View, type JSX } from "nsh";
 import type { Results, Simulation } from "../../../api/types";
-import { captionText } from "../../../ui";
-import { Cut, safeWidth, textWidth } from "../../../viz/Cut";
+import { captionText, Cut, grown, safeWidth, textWidth } from "../../../ui";
 import type { Position } from "../../../viz/format";
-import { Caution, hasLeftOut, type LeftOutForm, LeftOutLine } from "../../../viz/LeftOut";
+import { Caution, CautionMarks, hasLeftOut, type LeftOutForm, LeftOutLine, leftOutWidth } from "../../../viz/LeftOut";
 import { Bar, BandMark } from "../../../viz/marks";
-import { BAR_WIDTH, ROW_GAP, type RowForm, type RowPlan } from "../../../viz/share-rows";
+import { REST_GAP, ROW_GAP, ROW_SPACE, type RowForm, type RowPlan } from "../../../viz/share-rows";
 import type { RunStore } from "../run-store";
 import { nobodyClear } from "../words/checks";
 import { isMissing, type Reading } from "../words/reading";
@@ -23,19 +22,19 @@ export interface FaceProps {
   drop: number;
 }
 
-/** The space inside a widget's edge, the height of its title and the space under it. */
+/** The space inside a widget's edge, the space under its title and the height of a line of that. */
 export const PADDING = 16;
-export const TITLE_HEIGHT = 15;
 export const TITLE_GAP = 8;
+export const titleLine = (): number => grown(15);
 /** The heights of lines: `captionText`, `text-sm`, the same with `leading-5` for reading, and the figure. */
-export const CAPTION_LINE = 15;
-export const TEXT_LINE = 16;
-export const READING_LINE = 20;
-export const FIGURE_LINE = 36;
+export const captionLine = (): number => grown(15);
+export const textLine = (): number => grown(16);
+export const readingLine = (): number => grown(20);
+export const figureLine = (): number => grown(36);
 /** The figure with its words, over what a large widget has under them. */
-export const FIGURE_HEAD = 100;
+export const figureHead = (): number => grown(100);
 /** How wide the figure's column of a medium widget is. */
-const FIGURE_COLUMN = 140;
+const figureColumn = (): number => grown(140);
 const COLUMN_GAP = 20;
 
 const FIGURE_SIZE = 32;
@@ -43,6 +42,12 @@ const FIGURE_SIZE = 32;
 export const figureText = "text-(length:--text-figure) font-semibold leading-(--leading-figure) tabular-nums text-foreground";
 /** The corner of a widget and of what stands in for one. */
 export const widgetCorner = "rounded-(--radius-widget)";
+
+/** How many lines a text takes at most, as lines break between words. */
+export const linesOf = (text: string, width: number): number => Math.ceil(safeWidth(text, grown(13)) / (width * 0.92));
+
+/** The least space between a list and what is said under it, more than between its rows, so that it is no row itself. */
+export const FOOT_GAP = 10;
 
 /** The one line under a list or a chart. */
 export function Foot(props: { children: string }) {
@@ -53,14 +58,14 @@ export function Foot(props: { children: string }) {
 export function Nothing(props: { children: string; caution?: string }) {
   return (
     <View class="flex-1 justify-end gap-1.5">
-      <If when={props.caution}>{(caution) => <Caution>{caution()}</Caution>}</If>
+      <If when={CautionMarks() === "marked" ? props.caution : undefined}>{(caution) => <Caution>{caution()}</Caution>}</If>
       <Cut class="text-sm text-muted-foreground" lines={6}>{props.children}</Cut>
     </View>
   );
 }
 
 /** The words under a figure have room for one line of 16 points and two of 15, with 2 points between them. */
-const WORDS_HEIGHT = 50;
+const wordsHeight = (): number => grown(50);
 const WORD_LINES = 3;
 
 /**
@@ -73,7 +78,7 @@ export function FigureFace(props: Pick<FaceProps, "widget" | "simulation" | "dro
     const now = reading();
     if (isMissing(now)) return null;
     // Figures have one size, so a count without room beside its figure goes under it.
-    const wide = now.countUnit && now.unit && textWidth(now.figure, FIGURE_SIZE) + textWidth(now.unit, 13) + 4 > props.width;
+    const wide = now.countUnit && now.unit && textWidth(now.figure, grown(FIGURE_SIZE)) + textWidth(now.unit, grown(13)) + 4 > props.width;
     return wide ? { ...now, unit: undefined, note: [now.note, now.unit].filter(Boolean).join(", ") } : now;
   };
   const missing = () => {
@@ -105,7 +110,7 @@ function Words(props: { reading: Reading; width: number; form: LeftOutForm }) {
   const lines = () => {
     const { meaning, note, responses } = props.reading;
     const free = WORD_LINES - (hasLeftOut(responses) ? 1 : 0);
-    const long = safeWidth(meaning, 13) > props.width;
+    const long = safeWidth(meaning, grown(13)) > props.width;
     const first = meaning === "" ? 0 : Math.min(long ? 2 : 1, free - (note === "" ? 0 : 1));
     return { meaning: first, note: note === "" ? 0 : free - first };
   };
@@ -113,17 +118,22 @@ function Words(props: { reading: Reading; width: number; form: LeftOutForm }) {
     const { note: whole, shortNote } = props.reading;
     // Two lines break between words, so they hold less than twice as much.
     const room = lines().note > 1 ? props.width * 1.8 : props.width;
-    return shortNote && safeWidth(whole, 12) > room ? shortNote : whole;
+    return shortNote && safeWidth(whole, grown(12)) > room ? shortNote : whole;
+  };
+  /** The reasons need more room than the count, and half a reason says nothing. */
+  const form = (): LeftOutForm => {
+    const { responses } = props.reading;
+    return hasLeftOut(responses) && leftOutWidth(responses, props.form) > props.width ? "count" : props.form;
   };
   return (
-    <View class="gap-0.5" style={{ height: WORDS_HEIGHT }}>
+    <View class="gap-0.5" style={{ height: wordsHeight() }}>
       <If when={lines().meaning > 0}>
         <Cut class="text-sm font-medium tabular-nums text-foreground" lines={lines().meaning}>{props.reading.meaning}</Cut>
       </If>
       <If when={lines().note > 0}>
         <Cut class={`${captionText} tabular-nums text-muted-foreground`} lines={lines().note}>{note()}</Cut>
       </If>
-      <LeftOutLine responses={props.reading.responses} form={props.form} />
+      <LeftOutLine responses={props.reading.responses} form={form()} />
     </View>
   );
 }
@@ -131,16 +141,16 @@ function Words(props: { reading: Reading; width: number; form: LeftOutForm }) {
 /** The figure at the left as in the small widget, and what it is made of at the right. */
 export function SplitFace(props: FaceProps & { children: (room: FaceProps["room"]) => JSX.Element }) {
   const missing = () => isMissing(readingOf(props.widget, props.simulation, props.results));
-  const room = () => ({ width: props.room.width - FIGURE_COLUMN - COLUMN_GAP, height: props.room.height });
+  const room = () => ({ width: props.room.width - figureColumn() - COLUMN_GAP, height: props.room.height });
   return (
     <View class="flex-1 flex-row" style={{ gap: COLUMN_GAP }}>
-      <View style={missing() ? { flexGrow: 1, flexBasis: 0 } : { width: FIGURE_COLUMN }}>
+      <View style={missing() ? { flexGrow: 1, flexBasis: 0 } : { width: figureColumn() }}>
         <FigureFace
           widget={props.widget}
           simulation={props.simulation}
           results={props.results}
           drop={props.drop}
-          width={missing() ? props.room.width : FIGURE_COLUMN}
+          width={missing() ? props.room.width : figureColumn()}
         />
       </View>
       <If when={!missing()}>
@@ -158,39 +168,23 @@ export interface ShareItem {
   mark?: { position: Position; label: string };
 }
 
-function ShareRow(props: { item: ShareItem; form: RowForm; valueWidth: number }) {
-  const low = () => props.form === "low" || props.form === "lowWrapped";
-  const wrapped = () => props.form === "wrapped" || props.form === "folded" || props.form === "lowWrapped";
-  const name = () => (
-    <View class="min-w-0 flex-1 flex-row items-center gap-2">
-      <If when={props.item.mark}>{(mark) => <BandMark band={mark().position} label={mark().label} />}</If>
-      <Cut class={`min-w-0 flex-1 text-sm text-foreground ${wrapped() ? "leading-4" : ""}`} lines={wrapped() ? 2 : 1}>{props.item.name}</Cut>
-    </View>
-  );
-  const value = () => (
-    <Text class={`${captionText} text-right tabular-nums text-muted-foreground`} style={{ width: props.valueWidth, numberOfLines: 1 }}>
-      {props.item.value}
-    </Text>
-  );
-  const own = () => props.form === "stacked" || props.form === "folded";
-  const oneLine = () => low() || props.form === "bare" || props.form === "wrapped";
+function ShareRow(props: { item: ShareItem; form: RowForm; plan: RowPlan }) {
+  const wrapped = () => props.form === "wrapped";
   return (
-    <View class={own() ? "gap-0.5" : "gap-1.5"}>
-      <View class={`${wrapped() ? "min-h-4 items-start" : "h-4 items-center"} flex-row gap-2.5`}>
-        {name()}
-        <If when={low()}>
-          <View class="h-4 flex-row items-center" style={{ width: BAR_WIDTH }}>
-            <Bar share={props.item.share} />
-          </View>
-        </If>
-        <If when={!own()}>{value()}</If>
+    <View
+      class={`flex-row ${wrapped() ? "items-start" : "items-center"}`}
+      style={wrapped() ? { gap: ROW_SPACE, minHeight: textLine() } : { gap: ROW_SPACE, height: textLine() }}
+    >
+      <View class="min-w-0 flex-1 flex-row items-center gap-2">
+        <If when={props.item.mark}>{(mark) => <BandMark band={mark().position} label={mark().label} />}</If>
+        <Cut class={`min-w-0 flex-1 text-sm text-foreground ${wrapped() ? "leading-4" : ""}`} lines={wrapped() ? 2 : 1}>{props.item.name}</Cut>
       </View>
-      <If when={!oneLine()}>
-        <View class={`flex-row items-center gap-2.5 ${own() ? "h-4" : ""}`}>
-          <Bar share={props.item.share} />
-          <If when={own()}>{value()}</If>
-        </View>
-      </If>
+      <View class="flex-row items-center" style={{ width: props.plan.barWidth, height: textLine() }}>
+        <Bar share={props.item.share} />
+      </View>
+      <Text class={`${captionText} text-right tabular-nums text-muted-foreground`} style={{ width: props.plan.valueWidth, numberOfLines: 1 }}>
+        {props.item.value}
+      </Text>
     </View>
   );
 }
@@ -203,10 +197,12 @@ export function ShareList(props: { items: ShareItem[]; plan: RowPlan; restElsewh
   return (
     <View style={{ gap: ROW_GAP }}>
       <Each of={props.items.slice(0, props.plan.forms.length)} key={(item) => item.name}>
-        {(item, index) => <ShareRow item={item()} form={props.plan.forms[index()]} valueWidth={props.plan.valueWidth} />}
+        {(item, index) => <ShareRow item={item()} form={props.plan.forms[index()]} plan={props.plan} />}
       </Each>
       <If when={props.plan.rest > 0 && !props.restElsewhere}>
-        <Foot>{`and ${props.plan.rest} more`}</Foot>
+        <View style={{ paddingTop: REST_GAP - ROW_GAP }}>
+          <Foot>{`and ${props.plan.rest} more`}</Foot>
+        </View>
       </If>
     </View>
   );

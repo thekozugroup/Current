@@ -1,12 +1,11 @@
 import { Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import type { Results, VoiceGap } from "../../../api/types";
-import { captionText, percent } from "../../../ui";
-import { focusRing } from "../../../ui/styles";
+import { captionText, focusRing, grown, percent, readingWidth } from "../../../ui";
 import { DataTable, TableLine } from "../../../viz/DataTable";
 import { shareText } from "../../../viz/format";
+import { Caution } from "../../../viz/LeftOut";
 import { StanceMark } from "../../../viz/marks";
-import { readingWidth } from "../../../viz/styles";
 import { drewText } from "../words/drew";
 import { weightedShare } from "../words/readings";
 import { Absent, Detail } from "./Detail";
@@ -42,7 +41,7 @@ export function Voices(props: { results: Results; missing: string; onShowPerson:
                 <Text class={`${captionText} shrink-0 tabular-nums text-muted-foreground`}>
                   {drewText(voice(), " · ")}
                 </Text>
-                <Text class="w-10 shrink-0 text-right text-sm font-medium tabular-nums text-foreground">
+                <Text style={{ width: grown(40) }} class="shrink-0 text-right text-sm font-medium tabular-nums text-foreground">
                   {percent(voice().share)}
                 </Text>
               </TableLine>
@@ -50,7 +49,14 @@ export function Voices(props: { results: Results; missing: string; onShowPerson:
           </Each>
         </DataTable>
         <If when={props.results.voices.gap}>
-          {(gap) => <Text class={`${readingWidth} text-sm leading-5 text-muted-foreground`}>{gapSentence(gap())}</Text>}
+          {(gap) => (
+            <View class="gap-1">
+              <Text class={`${readingWidth} text-sm leading-5 text-muted-foreground`}>{gapSentence(gap())}</Text>
+              <If when={gap().inDoubt}>
+                <Caution lines={2}>Enough people are missing to change this gap</Caution>
+              </If>
+            </View>
+          )}
         </If>
       </Detail>
     </If>

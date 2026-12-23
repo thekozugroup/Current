@@ -23,7 +23,7 @@ export function Posts(props: { posts: NotablePost[]; missing: string; onShowPers
                 <Text class={`${captionText} min-w-0 flex-1 tabular-nums text-muted-foreground`}>
                   {`${post().agentName}, ${post().occupation.toLowerCase()}, ${roundName(post().round)} · ${drewText(post())}`}
                 </Text>
-                <Button label="Show person" look="quiet" flush="end" onPress={() => props.onShowPerson(post().agentId)} />
+                <Button label="Show person" spokenLabel={`Show ${post().agentName}, ${roundName(post().round).toLowerCase()}`} look="quiet" flush="end" onPress={() => props.onShowPerson(post().agentId)} />
               </View>
             </View>
           )}

@@ -2,7 +2,7 @@
 import type { Decision, Responses, Share } from "../../../api/types";
 import { intervalText, nobodyAnswered, ofTotal, scaleRange } from "../../../viz/format";
 import { exact, percent, signed } from "../../../ui/numbers";
-import { behind, inShort, type Missing, type Reading, unchanged } from "./reading";
+import { behind, inShort, mayBeNoise, type Missing, type Reading, unchanged } from "./reading";
 
 /** Why there is nothing about outcomes: the setup had none. */
 export const noOutcomes = "No outcomes in this simulation";
@@ -41,8 +41,11 @@ export const isFirstOnly = (decision: Decision): boolean =>
 export const meanOf = (decision: Scale): number | null => decision.mean ?? decision.baselineMean;
 
 /** How far a scale's mean is from that of the first answers: "+1.1 since first". Empty where there is nothing to compare. */
-export const sinceFirstMean = ({ change, decimals }: Scale): string =>
-  change === null ? "" : change === 0 ? unchanged : `${signed(change, decimals)} since ${inShort}`;
+export function sinceFirstMean({ change, changeBeyondNoise, decimals }: Scale): string {
+  if (change === null) return "";
+  if (change === 0) return unchanged;
+  return changeBeyondNoise === false ? `${signed(change, decimals)}, ${mayBeNoise}` : `${signed(change, decimals)} since ${inShort}`;
+}
 
 /** Who the most common answer shares its place with: ", tied with Take the bus", ", tied with 2 others". */
 function tiedText([top, ...others]: readonly AnswerShare[]): string {
@@ -93,8 +96,3 @@ function figureOf(decision: Decision, running: boolean): Reading | Missing {
     tooltip: `${decision.prompt} ${intervalText(top.share)}`,
   };
 }
-
-const ordinals = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"];
-
-/** What is said of an outcome that a simulation does not have. */
-export const noOutcome = (outcome: number): string => `This simulation has no ${ordinals[outcome]} outcome`;

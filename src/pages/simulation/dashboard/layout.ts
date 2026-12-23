@@ -61,93 +61,92 @@ export const widgetId = ({ kind, outcome }: Topic): string =>
 
 const widget = (kind: WidgetKind, size: WidgetSize): Widget => ({ kind, size, outcome: null });
 
-/** The arrangement nobody has changed. For the numbers of columns it would leave holes in, there is another below. */
+/** The arrangement nobody has changed: the answer in words first, then the figures behind it. */
 export const defaultLayout: readonly Widget[] = [
+  widget("report", "medium"),
   widget("support", "small"),
   widget("sentiment", "small"),
-  widget("agreement", "small"),
-  widget("changed", "small"),
   widget("opinion", "large"),
+  widget("changed", "small"),
+  widget("agreement", "small"),
   widget("decisions", "large"),
   widget("themes", "medium"),
   widget("tone", "small"),
   widget("trust", "small"),
   widget("segments", "medium"),
   widget("voices", "medium"),
-  widget("report", "large"),
   widget("posts", "medium"),
   widget("activity", "small"),
   widget("run", "small"),
 ];
 
-/** The default where the plain one leaves holes: the same widgets, in the sizes and the order that fill the grid. */
-const fittedDefaults = (): Record<number, readonly Widget[]> => ({
-  3: [
-    widget("support", "medium"), widget("sentiment", "small"), widget("opinion", "large"), widget("agreement", "small"),
-    widget("changed", "small"), widget("decisions", "large"), widget("tone", "small"), widget("trust", "small"),
-    widget("themes", "medium"), widget("segments", "small"), widget("report", "large"), widget("voices", "small"),
-    widget("activity", "small"), widget("posts", "medium"), widget("run", "small"),
-  ],
-  5: [
-    widget("support", "medium"), widget("sentiment", "small"), widget("opinion", "large"), widget("changed", "medium"),
-    widget("agreement", "small"), widget("decisions", "large"), widget("tone", "small"), widget("themes", "medium"),
-    widget("trust", "small"), widget("segments", "medium"), widget("report", "large"), widget("activity", "small"),
-    widget("voices", "medium"), widget("run", "small"), widget("posts", "medium"),
-  ],
-  6: withSizes(["activity", "run"]),
-  7: moveWidget(defaultLayout, "report", "voices", "before"),
-  8: withSizes(["activity", "run", "tone", "trust"]),
-});
-
-/** The plain default with some of its small widgets medium. */
-function withSizes(medium: readonly WidgetKind[]): Widget[] {
-  return defaultLayout.map((one) => (medium.includes(one.kind) ? { ...one, size: "medium" } : one));
+/** The widgets that take their other size in a grid of so many columns, so that it has no hole. */
+const resized: Record<number, readonly WidgetKind[]> = {
+  3: ["segments", "voices"],
+  4: ["support", "sentiment"],
+  5: ["segments"],
+  6: ["segments", "voices"],
+  7: ["support", "sentiment"],
+  8: ["segments", "voices"],
+};
+const others: Partial<Record<WidgetSize, WidgetSize>> = { small: "medium", medium: "small" };
+/** The same widget in its other size, or as it is when it has none. */
+function inOtherSize(one: Widget): Widget {
+  const size = others[one.size];
+  return size && sizesOf(one).includes(size) ? { ...one, size } : one;
 }
 
 /** At most this many widgets take another size to close holes. */
-const RESIZED = 3;
+const MOST_RESIZED = 3;
+
+/** What of the default a simulation does not fill. */
+export interface Unfilled {
+  /** Drawn at another size than they have, as they show too little for it. */
+  drawn: Partial<Record<WidgetKind, WidgetSize>>;
+  /** Not drawn, as this simulation cannot have what they show. */
+  gone: readonly WidgetKind[];
+}
 
 /**
- * The arrangement for `columns` columns while nobody has made one of their own. The widgets of the `spare` kinds are
- * drawn small, as they have nothing to show. A few of the others then take their other size where that closes the holes.
+ * The arrangement for `columns` columns while nobody has made one of their own. Around the widgets that a simulation
+ * does not fill, a few of the others take their other size where that closes the holes.
  */
-export function defaultFor(columns: number, spare: readonly WidgetKind[] = []): Widget[] {
-  const start = [...(fittedDefaults()[columns] ?? defaultLayout)];
-  if (spare.length === 0) return start;
+export function defaultFor(columns: number, { drawn, gone }: Unfilled = { drawn: {}, gone: [] }): Widget[] {
+  const start = defaultLayout.map((one) => (resized[columns]?.includes(one.kind) ? inOtherSize(one) : one));
   const holes = (layout: readonly Widget[]): number => {
-    const sizes = layout.map(({ kind, size }) => (spare.includes(kind) ? "small" : size));
+    const sizes = layout.filter(({ kind }) => !gone.includes(kind)).map(({ kind, size }) => drawn[kind] ?? size);
     const units = sizes.reduce((sum, size) => sum + spanOf(size).columns * spanOf(size).rows, 0);
     return place(sizes, columns).rows * columns - units;
   };
-  const others: Partial<Record<WidgetSize, WidgetSize>> = { small: "medium", medium: "small" };
   let best = start;
   let least = holes(start);
   const change = (layout: Widget[], from: number, left: number): void => {
     for (let at = from; at < layout.length && least > 0; at++) {
-      const { kind, size } = layout[at];
-      const other = others[size];
-      if (!other || spare.includes(kind) || !sizesOf(layout[at]).includes(other)) continue;
-      const next = layout.map((one, index) => (index === at ? { ...one, size: other } : one));
+      const one = layout[at];
+      const other = inOtherSize(one);
+      // The report leads the page at the size that shows its headline.
+      if (other === one || one.kind === "report" || drawn[one.kind] || gone.includes(one.kind)) continue;
+      const next = layout.map((kept, index) => (index === at ? other : kept));
       const free = holes(next);
       if (free < least) [best, least] = [next, free];
       if (left > 1) change(next, at + 1, left - 1);
     }
   };
   // Fewer changes first.
-  for (let count = 1; count <= RESIZED && least > 0; count++) change(start, 0, count);
+  for (let count = 1; count <= MOST_RESIZED && least > 0; count++) change(start, 0, count);
   return best;
 }
 
 /* Placement */
 
 export const GAP = 16;
-const MIN_UNIT = 164;
+export const MIN_UNIT = 164;
 const MIN_COLUMNS = 2;
 const MAX_COLUMNS = 8;
 
-/** As many columns as fit, and how wide each is when together they fill `width`. */
-export function columnsFor(width: number): { columns: number; unit: number } {
-  const fitting = Math.floor((width + GAP) / (MIN_UNIT + GAP));
+/** As many columns as fit, none narrower than `least`, and how wide each is when together they fill `width`. */
+export function columnsFor(width: number, least = MIN_UNIT): { columns: number; unit: number } {
+  const fitting = Math.floor((width + GAP) / (least + GAP));
   const columns = Math.min(MAX_COLUMNS, Math.max(MIN_COLUMNS, fitting));
   return { columns, unit: (width - GAP * (columns - 1)) / columns };
 }
@@ -215,10 +214,6 @@ export const outcomeSettings = (outcomes: number): (number | null)[] => [
   null,
   ...Array.from({ length: Math.min(outcomes, MAX_OUTCOMES) }, (_, index) => index),
 ];
-
-/** Whether the simulation has what the widget is about. */
-export const isPresent = ({ kind, outcome }: Widget, outcomes: number): boolean =>
-  kind !== "decisions" || outcome === null || outcome < outcomes;
 
 /** The widgets that can still be added. */
 export function missingWidgets(layout: readonly Widget[], outcomes: number): Topic[] {

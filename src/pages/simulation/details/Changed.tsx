@@ -1,11 +1,10 @@
 import { Text, View } from "nsh";
 import type { MindsChanged, Results } from "../../../api/types";
-import { Button, percent, signed } from "../../../ui";
+import { Button, grown, Part, percent, signed } from "../../../ui";
 import { DataTable, TableLine } from "../../../viz/DataTable";
 import { FlowTable } from "../../../viz/FlowTable";
 import { bandNames, bandOf, intervalText, isEmpty, nobodyAnswered, ofTotal } from "../../../viz/format";
 import { StanceMark } from "../../../viz/marks";
-import { Part } from "../../../viz/Part";
 import type { RunStore } from "../run-store";
 import { furthest } from "../words/moves";
 import { Absent, Detail, Lines } from "./Detail";
@@ -59,7 +58,7 @@ export function Changed(props: { results: Results; run: RunStore; missing: strin
 
 function Stance(props: { value: number }) {
   return (
-    <View class="w-[116px] flex-row items-center gap-1.5">
+    <View style={{ width: grown(116) }} class="flex-row items-center gap-1.5">
       <StanceMark stance={props.value} />
       <Text class="flex-1 text-sm text-muted-foreground">{bandNames[bandOf(props.value)]}</Text>
       <Text class="text-sm tabular-nums text-foreground">{signed(props.value)}</Text>

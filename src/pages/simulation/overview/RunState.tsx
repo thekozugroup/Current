@@ -1,31 +1,31 @@
 import { Text, View } from "nsh";
 import { CircleAlert } from "nsh-icon-lucide";
-import type { Results, Simulation } from "../../../api/types";
-import { captionText, Icon, Notice, RoundTicks, counted, RemoteText, whole } from "../../../ui";
-import { duration, phaseText } from "../../../viz/format";
-import { readingWidth, slideTransition } from "../../../viz/styles";
-import { nobodyClear } from "../words/checks";
-import { stoppedText } from "../words/run";
+import type { ErrorReason, Results, Simulation } from "../../../api/types";
+import { openSetup } from "../../../state/router";
+import { editEndpoint, providers } from "../../../state/providers";
+import { Button, captionText, counted, Icon, Notice, readingWidth, RemoteText, slideTransition } from "../../../ui";
+import { phaseText } from "../../../viz/format";
+import { nobodyClear, unusableBecause } from "../words/checks";
+import { stoppedText, timeLeft } from "../words/run";
 
 /** How far a run is, over the numbers it has so far. */
 export function Running(props: { simulation: Simulation; plannedCalls: number | null; partial: boolean }) {
+  return (
+    <If when={props.simulation.error} else={<Working {...props} />}>{(reason) => <Unsaved reason={reason()} />}</If>
+  );
+}
+
+function Working(props: { simulation: Simulation; plannedCalls: number | null; partial: boolean }) {
   const progress = () => props.simulation.progress;
-  /** `null` until the first calls are counted, which is after a whole step. */
-  const calls = () => {
-    const { calls: made, durationMs } = props.simulation.usage;
-    if (made === 0) return null;
-    const planned = props.plannedCalls === null ? "" : ` of about ${whole(Math.max(props.plannedCalls, made))}`;
-    return `${whole(made)}${planned} model calls · ${duration(durationMs)}`;
-  };
+  /** Said once the first answers are in, as nothing before them tells how fast the endpoint is. */
+  const left = () => (props.partial ? timeLeft(props.simulation, props.plannedCalls) : null);
   return (
     <View class="gap-3 border-b border-border pb-6">
-      <View class="flex-row flex-wrap items-center gap-x-4 gap-y-2">
+      <View class="flex-row flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <Text accessibilityLiveRegion="polite" class="text-base font-semibold text-foreground">
           {phaseText(progress())}
         </Text>
-        <RoundTicks size="page" progress={progress()} />
-        <View class="flex-1" />
-        <If when={calls()}>{(text) => <Text class="text-xs tabular-nums text-subtle-foreground">{text()}</Text>}</If>
+        <If when={left()}>{(text) => <Text testID="time-left" class="text-sm tabular-nums text-muted-foreground">{text()}</Text>}</If>
       </View>
       <View
         role="progressbar"
@@ -34,7 +34,7 @@ export function Running(props: { simulation: Simulation; plannedCalls: number | 
         class="h-1 overflow-hidden rounded-full bg-muted"
       >
         <View
-          class={`h-1 w-full rounded-full bg-primary ${slideTransition}`}
+          class={`h-1 w-full rounded-full bg-control ${slideTransition}`}
           style={{ transform: `translateX(${(progress().fraction - 1) * 100}%)` }}
         />
       </View>
@@ -47,16 +47,32 @@ export function Running(props: { simulation: Simulation; plannedCalls: number | 
   );
 }
 
+/** A run that is over while its end cannot be stored. It is no use to wait for more of it, or to stop it. */
+function Unsaved(props: { reason: string }) {
+  return (
+    <View testID="end-not-saved" class="border-b border-border pb-5">
+      <Notice tone="warning" live message={props.reason} />
+    </View>
+  );
+}
+
 const SHOWN_DOUBTS = 3;
 
-/** The questions whose missing answers could change what the numbers below say, in the core's words. */
+/**
+ * What to know before the numbers below, in the core's words: that they should not be used at all, and the questions
+ * whose missing answers could change what they say.
+ */
 export function Doubts(props: { results: Results | null }) {
+  const unusable = () => (props.results ? unusableBecause(props.results) : []);
   const doubts = () => (props.results?.reliability.warnings ?? []).filter(({ kind }) => kind === "missingAnswers");
-  const rest = () => doubts().length - SHOWN_DOUBTS;
+  /** Where nothing is to be used, one line about the questions is enough. */
+  const listed = () => (unusable().length > 0 ? [] : doubts().slice(0, SHOWN_DOUBTS));
+  const rest = () => doubts().length - listed().length;
+  const more = () => (listed().length > 0 ? "more " : "");
   const none = () => props.results !== null && nobodyClear(props.results);
   return (
     <If
-      when={doubts().length > 0 && !none()}
+      when={doubts().length + unusable().length > 0 && !none()}
       else={
         <If when={none()}>
           <View testID="doubts">
@@ -66,12 +82,15 @@ export function Doubts(props: { results: Results | null }) {
       }
     >
       <View class="gap-2" testID="doubts">
-        <Each of={doubts().slice(0, SHOWN_DOUBTS)} key={(warning) => warning.outcomeId ?? "statement"}>
+        <Each of={unusable()} key={({ kind }) => kind}>
+          {(warning) => <Notice tone="danger" message={warning().message} />}
+        </Each>
+        <Each of={listed()} key={(warning) => warning.outcomeId ?? "statement"}>
           {(warning) => <Notice tone="warning" message={warning().message} />}
         </Each>
         <If when={rest() > 0}>
           <Text class="pl-6 text-sm text-muted-foreground">
-            {`${counted(rest(), "more question has", "more questions have")} missing answers. Checks lists them.`}
+            {`${counted(rest(), `${more()}question has`, `${more()}questions have`)} missing answers. Checks lists them.`}
           </Text>
         </If>
       </View>
@@ -79,9 +98,19 @@ export function Doubts(props: { results: Results | null }) {
   );
 }
 
-/** Why a run ended early, and what is left of it. The toolbar above it has “Run again…”. */
+/** The failures that a change to the endpoint puts right. */
+const ENDPOINT_CAUSES: readonly ErrorReason[] = ["key_rejected", "timeout"];
+
+/** Why a run ended early, what is left of it and what to do about it. The toolbar above it has “Run again…”. */
 export function Ended(props: { simulation: Simulation; results: Results | null }) {
   const failed = () => props.simulation.status === "failed";
+  /** The endpoint to change, when it is the cause and still there. */
+  const endpoint = () => {
+    const { errorReason, config } = props.simulation;
+    return failed() && errorReason && ENDPOINT_CAUSES.includes(errorReason)
+      ? providers().find(({ id }) => id === config.providerId)
+      : undefined;
+  };
   const reason = () => {
     if (failed()) return props.simulation.error ?? "The run ended before it was complete.";
     return props.results ? "The numbers below are partial." : "It had no answers yet.";
@@ -98,6 +127,14 @@ export function Ended(props: { simulation: Simulation; results: Results | null }
         <Text class="select-text text-sm leading-5 text-muted-foreground">{reason()}</Text>
         <If when={failed() && !!props.simulation.remoteText}>
           <View class="pt-1.5"><RemoteText text={props.simulation.remoteText} /></View>
+        </If>
+        <If when={failed()}>
+          <View class="flex-row gap-2 pt-2">
+            <If when={endpoint()}>
+              {(provider) => <Button label="Endpoint settings" onPress={() => editEndpoint(provider())} />}
+            </If>
+            <Button label="Edit setup" onPress={() => openSetup(props.simulation.id)} />
+          </View>
         </If>
       </View>
     </View>

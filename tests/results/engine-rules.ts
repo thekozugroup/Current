@@ -141,8 +141,10 @@ export function moodsOf(states: AgentState[]): Moods | null {
   return { positive: share((one) => one >= 0.2), neutral: share((one) => Math.abs(one) < 0.2), negative: share((one) => one <= -0.2) };
 }
 
-/** One answer of everyone, in the order of the people. Null where someone did not reply. */
-export type Answers = readonly (AgentState | null)[];
+/** What came back from someone: null when they did not reply, undefined when the run ended before it asked them. */
+export type Answer = AgentState | null | undefined;
+/** One answer of everyone, in the order of the people. */
+export type Answers = readonly Answer[];
 
 /** The views on both sides of a time, of everyone who had a clear one at both. */
 const pairsOf = (before: Answers, after: Answers): { from: Band; to: Band }[] =>
@@ -201,7 +203,7 @@ export function beyondNoise({ first, again, latest }: Asked, change: number | nu
     latest.flatMap((state, index) => {
       const earlier = before[index];
       const [from, to] = [earlier && value(earlier), state && value(state)];
-      return from === null || to === null ? [] : [to - from];
+      return from == null || to == null ? [] : [to - from];
     });
   const way = directionOf(since(first));
   return way === directionOf(since(again)) && way * change > 0 && !doubtful;
@@ -211,14 +213,16 @@ export function beyondNoise({ first, again, latest }: Asked, change: number | nu
 export const isMany = (missing: number, all: number): boolean => missing > 0 && missing * 10 >= all;
 
 /**
- * Who is behind a number, of everyone who was asked, which in the fake is everyone. It is in doubt when a tenth of them
- * are missing, or as many as lie between the two counts that are compared.
+ * Who is behind a number, of everyone it was for. It is in doubt when a tenth of them are missing, or as many as lie
+ * between the two counts that are compared.
  */
-export function responsesOf(clear: number, unclear: number, noReply: number, gap = Infinity): Responses {
-  const missing = unclear + noReply;
-  const asked = clear + missing;
-  return { asked, clear, unclear, noReply, notReached: 0, inDoubt: isMany(missing, asked) || (missing > 0 && missing >= gap) };
+export function responsesOf(clear: number, unclear: number, noReply: number, notReached = 0, gap = Infinity): Responses {
+  const asked = clear + unclear + noReply;
+  const missing = unclear + noReply + notReached;
+  return { asked, clear, unclear, noReply, notReached, inDoubt: isMany(missing, asked + notReached) || (missing > 0 && missing >= gap) };
 }
+/** Who is in no number, and everyone it was for. */
+const missingFrom = ({ asked, clear, notReached }: Responses): number => asked + notReached - clear;
 
 /** How far the first count is ahead of the second. */
 export function leadOf(counts: number[]): number {
@@ -250,11 +254,10 @@ function missingMood({ sentiment, reliability }: Results): Warning[] {
   if (doubted.length === 0) return [];
   const names = doubted.map(({ name }) => name);
   const list = [names.slice(0, -1).join(", "), names.at(-1)!].filter(Boolean).join(" or ");
-  const missing = ({ asked: all, clear }: Responses) => all - clear;
-  const most = doubted.map(({ responses }) => responses).reduce((one, other) => (missing(other) >= missing(one) ? other : one));
+  const most = doubted.map(({ responses }) => responses).reduce((one, other) => (missingFrom(other) >= missingFrom(one) ? other : one));
   const message = doubted.every(({ responses }) => responses.clear === 0)
     ? warnings.nobodyFelt(list)
-    : warnings.someFelt(missing(most), most.asked, list, names.length > 1);
+    : warnings.someFelt(missingFrom(most), most.asked + most.notReached, list, names.length > 1);
   return [{ kind: "missingMood", message, outcomeId: null, unusable: false }];
 }
 
@@ -263,15 +266,18 @@ function missingAnswers(results: Results): Warning[] {
   const { support, decisions } = results;
   const found: Warning[] = [];
   const add = (message: string, outcomeId: string | null) => found.push({ kind: "missingAnswers", message, outcomeId, unusable: false });
-  const { asked, clear, inDoubt } = support.responses;
-  if (inDoubt) add(clear === 0 ? warnings.nobodyOnStatement : warnings.someOnStatement(asked - clear, asked), null);
+  const { asked, clear, notReached, inDoubt } = support.responses;
+  const onStatement = (): string => {
+    if (clear === 0) return warnings.nobodyOnStatement;
+    return notReached > 0 ? warnings.someLateOnStatement(asked - clear, asked, notReached) : warnings.someOnStatement(asked - clear, asked);
+  };
+  if (inDoubt) add(onStatement(), null);
   for (const { kind, prompt, outcomeId, responses } of decisions) {
     if (!responses?.inDoubt) continue;
-    const missing = responses.asked - responses.clear;
-    add(
-      responses.clear === 0 ? warnings.nobodyOnQuestion(prompt) : warnings.someOnQuestion(missing, responses.asked, prompt, kind === "scale"),
-      outcomeId,
-    );
+    const { asked: all, clear: read, notReached: late } = responses;
+    const some = (): string =>
+      late > 0 ? warnings.someLateOnQuestion(all - read, all, late, prompt, kind === "scale") : warnings.someOnQuestion(all - read, all, prompt, kind === "scale");
+    add(read === 0 ? warnings.nobodyOnQuestion(prompt) : some(), outcomeId);
   }
   return [...found, ...missingMood(results)];
 }
@@ -306,6 +312,14 @@ export function warningsOf(results: Results, asked: Polled): Warning[] {
   if (status === "completed") {
     const missing = [...(results.themes.items.length === 0 ? ["themes"] : []), ...(results.report ? [] : ["the written report"])];
     if (missing.length > 0) add("missingAnalysis", warnings.missingAnalysis(missing.join(" or ")));
+  }
+  const { posts, replies } = results.engagement;
+  const { unsortedPosts } = results.themes;
+  if (unsortedPosts > 0) add("unsortedText", warnings.unsortedPosts(unsortedPosts, posts + replies));
+  for (const decision of decisions) {
+    if (decision.kind !== "open" || decision.unsorted === 0) continue;
+    const message = warnings.unsortedAnswers(decision.unsorted, decision.answered, decision.prompt);
+    found.push({ kind: "unsortedText", message, outcomeId: decision.outcomeId, unusable: false });
   }
   return found;
 }

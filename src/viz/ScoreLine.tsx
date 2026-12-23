@@ -26,7 +26,7 @@ export function ScoreLine(props: { values: (number | null)[]; label: string; hei
         for (const step of steps ?? []) cx.fillRect(0, y(step) - 0.5, width, 1);
         cx.fillStyle = token("tick");
         cx.fillRect(0, y(0) - 0.5, width, 1);
-        cx.strokeStyle = token("subtle-foreground");
+        cx.strokeStyle = token("mark");
         cx.lineWidth = 2;
         cx.lineJoin = "round";
         const valued = stretches(props.values.map((value) => value !== null));

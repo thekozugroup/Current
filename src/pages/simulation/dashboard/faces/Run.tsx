@@ -1,6 +1,5 @@
 import { Text, View } from "nsh";
-import { captionText, whole } from "../../../../ui";
-import { Cut } from "../../../../viz/Cut";
+import { captionText, Cut, whole } from "../../../../ui";
 import { endpointOf, removedEndpoint } from "../../words/run";
 import { type FaceProps, SplitFace } from "../parts";
 

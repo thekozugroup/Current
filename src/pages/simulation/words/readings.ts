@@ -1,12 +1,12 @@
 /** What each subject says in a few words, from the results. */
 import type { Results, Simulation } from "../../../api/types";
-import { duration, emotionNames, intervalText, isEmpty, nobodyAnswered, nobodyFelt, ofTotal, pointName } from "../../../viz/format";
+import { duration, emotionNames, everyone, intervalText, isEmpty, nobodyAnswered, nobodyFelt, ofTotal, pointName } from "../../../viz/format";
 import { counted, decimal, percent, plain, signed, whole } from "../../../ui/numbers";
 import { readChecks } from "./checks";
 import { noOutcomes, readDecision } from "./decisions";
 import { drewText } from "./drew";
 import { tonesOf } from "./moods";
-import { behind, inShort, isMissing, type Missing, type Reading, sinceFirstOnWidget } from "./reading";
+import { behind, ifInDoubt, inShort, isMissing, mayBeNoise, type Missing, type Reading, sinceFirstOnWidget } from "./reading";
 import { asOf, reasonFor, sampleModel } from "./run";
 import { noSegments, readSegments } from "./segments";
 import type { Topic } from "./subject";
@@ -23,42 +23,54 @@ function read(topic: Topic, simulation: Simulation, results: Results): Reading |
   const now = asOf(simulation, results);
   switch (topic.kind) {
     case "support": {
-      const { latest, change, responses } = results.support;
+      const { latest, change, changeBeyondNoise, responses } = results.support;
       if (isEmpty(latest.support)) return behind({ missing: nobodyAnswered }, responses);
       const reading = {
         figure: percent(latest.support.share),
         meaning: ofTotal(latest.support),
-        ...(now !== null ? { note: now } : change === null ? { note: noChange(results) } : sinceFirstOnWidget(change)),
+        ...(now !== null ? { note: now } : change === null ? { note: noChange(results) } : sinceFirstOnWidget(change, changeBeyondNoise)),
         tooltip: intervalText(latest.support),
       };
       return behind(reading, responses);
     }
     case "sentiment": {
-      const { mean, baselineMean, label } = results.sentiment;
-      if (mean === null) return { missing: nobodyFelt };
+      const { mean, baselineMean, changeBeyondNoise, label, responses } = results.sentiment;
+      if (mean === null) return behind({ missing: nobodyFelt }, responses);
       const scale = "On a scale from \u22121 to +1";
       const reading = { figure: signed(mean), meaning: label ?? "" };
       // Without the first answers to compare with, the note has no place for the scale.
-      if (now !== null || results.opinion.length < 2) return { ...reading, note: now ?? "The first answers", tooltip: scale };
+      if (now !== null || results.opinion.length < 2) return behind({ ...reading, note: now ?? "The first answers", tooltip: scale }, responses);
       const first = baselineMean === null ? "unknown" : signed(baselineMean);
-      return { ...reading, note: `\u22121 to +1, ${first} at ${inShort}`, spokenNote: `${scale.toLowerCase()}, ${first} in the first answers` };
+      if (changeBeyondNoise === false && first !== reading.figure) {
+        const note = `${first} at ${inShort}, change ${mayBeNoise}`;
+        return behind({ ...reading, note, shortNote: `Change ${mayBeNoise}`, tooltip: scale, spokenNote: `${first} in the first answers. The change ${mayBeNoise}` }, responses);
+      }
+      return behind({ ...reading, note: `\u22121 to +1, ${first} at ${inShort}`, spokenNote: `${scale.toLowerCase()}, ${first} in the first answers` }, responses);
     }
     case "agreement": {
       const { score, label } = results.consensus;
       if (score === null) return { missing: nobodyAnswered };
-      return { figure: decimal(score, 2), meaning: label, note: now ?? "1 means one shared view", tooltip: "On a scale from 0 to 1" };
+      const reading = { figure: decimal(score, 2), meaning: label, note: now ?? "1 means one shared view", shortNote: now === null ? "1 is one view" : undefined, tooltip: "On a scale from 0 to 1" };
+      return behind(reading, ifInDoubt(results.support.responses));
     }
     case "changed": {
       if (!results.mindsChanged) return null;
-      const { changed, noise } = results.mindsChanged;
+      const { changed, noise, detectable } = results.mindsChanged;
       if (isEmpty(changed)) return { missing: nobodyAnswered };
-      return {
+      const { responses, baselineResponses } = results.support;
+      // Someone may be missing from the end or from the start, and either could change who moved.
+      const doubted = ifInDoubt(responses) ?? ifInDoubt(baselineResponses);
+      const uncertain = detectable === false && doubted === null && changed.count > 0;
+      const unprompted = noise ? `${noise.count} changed with no discussion` : "Since the first answers";
+      const reading = {
         figure: String(changed.count),
         unit: `of ${changed.total}`,
         meaning: `${percent(changed.share)} of people`,
-        note: now ?? (noise ? `${noise.count} changed with no discussion` : "Since the first answers"),
+        note: now ?? (uncertain ? `May be noise: ${unprompted}` : unprompted),
+        shortNote: now !== null ? undefined : uncertain ? "May be noise" : noise ? `${noise.count} with no discussion` : undefined,
         tooltip: intervalText(changed),
       };
+      return behind(reading, doubted);
     }
     case "opinion": {
       const last = results.opinion.at(-1);
@@ -79,13 +91,15 @@ function read(topic: Topic, simulation: Simulation, results: Results): Reading |
     }
     case "tone": {
       const top = tonesOf(results)[0];
-      if (!top) return null;
-      return { figure: percent(top.share.share), meaning: emotionNames[top.emotion], note: now ?? `${ofTotal(top.share)} people`, tooltip: intervalText(top.share) };
+      const { emotionResponses } = results.sentiment;
+      if (!top) return everyone(emotionResponses) > 0 ? behind({ missing: nobodyFelt }, emotionResponses) : null;
+      const reading = { figure: percent(top.share.share), meaning: emotionNames[top.emotion], note: now ?? `${ofTotal(top.share)} people`, tooltip: intervalText(top.share) };
+      return behind(reading, emotionResponses);
     }
     case "segments": {
       if (results.segments.length < 2) return null;
       if (isEmpty(results.support.latest.support)) return { missing: nobodyAnswered };
-      return readSegments(results.segments, now);
+      return behind(readSegments(results.segments, now), ifInDoubt(results.support.responses));
     }
     case "voices": {
       const [top] = results.voices.top;
@@ -139,16 +153,42 @@ export function readingOf(topic: Topic, simulation: Simulation, results: Results
   return (results && read(topic, simulation, results)) ?? { missing: reasonFor(topic.kind, simulation, results) };
 }
 
-/** Whether there is nothing to say on a subject in this simulation, now or later, so that one sentence in a small widget is enough. */
-export function isSpare(topic: Topic, simulation: Simulation, results: Results): boolean {
-  if (simulation.status === "running") return false;
-  if (topic.kind === "report") return results.report === null;
-  if (topic.kind === "posts") return results.notablePosts.length === 0;
-  if (topic.kind === "decisions" && topic.outcome === null) return results.decisions.length === 0;
-  return isMissing(readingOf(topic, simulation, results));
+/** Whether a run that goes on has nothing on a subject so far. */
+export function isToCome(topic: Topic, simulation: Simulation, results: Results): boolean {
+  if (simulation.status !== "running") return false;
+  switch (topic.kind) {
+    case "report":
+      return results.report === null;
+    case "posts":
+      return results.notablePosts.length === 0;
+    case "opinion":
+    case "run":
+    case "decisions":
+    case "segments":
+      return false;
+    default:
+      return read(topic, simulation, results) === null;
+  }
 }
 
-const ordinals = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"];
+/**
+ * Why a run that is over has nothing on a subject that needs room of its own, as in "stopped after round 2 of 6", or
+ * `null`. A figure that is missing keeps its place, as its absence says something about the answers.
+ */
+export function whyNothing({ kind }: Topic, simulation: Simulation, results: Results): string | null {
+  if (simulation.status === "running") return null;
+  const isMissingHere =
+    (kind === "report" && results.report === null) ||
+    (kind === "themes" && results.themes.items.length === 0) ||
+    (kind === "posts" && results.notablePosts.length === 0);
+  if (!isMissingHere) return null;
+  const reason = reasonFor(kind, simulation, results);
+  return reason.charAt(0).toLowerCase() + reason.slice(1);
+}
 
-/** What a Decisions widget says in a simulation that has no such outcome. */
-export const noOutcome = (outcome: number): string => `This simulation has no ${ordinals[outcome]} outcome`;
+/** Whether a widget has no figure in this simulation, now or later, so that one sentence in a small one is enough. */
+export function isSpare(topic: Topic, simulation: Simulation, results: Results): boolean {
+  if (simulation.status === "running" || topic.kind === "report" || topic.kind === "posts") return false;
+  if (topic.kind === "decisions" && topic.outcome === null) return false;
+  return isMissing(readingOf(topic, simulation, results));
+}

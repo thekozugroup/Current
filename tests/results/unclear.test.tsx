@@ -8,8 +8,6 @@ import { atPoint, openResults, openRun } from "./open-results";
 /** Everyone who said something clear chose the first option. Eleven others are in no share: ten unclear, one without a reply. */
 const split: FakeRun = { name: "Thirteen clear answers", people: 24, unclear: { views: 2, noReply: 1, outcome: 11 } };
 const noViews: FakeRun = { name: "Nobody takes a side", people: 24, unclear: { views: 24 } };
-/** The same with a summary from before the core counted who is missing. */
-const stored: FakeRun = { ...split, name: "Stored before the counts", uncounted: true };
 /** Stopped before a poll asked the outcomes again, so their first answers are shown. */
 const stopped: FakeRun = { ...split, name: "Stopped early", status: "cancelled", reached: 4 };
 const everyone: FakeRun = { name: "Everyone clear", people: 24 };
@@ -32,9 +30,9 @@ test("a decision that eleven of 24 left open is no clear result at any size", as
   await openRun(small, split.name);
   await small.waitFor("id:open-decisions-1 >> text:11 of 24 left out");
   await small.waitFor("id:open-decisions-1 >> text:/13 of 13$/");
-  expect(nameOf(small, "open-decisions-1")).toContain("Be careful. Left out: 11 of the 24 people asked. 10 gave no clear answer and 1 did not reply.");
+  expect(nameOf(small, "open-decisions-1")).toContain("Be careful. Left out: 11 of 24 people. 10 gave no clear answer and 1 did not reply.");
   await small.waitFor("id:open-support >> text:2 left out");
-  expect(nameOf(small, "open-support")).toContain("Left out: 2 of the 24 people asked. 1 gave no clear answer and 1 did not reply.");
+  expect(nameOf(small, "open-support")).toContain("Left out: 2 of 24 people. 1 gave no clear answer and 1 did not reply.");
   expect(nameOf(small, "open-support")).not.toContain("Be careful");
   // Whoever did not reply is missing from every question of the poll, which is no doubt by itself.
   await small.waitFor("id:open-decisions-2 >> text:1 left out");
@@ -183,27 +181,6 @@ test("a run where nobody was clear says so in one line, and Checks lists the que
   await app.waitFor("id:doubts >> text:Nobody gave a clear answer on whether they support the statement, so there is no result for it.");
   expect(app.count("text:/^Nobody gave a clear answer to any question/")).toBe(0);
 }, 120_000);
-
-test("the table and the comparison name who is missing, and the table says nothing of a run from before the counts", async () => {
-  const app = await openResults({ runs: [everyone, split] });
-  await app.waitFor("text:2 left out");
-  // Only what the core calls in doubt is a caution, which says how many were asked.
-  await app.waitFor("text:11 of 24 left out");
-  await app.waitFor("id:comparison >> text:Too many answers are missing to call this a clear difference");
-  expect(app.count("id:comparison >> text:/^(Larger than|The difference could be) chance/")).toBe(1);
-  await app.waitFor("id:comparison >> text:/^2 of 24 left out in .Thirteen clear answers. \\(1 unclear, 1 no reply\\)/");
-  await app.waitFor("id:comparison >> text:/^11 of 24 left out in .Thirteen clear answers. \\(10 unclear, 1 no reply\\)\\.$/");
-  // What that means for the comparison is the engine's to say, once.
-  expect(app.count("id:comparison >> text:/People without a clear answer could explain the difference in the answers to .What would you do on the first Saturday\\?.$/")).toBe(1);
-  expect(app.count("text:/real difference may/")).toBe(0);
-
-  // Its results are worked out from its answers each time, so only the table does not know.
-  const old = await openResults({ runs: [stored] });
-  await old.waitFor("text:/ of 22$/");
-  expect(old.count("text:/left out/")).toBe(0);
-  await openRun(old, stored.name);
-  await old.waitFor("id:open-decisions-all >> text:11 of 24 left out");
-}, 60_000);
 
 test("first answers in doubt are marked in the detail, and nowhere above the widgets", async () => {
   // Two of 20 were missing at first, which is a tenth, and one at the end.

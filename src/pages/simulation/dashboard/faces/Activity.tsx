@@ -1,10 +1,10 @@
 import { Text, View } from "nsh";
 import { captionText } from "../../../../ui";
-import { CAPTION_LINE, type FaceProps, SplitFace } from "../parts";
+import { captionLine, type FaceProps, SplitFace } from "../parts";
 
 const GAP = 4;
 /** The names of the rounds and the legend under the bars. */
-const UNDER_BARS = 2 * (GAP + CAPTION_LINE);
+const underBars = (): number => 2 * (GAP + captionLine());
 /** The space in a full bar and the line it stands on. */
 const IN_BAR = 3;
 
@@ -20,12 +20,12 @@ export function ActivityFace(props: FaceProps) {
           accessibilityLabel={rounds().map((round) => `Round ${round.round}: ${round.posts} posts, ${round.replies} replies`).join(". ")}
           style={{ gap: GAP }}
         >
-          <View class="flex-row items-end gap-1 border-b border-tick" style={{ height: height - UNDER_BARS }}>
+          <View class="flex-row items-end gap-1 border-b border-tick" style={{ height: height - underBars() }}>
             <Each of={rounds()} key={(round) => round.round}>
               {(round) => (
                 <View class="flex-1 items-center gap-0.5">
-                  <View class="w-full max-w-5 rounded-(--radius-tick) bg-tick" style={{ height: (round().replies / most()) * (height - UNDER_BARS - IN_BAR) }} />
-                  <View class="w-full max-w-5 rounded-t-(--radius-tick) bg-subtle-foreground" style={{ height: (round().posts / most()) * (height - UNDER_BARS - IN_BAR) }} />
+                  <View class="w-full max-w-5 rounded-(--radius-tick) border-[1.5px] border-mark" style={{ height: (round().replies / most()) * (height - underBars() - IN_BAR) }} />
+                  <View class="w-full max-w-5 rounded-t-(--radius-tick) bg-mark" style={{ height: (round().posts / most()) * (height - underBars() - IN_BAR) }} />
                 </View>
               )}
             </Each>
@@ -37,9 +37,9 @@ export function ActivityFace(props: FaceProps) {
             </If>
           </View>
           <View class="flex-row items-center gap-1.5">
-            <View class="size-2 rounded-(--radius-tick) bg-tick" />
+            <View class="size-2 rounded-(--radius-tick) border-[1.5px] border-mark" />
             <Text class={`${captionText} text-muted-foreground`}>Replies</Text>
-            <View class="ml-2 size-2 rounded-(--radius-tick) bg-subtle-foreground" />
+            <View class="ml-2 size-2 rounded-(--radius-tick) bg-mark" />
             <Text class={`${captionText} text-muted-foreground`}>Posts</Text>
           </View>
         </View>

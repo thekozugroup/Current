@@ -6,29 +6,30 @@ import { HomePage } from "../pages/HomePage";
 import { NewSimulationPage } from "../pages/NewSimulationPage";
 import { SettingsPage } from "../pages/SettingsPage";
 import { SimulationPage } from "../pages/SimulationPage";
-import { setEditing } from "../pages/simulation/dashboard/layout-store";
+import { hasDashboard, setEditing } from "../pages/simulation/dashboard/layout-store";
 import { liveRun } from "../pages/simulation/run-store";
 import { SpacePage } from "../pages/SpacePage";
+import { canCompare, openComparison } from "../pages/space/comparing";
 import { simulations } from "../state/library";
+import { openForm } from "../state/open-form";
 import { sidebarVisible } from "../state/preferences";
-import { currentSimulation, openSimulation, route, selectedSimulation, selectedSpace, setTab, type SimulationTab } from "../state/router";
+import { closeSettings, currentSimulation, openSimulation, route, selectedSimulation, selectedSpace, setTab, type SimulationTab } from "../state/router";
 import {
   canExport,
   canStop,
   duplicateAndOpen,
   exportSimulation,
-  stopSimulation,
 } from "../state/simulation-actions";
-import { Button, captionText, Icon, IconButton, Menu, type MenuEntry, type Option, RoundTicks, Tabs } from "../ui";
-import { askToRun } from "./dialogs";
+import { Button, captionText, Cut, Icon, IconButton, Menu, type MenuEntry, type Option, RoundTicks, Tabs } from "../ui";
+import { askToRun, askToStop } from "./dialogs";
 import { simulationMenu, spaceMenu } from "./entry-menus";
+import { shortcuts } from "./shortcuts";
 import { TitleBarRow, WindowActions } from "./TitleBarRow";
-import { Cut } from "../viz/Cut";
 import { endedEarly, phaseParts } from "../viz/format";
 
-const simulationTabs: Option<SimulationTab>[] = [
-  { value: "overview", label: "Overview" },
-  { value: "simulation", label: "Simulation" },
+const simulationTabs: (Option<SimulationTab> & { shortcut: string })[] = [
+  { value: "overview", label: "Overview", shortcut: shortcuts.overview },
+  { value: "simulation", label: "Simulation", shortcut: shortcuts.simulation },
 ];
 
 function pageTitle(): string {
@@ -54,10 +55,13 @@ function pageMenu(): MenuEntry[] {
   const simulation = selectedSimulation();
   if (simulation) {
     const now = route();
-    // A dashboard has widgets to arrange as soon as there are numbers for them.
-    const arranges = now.page === "simulation" && now.tab === "overview" && simulation.status !== "draft" && (simulation.headline !== null || simulation.status === "running");
+    const arranges = now.page === "simulation" && now.tab === "overview" && hasDashboard();
     const edit: MenuEntry[] = arranges ? [{ label: "Edit Widgets", onSelect: () => setEditing(true) }, "separator"] : [];
-    return [...edit, ...simulationMenu(simulation)];
+    const compare: MenuEntry[] =
+      simulation.status === "completed" && canCompare(simulation)
+        ? [{ label: "Compare…", onSelect: () => openComparison(simulation.id) }, "separator"]
+        : [];
+    return [...edit, ...compare, ...simulationMenu(simulation)];
   }
   const space = selectedSpace();
   return route().page === "space" && space ? spaceMenu(space) : [];
@@ -70,14 +74,11 @@ function setupOf(): SimulationSummary | null {
   return simulation && simulation.status !== "draft" ? simulation : null;
 }
 
-/** The way from a simulation's setup back to its page, to the tab it was opened from. */
-function BackButton(props: { simulation: SimulationSummary; tab: () => SimulationTab }) {
-  const back = () => {
-    openSimulation(props.simulation.id);
-    setTab(props.tab());
-  };
+/** The way back from a page that was opened from another one. Escape does the same. */
+function BackButton(props: { label: string; testID: string; onPress: () => void }) {
+  const back = () => props.onPress();
   keymap.bind("escape", back, { when: "notEditing" });
-  return <IconButton icon={ChevronLeft} label="Back to results" testID="back-to-results" onPress={back} />;
+  return <IconButton icon={ChevronLeft} label={props.label} testID={props.testID} onPress={back} />;
 }
 
 const exportMenu = (id: string): MenuEntry[] => [
@@ -94,7 +95,7 @@ function SimulationActions(props: { simulation: SimulationSummary; tab: Simulati
   };
   return (
     <>
-      <If when={canStop(run().status)}>
+      <If when={run().status === "running"}>
         <If when={props.tab === "simulation"}>
           <View class="min-w-0 shrink flex-row items-center gap-2 pr-1">
             <RoundTicks progress={run().progress} />
@@ -106,23 +107,29 @@ function SimulationActions(props: { simulation: SimulationSummary; tab: Simulati
             </View>
           </View>
         </If>
-        <Button label="Stop" onPress={() => void stopSimulation(props.simulation.id)} />
+        <If when={canStop(run().status, run().error)}>
+          <Button label="Stop" shortcut={shortcuts.stop} onPress={() => askToStop(props.simulation)} />
+        </If>
       </If>
       <If when={endedEarly(run().status)}>
         <Button label="Run again…" onPress={() => askToRun(props.simulation)} />
       </If>
       <If when={run().status === "completed"}>
-        <IconButton
-          icon={CopyPlus}
-          label="Duplicate"
-          onPress={() => void duplicateAndOpen(props.simulation.id)}
-        />
+        {/* A narrow window has the room for the title. The menu has this too. */}
+        <View class="hidden @[760px]/toolbar:flex">
+          <IconButton
+            icon={CopyPlus}
+            label="Duplicate"
+            shortcut={shortcuts.duplicate}
+            onPress={() => void duplicateAndOpen(props.simulation.id)}
+          />
+        </View>
       </If>
       <If when={canExport({ status: run().status, headline: run().headline })}>
         <Menu
           align="end"
           entries={exportMenu(props.simulation.id)}
-          trigger={<IconButton icon={Share} label="Export" testID="export-menu" hasPopup />}
+          trigger={<IconButton icon={Share} label="Export" shortcut={shortcuts.export} testID="export-menu" hasPopup />}
         />
       </If>
     </>
@@ -134,10 +141,13 @@ function SimulationActions(props: { simulation: SimulationSummary; tab: Simulati
  * and what can be done here at the end. Everything but the controls drags the window.
  */
 function Toolbar() {
-  /** The view on screen. A simulation that has not run has no views yet, only its setup. */
+  /**
+   * The view on screen. A simulation that has not run has no views yet, only its setup. Nor are there any while that
+   * setup stays for its changes after a run somewhere else: the notice above it leads to the results.
+   */
   const tab = () => {
     const now = route();
-    return now.page === "simulation" && selectedSimulation()?.status !== "draft" ? now.tab : null;
+    return now.page === "simulation" && selectedSimulation()?.status !== "draft" && openForm() === null ? now.tab : null;
   };
   /** The simulation on screen with its view. */
   const viewed = () => {
@@ -150,20 +160,34 @@ function Toolbar() {
     const now = tab();
     if (now !== null) lastTab = now;
   });
+  /** Where the page on screen leads back to, if anywhere. */
+  const back = () => {
+    if (route().page === "settings") return { label: "Back", testID: "close-settings", onPress: closeSettings };
+    const simulation = setupOf();
+    if (!simulation) return null;
+    return {
+      label: "Back to results",
+      testID: "back-to-results",
+      onPress: () => {
+        openSimulation(simulation.id);
+        setTab(lastTab);
+      },
+    };
+  };
   return (
     <TitleBarRow class="@container/toolbar gap-3">
       <View class="min-w-0 flex-1 flex-row items-center">
         <If when={!sidebarVisible.get()}>
           <WindowActions />
         </If>
-        <If when={setupOf()}>
-          {(simulation) => (
+        <If when={back()}>
+          {(way) => (
             <View class={sidebarVisible.get() ? "pl-3" : "pl-1"}>
-              <BackButton simulation={simulation()} tab={() => lastTab} />
+              <BackButton {...way()} />
             </View>
           )}
         </If>
-        <View class={`min-w-0 shrink flex-row items-center gap-1.5 ${setupOf() !== null ? "pl-1.5" : sidebarVisible.get() ? "pl-6" : "pl-3"}`}>
+        <View class={`min-w-0 shrink flex-row items-center gap-1.5 ${back() !== null ? "pl-1.5" : sidebarVisible.get() ? "pl-6" : "pl-3"}`}>
           <If when={parentSpace()}>
             {(space) => (
               <>
@@ -184,8 +208,9 @@ function Toolbar() {
           </View>
         )}
       </If>
+      {/* The tabs stand in the middle where the title leaves them the room. */}
       <View
-        class="min-w-0 flex-1 flex-row items-center justify-end gap-1"
+        class="shrink-0 flex-row items-center justify-end gap-1 @[760px]/toolbar:min-w-0 @[760px]/toolbar:flex-1"
         style={{ paddingRight: titleBar().right > 0 ? 12 : 16 }}
       >
         <If when={viewed()}>{(view) => <SimulationActions {...view()} />}</If>

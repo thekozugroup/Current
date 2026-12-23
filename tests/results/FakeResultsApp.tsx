@@ -5,22 +5,35 @@ import { useTransport } from "../../src/api/client";
 import { useNative } from "../../src/api/native";
 import { App } from "../../src/shell/App";
 import { titleBarOptions } from "../../src/shell/window";
+import { withLibrary } from "../fake-library";
 import { fakeResults, type FakeRun } from "./fake-results";
 
 export interface ResultsSetting {
   runs?: FakeRun[];
+  endpoints?: number;
   size?: { width: number; height: number };
+  /** What each of these routes fails with, one message for each time, before it answers. */
+  failing?: Record<string, string[]>;
 }
 
-const { size, runs } = JSON.parse((await Storage.getItem("test.setting")) ?? "{}") as ResultsSetting;
+const { size, failing = {}, ...scenario } = JSON.parse((await Storage.getItem("test.setting")) ?? "{}") as ResultsSetting;
 const requests: Record<string, number> = {};
+/** How many points of the graph the app had each time it asked for more. */
+const graphs: number[] = [];
+const core = fakeResults({
+  ...scenario,
+  onRequest: (route, body) => {
+    requests[route] = (requests[route] ?? 0) + 1;
+    void Storage.setItem("test.requests", JSON.stringify(requests));
+    if (route !== "simulations/graph") return;
+    graphs.push((JSON.parse(body) as { after?: number }).after ?? 0);
+    void Storage.setItem("test.graphs", JSON.stringify(graphs));
+  },
+});
 useTransport(
-  fakeResults({
-    runs,
-    onRequest: (route) => {
-      requests[route] = (requests[route] ?? 0) + 1;
-      void Storage.setItem("test.requests", JSON.stringify(requests));
-    },
+  withLibrary((route, body) => {
+    const message = failing[route]?.shift();
+    return message ? Promise.reject(new Error(JSON.stringify({ code: "internal", message, fields: [], remoteText: null }))) : core(route, body);
   }),
 );
 useNative({

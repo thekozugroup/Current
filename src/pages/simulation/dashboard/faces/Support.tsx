@@ -1,6 +1,5 @@
 import { Text, View } from "nsh";
-import { captionText } from "../../../../ui";
-import { Cut } from "../../../../viz/Cut";
+import { captionText, Cut } from "../../../../ui";
 import { bandNames, bandOrder, intervalText, ofTotal, pointName } from "../../../../viz/format";
 import { BandMark } from "../../../../viz/marks";
 import { BandBar } from "../../../../viz/OpinionChart";

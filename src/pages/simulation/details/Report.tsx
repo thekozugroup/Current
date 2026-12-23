@@ -1,7 +1,6 @@
 import { Text, View } from "nsh";
+import { counted, Part, readingWidth } from "../../../ui";
 import type { Report } from "../../../api/types";
-import { Part } from "../../../viz/Part";
-import { readingWidth } from "../../../viz/styles";
 import { Detail, QuoteText } from "./Detail";
 
 /** Points of a list under a title. */
@@ -24,8 +23,14 @@ function Points(props: { title: string; items: string[] }) {
 
 /** The written report about the run. */
 export function ReportText(props: { report: Report; sample: boolean }) {
+  const note = () => {
+    if (props.sample) return "Example data, written by hand";
+    const { leftOut } = props.report;
+    const gaps = leftOut === 0 ? "" : ` ${counted(leftOut, "sentence was", "sentences were")} left out: ${leftOut === 1 ? "its" : "their"} numbers are not in the results.`;
+    return `Written by the model from this run\u2019s numbers and posts.${gaps}`;
+  };
   return (
-    <Detail note={props.sample ? "Example data, written by hand" : "Written by the model from this run\u2019s numbers and posts."}>
+    <Detail note={note()}>
       <View class={`${readingWidth} gap-6`}>
         <View class="gap-2">
           <Text role="header" class="select-text text-base font-semibold text-foreground">{props.report.headline}</Text>

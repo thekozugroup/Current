@@ -1,5 +1,6 @@
 import { keymap, signal, Text, View } from "nsh";
-import { Button, captionText, Dialog } from "../../../ui";
+import { Redo2, Undo2 } from "nsh-icon-lucide";
+import { Button, captionText, Dialog, IconButton } from "../../../ui";
 import { canRedo, canUndo, editing, redo, resetLayout, setEditing, undo } from "./layout-store";
 
 /** The keys of edit mode, bound while it is on. */
@@ -24,11 +25,12 @@ export function EditBar(props: { onShowGallery: () => void }) {
         <Text class={`${captionText} min-w-0 flex-1 text-muted-foreground`}>
           Drag to move. Changes apply to every simulation.
         </Text>
-        <Button label="Undo" look="quiet" disabled={!canUndo()} onPress={undo} />
-        <Button label="Redo" look="quiet" disabled={!canRedo()} onPress={redo} />
+        <IconButton icon={Undo2} label="Undo" shortcut="mod+z" disabled={!canUndo()} onPress={undo} />
+        <IconButton icon={Redo2} label="Redo" shortcut="shift+mod+z" disabled={!canRedo()} onPress={redo} />
         <Button label="Reset to default…" onPress={() => resetting.set(true)} />
         <Button label="Add widget" testID="show-gallery" onPress={() => props.onShowGallery()} />
-        <Button label="Done" look="primary" onPress={() => setEditing(false)} />
+        {/* Editing begins here, so that Return ends it again. The button that began it is gone. */}
+        <Button ref={(done) => setTimeout(() => done.focus(), 0)} label="Done" look="primary" onPress={() => setEditing(false)} />
         <Dialog
           open={resetting()}
           onClose={() => resetting.set(false)}

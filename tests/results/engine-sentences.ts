@@ -33,6 +33,10 @@ export const progress: Partial<Record<Phase, (round: number, rounds: number) => 
 
 export const serverError = "The endpoint had a server error (503). Try again in a moment.";
 
+/** A run that is over while its end cannot be stored, which it says as long as it is `running`. */
+export const endNotSaved = (reason: string): string =>
+  `The run is over, but its end could not be saved yet. Current keeps trying. Reason: ${reason}`;
+
 export const agreementNotes = {
   onePerson: "One person always agrees with themselves.",
   veryHigh: "Agreement this high can come from one model writing every answer.",
@@ -48,6 +52,12 @@ export const mindsChanged = {
 
 const lastViews = "so these are the last views collected. Questions that only the final poll asks have no final result.";
 const shares = "shares, so the real split may differ";
+const mean = "mean, so the real one may differ";
+
+function endedAsking(missing: number, asked: number, late: number, question: string): string {
+  if (missing === 0) return `The run ended before ${late} of ${asked + late} people gave an answer ${question}`;
+  return `${missing} of ${asked} people gave no clear answer ${question} The run ended before it asked ${late} more.`;
+}
 
 export const warnings = {
   noPoll: `The run ended without a final poll, ${lastViews}`,
@@ -57,8 +67,13 @@ export const warnings = {
     `${missing} of ${asked} people gave no clear answer on whether they support the statement. They are left out of the ${shares}.`,
   nobodyOnQuestion: (prompt: string) =>
     `Nobody gave a clear answer to this question, so it has no result: ${quotedLast(clip(prompt, 80))}`,
+  /** The same two of a run that ended while it was asking. */
+  someLateOnStatement: (missing: number, asked: number, late: number) =>
+    `${endedAsking(missing, asked, late, "on whether they support the statement.")} They are left out of the ${shares}.`,
+  someLateOnQuestion: (missing: number, asked: number, late: number, prompt: string, scale: boolean) =>
+    `${endedAsking(missing, asked, late, `to ${quotedLast(clip(prompt, 80))}`)} They are left out of the ${scale ? mean : shares}.`,
   someOnQuestion: (missing: number, asked: number, prompt: string, scale: boolean) =>
-    `${missing} of ${asked} people gave no clear answer to ${quotedLast(clip(prompt, 80))} They are left out of the ${scale ? "mean, so the real one may differ" : shares}.`,
+    `${missing} of ${asked} people gave no clear answer to ${quotedLast(clip(prompt, 80))} They are left out of the ${scale ? mean : shares}.`,
   lowCoverage: (answered: number, planned: number) =>
     answered === 0
       ? `None of the ${planned} people gave a clear answer, so there are no final numbers.`
@@ -79,6 +94,12 @@ export const warnings = {
     `Nearly everyone answered “${clip(option, 60)}” to ${quotedLast(clip(prompt, 80))} Real groups rarely agree this much.`,
   withinNoise: "The change in views cannot be told apart from the model varying its answers.",
   missingAnalysis: (missing: string) => `The model could not produce ${missing}. The numbers are not affected.`,
+  unsortedPosts: (unsorted: number, posts: number) =>
+    `${unsorted} of ${posts} posts could not be sorted into themes. The shares of the themes leave them out.`,
+  unsortedAnswers: (unsorted: number, answered: number, prompt: string) =>
+    unsorted === answered
+      ? `The answers to this question could not be sorted into groups: ${quotedLast(clip(prompt, 80))}`
+      : `${unsorted} of ${answered} answers could not be sorted into groups. The shares of the groups leave them out. The question is ${quotedLast(clip(prompt, 80))}`,
 };
 
 const measured: Record<Results["finalSource"], string> = {

@@ -37,6 +37,9 @@ export function isBeyondChance({ most, least, compared }: Gap): boolean {
 /** Said of differences between segments that sizes like theirs can show by chance. */
 export const maybeChance = "The differences between segments may be chance.";
 
+/** Said of the same where people are missing from a side. */
+export const someMissing = "Too many views are missing to compare the segments.";
+
 /** The gap between the segments, which is only told as one where it is more than chance. */
 export function readSegments(segments: readonly SegmentResult[], now: string | null): Reading {
   const gap = widestGap(segments);
@@ -45,13 +48,15 @@ export function readSegments(segments: readonly SegmentResult[], now: string | n
   // Too few people for a percentage, so the counts stand for themselves.
   const counts = most.countsOnly || least.countsOnly;
   const supportOf = ({ bands }: SegmentResult) => (counts ? ofTotal(bands.support) : percent(bands.support.share));
-  if (!isBeyondChance(gap)) {
+  // Whoever is missing from one of the two could close the gap.
+  const doubted = most.responses.inDoubt || least.responses.inDoubt;
+  if (doubted || !isBeyondChance(gap)) {
     return {
       figure: String(segments.length),
       unit: "segments",
       meaning: "No clear difference",
-      note: now ?? "Gaps may be chance",
-      tooltip: `${maybeChance} Most support: ${most.name}, ${supportOf(most)}. Least: ${least.name}, ${supportOf(least)}.`,
+      note: now ?? (doubted ? "Some views are missing" : "Gaps may be chance"),
+      tooltip: `${doubted ? someMissing : maybeChance} Most support: ${most.name}, ${supportOf(most)}. Least: ${least.name}, ${supportOf(least)}.`,
     };
   }
   const points = Math.round((most.bands.support.share - least.bands.support.share) * 100);

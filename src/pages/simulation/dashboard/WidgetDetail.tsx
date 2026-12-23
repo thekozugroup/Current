@@ -1,9 +1,8 @@
 import { signal, Text, View, type JSX, type ViewRef } from "nsh";
 import type { Results, Simulation } from "../../../api/types";
 import { exportSimulation } from "../../../state/simulation-actions";
-import { Dialog, Disclosure, signed, WebLink } from "../../../ui";
+import { Dialog, Disclosure, readingWidth, signed, WebLink } from "../../../ui";
 import { STANCE_LIMIT, responseWeights } from "../../../viz/limits";
-import { readingWidth } from "../../../viz/styles";
 import { METRICS_GUIDE } from "../../settings/links";
 import { Activity } from "../details/Activity";
 import { Agreement, AgreementWords } from "../details/Agreement";

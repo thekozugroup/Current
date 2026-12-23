@@ -22,6 +22,7 @@ import type {
   Phase,
   PostView,
   Progress,
+  Provider,
   Quote,
   Responses,
   Results,
@@ -37,7 +38,7 @@ import type {
   ThemeResult,
   Usage,
 } from "../../src/api/types";
-import { fakeCore } from "../fake-core";
+import { copyName, fakeCore, KEY_REFUSED } from "../fake-core";
 import {
   average,
   bandOf,
@@ -62,11 +63,12 @@ import {
   SMALL_SEGMENT,
   spreadOf,
   warningsOf,
+  type Answer,
   type Asked,
   type Compared,
 } from "./engine-rules";
 import { refusals } from "../engine-sentences";
-import { caveat, progress, serverError } from "./engine-sentences";
+import { caveat, endNotSaved, progress, serverError } from "./engine-sentences";
 
 /** One simulation of the fake. What is left out has the values of an ordinary finished run. */
 export interface FakeRun {
@@ -80,6 +82,14 @@ export interface FakeRun {
   reached?: number;
   /** Set for a run that ended while the round after `reached` was under way: some people had answered in it. */
   midRound?: boolean;
+  /** For a run that ended during its first or its final poll: how many people it had not asked yet, the last ones. */
+  notReached?: number;
+  /** For a run that failed: set when the endpoint refused its key. It had a server error otherwise. */
+  refused?: boolean;
+  /** Set for a run that is over while its end cannot be stored. */
+  unsaved?: boolean;
+  /** Set for a run that asked otherwise than the others: its scale has other ends, and its last question is one that only it asks. */
+  otherQuestions?: boolean;
   /** For a run that has not finished: what it is doing. */
   phase?: Phase;
   /** How far people move towards the statement in all, on the scale of a stance. */
@@ -88,6 +98,10 @@ export interface FakeRun {
   apart?: number;
   /** Whether the model wrote its themes and report. */
   analysis?: boolean;
+  /** How many posts, and answers in free text, the model could not sort. */
+  unsorted?: { posts?: number; answers?: number };
+  /** How many sentences of its report were taken out. */
+  leftOut?: number;
   /** Set for a run whose people answered only its open question clearly: every number is absent. */
   silent?: boolean;
   /** People of a run who answered, but not in a form the engine could read, and who did not reply at all. */
@@ -110,12 +124,16 @@ export interface Unclear {
   noReply?: number;
   /** Gave no clear answer to the first outcome, or did not reply. */
   outcome?: number;
+  /** Never said clearly how they feel. */
+  mood?: number;
 }
 
 export interface ResultsScenario {
   runs?: FakeRun[];
-  /** Called with the name of every route that is asked for. */
-  onRequest?: (route: RouteName) => void;
+  /** How many endpoints there are, up to 3. The simulations use the first. */
+  endpoints?: number;
+  /** Called with every route that is asked for, and what is asked. */
+  onRequest?: (route: RouteName, body: string) => void;
 }
 
 /** How long after the start of the app a draft is run somewhere else: after it was opened, and before the lists are read again. */
@@ -211,13 +229,13 @@ function notableOf(posts: PostView[]): NotablePost[] {
 }
 
 /** The first answers when everyone is asked the same again: a tenth of the people, those closest to another view, give that one. */
-function askAgain(first: (AgentState | null)[], seed: number): (AgentState | null)[] {
+function askAgain(first: Answer[], seed: number): Answer[] {
   const next = random(seed);
   const toOther = (stance: number): number => Math.abs(Math.abs(stance) - 0.2);
   const views = known(first).filter(({ stance }) => stance !== null).sort((a, b) => toOther(a.stance!) - toOther(b.stance!));
   const unsure = new Set(views.slice(0, Math.round(views.length * 0.1)).map(({ agentId }) => agentId));
   return first.map((state) => {
-    if (!state) return null;
+    if (!state) return state;
     const { stance, sentiment } = state;
     const by = (next() - 0.5) * 0.1;
     const given = (view: number): number => {
@@ -236,10 +254,9 @@ interface World {
   layout: Graph["layout"];
   follows: Follow[];
   /** The first answers, each round, and the final poll when there was a discussion. */
-  /** A state is null where someone did not reply. */
-  points: { stage: Stage; round: number; events: string[]; states: (AgentState | null)[] }[];
+  points: { stage: Stage; round: number; events: string[]; states: Answer[] }[];
   /** The first answers once more, which nobody shows but the engine measures noise with. */
-  again: (AgentState | null)[];
+  again: Answer[];
   posts: PostView[];
   reactions: { fromId: string; toId: string; kind: "agree" | "disagree"; postId: string; round: number }[];
   outcomes: Outcome[];
@@ -285,12 +302,16 @@ function buildWorld(id: string, run: Run["run"], seed: number): World {
     };
   });
 
-  const { views = 0, noReply = 0, outcome: unread = 0 } = run.unclear;
+  const { views = 0, noReply = 0, outcome: unread = 0, mood = 0 } = run.unclear;
   // Those without a clear view are the first people, so that they also write and are written to.
   const hasView = (index: number, stage: Stage, round: number): boolean =>
     index >= views && !(views > 0 && index === views && views < run.people && (stage === "baseline" || round < 2));
   const replied = (index: number): boolean => index < views - noReply || index >= views;
-  const outcomes = outcomeList.slice(0, run.outcomes);
+  const outcomes = outcomeList.slice(0, run.outcomes).map((outcome, index, { length }): Outcome => {
+    if (!run.otherQuestions) return outcome;
+    if (index === length - 1) return { ...outcome, prompt: "What would you tell the council?" };
+    return outcome.kind === "scale" ? { ...outcome, scaleMin: 1, scaleMax: 5 } : outcome;
+  });
   const closed = outcomes.filter(({ kind }) => kind !== "open").map(({ id }) => id);
   const start = agents.map((_, index) => clamp(next() * 1.9 - 0.95 + (((index % groups) % 3) - 1) * run.apart));
   const answersFor = (index: number, stance: number): AgentState["answers"] => {
@@ -320,14 +341,14 @@ function buildWorld(id: string, run: Run["run"], seed: number): World {
       stage,
       round,
       stance: takesSide ? stance : null,
-      sentiment: clamp(stance * 0.7),
-      emotion: emotions[Math.min(7, Math.floor(((1 - stance) / 2) * 8))],
+      sentiment: index < mood ? null : clamp(stance * 0.7),
+      emotion: index < mood ? null : emotions[Math.min(7, Math.floor(((1 - stance) / 2) * 8))],
       confidence,
       action,
       answers,
       reason: pick(statements[bandOf(stance)]),
       keptStance: stage === "round" && round === 1 && (index === 3 || index === 4),
-      unclear: [...(takesSide ? [] : ["stance"]), ...(stage === "round" ? [] : closed.filter((id) => answers[id] === undefined))],
+      unclear: [...(takesSide ? [] : ["stance"]), ...(index < mood ? ["sentiment", "emotion"] : []), ...(stage === "round" ? [] : closed.filter((id) => answers[id] === undefined))],
       copiedExample: false,
     };
     if (!run.silent) return state;
@@ -348,7 +369,7 @@ function buildWorld(id: string, run: Run["run"], seed: number): World {
       kind: parent ? "reply" : "post",
       parentId: parent?.id ?? null,
       content: pick(statements[bandOf(stance ?? 0)]),
-      themeId: run.analysis ? `theme-${(posts.length % 4) + 1}` : null,
+      themeId: run.analysis && posts.length >= (run.unsorted.posts ?? 0) ? `theme-${(posts.length % 4) + 1}` : null,
       agentName: agent.name,
       occupation: agent.occupation,
       segmentId: agent.segmentId,
@@ -365,7 +386,7 @@ function buildWorld(id: string, run: Run["run"], seed: number): World {
     return limits.find(([limit]) => roll < limit)?.[1] ?? "idle";
   };
 
-  const poll = (stage: Stage, round: number, action: Action): (AgentState | null)[] =>
+  const poll = (stage: Stage, round: number, action: Action): Answer[] =>
     agents.map((_, index) => {
       const state = stateAt(index, stage, round, action);
       return replied(index) ? state : null;
@@ -410,6 +431,7 @@ class Run {
   readonly world: World;
   status: SimulationStatus;
   revision = 1;
+  providerId: string | null = null;
   private phase: Phase;
   /** How many of the world's points have answers. */
   private points: number;
@@ -432,12 +454,18 @@ class Run {
       drift: 0.35,
       apart: 0.12,
       analysis: true,
+      refused: false,
+      notReached: 0,
+      unsaved: false,
+      unsorted: {},
+      leftOut: 0,
       pace: 0,
       silent: false,
       sample: false,
       unclear: {},
       uncounted: false,
       midRound: false,
+      otherQuestions: false,
       ...run,
     };
     this.world = buildWorld(this.id, this.run, 40 + index);
@@ -446,8 +474,15 @@ class Run {
     this.points = this.status === "completed" ? this.world.points.length : this.status === "draft" ? 0 : this.run.reached + (this.run.midRound ? 2 : 1);
   }
 
+  /** How often it was run again. */
+  private starts = 0;
+
   private get reached(): World["points"] {
-    return this.world.points.slice(0, this.points);
+    const reached = this.world.points.slice(0, this.points);
+    const last = reached.at(-1);
+    const { notReached, people } = this.run;
+    if (!last || notReached === 0) return reached;
+    return [...reached.slice(0, -1), { ...last, states: last.states.map((state, index) => (index < people - notReached ? state : undefined)) }];
   }
   private get round(): number {
     return this.reached.at(-1)?.round ?? 0;
@@ -457,6 +492,7 @@ class Run {
   }
 
   start(): void {
+    this.starts++;
     this.status = "running";
     this.phase = "preparing";
     this.points = 0;
@@ -510,7 +546,7 @@ class Run {
       stepDone,
       stepTotal: people,
       fraction: this.status === "completed" ? 1 : this.phase === "preparing" ? 0.02 : part,
-      message: progress[this.phase]?.(Math.min(rounds, this.round + 1), rounds) ?? "",
+      message: this.unsaved ?? progress[this.phase]?.(Math.min(rounds, this.round + 1), rounds) ?? "",
     };
   }
 
@@ -537,11 +573,16 @@ class Run {
   }
 
   private usage(): Usage {
-    const answers = [...this.reached.flatMap(({ states }) => states), ...(this.points > 0 ? this.world.again : [])];
+    const answers = [...this.reached.flatMap(({ states }) => states), ...(this.points > 0 ? this.world.again : [])].filter((state) => state !== undefined);
     const steps = answers.length;
     const failedCalls = answers.filter((state) => state === null).length;
     const calls = steps - failedCalls;
     return { calls, steps, failedCalls, promptTokens: calls * 730, completionTokens: calls * 112, durationMs: calls * 540 };
+  }
+
+  /** What is said while the end of the run cannot be stored. */
+  private get unsaved(): string | null {
+    return this.run.unsaved && this.status === "running" ? endNotSaved("Your disk is full.") : null;
   }
 
   state(): RunState {
@@ -552,8 +593,9 @@ class Run {
       progress: this.progress(),
       usage: this.usage(),
       headline: this.headline(),
-      error: this.status === "failed" ? serverError : null,
-      remoteText: this.status === "failed" ? "upstream connect error: connection refused (model gpt-5-mini, attempt 5)" : null,
+      error: this.status !== "failed" ? this.unsaved : this.run.refused ? KEY_REFUSED : serverError,
+      errorReason: this.status === "failed" && this.run.refused ? "key_rejected" : null,
+      remoteText: this.status === "failed" && !this.run.refused ? "upstream connect error: connection refused (model gpt-5-mini, attempt 4)" : null,
     };
   }
 
@@ -577,7 +619,7 @@ class Run {
         outcomes: this.world.outcomes,
         rounds,
         events: rounds >= 3 ? [{ id: "event-1", round: 3, content: news }] : [],
-        providerId: null,
+        providerId: this.providerId,
         model: "gpt-5-mini",
         temperature: 0.8,
         concurrency: 4,
@@ -604,17 +646,18 @@ class Run {
   }
 
   /** What came back on a question of a poll. */
-  private polled(states: (AgentState | null)[], clear: (state: AgentState) => boolean, gap?: number): Responses {
+  private polled(states: Answer[], clear: (state: AgentState) => boolean, gap?: number): Responses {
     const answers = known(states);
     const read = answers.filter(clear).length;
-    return responsesOf(read, answers.length - read, states.length - answers.length, gap);
+    const notReached = states.filter((state) => state === undefined).length;
+    return responsesOf(read, answers.length - read, states.length - answers.length - notReached, notReached, gap);
   }
 
   /** `last` is the poll that gives the result. Without one, only the first answers are known. */
-  private decision(outcome: Outcome, first: (AgentState | null)[], last: (AgentState | null)[] | null, discussed: boolean): Decision {
+  private decision(outcome: Outcome, first: Answer[], last: Answer[] | null, discussed: boolean): Decision {
     const { id: outcomeId, prompt } = outcome;
-    const answerOf = (state: AgentState | null) => state?.answers[outcomeId];
-    const answersOf = (states: (AgentState | null)[] | null) => known((states ?? []).map(answerOf));
+    const answerOf = (state: Answer) => state?.answers[outcomeId];
+    const answersOf = (states: Answer[] | null) => known((states ?? []).map(answerOf));
     const clear = (state: AgentState): boolean => answerOf(state) !== undefined;
     const doubtful = (...polls: (Responses | null)[]): boolean => polls.some((responses) => responses?.inDoubt);
     const asked: Asked = { first, again: this.world.again, latest: last ?? [] };
@@ -690,7 +733,9 @@ class Run {
     const answers = poll ? quotesOf(this.posts, known(poll).length).map((quote) => ({ ...quote, postId: null, round: null })) : [];
     const responses = poll && this.polled(poll, () => true);
     const grouped = this.status === "completed" && this.run.analysis && answers.length > 0;
-    const third = Math.floor(answers.length / 3);
+    const unsorted = grouped ? (this.run.unsorted.answers ?? 0) : 0;
+    const sorted = answers.length - unsorted;
+    const third = Math.floor((sorted * 0.9) / 3);
     return {
       kind: "open",
       outcomeId,
@@ -700,17 +745,17 @@ class Run {
       answered: answers.length,
       groups: grouped
         ? [
-            { label: "A place to unload before ten", share: shareOf(third * 2, answers.length), quotes: answers.slice(0, 3) },
-            { label: "A late bus on weekdays", share: shareOf(third, answers.length), quotes: answers.slice(3, 6) },
+            { label: "A place to unload before ten", share: shareOf(third * 2, sorted), quotes: answers.slice(0, 3) },
+            { label: "A late bus on weekdays", share: shareOf(third, sorted), quotes: answers.slice(3, 6) },
           ]
         : [],
       ungrouped: grouped ? answers.slice(third * 3) : answers,
-      unsorted: 0,
+      unsorted,
     };
   }
 
   /** The answers of one segment's people, of everyone's in their order. */
-  private inSegment(id: string, states: (AgentState | null)[]): (AgentState | null)[] {
+  private inSegment(id: string, states: Answer[]): Answer[] {
     return states.filter((_, index) => this.world.agents[index].segmentId === id);
   }
 
@@ -727,12 +772,12 @@ class Run {
     // Rounds do not ask the outcomes, and first answers are not final where a discussion was to follow.
     const measured = last.stage === "round" || (last.stage === "baseline" && stopped && this.run.rounds > 0) ? null : last.states;
     // Whoever replied in a later round is known by then.
-    const moment = (states: (AgentState | null)[], stage: Stage) => (stage === "round" ? known(states) : states);
-    const stanceBehind = (states: (AgentState | null)[], stage: Stage): Responses => {
+    const moment = (states: Answer[], stage: Stage) => (stage === "round" ? known(states) : states);
+    const stanceBehind = (states: Answer[], stage: Stage): Responses => {
       const { support, oppose } = bandsOf(known(states));
       return this.polled(moment(states, stage), ({ stance }) => stance !== null, Math.abs(support.count - oppose.count));
     };
-    const moodBehind = (states: (AgentState | null)[], stage: Stage): Responses => {
+    const moodBehind = (states: Answer[], stage: Stage): Responses => {
       const moods = moodsOf(known(states));
       return this.polled(moment(states, stage), ({ sentiment }) => sentiment !== null, moods ? Math.abs(moods.positive.count - moods.negative.count) : undefined);
     };
@@ -771,7 +816,7 @@ class Run {
       .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
       .slice(0, 8)
       .map((voice) => ({ ...voice, share: rounded(voice.score / allScores) }));
-    const writers = new Set(posts.map(({ agentId }) => agentId));
+    const writers = new Set(posts.filter(({ themeId }) => themeId !== null).map(({ agentId }) => agentId));
     const inRounds = new Set(posts.filter(({ round }) => round > 0).map(({ agentId }) => agentId));
     const spoke = views.filter(({ agentId }) => inRounds.has(agentId));
     const posters = bandsOf(spoke).support;
@@ -866,7 +911,7 @@ class Run {
       themes: {
         items: analysis ? themes : [],
         otherPosts: analysis ? posts.filter((post) => post.themeId === "theme-4").length : null,
-        unsortedPosts: 0,
+        unsortedPosts: analysis ? posts.filter((post) => post.themeId === null).length : 0,
       },
       segments: segments.map(({ id, name }) => {
         const [before, now, twice] = [first, last.states, again].map((states) => this.inSegment(id, states));
@@ -925,7 +970,7 @@ class Run {
             risks: ["Traffic could move to the side streets."],
             recommendations: ["Name the loading bays before the plan is announced."],
             confidenceNote: "Differences between small segments are not reliable.",
-            leftOut: 0,
+            leftOut: this.run.leftOut,
           }
         : null,
     };
@@ -941,7 +986,7 @@ class Run {
   }
 
   /** All but the warnings, which follow from the whole result. */
-  private reliability(answered: number, poll: (AgentState | null)[] | null): Results["reliability"] {
+  private reliability(answered: number, poll: Answer[] | null): Results["reliability"] {
     const states = known([...this.reached.flatMap((point) => point.states), ...this.world.again]);
     const usage = this.usage();
     const planned = this.run.people;
@@ -969,7 +1014,14 @@ class Run {
     };
   }
 
-  graph(): Graph {
+  /** With the `run` that it still is, only the points after the first `after`. */
+  graph({ run, after }: Routes["simulations/graph"]["request"]): Graph {
+    const whole = this.wholeGraph();
+    if (run !== whole.run || !after) return whole;
+    return { ...whole, agents: [], layout: [], segments: [], follows: [], after, frames: whole.frames.slice(after) };
+  }
+
+  private wholeGraph(): Graph {
     const { agents, layout, follows, segments, posts, reactions } = this.world;
     const built = this.points > 0 || (this.status === "running" && this.phase === "baseline");
     // Who does not reply keeps the view they last gave.
@@ -980,6 +1032,9 @@ class Run {
       layout: built ? layout : [],
       follows: built ? follows : [],
       segments,
+      run: `${this.id}/${this.starts}`,
+      after: 0,
+      frameCount: this.reached.length,
       frames: this.reached.map(({ stage, round, events, states }): GraphFrame => {
         const said = stage === "round" ? round : -1;
         const replies = posts.filter((post) => post.round === said && post.parent !== null);
@@ -1048,8 +1103,8 @@ export const usualRuns: FakeRun[] = [
   { name: "Close it for one summer", status: "cancelled", reached: 4 },
 ];
 
-export function fakeResults({ runs = usualRuns, onRequest }: ResultsScenario = {}): Transport {
-  const core = fakeCore({ otherSpaces: ["space-results"] });
+export function fakeResults({ runs = usualRuns, endpoints = 0, onRequest }: ResultsScenario = {}): Transport {
+  const core = fakeCore({ otherSpaces: ["space-results"], endpoints });
   const opened = Date.now();
   const space: Space = {
     id: "space-results",
@@ -1062,6 +1117,14 @@ export function fakeResults({ runs = usualRuns, onRequest }: ResultsScenario = {
   let ours = runs.map((run, index) => new Run(run, index, space.id));
   const find = (id: string): Run | undefined => ours.find((run) => run.id === id);
 
+  /** Which of these runs a simulation of the shared fake is a copy of. */
+  const originals = new Map<string, string>();
+  const withOriginal = <One extends Simulation | SimulationSummary>(one: One): One => {
+    if (!originals.has(one.id)) return one;
+    const from = find(originals.get(one.id)!);
+    return { ...one, copiedFrom: from ? { id: from.id, name: from.run.name } : null };
+  };
+
   /** What is asked about one of these simulations, by its id. Everything else goes to the shared fake. */
   const answers: { [R in RouteName]?: (run: Run, body: Routes[R]["request"]) => unknown } = {
     "simulations/get": (run) => run.simulation(),
@@ -1071,7 +1134,7 @@ export function fakeResults({ runs = usualRuns, onRequest }: ResultsScenario = {
       return run.state();
     },
     "simulations/results": (run) => run.results(),
-    "simulations/graph": (run) => run.graph(),
+    "simulations/graph": (run, body) => run.graph(body),
     "simulations/posts": (run, body) => run.listPosts(body),
     "simulations/agent": (run, { agentId }) => run.agent(agentId),
     "simulations/cancel": (run) => {
@@ -1093,17 +1156,31 @@ export function fakeResults({ runs = usualRuns, onRequest }: ResultsScenario = {
     }),
   };
   return async (route, body) => {
-    onRequest?.(route as RouteName);
-    const asked = JSON.parse(body) as { id?: string | null; a?: string; b?: string };
+    onRequest?.(route as RouteName, body);
+    const asked = JSON.parse(body) as { id?: string | null; a?: string; b?: string; name?: string | null; spaceId?: string | null };
     if (route === "simulations/compare") return JSON.stringify(compareRuns(sideOf(find(asked.a!)!), sideOf(find(asked.b!)!)));
     const run = asked.id ? find(asked.id) : undefined;
     const answer = answers[route as RouteName] as ((run: Run, body: unknown) => unknown) | undefined;
     if (run && answer) return JSON.stringify(answer(run, asked));
+    // The shared fake makes the copy from its setup, as it does not know the original.
+    if (run && route === "simulations/duplicate") {
+      const { name, spaceId } = asked;
+      const names = [...ours.map((one) => one.run.name), ...(JSON.parse(await core("simulations/list", "{}")) as SimulationSummary[]).map((one) => one.name)];
+      const copy = JSON.parse(
+        await core("simulations/create", JSON.stringify({ spaceId: spaceId ?? space.id, name: name ?? copyName(run.run.name, names), config: run.simulation().config })),
+      ) as Simulation;
+      originals.set(copy.id, run.id);
+      return JSON.stringify(withOriginal(copy));
+    }
+    // The core takes the setup of a simulation that is named without one.
+    if (run && route === "simulations/estimate") return core(route, JSON.stringify({ config: run.simulation().config, ...asked }));
     const other = await core(route, body);
+    if (route === "providers/list") for (const one of ours) one.providerId = (JSON.parse(other) as Provider[])[0]?.id ?? null;
+    if (route === "simulations/get" || route === "simulations/update") return JSON.stringify(withOriginal(JSON.parse(other) as Simulation));
     if (route === "spaces/list") return JSON.stringify([space, ...(JSON.parse(other) as Space[])]);
     if (route === "simulations/list") {
       if (Date.now() - opened >= ELSEWHERE_AFTER) for (const one of ours) one.runElsewhere();
-      return JSON.stringify([...ours.map((one) => one.summary()), ...(JSON.parse(other) as SimulationSummary[])]);
+      return JSON.stringify([...ours.map((one) => one.summary()), ...(JSON.parse(other) as SimulationSummary[]).map(withOriginal)]);
     }
     return other;
   };

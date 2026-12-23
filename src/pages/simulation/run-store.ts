@@ -69,7 +69,7 @@ export function createRunStore(id: string): RunStore {
     openRun.set(state);
     const known = simulation();
     if (known) {
-      simulation.set({ ...known, status: state.status, progress: state.progress, usage: state.usage, error: state.error, remoteText: state.remoteText });
+      simulation.set({ ...known, status: state.status, progress: state.progress, usage: state.usage, error: state.error, errorReason: state.errorReason, remoteText: state.remoteText });
     }
   };
 
@@ -93,6 +93,15 @@ export function createRunStore(id: string): RunStore {
     );
   };
 
+  /** Reads the graph, or only what came since the one on screen, as points that are there do not change. */
+  const readGraph = async (): Promise<Graph> => {
+    const known = untracked(graph);
+    if (!known?.run) return request("simulations/graph", { id });
+    const next = await request("simulations/graph", { id, run: known.run, after: known.frames.length });
+    // It is a whole graph where the simulation ran again.
+    return next.after ? { ...known, frames: [...known.frames, ...next.frames], frameCount: next.frameCount } : next;
+  };
+
   const estimate = ({ status, sample, config }: Simulation): void => {
     if (status === "draft" || sample || plannedCalls() !== null) return;
     void newestEstimate(
@@ -112,7 +121,7 @@ export function createRunStore(id: string): RunStore {
         Promise.all([
           request("simulations/get", { id }),
           request("simulations/results", { id }),
-          withGraph ? request("simulations/graph", { id }) : null,
+          withGraph ? readGraph() : null,
         ]),
       ([nextSimulation, nextResults, nextGraph]) => {
         const { status, progress, usage, headline, remoteText, revision } = nextSimulation;
@@ -123,7 +132,7 @@ export function createRunStore(id: string): RunStore {
             graph.set(nextGraph);
             graphStep = step(nextSimulation);
           }
-          openRun.set({ id, status, progress, usage, headline, error: nextSimulation.error, remoteText, revision });
+          openRun.set({ id, status, progress, usage, headline, error: nextSimulation.error, errorReason: nextSimulation.errorReason, remoteText, revision });
           error.set(null);
         });
         if (status === "running") follow();

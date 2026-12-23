@@ -1,6 +1,6 @@
 /** What the widgets of the Overview do, on the fake of `fake-results.ts`. */
 import { expect, test, type App } from "nsh/test";
-import { defaultFor, readLayout, widgetId, writeLayout } from "../../src/pages/simulation/dashboard/layout";
+import { defaultFor, readLayout, sizesOf, widgetId, writeLayout } from "../../src/pages/simulation/dashboard/layout";
 import type { FakeRun } from "./fake-results";
 import { openResults, openRun, TOOLTIP_WAIT } from "./open-results";
 import { popupsGone } from "../open-fake";
@@ -178,6 +178,53 @@ test("one outcome can have a widget of its own", async () => {
   expect(kept(app)).toEqual(["support small", "decisions-3 medium", "decisions-1 medium"]);
 }, 120_000);
 
+/** Everything a grid holds is on the page, and this is all it says of the rest. */
+const leftOut = (app: App, text: string) => app.waitFor(`id:left-out-widgets >> text:${text}`);
+
+test("a change made from a widget's menu can be taken back where it was made, and later in edit mode", async () => {
+  const app = await openDashboard();
+  const start = kept(app);
+  await choose(app, "tone", "Remove Widget");
+  await app.waitFor("text:Removed: Tone");
+  await app.press("role:button[Undo]");
+  await app.waitFor("id:widget-tone");
+  expect(kept(app)).toEqual(start);
+  await app.waitFor("text:Removed: Tone", { state: "gone" });
+  await choose(app, "agreement", "Medium");
+  await app.waitFor("text:Agreement is now medium");
+  await app.press("id:edit-widgets");
+  await app.waitFor("id:edit-bar");
+  // The bar has Undo now, so the notice with another one is gone.
+  await app.waitFor("text:Agreement is now medium", { state: "gone" });
+  expect(app.count("role:button[Undo]")).toBe(1);
+  await app.press("role:button[Undo]");
+  await app.waitUntil(() => kept(app).join() === start.join());
+}, 120_000);
+
+test("what changes in edit mode is said with the place it leads to", async () => {
+  const app = await openDashboard([full], { "dashboard.layout": few(0, 1) });
+  await app.press("id:edit-widgets");
+  await app.waitFor("text:Editing widgets");
+  await choose(app, "support", "Move Later");
+  await app.waitFor("text:Support, 2 of 3");
+  await app.press("id:remove-support");
+  await app.waitFor("text:Removed: Support");
+  await app.press("role:button[Undo]");
+  await app.waitFor("text:Undone: Removed: Support");
+  await app.press("role:button[Redo]");
+  await app.waitFor("text:Redone: Removed: Support");
+  await app.press("id:add-support");
+  await app.waitFor("text:Added: Support");
+}, 120_000);
+
+test("moving steps over the widgets that are left out", async () => {
+  const layout = writeLayout((["support", "decisions", "tone"] as const).map((kind) => ({ kind, size: kind === "decisions" ? "large" : "small", outcome: null })));
+  const app = await openDashboard([{ name: "Statement only", outcomes: 0 }], { "dashboard.layout": layout });
+  await choose(app, "support", "Move Later");
+  await app.waitFor("text:Support, 2 of 2");
+  expect(kept(app)).toEqual(["decisions-all large", "tone small", "support small"]);
+}, 120_000);
+
 test("a simulation without an outcome has no widget for it, and edit mode says so", async () => {
   const app = await openDashboard([{ name: "One outcome", outcomes: 1 }, { name: "No outcomes", outcomes: 0 }], { "dashboard.layout": few(2, 0) });
   await app.waitFor("id:widget-decisions-1");
@@ -190,10 +237,18 @@ test("a simulation without an outcome has no widget for it, and edit mode says s
   await app.waitFor("id:widget-support");
 }, 120_000);
 
-test("a simulation without outcomes says that none were defined", async () => {
+test("widgets that a simulation can never fill are left out, with one line that says so", async () => {
   const layout = writeLayout([{ kind: "support", size: "small", outcome: null }, { kind: "decisions", size: "large", outcome: null }]);
   const app = await openDashboard([{ name: "No outcomes", outcomes: 0 }], { "dashboard.layout": layout });
-  await app.waitFor("text:No outcomes in this simulation");
+  await leftOut(app, "Not shown: Decisions (no outcomes)");
+  expect(app.shows("id:widget-decisions-all")).toBe(false);
+  await app.press("id:edit-widgets");
+  await app.waitFor("id:widget-decisions-all >> text:This simulation has no outcomes");
+  expect(app.shows("id:left-out-widgets")).toBe(false);
+  expect(kept(app)).toEqual(["support small", "decisions-all large"]);
+
+  const survey = await openDashboard([{ name: "Survey", rounds: 0, segments: 0, outcomes: 0 }]);
+  await leftOut(survey, "Not shown: Minds changed, Leading voices, Notable posts and Activity (no discussion), Decisions (no outcomes), Segments (no segments)");
 }, 120_000);
 
 test("a damaged layout becomes the default one", async () => {
@@ -222,4 +277,84 @@ test("a line marks the toolbar's edge while the page is scrolled", async () => {
   await app.waitFor("id:scroll-edge");
   await app.scroll("id:overview", -400);
   await app.waitFor("id:scroll-edge", { state: "gone" });
+}, 120_000);
+
+test("the widgets are arranged with the keyboard alone, and the focus always has a place", async () => {
+  const layout = writeLayout((["support", "sentiment", "tone", "changed"] as const).map((kind) => ({ kind, size: "small", outcome: null })));
+  const app = await openDashboardOf(layout);
+  const press = (key: string) => app.keyboard.press(key);
+  await app.press("id:edit-widgets");
+  await app.waitFor("id:edit-bar");
+  // The focus is on Done, so Return ends it, and then opens the first widget.
+  await press("enter");
+  await app.waitFor("id:edit-bar", { state: "gone" });
+  await app.waitFor("id:edit-widgets");
+  await app.clock!.runFor(50);
+  await press("enter");
+  await app.waitFor("id:widget-detail >> role:header[Support]");
+  await press("escape");
+  await app.waitFor("id:widget-detail", { state: "gone" });
+
+  await app.press("id:edit-widgets");
+  await app.waitFor("id:remove-sentiment");
+  await app.press("id:remove-sentiment");
+  await app.waitFor("id:widget-sentiment", { state: "gone" });
+  await app.clock!.runFor(50);
+  await press("enter");
+  await app.waitFor("id:widget-tone", { state: "gone" });
+  await app.clock!.runFor(50);
+  await press("enter");
+  await app.waitFor("id:widget-changed", { state: "gone" });
+  await app.clock!.runFor(50);
+  // The last in the row is gone, so it goes to the one before.
+  await press("enter");
+  await app.waitFor("id:widget-support", { state: "gone" });
+  await app.clock!.runFor(50);
+  // None is left, so it goes to the first that can be added, and from there to the next.
+  await press("enter");
+  await app.waitUntil(() => kept(app).join() === "support medium");
+  await app.clock!.runFor(50);
+  await press("enter");
+  await app.waitUntil(() => kept(app).join() === "support medium,sentiment medium");
+  await press("mod+z");
+  await app.waitUntil(() => kept(app).join() === "support medium");
+  await press("escape");
+  await app.waitFor("id:edit-bar", { state: "gone" });
+}, 120_000);
+
+test("a widget that takes another size from its menu keeps the focus", async () => {
+  const layout = writeLayout((["support", "sentiment"] as const).map((kind) => ({ kind, size: "small", outcome: null })));
+  const app = await openDashboardOf(layout);
+  await choose(app, "sentiment", "Medium");
+  await app.waitUntil(() => kept(app)[1] === "sentiment medium");
+  await app.clock!.runFor(50);
+  await app.keyboard.press("enter");
+  await app.waitFor("text:Move Earlier");
+  await app.press("text:Move Earlier");
+  await app.waitUntil(() => kept(app)[0] === "sentiment medium");
+}, 120_000);
+
+test("a widget is moved twice from its menu without the pointer", async () => {
+  const layout = writeLayout((["support", "sentiment", "tone"] as const).map((kind) => ({ kind, size: "small", outcome: null })));
+  const app = await openDashboardOf(layout);
+  const press = async (key: string, times = 1) => {
+    for (let time = 0; time < times; time++) {
+      await app.keyboard.press(key);
+      await app.clock!.runFor(50);
+    }
+  };
+  await app.press("id:more-support");
+  await app.waitFor("text:Move Later");
+  // From above the first item, past the sizes. "Move Earlier" is off for the first widget.
+  const sizes = sizesOf({ kind: "support", outcome: null }).length;
+  await press("down", sizes + 1);
+  await press("enter");
+  await app.waitUntil(() => kept(app).join() === "sentiment small,support small,tone small");
+  // The focus is still on its menu, wherever the widget went.
+  await press("enter");
+  await app.waitFor("text:Move Later");
+  // From the first item, past the sizes and "Move Earlier".
+  await press("down", sizes + 1);
+  await press("enter");
+  await app.waitUntil(() => kept(app).join() === "sentiment small,tone small,support small");
 }, 120_000);

@@ -1,5 +1,5 @@
 import { cleanup, computed, effect, signal, untracked, View } from "nsh";
-import type { SimulationStatus, SimulationSummary } from "../api/types";
+import type { SimulationSummary } from "../api/types";
 import { libraryState, refreshLibrary } from "../state/library";
 import { openForm } from "../state/open-form";
 import { openSimulation, type Route, route, selectedSimulation } from "../state/router";
@@ -13,12 +13,6 @@ const tab = () => {
   const now = route();
   return now.page === "simulation" ? now.tab : "overview";
 };
-
-/** What a person with unsaved changes can do once the draft was run by another window or an agent. */
-const ranElsewhere = (status: SimulationStatus): string =>
-  status === "running" || status === "completed"
-    ? "This was run somewhere else. “Save draft” keeps yours as a copy."
-    : "This was run somewhere else. Your changes are not saved.";
 
 /** One simulation on two tabs, which share what is selected, or its setup before its first run. */
 function OpenSimulation(props: { simulation: SimulationSummary }) {
@@ -69,7 +63,7 @@ function OpenSimulation(props: { simulation: SimulationSummary }) {
       >
         <If when={!draft() && unsaved()}>
           <Column class="py-3" testID="ran-elsewhere">
-            <Notice tone="warning" live center message={ranElsewhere(props.simulation.status)}>
+            <Notice tone="warning" live center message="This was run somewhere else. Your changes are not saved.">
               {/* The form asks about its changes first, as on every way out of it. */}
               <Button label="Show results" onPress={() => openSimulation(props.simulation.id)} />
             </Notice>

@@ -141,14 +141,16 @@ test("the widgets are arranged with the keyboard alone", async () => {
   await app.waitFor("text:Move Later");
   await press("down", 2);
   await press("enter");
-  await app.waitUntil(() => /"sentiment".*"support"/.test(kept()));
+  await app.waitUntil(() => /"support".*"report"/.test(kept()));
 
   await press("enter");
   await app.waitFor("text:Edit Widgets");
   await press("down", 5);
   await press("enter");
   await app.waitFor("id:widget-gallery");
-  await press("shift+tab");
+  await still(app);
+  // Editing begins on Done, and the first widget comes after it.
+  await press("tab");
   await press("enter");
   await app.waitFor("id:widget-support", { state: "gone" });
   await press("mod+z");

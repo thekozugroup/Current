@@ -1,8 +1,8 @@
 /** Every widget at every size, and what it takes to arrange them, with a picture of each: `nsh test --target linux`. */
-import { test } from "nsh/test";
-import { sizesOf, type Widget, widgetKinds, type WidgetSize, writeLayout } from "../../src/pages/simulation/dashboard/layout";
+import { expect, test } from "nsh/test";
+import { sizesOf, type Widget, widgetId, widgetKinds, type WidgetSize, writeLayout } from "../../src/pages/simulation/dashboard/layout";
 import { shootStill } from "../shoot";
-import { openResults, openRun } from "./open-results";
+import { openResults, openRun, pastTheirWidget } from "./open-results";
 import { choose } from "../open-fake";
 
 const every = (size: WidgetSize): Widget[] =>
@@ -21,6 +21,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       await openRun(app, "Full");
       await app.waitFor(size === "small" ? "id:widget-tone" : "id:widget-opinion");
       await shootStill(app, `results-dash-every-${size}-${colorScheme}`);
+      expect(pastTheirWidget(app, every(size).map(widgetId))).toEqual([]);
     }, 60_000);
   }
 
