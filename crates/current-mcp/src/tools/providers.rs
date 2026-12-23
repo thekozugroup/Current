@@ -57,6 +57,9 @@ pub(super) fn list_providers(server: &Server) -> Result<Reply, ToolError> {
             p.key_source,
             p.id
         ));
+        if !p.headers.is_empty() {
+            text.push_str(&format!(", headers: {}", p.headers.join(", ")));
+        }
         if let (Some(name), "none") = (&p.api_key_env, p.key_source.as_str()) {
             text.push_str(&format!(
                 ". The variable {name} is not set for this server: the user adds it to the MCP client's configuration"
@@ -87,19 +90,15 @@ pub(super) async fn test_provider(
             draft: None,
             model: args.model,
         };
-        server.ledger.count_one(&server.core)?;
-        let named = [probe.model.as_deref(), Some(&provider.default_model)]
-            .into_iter()
-            .flatten()
-            .any(|model| !model.trim().is_empty())
-            || !provider.models.is_empty();
+        let named = named(probe.model.as_deref(), &provider);
+        let gate = server.ledger.gate(&server.core)?;
         // Leaving this early drops the request.
         let tested = tokio::runtime::Handle::current().block_on(async {
             tokio::select! {
                 biased;
                 () = closing.cancelled() => Err(is_closing()),
                 () = cancelled.cancelled() => Err(ToolError::new("The request was cancelled.")),
-                tested = server.core.test_provider(probe) => Ok(tested?),
+                tested = server.core.test_provider_through(probe, Some(gate)) => Ok(tested?),
             }
         })?;
         Ok((provider, tested, named))
@@ -147,6 +146,14 @@ pub(super) async fn test_provider(
         warning: tested.warning,
     };
     reply(text, &result)
+}
+
+/// Whether a person named the model that a test asks. Otherwise it comes from a list that
+/// the endpoint wrote, also when that list was saved with the endpoint.
+pub(crate) fn named(model: Option<&str>, provider: &current_core::Provider) -> bool {
+    [model.unwrap_or_default(), &provider.default_model]
+        .iter()
+        .any(|model| !model.trim().is_empty())
 }
 
 fn is_closing() -> ToolError {

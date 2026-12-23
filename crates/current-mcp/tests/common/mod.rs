@@ -1,4 +1,6 @@
 //! A pretend model endpoint and a client that drives the real binary over stdio.
+// Each file of tests uses a part of it.
+#![allow(dead_code)]
 
 use std::{
     collections::{HashMap, HashSet},
@@ -14,6 +16,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
+use tempfile::TempDir;
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate, matchers::any};
 
 /// The key the mock endpoint is given through the environment. No reply may hold it.
@@ -196,6 +199,10 @@ pub struct Behaviour {
     pub hostile: bool,
     /// Refuses the key with this message.
     pub refuse: Option<String>,
+    /// Answers requests with these words in them with a server error. All, when empty.
+    pub broken: Option<String>,
+    /// Every third person takes no clear position.
+    pub vague: bool,
 }
 
 fn poisoned(value: Value) -> Value {
@@ -264,6 +271,14 @@ impl Respond for Model {
             return ResponseTemplate::new(401)
                 .set_body_json(json!({"error": {"message": message}}));
         }
+        if let Some(words) = &behaviour.broken
+            && String::from_utf8_lossy(&request.body).contains(words)
+        {
+            return ResponseTemplate::new(500).set_body_json(json!({"error": {"message": "Down"}}));
+        }
+        if request.url.path().ends_with("/models") {
+            return ResponseTemplate::new(200).set_body_json(json!({"data": [{"id": HOSTILE}]}));
+        }
         let body: Value = request.body_json().unwrap();
         let messages = body["messages"].as_array().unwrap();
         let system = messages[0]["content"].as_str().unwrap_or("");
@@ -276,7 +291,18 @@ impl Respond for Model {
             let mut asked = self.asked.lock().unwrap();
             !asked.insert(system.to_owned()) && asked.remove(system)
         };
-        let reply = answer(system, user, again);
+        let mut reply = answer(system, user, again);
+        if behaviour.vague && reply.get("stance").is_some() {
+            let name = after(system, "You are ").split(',').next().unwrap_or("");
+            if name
+                .bytes()
+                .map(usize::from)
+                .sum::<usize>()
+                .is_multiple_of(3)
+            {
+                reply["stance"] = json!("who knows");
+            }
+        }
         let is_test = reply.is_string();
         let reply = if behaviour.hostile {
             poisoned(reply)
@@ -739,4 +765,39 @@ pub fn conforms(value: &Value, schema: &Value, at: &str) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+pub fn small(name: &str) -> Value {
+    json!({
+        "space": "Cafe", "name": name,
+        "question": "Would guests accept the new price?",
+        "context": "A cafe in a small town.",
+        "factors": [{"name": "Price", "value": "4.50"}],
+        "population": {"size": 8},
+        "outcomes": [
+            {"kind": "choice", "prompt": "What will you do?", "options": ["Stay", "Go elsewhere"]},
+            {"kind": "scale", "prompt": "Trust in the owner?"},
+            {"kind": "open", "prompt": "What would help?"}
+        ],
+        "events": [{"round": 2, "content": "Refills become free."}],
+        "rounds": 2, "seed": 7
+    })
+}
+
+pub fn with(mut base: Value, extra: Value) -> Value {
+    for (key, value) in extra.as_object().unwrap() {
+        base[key] = value.clone();
+    }
+    base
+}
+
+pub fn id(value: &Value) -> String {
+    value["id"].as_str().unwrap().to_owned()
+}
+
+pub fn setup(endpoint: &Endpoint) -> (TempDir, Client) {
+    let dir = TempDir::new().unwrap();
+    endpoint.add_to(dir.path());
+    let client = Client::start(dir.path());
+    (dir, client)
 }

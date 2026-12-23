@@ -540,6 +540,11 @@ fn check_names(value: &Value, schema: &JsonObject, at: &str, problems: &mut Vec<
         Value::Object(object) => {
             let known = schema.get("properties").and_then(Value::as_object);
             let required = schema.get("required").and_then(Value::as_array);
+            if schema.get("items").is_some() {
+                let message = "This has to be a list, not an object.".to_owned();
+                problems.push((at.to_owned(), message));
+                return;
+            }
             for name in required.into_iter().flatten().filter_map(Value::as_str) {
                 if !object.contains_key(name) {
                     problems.push((join(name), "This argument is required.".to_owned()));
@@ -606,6 +611,28 @@ mod tests {
             "`factors[0].value`",
         ] {
             assert!(text.contains(field), "{field} missing in {text}");
+        }
+    }
+
+    /// An object where a list belongs is that, and not a list of unknown names.
+    #[test]
+    fn an_object_in_place_of_a_list_is_named_as_such() {
+        for (extra, field) in [
+            (
+                json!({"population": {"segments": {"name": "x", "share": 3}}}),
+                "population.segments",
+            ),
+            (json!({"factors": {"Price": "3"}}), "factors"),
+            (json!({"outcomes": {}}), "outcomes"),
+        ] {
+            let mut args = json!({"space": "s", "name": "n", "question": "q"});
+            for (key, value) in extra.as_object().unwrap() {
+                args[key] = value.clone();
+            }
+            let text = create(args).unwrap_err();
+            let line = format!("- `{field}`: This has to be a list, not an object.");
+            assert_eq!(text.matches("\n- `").count(), 1, "{text}");
+            assert!(text.contains(&line), "{text}");
         }
     }
 

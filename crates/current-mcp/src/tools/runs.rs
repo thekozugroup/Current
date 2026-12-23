@@ -53,7 +53,7 @@ pub(super) fn usage_out(usage: &current_core::Usage) -> output::Usage {
 
 pub(super) fn cost_text(estimate: &output::Cost, usage: &output::Usage) -> String {
     format!(
-        "Used {} model calls ({} failed), {} tokens sent and {} received. Estimated: {} calls ({} at most), {} sent, {} received.",
+        "Used {} requests to the endpoint ({} steps failed), {} tokens sent and {} received. Estimated: {} requests ({} at most), {} tokens sent, {} received.",
         usage.calls,
         usage.failed_calls,
         usage.prompt_tokens,

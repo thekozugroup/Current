@@ -58,9 +58,10 @@ duplicate_simulation with one factor changed, run the copy, compare_simulations.
 
 Model endpoints are set up by the user, in the Current app or with `{add}`. You cannot add or change one, because an endpoint receives the user's API key.
 
-Runs cost the user money and take minutes. Limits: {runs} at once, {calls} model calls per \
-run and {total} in total, counted as the most a run can take (max_calls); only the user \
-can raise them. Calls wait {DEFAULT_WAIT} s, then the run goes on: follow it with \
+Runs cost the user money and take minutes. Limits: {runs} at once, {calls} requests to \
+the endpoint per run and {total} in total. A run is refused if the most it can send \
+(max_calls) does not fit, and ends when it has sent that many, retries included; only the \
+user can raise limits. Calls wait {DEFAULT_WAIT} s, then the run goes on: follow it with \
 get_simulation. Pass an idempotency_key so that a repeated call does not pay twice, and \
 find a lost run with list_simulations. Runs stop when this server closes.
 

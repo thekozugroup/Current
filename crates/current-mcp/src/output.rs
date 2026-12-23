@@ -62,9 +62,9 @@ pub(crate) struct Providers {
 #[derive(Debug, Serialize, JsonSchema)]
 pub(crate) struct TestedProvider {
     pub provider: Ref,
-    /// Null when the endpoint chose the model, see `untrusted_model`.
+    /// Null when no person named the model, see `untrusted_model`.
     pub model: Option<String>,
-    /// First model the endpoint lists. Asked when none is named or set as default.
+    /// First model of the endpoint's list. Asked when none is named or set as default.
     pub untrusted_model: Option<String>,
     /// Whether the model replied.
     pub ok: bool,
@@ -74,7 +74,7 @@ pub(crate) struct TestedProvider {
     pub error: Option<String>,
     /// What the endpoint said about the error.
     pub untrusted_endpoint_text: Option<String>,
-    /// Something to tell the user, such as a key that is sent unencrypted.
+    /// Something to tell the user, such as what is sent unencrypted.
     pub warning: Option<String>,
 }
 
@@ -115,9 +115,10 @@ pub(crate) struct Problem {
 /// What a run costs.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub(crate) struct Cost {
-    /// Planned model calls.
+    /// Requests to the endpoint that are planned.
     pub calls: u32,
-    /// Most it can take, with second questions after unclear answers. Limits count this.
+    /// Most it can send, with second questions after unclear answers. Limits count this, and
+    /// the run ends there. Retries count too.
     pub max_calls: u32,
     /// Tokens sent, roughly.
     pub prompt_tokens: u64,
@@ -192,7 +193,7 @@ pub(crate) struct Estimate {
     pub breakdown: Map<String, Value>,
     /// What `max_calls` may be for one run on this server.
     pub run_limit: u32,
-    /// What is left of the calls this server may make in total.
+    /// What is left of the requests this server may send in total.
     pub total_left: u32,
     /// Whether `max_calls` fits both.
     pub within_limits: bool,

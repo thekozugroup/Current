@@ -118,7 +118,7 @@ A run makes many model calls, and a paid endpoint charges for them. The form for
 
 `current-mcp` is an MCP server that lets an agent create simulations, run them, read the results and compare two runs. It uses the same data folder as the app, so a simulation made in one shows up in the other.
 
-An agent cannot add or change an endpoint or a key: you add endpoints in the app's Settings or with `/path/to/current-mcp providers add`. The server also caps how many runs an agent has going at once and how many model calls it can use, for one run and in total, until you raise the limits.
+An agent cannot add or change an endpoint or a key: you add endpoints in the app's Settings or with `/path/to/current-mcp providers add`. The server also caps how many runs an agent has going at once and how many requests it can send to your endpoint, for one run and in total, until you raise the limits.
 
 Every release has the server as a download of its own (`current-mcp-<version>-...`), and the app's downloads contain it. Until the first release is out, build it from a copy of this repository:
 

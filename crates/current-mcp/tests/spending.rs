@@ -1,0 +1,328 @@
+//! What the server says it has spent, compared with what the endpoint received.
+// Helpers outside `#[test]` functions may unwrap too: a panic is the failure report.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod common;
+
+use std::{thread, time::Duration};
+
+use common::{Behaviour, Client, Endpoint, id, small, text, with};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+/// Requests a run of these tests has on their way at most.
+const AT_ONCE: usize = 16;
+
+fn number(value: &Value) -> usize {
+    usize::try_from(value.as_u64().unwrap()).unwrap()
+}
+
+/// An endpoint and a server that may send it so many requests.
+struct Till {
+    endpoint: Endpoint,
+    dir: TempDir,
+    client: Client,
+    total: usize,
+    /// Requests that may have been counted and then cut off before they arrived.
+    slack: usize,
+}
+
+impl Till {
+    async fn open(total: usize, behaviour: Behaviour) -> Self {
+        let endpoint = Endpoint::start(behaviour).await;
+        let dir = TempDir::new().unwrap();
+        endpoint.add_to(dir.path());
+        let client = Client::start_with(dir.path(), &["--max-total-calls", &total.to_string()]);
+        Self {
+            endpoint,
+            dir,
+            client,
+            total,
+            slack: 0,
+        }
+    }
+
+    /// What the server says it has used. The setup it asks about is not saved, so this
+    /// changes nothing else.
+    fn used(&mut self) -> usize {
+        let setup = json!({"setup": {"question": "Q?"}});
+        let estimate = self.client.ok("estimate_simulation", setup);
+        self.total - number(&estimate["total_left"])
+    }
+
+    /// Compares that with what arrived at the endpoint, and returns it.
+    fn check(&mut self, what: &str) -> usize {
+        // Long enough for a request that should not have been sent.
+        thread::sleep(Duration::from_millis(150));
+        let (used, arrived, slack) = (self.used(), self.endpoint.calls(), self.slack);
+        assert!(
+            arrived <= used && used <= arrived + slack,
+            "{what}: {arrived} arrived, {used} counted, up to {slack} cut off"
+        );
+        assert!(arrived <= self.total, "{what}: {arrived}");
+        used
+    }
+
+    /// Starts a run, waits, cancels it, and returns what it says it sent.
+    fn start_and_cancel(&mut self, id: &str, pause: u64) -> usize {
+        let run = json!({"id": id, "discard_previous": true, "timeout_seconds": 0});
+        self.client.ok("run_simulation", run);
+        thread::sleep(Duration::from_millis(pause));
+        self.client.ok("cancel_simulation", json!({"id": id}));
+        self.slack += AT_ONCE;
+        let state = self.client.ok("get_simulation", json!({"id": id}));
+        assert_eq!(state["status"], "cancelled", "{state}");
+        number(&state["usage"]["calls"])
+    }
+
+    fn behave(&self, change: impl FnOnce(&mut Behaviour)) {
+        change(&mut self.endpoint.behaviour.lock().unwrap());
+    }
+}
+
+fn many_at_once(name: &str) -> Value {
+    let extra = json!({"population": {"size": 24}, "concurrency": AT_ONCE});
+    with(small(name), extra)
+}
+
+/// Finished, failed, cancelled, repeated, changed and deleted runs, and tests of the
+/// endpoint, one after the other in one server.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_server_counts_what_the_endpoint_receives() {
+    let mut till = Till::open(9_000, Behaviour::default()).await;
+    till.client.ok("test_provider", json!({}));
+    assert_eq!(till.check("a test"), 1);
+    let done = till.client.ok("simulate", many_at_once("Finished"));
+    let mut used = 1 + number(&done["usage"]["calls"]);
+    assert_eq!(till.check("a finished run"), used);
+
+    // Cancelled at every stage, and run again without a look in between.
+    let draft = id(&till
+        .client
+        .ok("create_simulation", many_at_once("Cancelled")));
+    till.behave(|now| now.delay = 40);
+    for pause in [0, 60, 150, 300, 600] {
+        used += till.start_and_cancel(&draft, pause);
+    }
+    assert_eq!(till.check("runs that were cancelled and repeated"), used);
+
+    // A new setup deletes what the last run used, and does not give it back.
+    used += till.start_and_cancel(&draft, 200);
+    let change = json!({"id": draft, "rounds": 3});
+    till.client.ok("update_simulation", change);
+    assert_eq!(till.check("a run that was changed"), used);
+
+    // A run that is deleted while it is going on is stopped first, so it costs what it sent
+    // and not all that was set aside.
+    let run = json!({"id": draft, "timeout_seconds": 0});
+    till.client.ok("run_simulation", run);
+    thread::sleep(Duration::from_millis(300));
+    till.client.ok("delete_simulation", json!({"id": draft}));
+    till.slack += AT_ONCE;
+    let after = till.check("a run that was deleted");
+    assert!(after > used);
+
+    // Requests that failed and were sent again count one by one.
+    till.behave(|now| now.broken = Some(String::new()));
+    let result = till.client.call("test_provider", json!({}));
+    assert_eq!(result["structuredContent"]["ok"], false);
+    assert_eq!(till.check("a test that failed"), after + 1);
+    till.behave(|now| {
+        now.broken = None;
+        now.refuse = Some("No".to_owned());
+    });
+    let failed = till.client.call("simulate", many_at_once("Refused"));
+    let failed = &failed["structuredContent"];
+    assert_eq!(failed["status"], "failed", "{failed}");
+    till.slack += AT_ONCE;
+    let sent = number(&failed["usage"]["calls"]);
+    assert!(sent > 0);
+    assert_eq!(till.check("a run that failed"), after + 1 + sent);
+    till.client.close();
+}
+
+/// A run on an endpoint that fails in the poll tries each request four times. It ends at the most
+/// its estimate allows, says so, and the server's total holds as well.
+#[tokio::test(flavor = "multi_thread")]
+async fn retries_cannot_pass_a_limit() {
+    let broken = Behaviour {
+        broken: Some("in private".to_owned()),
+        ..Behaviour::default()
+    };
+    let mut till = Till::open(40, broken).await;
+    let tiny = json!({"population": {"size": 8}, "rounds": 0, "events": [], "outcomes": [],
+        "stability_check": false, "proposition": "The price is fine.", "concurrency": 8});
+    let draft = till
+        .client
+        .ok("create_simulation", with(small("Tiny"), tiny));
+    let most = number(&draft["estimate"]["max_calls"]);
+    assert!(most <= 40, "{draft}");
+    let call = till.client.call(
+        "run_simulation",
+        json!({"id": draft["id"], "timeout_seconds": 60}),
+    );
+    let ended = &call["structuredContent"];
+    assert_eq!(ended["status"], "failed", "{ended}");
+    let reason = format!("The run reached its limit of {most} requests to the endpoint.");
+    assert!(text(&call).contains(&reason), "{}", text(&call));
+    assert_eq!(ended["usage"]["calls"], most);
+    till.slack += 8;
+    assert_eq!(till.check("a run at its limit"), most);
+    // What is left is not enough for the same again.
+    let again = json!({"id": draft["id"], "discard_previous": true});
+    let message = till.client.fail("run_simulation", again);
+    assert!(
+        message.contains(&format!("{} of the 40 requests", 40 - most)),
+        "{message}"
+    );
+    assert_eq!(till.check("a refused run"), most);
+    till.client.close();
+}
+
+/// Starting and cancelling in a loop, which once sent requests without end.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_loop_of_starts_and_cancels_ends_at_the_total() {
+    let slow = Behaviour {
+        delay: 300,
+        ..Behaviour::default()
+    };
+    let small_one = json!({"population": {"size": 4}, "rounds": 0, "events": [], "outcomes": [],
+        "stability_check": false});
+    for (total, setup, pause) in [
+        (40, with(small("Few"), small_one), 30),
+        (600, many_at_once("Many"), 700),
+    ] {
+        let mut till = Till::open(total, slow.clone()).await;
+        let draft = till.client.ok("create_simulation", setup);
+        let run = json!({"id": draft["id"], "discard_previous": true, "timeout_seconds": 0});
+        let mut runs = 0;
+        let message = loop {
+            let started = till.client.call("run_simulation", run.clone());
+            if started["isError"] == true {
+                break text(&started);
+            }
+            runs += 1;
+            assert!(runs <= total, "nothing was refused");
+            thread::sleep(Duration::from_millis(pause));
+            till.client
+                .ok("cancel_simulation", json!({"id": draft["id"]}));
+            till.slack += AT_ONCE;
+        };
+        assert!(runs > 2, "{runs}");
+        assert!(message.contains("--max-total-calls"), "{message}");
+        let used = till.check("the loop");
+        assert!(used + number(&draft["estimate"]["max_calls"]) > total);
+        till.client.close();
+    }
+}
+
+/// Whatever another program does to a run, it costs at least what it sent: all that was set
+/// aside, because the number is gone or not its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_another_program_touched_costs_all_that_was_set_aside() {
+    let slow = Behaviour {
+        delay: 60,
+        ..Behaviour::default()
+    };
+    for what in ["deleted", "changed", "run again", "interrupted"] {
+        let mut till = Till::open(5_000, slow.clone()).await;
+        let mut other = Client::start(till.dir.path());
+        let draft = till.client.ok("create_simulation", many_at_once(what));
+        let most = number(&draft["estimate"]["max_calls"]);
+        let id = json!({"id": draft["id"]});
+        let run = json!({"id": draft["id"], "timeout_seconds": 0});
+        till.client.ok("run_simulation", run);
+        thread::sleep(Duration::from_millis(400));
+        let mut theirs = 0;
+        match what {
+            "deleted" => {
+                other.ok("delete_simulation", id.clone());
+            }
+            "interrupted" => {
+                // As after a long sleep of the computer.
+                let db = rusqlite::Connection::open(till.dir.path().join("current.db")).unwrap();
+                db.busy_timeout(Duration::from_secs(10)).unwrap();
+                db.execute("UPDATE simulations SET heartbeat_at = 1", [])
+                    .unwrap();
+                other.ok("list_simulations", json!({}));
+                let state = other.ok("get_simulation", id.clone());
+                assert_eq!(state["error"], "Interrupted", "{state}");
+            }
+            _ => {
+                other.ok("cancel_simulation", id.clone());
+                if what == "changed" {
+                    other.ok("update_simulation", json!({"id": draft["id"], "rounds": 1}));
+                } else {
+                    let again = json!({"id": draft["id"], "discard_previous": true});
+                    let done = other.ok("run_simulation", again);
+                    theirs = number(&done["usage"]["calls"]);
+                }
+            }
+        }
+        thread::sleep(Duration::from_millis(400));
+        let arrived = till.endpoint.calls() - theirs;
+        assert!(arrived > 5, "{what}: {arrived}");
+        assert_eq!(till.used(), most, "{what}");
+        assert!(arrived <= most, "{what}: {arrived} of {most}");
+        // Nothing goes on that nobody counts.
+        let before = till.endpoint.calls();
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!(till.endpoint.calls(), before, "{what}");
+        other.close();
+        till.client.close();
+    }
+}
+
+/// A test costs what it sent, and nothing when it was refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_test_costs_what_it_sent() {
+    let mut till = Till::open(4, Behaviour::default()).await;
+    let long = json!({"model": "m".repeat(201)});
+    till.client.fail("test_provider", long);
+    till.client
+        .fail("test_provider", json!({"provider": "Nobody"}));
+    assert_eq!(till.check("refused tests"), 0);
+    // Without a model it asks for the list first.
+    let db = rusqlite::Connection::open(till.dir.path().join("current.db")).unwrap();
+    db.execute("UPDATE providers SET default_model = ''", [])
+        .unwrap();
+    till.client.ok("test_provider", json!({}));
+    assert_eq!(till.check("the list and the question"), 2);
+    till.client.ok("test_provider", json!({"model": "m"}));
+    assert_eq!(till.check("the question"), 3);
+    // One is left, which is enough for the list only.
+    let stopped = till.client.ok("test_provider", json!({}));
+    assert_eq!(stopped["ok"], false);
+    let error = stopped["error"].as_str().unwrap();
+    assert!(
+        error.contains("Nothing is left of the 4 requests"),
+        "{error}"
+    );
+    assert_eq!(till.check("the list"), 4);
+    let message = till.client.fail("test_provider", json!({}));
+    assert!(message.contains("0 of the 4 requests"), "{message}");
+    assert_eq!(till.check("nothing"), 4);
+    till.client.close();
+}
+
+/// Whether a run fits is about the most it can send, for one run and in total.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_whose_plan_fits_can_still_be_too_large() {
+    let endpoint = Endpoint::start(Behaviour::default()).await;
+    let dir = TempDir::new().unwrap();
+    endpoint.add_to(dir.path());
+    let setup = json!({"setup": {"question": "Q?"}});
+    let mut client = Client::start(dir.path());
+    let estimate = client.ok("estimate_simulation", setup.clone());
+    client.close();
+    let (planned, most) = (number(&estimate["calls"]), number(&estimate["max_calls"]));
+    assert!(planned + 1 < most);
+    for option in ["--max-calls-per-run", "--max-total-calls"] {
+        for (limit, fits) in [(planned + 1, false), (most - 1, false), (most, true)] {
+            let mut client = Client::start_with(dir.path(), &[option, &limit.to_string()]);
+            let estimate = client.ok("estimate_simulation", setup.clone());
+            assert_eq!(estimate["within_limits"], fits, "{option} {limit}");
+            client.close();
+        }
+    }
+}

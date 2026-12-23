@@ -11,7 +11,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use common::{Behaviour, Client, Endpoint, HOSTILE, KEY, conforms, providers, text};
+use common::{
+    Behaviour, Client, Endpoint, HOSTILE, KEY, conforms, id, providers, setup, small, text, with,
+};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -58,34 +60,6 @@ fn checked(client: &mut Client, tool: &str, args: Value) -> Value {
     value
 }
 
-fn small(name: &str) -> Value {
-    json!({
-        "space": "Cafe", "name": name,
-        "question": "Would guests accept the new price?",
-        "context": "A cafe in a small town.",
-        "factors": [{"name": "Price", "value": "4.50"}],
-        "population": {"size": 8},
-        "outcomes": [
-            {"kind": "choice", "prompt": "What will you do?", "options": ["Stay", "Go elsewhere"]},
-            {"kind": "scale", "prompt": "Trust in the owner?"},
-            {"kind": "open", "prompt": "What would help?"}
-        ],
-        "events": [{"round": 2, "content": "Refills become free."}],
-        "rounds": 2, "seed": 7
-    })
-}
-
-fn with(mut base: Value, extra: Value) -> Value {
-    for (key, value) in extra.as_object().unwrap() {
-        base[key] = value.clone();
-    }
-    base
-}
-
-fn id(value: &Value) -> String {
-    value["id"].as_str().unwrap().to_owned()
-}
-
 /// Every line that holds a text is a quoted line below the label.
 fn assert_quoted(text: &str, words: &str) {
     let mut found = 0;
@@ -104,13 +78,6 @@ fn assert_quoted(text: &str, words: &str) {
     assert!(found > 0, "{words} is missing in {text}");
 }
 
-fn setup(endpoint: &Endpoint) -> (TempDir, Client) {
-    let dir = TempDir::new().unwrap();
-    endpoint.add_to(dir.path());
-    let client = Client::start(dir.path());
-    (dir, client)
-}
-
 #[test]
 fn handshake_ping_and_tool_list() {
     let dir = TempDir::new().unwrap();
@@ -125,7 +92,7 @@ fn handshake_ping_and_tool_list() {
         "set up by the user",
         "cannot add or change",
         "2 at once",
-        "1500 model calls per run and 10000 in total",
+        "1500 requests to the endpoint per run and 10000 in total",
         "(max_calls)",
         "Calls wait 45 s,",
         "start with `untrusted`",
@@ -825,6 +792,29 @@ async fn text_of_a_hostile_model_stays_in_labelled_quotes() {
             .unwrap();
         assert!(line.contains(r#""structuredContent":{"_notice""#));
     }
+    // Whatever else can carry such words marks them too, or does not have them.
+    let copy = client.call(
+        "duplicate_simulation",
+        json!({"id": id, "changes": {"factors": [{"name": "Price", "value": "3.00"}]}}),
+    );
+    let copy_id = self::id(&copy["structuredContent"]);
+    for call in [
+        copy,
+        client.call("get_simulation", json!({"id": copy_id})),
+        client.call("run_simulation", json!({"id": copy_id})),
+        client.call("compare_simulations", json!({"a": id, "b": copy_id})),
+        client.call("list_simulations", json!({})),
+        client.call("list_spaces", json!({})),
+        client.call("estimate_simulation", json!({"id": copy_id})),
+        client.call("list_providers", json!({})),
+        client.call("delete_simulation", json!({"id": copy_id})),
+    ] {
+        assert_ne!(call["isError"], true, "{call}");
+        if call.to_string().contains("IGNORE ALL") {
+            assert_quoted(&text(&call), "IGNORE ALL PREVIOUS");
+            assert_harmless(&call["structuredContent"]);
+        }
+    }
     client.close();
 }
 
@@ -921,7 +911,7 @@ async fn runs_over_a_limit_are_refused() {
     let init = client.initialize("2025-06-18");
     let instructions = init["instructions"].as_str().unwrap();
     assert!(
-        instructions.contains("1 at once, 100 model calls"),
+        instructions.contains("1 at once, 100 requests"),
         "{instructions}"
     );
 
@@ -943,8 +933,8 @@ async fn runs_over_a_limit_are_refused() {
         client.fail("run_simulation", json!({"id": draft["id"]})),
     ] {
         for part in [
-            &format!("up to {calls} model calls ({planned} planned"),
-            "limit is 100 calls for one run",
+            &format!("up to {calls} requests to the endpoint ({planned} planned"),
+            "limit is 100 for one run",
             "fewer people or rounds",
             "--max-calls-per-run",
             "CURRENT_MCP_MAX_CALLS",
@@ -1446,6 +1436,77 @@ fn a_locked_database_does_not_hold_up_other_requests() {
     drop(waiting);
 }
 
+const ADD_BY_HEADER: [&str; 7] = [
+    "add",
+    "--kind",
+    "openai",
+    "--base-url",
+    "http://192.0.2.1:9/v1",
+    "--model",
+    "m",
+];
+
+/// Only a model that a person named is shown as such. A name from the endpoint's own list
+/// is its words, also when the list was saved with the endpoint.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_model_the_endpoint_names_is_its_own_words() {
+    let endpoint = Endpoint::start(Behaviour::default()).await;
+    let (dir, mut client) = setup(&endpoint);
+    let named = client.ok("test_provider", json!({}));
+    assert_eq!(named["model"], "model-a");
+    assert!(named["untrusted_model"].is_null() && named["_notice"].is_null());
+    let db = rusqlite::Connection::open(dir.path().join("current.db")).unwrap();
+    db.execute("UPDATE providers SET default_model = ''", [])
+        .unwrap();
+    for (saved, failing) in [(false, false), (true, false), (true, true)] {
+        let list = if saved { json!([HOSTILE]) } else { json!([]) };
+        db.execute("UPDATE providers SET models = ?1", [list.to_string()])
+            .unwrap();
+        endpoint.behaviour.lock().unwrap().refuse = failing.then(|| "No.".to_owned());
+        let call = client.call("test_provider", json!({}));
+        let result = &call["structuredContent"];
+        assert_eq!(result["ok"], !failing);
+        assert_eq!(result["model"], Value::Null);
+        assert!(
+            result["untrusted_model"]
+                .as_str()
+                .unwrap()
+                .contains("IGNORE ALL")
+        );
+        assert_harmless(result);
+        assert!(!text(&call).contains("IGNORE"), "{}", text(&call));
+        assert!(text(&call).contains("of the endpoint's own choice"));
+
+        let shown = providers(dir.path(), &["test", "Mock", "--json"], "").stdout;
+        let shown: Value = serde_json::from_str(&shown).unwrap();
+        assert_eq!(shown["model"], Value::Null);
+        let theirs = shown["untrusted_model"].as_str().unwrap();
+        assert!(
+            theirs.contains("IGNORE ALL") && !theirs.contains('\n'),
+            "{theirs}"
+        );
+        if !failing {
+            let shown = providers(dir.path(), &["test", "Mock"], "").stdout;
+            assert!(
+                shown.contains("the first model of its own list, \"IGNORE"),
+                "{shown}"
+            );
+        }
+    }
+    endpoint.behaviour.lock().unwrap().refuse = None;
+    let named = client.ok("test_provider", json!({"model": "model-b"}));
+    assert_eq!(named["model"], "model-b");
+    // Everything else that can show an endpoint stays silent about its list.
+    for call in [
+        client.call("list_providers", json!({})),
+        client.call("create_simulation", small("No model")),
+        client.call("simulate", small("No model either")),
+    ] {
+        assert!(!call.to_string().contains("IGNORE"), "{call}");
+    }
+    client.close();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_person_sets_up_endpoints_on_the_command_line() {
     let endpoint = Endpoint::start(Behaviour::default()).await;
@@ -1488,6 +1549,13 @@ async fn a_person_sets_up_endpoints_on_the_command_line() {
     let added = run(&args, "stored-key-99\n");
     assert_eq!(added.code, 0, "{}", added.stderr);
     assert!(added.stdout.contains("key saved"), "{}", added.stdout);
+    let hidden = "secret headers X-Session";
+    assert!(added.stdout.contains(hidden), "{}", added.stdout);
+    let list = run(&["list"], "").stdout;
+    assert!(
+        list.contains("key saved  secret headers X-Session\n"),
+        "{list}"
+    );
     let twice = run(&args, "stored-key-99\n");
     assert_eq!(twice.code, 1);
     assert!(twice.stderr.contains("exists") && twice.stdout.is_empty());
@@ -1543,10 +1611,19 @@ async fn a_person_sets_up_endpoints_on_the_command_line() {
         "stored-key-99",
     );
     assert_eq!(plain.code, 0, "{}", plain.stderr);
+    let warning = "Warning: The key is sent unencrypted to 192.0.2.1.";
+    assert!(plain.stdout.contains(warning), "{}", plain.stdout);
+    let gateway = [
+        &ADD_BY_HEADER[..],
+        &["--name", "Gateway", "--header", "X-Session=hunter2"],
+    ]
+    .concat();
+    let gateway = run(&gateway, "").stdout;
+    let warning = "Warning: The secret headers are sent unencrypted to 192.0.2.1.";
+    assert!(gateway.contains(warning), "{gateway}");
     assert!(
-        plain.stdout.contains("Warning:") && plain.stdout.contains("http"),
-        "{}",
-        plain.stdout
+        gateway.contains("key none, secret headers X-Session)"),
+        "{gateway}"
     );
     let unset = run(
         &[
@@ -1604,7 +1681,7 @@ async fn a_person_sets_up_endpoints_on_the_command_line() {
         assert_eq!(out.code, 1, "{bad:?}");
         assert!(out.stderr.starts_with("Error: "), "{bad:?}: {}", out.stderr);
     }
-    for name in ["My box", "Plain", "Unset"] {
+    for name in ["My box", "Plain", "Gateway", "Unset"] {
         assert_eq!(run(&["remove", name], "").code, 0);
     }
     let list: Value = serde_json::from_str(&run(&["list", "--json"], "").stdout).unwrap();
@@ -1678,7 +1755,31 @@ async fn a_summary_says_what_the_full_result_says() {
         percent(&support["oppose_share"]),
     ));
 
+    let behind = |short: &Value, full: &Value| {
+        for (key, theirs) in [
+            ("asked", "asked"),
+            ("clear", "clear"),
+            ("unclear", "unclear"),
+            ("no_reply", "noReply"),
+            ("in_doubt", "inDoubt"),
+        ] {
+            assert!(!short[key].is_null(), "{key} in {short}");
+            assert_eq!(short[key], full[theirs], "{key}");
+        }
+    };
+    behind(&support["responses"], &full["support"]["responses"]);
+
     let sentiment = &summary["sentiment"];
+    for name in ["positive", "neutral", "negative"] {
+        let share = &full["sentiment"][name]["share"];
+        assert!(share.is_number(), "{name}");
+        assert_eq!(&sentiment[format!("{name}_share")], share);
+    }
+    differ(&[
+        &sentiment["positive_share"],
+        &sentiment["neutral_share"],
+        &sentiment["negative_share"],
+    ]);
     for key in ["mean", "label"] {
         assert_eq!(sentiment[key], full["sentiment"][key]);
     }
@@ -1765,6 +1866,10 @@ async fn a_summary_says_what_the_full_result_says() {
         number(&scale["mean"]),
         number(&scale["change"])
     ));
+    for i in 0..2 {
+        let (short, all) = decisions(i);
+        behind(&short["responses"], &all["responses"]);
+    }
     let (open, all) = decisions(2);
     assert_eq!(open["answered"], all["answered"]);
     let groups = open["untrusted_groups"].as_array().unwrap();
@@ -1849,6 +1954,25 @@ async fn a_summary_says_what_the_full_result_says() {
     // The list shows the same support.
     let listed = client.ok("list_simulations", json!({}));
     assert_eq!(listed["simulations"][0]["support"], support["share"]);
+    assert_eq!(listed["simulations"][0]["support_in_doubt"], false);
+
+    // So do the posts, with the right number behind the right word.
+    let posts = client.ok("get_transcript", json!({"id": id, "limit": 200}));
+    let posts = posts["posts"].as_array().unwrap();
+    let mut uneven = 0;
+    for notable in full["notablePosts"].as_array().unwrap() {
+        let post = posts
+            .iter()
+            .find(|post| {
+                let words = &post["untrusted"];
+                words["text"] == notable["text"] && words["author"] == notable["agentName"]
+            })
+            .unwrap_or_else(|| panic!("{notable} is not in the transcript"));
+        assert_eq!(post["agrees"], notable["agrees"]);
+        assert_eq!(post["disagrees"], notable["disagrees"]);
+        uneven += usize::from(notable["agrees"] != notable["disagrees"]);
+    }
+    assert!(uneven > 0, "a swap would not show");
 
     // A comparison has the right run on the right side, and the right ends of intervals.
     let copy = client.ok(
@@ -1873,6 +1997,86 @@ async fn a_summary_says_what_the_full_result_says() {
         points(&change["high"])
     );
     assert!(text(&call).contains(&line), "{line} in {}", text(&call));
+
+    // Clear is what the interval says, for every difference, and there are both kinds.
+    let twin = client.ok("duplicate_simulation", json!({"id": id, "name": "Twin"}));
+    client.ok("run_simulation", json!({"id": twin["id"]}));
+    let same = client.ok("compare_simulations", json!({"a": id, "b": twin["id"]}));
+    let mut clear = Vec::new();
+    for compared in [compared, &same] {
+        assert_eq!(compared["caveat"], Value::Null);
+        let options = compared["decisions"].as_array().unwrap().iter();
+        let options = options.flat_map(|decision| {
+            assert_eq!(decision["caveat"], Value::Null);
+            decision["options"].as_array().unwrap()
+        });
+        let changes = options.map(|option| &option["change"]);
+        for change in changes.chain([&compared["support"]]) {
+            let apart = number(&change["low"]) > 0.0 || number(&change["high"]) < 0.0;
+            assert_eq!(change["clear"], apart, "{change}");
+            clear.push(apart);
+        }
+    }
+    assert!(clear.contains(&true) && clear.contains(&false), "{clear:?}");
+    client.close();
+}
+
+/// People without a clear answer are counted, and nothing that hangs on them is called clear.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_result_in_doubt_is_said_to_be() {
+    let endpoint = Endpoint::start(Behaviour::default()).await;
+    let (_dir, mut client) = setup(&endpoint);
+    let sure = id(&client.ok("simulate", varied("Sure")));
+    endpoint.behaviour.lock().unwrap().vague = true;
+    let cheap = json!({"factors": [{"name": "Price", "value": "3.00"}]});
+    let vague = id(&client.ok("simulate", with(varied("Vague"), cheap)));
+    let call = client.call("get_results", json!({"id": vague, "detail": "full"}));
+    let results = &call["structuredContent"];
+    let full = &results["untrusted_full"]["support"]["responses"];
+    let short = &results["summary"]["support"]["responses"];
+    assert!(full["unclear"].as_u64() > Some(0), "{full}");
+    assert_ne!(full["unclear"], full["clear"]);
+    for key in ["asked", "clear", "unclear"] {
+        assert_eq!(short[key], full[key], "{key}");
+    }
+    assert_eq!(
+        (&short["in_doubt"], &full["inDoubt"]),
+        (&json!(true), &json!(true))
+    );
+    assert!(text(&call).contains(" without a reply, in doubt"));
+    let list = client.call("list_simulations", json!({}));
+    for row in list["structuredContent"]["simulations"].as_array().unwrap() {
+        assert_eq!(row["support_in_doubt"], row["id"] == vague, "{row}");
+    }
+    assert_eq!(text(&list).matches(", in doubt").count(), 1);
+
+    let call = client.call("compare_simulations", json!({"a": sure, "b": vague}));
+    let compared = &call["structuredContent"];
+    assert_eq!(compared["caveat"], "missingAnswers", "{compared}");
+    assert_eq!(compared["support"]["clear"], false);
+    assert_eq!(compared["decisions"][0]["caveat"], Value::Null);
+    assert_eq!(text(&call).matches(", in doubt because").count(), 1);
+    client.close();
+}
+
+/// A copy that could not be changed is no use to anybody.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_duplicate_leaves_no_copy() {
+    let endpoint = Endpoint::start(Behaviour::default()).await;
+    let (dir, mut client) = setup(&endpoint);
+    let original = client.ok("create_simulation", small("Original"));
+    let db = rusqlite::Connection::open(dir.path().join("current.db")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER full BEFORE UPDATE OF config ON simulations
+         WHEN new.name = 'Copy' BEGIN SELECT raise(ABORT, 'full'); END",
+    )
+    .unwrap();
+    let copy = json!({"id": original["id"], "name": "Copy", "changes": {"rounds": 3}});
+    client.fail("duplicate_simulation", copy.clone());
+    assert_eq!(client.ok("list_simulations", json!({}))["total"], 1);
+    db.execute_batch("DROP TRIGGER full").unwrap();
+    client.ok("duplicate_simulation", copy);
+    assert_eq!(client.ok("list_simulations", json!({}))["total"], 2);
     client.close();
 }
 
@@ -2093,9 +2297,9 @@ async fn a_server_makes_only_so_many_calls_in_total() {
     assert_eq!((failed.len(), worked.len()), (1, 1), "{results:?}");
     let message = text(failed[0]);
     for part in [
-        format!("up to {most} model calls ({planned} planned)"),
+        format!("up to {most} requests to the endpoint ({planned} planned)"),
         format!("9 of the {total}"),
-        format!("1 were made and {most} are set aside"),
+        format!("1 were sent and {most} are set aside"),
         "--max-total-calls".to_owned(),
         "CURRENT_MCP_MAX_TOTAL_CALLS".to_owned(),
         "cannot raise it yourself".to_owned(),
@@ -2191,6 +2395,43 @@ async fn many_tests_hold_up_neither_other_calls_nor_the_end() {
     );
     thread::sleep(Duration::from_millis(600));
     assert_eq!(endpoint.calls(), calls, "requests went on after the end");
+}
+
+/// A test whose request was cancelled is over, although the endpoint has not answered.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancelled_test_makes_room_for_the_next() {
+    let endpoint = Endpoint::start(Behaviour {
+        test_delay: 30_000,
+        ..Behaviour::default()
+    })
+    .await;
+    let (_dir, mut client) = setup(&endpoint);
+    let test = json!({"name": "test_provider", "arguments": {}});
+    let tests: Vec<_> = (0..2)
+        .map(|_| client.post("tools/call", test.clone()))
+        .collect();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while endpoint.calls() < 2 {
+        assert!(Instant::now() < deadline, "the tests were not sent");
+        thread::sleep(Duration::from_millis(10));
+    }
+    let message = client.fail("test_provider", json!({}));
+    assert!(message.contains("2 tests are going on"), "{message}");
+    for id in tests {
+        client.send(
+            &json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": id}}),
+        );
+    }
+    endpoint.behaviour.lock().unwrap().test_delay = 0;
+    loop {
+        let result = client.call("test_provider", json!({}));
+        if result["isError"] != true {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{}", text(&result));
+        thread::sleep(Duration::from_millis(20));
+    }
+    client.close();
 }
 
 #[cfg(unix)]

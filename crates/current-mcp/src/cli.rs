@@ -384,6 +384,21 @@ fn key_text(provider: &Provider) -> String {
     }
 }
 
+/// The names of the headers whose values are kept secret, to go behind the key.
+fn headers_text(gap: &str, provider: &Provider) -> String {
+    let names: Vec<_> = provider
+        .headers
+        .keys()
+        .filter(|name| current_core::providers::is_secret_header(name))
+        .map(String::as_str)
+        .collect();
+    if names.is_empty() {
+        String::new()
+    } else {
+        format!("{gap}secret headers {}", names.join(", "))
+    }
+}
+
 fn list(core: &Core) -> Result<Answer, String> {
     let providers = core.providers().map_err(words)?;
     let mut text = String::new();
@@ -395,11 +410,12 @@ fn list(core: &Core) -> Result<Answer, String> {
     }
     for p in &providers {
         text.push_str(&format!(
-            "{}\n  {}  model {}  key {}\n",
+            "{}\n  {}  model {}  key {}{}\n",
             p.name,
             p.base_url,
             p.default_model,
-            key_text(p)
+            key_text(p),
+            headers_text("  ", p)
         ));
     }
     let list = providers
@@ -452,11 +468,12 @@ fn add(core: &Core, new: New) -> Result<Answer, String> {
         ));
     }
     let mut text = format!(
-        "Added \"{}\" ({}, model {}, key {}).",
+        "Added \"{}\" ({}, model {}, key {}{}).",
         provider.name,
         provider.base_url,
         provider.default_model,
-        key_text(&provider)
+        key_text(&provider),
+        headers_text(", ", &provider)
     );
     for warning in &warnings {
         text.push_str(&format!("\nWarning: {warning}"));
@@ -485,16 +502,25 @@ fn test(core: &Core, provider: &Provider) -> Result<Answer, String> {
         .map_err(words)?;
     // The endpoint's own words can hold control codes that a terminal would obey.
     let said = tested.remote_text.as_deref().map(render::line);
+    let model = render::line(&tested.model);
+    let (model, untrusted_model) = if crate::tools::named(None, provider) {
+        (Some(model), None)
+    } else {
+        (None, Some(model).filter(|model| !model.is_empty()))
+    };
+    let asked = match (&model, &untrusted_model) {
+        (Some(model), _) => format!("model {model}"),
+        (None, Some(listed)) => format!("the first model of its own list, \"{listed}\""),
+        (None, None) => "no model".to_owned(),
+    };
     let quote = said
         .as_ref()
         .map(|said| format!(" It said: \"{said}\""))
         .unwrap_or_default();
     let mut text = match &tested.error {
         None => format!(
-            "\"{}\" replied in {} ms with model {}.",
-            provider.name,
-            tested.latency_ms,
-            render::line(&tested.model)
+            "\"{}\" replied in {} ms with {asked}.",
+            provider.name, tested.latency_ms
         ),
         Some(error) => format!("\"{}\" did not work: {error}{quote}", provider.name),
     };
@@ -504,7 +530,8 @@ fn test(core: &Core, provider: &Provider) -> Result<Answer, String> {
     Ok(Answer {
         text,
         json: json!({
-            "name": provider.name, "ok": tested.ok, "model": tested.model,
+            "name": provider.name, "ok": tested.ok, "model": model,
+            "untrusted_model": untrusted_model,
             "latency_ms": tested.latency_ms, "error": tested.error,
             "untrusted_endpoint_text": said, "warning": tested.warning
         }),

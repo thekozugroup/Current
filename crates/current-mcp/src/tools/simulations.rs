@@ -121,13 +121,13 @@ fn over_limit(server: &Server, estimate: &current_core::Estimate) -> Option<Stri
     let (most, limit) = (estimate.max_calls, server.ledger.limits.calls);
     if most > limit {
         return Some(format!(
-            "This run can take up to {most} model calls and this server allows {limit} for one run, so it will refuse this one. Use fewer people or rounds, or ask the user to raise the limit."
+            "This run can send up to {most} requests to the endpoint and this server allows {limit} for one run, so it will refuse this one. Use fewer people or rounds, or ask the user to raise the limit."
         ));
     }
     let left = server.ledger.left(&server.core);
     (most > left).then(|| {
         format!(
-            "This run can take up to {most} model calls and {left} of the {} this server may make in total are left, so it will refuse this one. Ask the user to raise the limit.",
+            "This run can send up to {most} requests to the endpoint and {left} of the {} this server may send in total are left, so it will refuse this one. Ask the user to raise the limit.",
             server.ledger.limits.total
         )
     })
@@ -200,7 +200,7 @@ fn draft_text(draft: &output::Draft, next: &str) -> String {
             format!("\"{}\"", line(&p.name))
         });
     let mut text = format!(
-        "\n{} people, {} rounds, model {} on {provider}, {} model calls planned, {} at most.{}",
+        "\n{} people, {} rounds, model {} on {provider}, {} requests to the endpoint planned, {} at most.{}",
         draft.population_size,
         draft.rounds,
         if draft.model.is_empty() {
@@ -452,7 +452,7 @@ fn try_update(
         return Err(ToolError::new("Nothing would change.").next("Pass at least one new value."));
     }
     let discarded = if new_setup {
-        // What the run cost is deleted with it, so it is counted first.
+        // What the run sent is deleted with it, so it is counted first.
         server.ledger.settle(&server.core);
         run_data(server, &before)?
     } else {
@@ -632,7 +632,7 @@ pub(super) fn estimate(server: &Server, args: input::Estimate) -> Result<Reply, 
         warnings: estimate.warnings,
     };
     let mut text = format!(
-        "{name} plans {} model calls and can take up to {}, with second questions after unclear answers. That is roughly {} tokens sent and {} received. Limits compare with the upper number: this server allows {} calls for one run and has {} left in total.",
+        "{name} plans {} requests to the endpoint and can send up to {}, with second questions after unclear answers. Requests that fail and are repeated count too, and the run ends when it has sent that many. That is roughly {} tokens sent and {} received. Limits compare with the upper number: this server allows {} for one run and has {} left in total.",
         result.cost.calls,
         result.cost.max_calls,
         result.cost.prompt_tokens,

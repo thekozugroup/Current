@@ -37,11 +37,12 @@ Options:
                              the server must use the same one to see each other's work.
                              Defaults to the app's folder.
   --max-concurrent-runs <n>  Runs this server may have going at once. Defaults to 2.
-  --max-calls-per-run <n>    Most model calls one run can take, counting a second question
-                             after every answer. Defaults to 1500. Larger runs are
-                             refused.
-  --max-total-calls <n>      Model calls of all runs and endpoint tests of this server
-                             together, until it is started again. Defaults to 10000.
+  --max-calls-per-run <n>    Most requests one run may send to the endpoint, counting
+                             retries and a second question after every answer. Defaults
+                             to 1500. Runs that could need more are refused.
+  --max-total-calls <n>      Requests that all runs and endpoint tests of this server
+                             together may send, until it is started again. Defaults to
+                             10000.
   --version                  Print the version
   --help                     Print this help
 

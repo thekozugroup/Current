@@ -1,14 +1,19 @@
 //! What this server may spend, and what it has spent.
 //!
 //! Whether a run fits its limits is decided by the engine, in the transaction that starts
-//! it. This module works out the numbers it is given and keeps the total.
+//! it, and the engine lets a run send no more requests than it was started with. This module
+//! works out the numbers it is given and keeps the total. The unit everywhere is one request
+//! sent to the endpoint.
 
 use std::{
     collections::HashMap,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use current_core::{Core, ErrorCode, RunRequest, RunState, Simulation, SimulationStatus};
+use current_core::{
+    Core, ErrorCode, INTERRUPTED, RunRequest, RunState, Simulation, SimulationStatus,
+    providers::Gate,
+};
 
 use crate::{error::ToolError, render::line};
 
@@ -17,9 +22,9 @@ use crate::{error::ToolError, render::line};
 pub(crate) struct Limits {
     /// Runs of this server going on at once.
     pub(crate) runs: u32,
-    /// Most model calls one run can take.
+    /// Most requests one run may send to the endpoint.
     pub(crate) calls: u32,
-    /// Model calls of all runs and tests together, for as long as the server lives.
+    /// Requests of all runs and tests together, for as long as the server lives.
     pub(crate) total: u32,
 }
 
@@ -40,7 +45,7 @@ struct Going {
     /// When it started, to tell it from a later run of the same simulation. `None` when
     /// that is not known.
     at: Option<String>,
-    /// Calls set aside for it: the most it can take.
+    /// Requests set aside for it: the engine ends it when it has sent this many.
     reserved: u32,
     /// The engine has not answered yet.
     starting: bool,
@@ -48,7 +53,7 @@ struct Going {
 
 #[derive(Default)]
 struct Book {
-    /// Calls that were made and counted.
+    /// Requests that were sent and counted.
     used: u32,
     going: HashMap<String, Going>,
 }
@@ -66,7 +71,7 @@ impl Book {
             .saturating_sub(self.reserved())
     }
 
-    /// Replaces what was set aside for runs that are over by what they used.
+    /// Replaces what was set aside for runs that are over by what they sent.
     fn settle(&mut self, core: &Core) {
         let mut used = 0_u32;
         self.going.retain(|id, run| {
@@ -78,8 +83,12 @@ impl Book {
                     if now.status == SimulationStatus::Running {
                         return true;
                     }
-                    // A step without a reply may cost something too.
-                    now.usage.calls.saturating_add(now.usage.failed_calls)
+                    if now.error.as_deref() == Some(INTERRUPTED) {
+                        // Another program took it for dead, or it is.
+                        run.reserved
+                    } else {
+                        now.usage.calls
+                    }
                 }
                 // Changed, deleted or run again by another program, and the number with
                 // it. All that was set aside counts, so that nothing is forgotten.
@@ -96,14 +105,40 @@ impl Book {
 
 pub(crate) struct Ledger {
     pub(crate) limits: Limits,
-    book: Mutex<Book>,
+    book: Arc<Mutex<Book>>,
+}
+
+/// Counts the requests of an endpoint test one by one, as far as the total allows.
+struct TestGate {
+    book: Arc<Mutex<Book>>,
+    total: u32,
+}
+
+impl std::fmt::Debug for TestGate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TestGate").finish_non_exhaustive()
+    }
+}
+
+impl Gate for TestGate {
+    fn admit(&self) -> Result<(), String> {
+        let mut book = self.book.lock().unwrap_or_else(PoisonError::into_inner);
+        if book.left(self.total) == 0 {
+            return Err(format!(
+                "Nothing is left of the {} requests this server may send in total, so the test stopped.",
+                self.total
+            ));
+        }
+        book.used += 1;
+        Ok(())
+    }
 }
 
 impl Ledger {
     pub(crate) fn new(limits: Limits) -> Self {
         Self {
             limits,
-            book: Mutex::default(),
+            book: Arc::default(),
         }
     }
 
@@ -121,7 +156,7 @@ impl Ledger {
         self.book().settle(core);
     }
 
-    /// Calls the server may still make.
+    /// Requests the server may still send.
     pub(crate) fn left(&self, core: &Core) -> u32 {
         let mut book = self.book();
         book.settle(core);
@@ -135,20 +170,22 @@ impl Ledger {
             .map_or(true, |book| book.going.values().any(|run| run.starting))
     }
 
-    /// Counts one request that is not part of a run.
-    pub(crate) fn count_one(&self, core: &Core) -> Result<(), ToolError> {
+    /// What an endpoint test asks before each of its requests. An error when nothing is left.
+    pub(crate) fn gate(&self, core: &Core) -> Result<Arc<dyn Gate>, ToolError> {
         let mut book = self.book();
         book.settle(core);
         if book.left(self.limits.total) == 0 {
-            return Err(self.used_up("No request was sent: 1 model call is needed", 0, &book));
+            return Err(self.used_up("No request was sent: a test needs at least 1", 0, &book));
         }
-        book.used += 1;
-        Ok(())
+        Ok(Arc::new(TestGate {
+            book: Arc::clone(&self.book),
+            total: self.limits.total,
+        }))
     }
 
     fn used_up(&self, what: &str, left: u32, book: &Book) -> ToolError {
         ToolError::new(format!(
-            "{what}, and {left} of the {} this server may make in total are left. {} were made and {} are set aside for runs that are going on.",
+            "{what}, and {left} of the {} requests this server may send to endpoints in total are left. {} were sent and {} are set aside for runs that are going on.",
             self.limits.total,
             book.used,
             book.reserved()
@@ -157,8 +194,9 @@ impl Ledger {
     }
 
     /// Starts a run of the setup in `simulation`, and of no other one. Sets aside the most
-    /// calls it can take first, so that runs starting at the same time cannot pass the
-    /// total together.
+    /// requests it can take without retries first, so that runs starting at the same time
+    /// cannot pass the total together. The engine ends the run there, so that retries
+    /// cannot pass it either.
     pub(crate) fn start(
         &self,
         core: &std::sync::Arc<Core>,
@@ -166,7 +204,7 @@ impl Ledger {
     ) -> Result<RunState, ToolError> {
         let id = &simulation.id;
         let estimate = core.estimate(simulation.config.clone())?;
-        let left = {
+        let (left, most) = {
             let mut book = self.book();
             book.settle(core);
             if book.going.contains_key(id) {
@@ -176,18 +214,19 @@ impl Ledger {
                 return Err(self.too_many(core, &book));
             }
             let left = book.left(self.limits.total);
+            let most = estimate.max_calls.min(self.limits.calls).min(left);
             let run = Going {
                 at: None,
-                reserved: estimate.max_calls.min(left),
+                reserved: most,
                 starting: true,
             };
             book.going.insert(id.clone(), run);
-            left
+            (left, most)
         };
         let started = core.start_run(&RunRequest {
             id: id.clone(),
             expected_revision: Some(simulation.revision),
-            max_calls: Some(self.limits.calls.min(left)),
+            max_calls: Some(most),
         });
         let error = match started {
             Ok(state) => {
@@ -205,14 +244,14 @@ impl Ledger {
         Err(match error.code {
             ErrorCode::OverLimit if estimate.max_calls > self.limits.calls => {
                 ToolError::new(format!(
-                    "Nothing was started: this run can take up to {} model calls ({} planned, the rest for second questions after unclear answers), and the limit is {} calls for one run.",
+                    "Nothing was started: this run can send up to {} requests to the endpoint ({} planned, the rest for second questions after unclear answers), and the limit is {} for one run.",
                     estimate.max_calls, estimate.calls, self.limits.calls
                 ))
                 .next(format!("Either use fewer people or rounds, or ask the user to raise the limit with --max-calls-per-run or CURRENT_MCP_MAX_CALLS {ONLY_THE_USER}"))
             }
             ErrorCode::OverLimit => self.used_up(
                 &format!(
-                    "Nothing was started: this run can take up to {} model calls ({} planned)",
+                    "Nothing was started: this run can send up to {} requests to the endpoint ({} planned)",
                     estimate.max_calls, estimate.calls
                 ),
                 left,

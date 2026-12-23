@@ -7,7 +7,7 @@ mod setup;
 mod simulations;
 mod spaces;
 
-pub(crate) use providers::provider_out;
+pub(crate) use providers::{named, provider_out};
 
 use rmcp::{
     RoleServer,
@@ -198,7 +198,7 @@ pub(crate) fn definitions() -> Vec<Tool> {
         tool(
             "estimate_simulation",
             Read,
-            "What a run costs: calls (planned) and max_calls (the most it can take, with second questions after unclear answers), whether max_calls fits this server's limits, people per segment, problems and warnings. Takes the id of a simulation or a setup that is not saved. Use it before a large run.",
+            "What a run costs: calls (requests to the endpoint that are planned) and max_calls (the most it can send, with second questions after unclear answers), whether max_calls fits this server's limits, people per segment, problems and warnings. Takes the id of a simulation or a setup that is not saved. Use it before a large run.",
             schema::brief(takes::<i::Estimate>()),
         )
         .with_raw_output_schema(gives::<o::Estimate>()),
