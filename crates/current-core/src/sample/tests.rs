@@ -118,7 +118,7 @@ fn the_report_matches_the_numbers() {
                 .states
                 .iter()
                 .find(|s| s.stage == Stage::Round && s.round == round && s.agent_id == *id);
-            Band::of(state.unwrap().stance)
+            Band::of(state.unwrap().stance.unwrap())
         };
         assert_eq!((band(round - 1), band(round)), (before, after), "{name}");
     }

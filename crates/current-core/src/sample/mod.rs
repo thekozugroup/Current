@@ -277,7 +277,7 @@ fn build(script: Script) -> Result<RunData, ApiError> {
             agent_id: id.clone(),
             stage,
             round,
-            stance: view.stance,
+            stance: Some(view.stance),
             sentiment: Some(view.sentiment),
             emotion: Some(view.emotion),
             confidence: Some(view.confidence),
@@ -298,7 +298,7 @@ fn build(script: Script) -> Result<RunData, ApiError> {
         let first = view(Stage::Baseline, 0, &person.start, &person.first.text);
         states.push(AgentState {
             stage: Stage::Stability,
-            stance: person.again,
+            stance: Some(person.again),
             action: Action::Pass,
             ..first.clone()
         });
@@ -355,7 +355,7 @@ fn build(script: Script) -> Result<RunData, ApiError> {
                 .get_mut(&turn.agent)
                 .ok_or_else(|| unknown(&turn.agent))?;
             state.action = turn.action;
-            state.stance = turn.stance.unwrap_or(state.stance);
+            state.stance = turn.stance.or(state.stance);
             state.sentiment = turn.sentiment.or(state.sentiment);
             state.emotion = turn.emotion.or(state.emotion);
             if let Some(reason) = &turn.reason {
@@ -425,7 +425,7 @@ fn build(script: Script) -> Result<RunData, ApiError> {
                         && state.round == post.round
                         && matches!(state.stage, Stage::Baseline | Stage::Round)
                 })
-                .map_or(0.0, |state| state.stance),
+                .and_then(|state| state.stance),
         })
     };
     let report = Report {

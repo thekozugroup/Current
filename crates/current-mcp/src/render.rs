@@ -54,6 +54,30 @@ pub(crate) fn share(share: &Share) -> output::Share {
     }
 }
 
+fn responses(responses: &core::Responses) -> output::Responses {
+    output::Responses {
+        asked: responses.asked,
+        clear: responses.clear,
+        unclear: responses.unclear,
+        no_reply: responses.no_reply,
+    }
+}
+
+/// Who is behind a result, in words.
+fn behind(responses: &output::Responses) -> String {
+    format!(
+        "{} asked, {} clear, {} unclear, {} without a reply",
+        responses.asked, responses.clear, responses.unclear, responses.no_reply
+    )
+}
+
+/// A share of a band, or words when there is no one it could be a share of.
+pub(crate) fn known(share: &Share) -> String {
+    share
+        .known()
+        .map_or_else(|| "no answers".to_owned(), percent)
+}
+
 fn quote(quote: &core::Quote) -> output::Quote {
     output::Quote {
         name: quote.agent_name.clone(),
@@ -68,6 +92,7 @@ fn decision(decision: &Decision, polled: bool) -> output::Decision {
         prompt: prompt.to_owned(),
         final_answers: polled,
         answered: 0,
+        responses: None,
         options: Vec::new(),
         untrusted_groups: Vec::new(),
         mean: None,
@@ -79,8 +104,12 @@ fn decision(decision: &Decision, polled: bool) -> output::Decision {
     };
     match decision {
         Decision::Choice {
-            prompt, options, ..
+            prompt,
+            options,
+            responses: behind,
+            ..
         } => output::Decision {
+            responses: behind.as_ref().map(responses),
             final_answers: options.iter().any(|option| option.latest.is_some()),
             answered: options
                 .first()
@@ -107,9 +136,11 @@ fn decision(decision: &Decision, polled: bool) -> output::Decision {
             median,
             baseline_mean,
             change,
+            responses: behind,
             ..
         } => output::Decision {
-            final_answers: mean.is_some(),
+            responses: behind.as_ref().map(responses),
+            final_answers: mean.is_some() || behind.is_some(),
             answered: *answered,
             mean: *mean,
             median: *median,
@@ -124,6 +155,7 @@ fn decision(decision: &Decision, polled: bool) -> output::Decision {
             groups,
             ungrouped,
             answered,
+            responses: behind,
             ..
         } => {
             let mut shown: Vec<_> = groups
@@ -147,7 +179,8 @@ fn decision(decision: &Decision, polled: bool) -> output::Decision {
                 }));
             }
             output::Decision {
-                final_answers: *answered > 0,
+                responses: behind.as_ref().map(responses),
+                final_answers: *answered > 0 || behind.is_some(),
                 answered: *answered,
                 untrusted_groups: shown,
                 ..empty("open", prompt)
@@ -171,6 +204,7 @@ pub(crate) fn summary(simulation: &Simulation, results: &Results) -> Summary {
         planned: results.reliability.planned,
         support: output::Support {
             latest: share(&latest.support),
+            responses: responses(&results.support.responses),
             change_from_baseline: results.support.change,
             neutral_share: latest.neutral.share,
             oppose_share: latest.oppose.share,
@@ -255,6 +289,9 @@ fn score(score: &core::Score) -> output::Score {
 }
 
 fn counted(share: &output::Share) -> String {
+    if share.total == 0 {
+        return "no clear answers".to_owned();
+    }
     format!(
         "{} ({} of {}, 95% interval {} to {})",
         percent(share.share),
@@ -274,6 +311,13 @@ fn decisions_text(summary: &Summary) -> String {
             line(&decision.prompt),
             decision.answered
         ));
+        if let Some(responses) = &decision.responses {
+            text.push_str(&format!("  - {}\n", behind(responses)));
+        }
+        if decision.final_answers && decision.answered == 0 {
+            text.push_str("  - No clear answers.\n");
+            continue;
+        }
         if !decision.final_answers {
             text.push_str("  - No final answers: the final poll did not happen.\n");
         }
@@ -366,14 +410,25 @@ pub(crate) fn summary_text(name: &str, state: SimulationStatus, summary: &Summar
         .change_from_baseline
         .map(|delta| format!(", {} from before discussion", points(delta)))
         .unwrap_or_default();
+    let others = match summary.support.latest.total {
+        0 => String::new(),
+        _ => format!(
+            " Neutral {}, oppose {}.",
+            percent(summary.support.neutral_share),
+            percent(summary.support.oppose_share)
+        ),
+    };
     text.push_str(&format!(
-        "\n- Support: {}{change}. Neutral {}, oppose {}.\n",
+        "\n- Support: {}{change}.{others} People: {}.\n",
         counted(&summary.support.latest),
-        percent(summary.support.neutral_share),
-        percent(summary.support.oppose_share),
+        behind(&summary.support.responses)
     ));
+    let score = |score: &output::Score| {
+        let value = score.score.map(|value| format!(" ({value:.2})"));
+        score.label.to_lowercase() + &value.unwrap_or_default()
+    };
     text.push_str(&format!(
-        "- Sentiment: {}. Consensus: {} ({:.2}). Polarization: {} ({:.2}).\n",
+        "- Sentiment: {}. Consensus: {}. Polarization: {}.\n",
         match &summary.sentiment.label {
             Some(label) => format!(
                 "{} ({})",
@@ -382,10 +437,8 @@ pub(crate) fn summary_text(name: &str, state: SimulationStatus, summary: &Summar
             ),
             None => signed(None),
         },
-        summary.consensus.label.to_lowercase(),
-        summary.consensus.score,
-        summary.polarization.label.to_lowercase(),
-        summary.polarization.score,
+        score(&summary.consensus),
+        score(&summary.polarization),
     ));
     if let Some(minds) = &summary.minds_changed {
         let noise = minds
@@ -422,7 +475,9 @@ pub(crate) fn summary_text(name: &str, state: SimulationStatus, summary: &Summar
     if !summary.segments.is_empty() {
         text.push_str("\n### Segments\n");
         for segment in &summary.segments {
-            let support = if segment.counts_only {
+            let support = if segment.support.total == 0 {
+                "no clear answers".to_owned()
+            } else if segment.counts_only {
                 format!("{} of {}", segment.support.count, segment.support.total)
             } else {
                 percent(segment.support.share)
@@ -460,9 +515,9 @@ pub(crate) fn full_text(results: &Results) -> String {
         text.push_str(&format!(
             "- {}: support {}, neutral {}, oppose {}, mean stance {}, sentiment {}\n",
             line(&point.label),
-            percent(point.bands.support.share),
-            percent(point.bands.neutral.share),
-            percent(point.bands.oppose.share),
+            known(&point.bands.support),
+            known(&point.bands.neutral),
+            known(&point.bands.oppose),
             signed(point.bands.mean_stance),
             signed(point.mean_sentiment),
         ));
@@ -555,11 +610,11 @@ pub(crate) fn full_text(results: &Results) -> String {
     if !results.voices.top.is_empty() {
         let voices = results.voices.top.iter().map(|voice| {
             format!(
-                "- {} replies, {} agree, {} disagree, stance {:+.2}: {}, {}",
+                "- {} replies, {} agree, {} disagree, stance {}: {}, {}",
                 voice.replies,
                 voice.agrees,
                 voice.disagrees,
-                voice.stance,
+                signed(voice.stance),
                 voice.name,
                 voice.occupation
             )
@@ -568,13 +623,14 @@ pub(crate) fn full_text(results: &Results) -> String {
     }
     let r = &results.reliability;
     text.push_str(&format!(
-        "\nReliability: {} of {} people answered, {} of steps failed, mean confidence {}, spread of first answers {:.2}, repeated posts {}, unclear answers {}.\n",
+        "\nReliability: {} of {} people answered, {} of steps failed, mean confidence {}, spread of first answers {}, repeated posts {}, unclear answers {}.\n",
         r.answered,
         r.planned,
         percent(r.failed_call_rate),
         r.mean_confidence
             .map_or_else(|| "no data".to_owned(), |mean| format!("{mean:.2}")),
-        r.baseline_spread,
+        r.baseline_spread
+            .map_or_else(|| "no data".to_owned(), |spread| format!("{spread:.2}")),
         percent(r.repeated_posts),
         r.unclear_answers
     ));

@@ -23,7 +23,7 @@ This page defines each metric, gives its formula and says why it is there.
 | Point | Who is asked | What is recorded |
 |---|---|---|
 | Baseline | Every agent, alone, before any discussion | First reaction, stance, sentiment, emotion, confidence, an answer to each choice and scale outcome |
-| Stability check (optional, on by default) | Every agent, alone, a second time | The same stance question again, with nothing changed |
+| Stability check (optional, on by default) | Every agent, alone, a second time | The whole baseline poll again, with nothing changed. The stance is what is compared |
 | Discussion rounds | The agents active in that round | One action (post, reply, agree, disagree or pass) with stance, sentiment and emotion |
 | Final poll | Every agent, alone, after the last round | Stance, sentiment, emotion, confidence and every outcome, open ones included |
 
@@ -31,14 +31,19 @@ Baseline and final are asked the same way, privately, of everyone. That is what 
 them comparable. Stance is always measured toward one sentence, the proposition, which
 Current derives from your question and shows at the top of the results.
 
-Two cases change which answers the final numbers use, and the results say which one
+Three cases change which answers the final numbers use, and the results say which one
 applied:
 
 | Case | Final numbers come from |
 |---|---|
 | A simulation with 0 rounds | The baseline. There is no discussion and no final poll, so change from baseline and minds changed are not reported. Open outcomes are asked at the baseline |
-| A simulation with 0 rounds in which fewer than half the agents answered | The baseline of those who did. The run is marked as failed |
-| A run in which fewer than half the agents answered the final poll | Each agent's last known view from the discussion. The run is marked as failed, and outcomes that are only measured in the final poll have no result |
+| A simulation with 0 rounds in which fewer than half the agents gave a usable answer | The baseline of those who did. The run is marked as failed |
+| A run in which fewer than half the agents gave a usable answer in the final poll | Each agent's last known view from the discussion. The run is marked as failed, and outcomes that are only measured in the final poll have no result |
+
+An answer is usable when at least one thing in it is clear: the stance, sentiment, emotion,
+confidence, a choice or a scale, or when it has text for an open outcome. An opinion in free
+text alone is not enough. So a run in which no one says clearly where they stand completes
+when their other answers are clear, and shows "no clear answers" for support.
 
 Stance runs from −1 (strongly oppose) to +1 (strongly support). Agents answer with
 labels such as "slightly oppose"; Current maps the labels to numbers. Three bands are
@@ -56,7 +61,9 @@ Agents answer in words, and Current reads them with fixed rules, not with a mode
 answer counts in two cases:
 
 1. It is a copy of one of the allowed values. Capitals, quotes, punctuation and the way an
-   accented letter is typed do not matter. Signs do: "+10%" is not "10%".
+   accented letter is typed do not matter. Signs do, in front and at the end and however the
+   dash is typed: "+10%" is not "10%", and "Grade A−" is not "Grade A". A dot in front of a
+   digit is a decimal point: ".5" is 0.5 and not 5.
 2. It is such a copy with nothing around it but words from a short English list. Before a
    choice these are the words of phrases such as "I would say", "I think", "my final answer
    is" and "I would probably go with". After it they are words such as "probably",
@@ -72,9 +79,18 @@ none, because a sentence can name an option to turn it down. In other languages 
 copies are read, because the lists are English.
 
 Someone whose answer is unclear or incomplete is asked once more, only for the parts that
-are open. What was clear stays as it was. What is unclear after that is recorded as missing,
-left out of the numbers and counted under reliability. A mean without any answers is shown
-as no data, not as 0.
+are open. What was clear stays as it was. What is unclear after that is recorded as missing and
+left out of the numbers. That goes for the stance as for everything else: the person's clear
+answers count, whatever else they left open.
+
+Leaving people out can turn a split into an agreement, so every result says who is behind
+it: how many were asked, how many answers were clear, how many stayed unclear and how many
+people gave no reply at all. When those without a clear answer are at least 10% of the people
+asked, or at least as many as the gap between the first and the second option (for support:
+between support and oppose), a warning names the question.
+
+What is computed from no answers is shown as no answers or no data, not as 0. A change needs
+clear answers on both sides.
 
 Expect these second questions with models that like to explain themselves. An estimate says
 how many calls they can add.
@@ -89,8 +105,8 @@ how many calls they can add.
 | Sentiment | Mean sentiment from −1 to +1, labelled very negative (≤ −0.6), negative (≤ −0.2), mixed (< 0.2), positive (< 0.6) or very positive | How the scenario feels, which can differ from whether people accept it |
 | Tone | Share of agents reporting each emotion: enthusiastic, hopeful, curious, neutral, skeptical, anxious, frustrated, angry | Separates, for example, anxious opposition from angry opposition |
 | Consensus | 1 − standard deviation of stance, limited to 0–1 | Whether the population holds one view |
-| Polarization | 2 · p₊ · p₋ · (μ₊ − μ₋), where p₊ and p₋ are the support and oppose shares and μ₊ and μ₋ their mean stances. 0 when either side is empty | Tells "everyone is lukewarm" apart from "two camps" |
-| Minds changed | Agents whose band in the final poll differs from their baseline band, divided by agents with both answers | How far discussion moved people |
+| Polarization | 2 · p₊ · p₋ · (μ₊ − μ₋), where p₊ and p₋ are the support and oppose shares and μ₊ and μ₋ their mean stances. 0 when either side is empty, and no value when no one took a clear position | Tells "everyone is lukewarm" apart from "two camps" |
+| Minds changed | Agents whose band in the final poll differs from their baseline band, divided by agents with a clear stance both times. Not reported without any | How far discussion moved people |
 | Answer noise | Agents whose band differs between the baseline and the stability check | The change you get with no discussion at all. Minds changed means little unless it exceeds this |
 | Core themes | Four to seven themes. Share is the number of distinct agents who wrote about the theme divided by the number who wrote anything. Lean is the mean stance of those agents | The reasons behind the numbers |
 | Segments | Size, support, sentiment and most chosen option for each segment. Segments under 10 agents show counts, not percentages | Who differs |
@@ -117,7 +133,8 @@ comparison view reports the difference in support and in each shared choice opti
 `Δ = p_B − p_A`, with a 95% interval, and lists every part of the setup that differs.
 Seeds are listed separately, because two runs are expected to have different ones.
 
-When a side is not a final poll, the comparison says what its numbers are: the last round
+When no one gave a clear answer on one side, there is no difference to report. When a side is
+not a final poll, the comparison says what its numbers are: the last round
 of discussion or the first answers. Only the final polls of two completed runs with the same
 setup show how much results vary from run to run.
 
@@ -145,13 +162,16 @@ Each result carries a reliability section:
 - mean confidence reported by agents;
 - stance changes that agents gave no reason for, which Current discards and counts;
 - answers that stayed unclear after asking twice, see
-  [How answers are read](#how-answers-are-read);
+  [How answers are read](#how-answers-are-read). A warning for the run as a whole comes when
+  they are more than 5% of the questions in the private polls, and one for each question
+  whose reading they could change;
 - answers that equal the format example shown in the prompt, which means the model
   copied the example instead of answering. A high share makes the result unusable and
   is flagged;
 - variety warnings: a baseline with almost no spread in stance (standard deviation
   under 0.15), 95% or more of agents picking the same option, or more than 20% of posts
-  being near copies of earlier posts;
+  being near copies of earlier posts. The first two are not raised for a question that has a
+  warning about missing answers;
 - a warning when minds changed is no larger than answer noise, when coverage is low,
   when many steps failed, or when the themes or the written report could not be
   produced.

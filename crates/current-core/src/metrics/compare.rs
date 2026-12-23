@@ -3,8 +3,8 @@
 use super::{
     stats::newcombe,
     types::{
-        Comparison, Decision, DecisionDelta, FactorDifference, FinalSource, OptionDelta, Results,
-        SeedPair, Share, ShareDelta,
+        Comparison, Decision, DecisionDelta, FactorDifference, FinalSource, OptionDelta,
+        ResponsesPair, Results, SeedPair, Share, ShareDelta,
     },
 };
 use crate::{
@@ -20,44 +20,49 @@ pub fn compare(a: (&Simulation, &Results), b: (&Simulation, &Results)) -> Compar
         other_differences.push("Order of factors".to_owned());
     }
     let support = delta(a.1.support.latest.support, b.1.support.latest.support);
-    let decisions =
-        a.1.decisions
-            .iter()
-            .filter_map(|decision| {
-                let Decision::Choice {
-                    prompt, options, ..
-                } = decision
-                else {
-                    return None;
-                };
-                let theirs = b.1.decisions.iter().find_map(|other| match other {
-                    Decision::Choice {
-                        prompt: other,
-                        options,
-                        ..
-                    } if same(prompt, other) => Some(options),
-                    _ => None,
-                })?;
-                let options: Vec<OptionDelta> = options
-                    .iter()
-                    .filter_map(|mine| {
-                        let other = theirs.iter().find(|o| same(&o.option, &mine.option))?;
-                        let answered = |share: &Share| share.total > 0;
-                        Some(OptionDelta {
-                            option: mine.option.clone(),
-                            change: delta(
-                                mine.latest.filter(answered)?,
-                                other.latest.filter(answered)?,
-                            ),
-                        })
-                    })
-                    .collect();
-                (!options.is_empty()).then(|| DecisionDelta {
-                    prompt: prompt.clone(),
+    let decisions = a
+        .1
+        .decisions
+        .iter()
+        .filter_map(|decision| {
+            let Decision::Choice {
+                prompt,
+                options,
+                responses,
+                ..
+            } = decision
+            else {
+                return None;
+            };
+            let (theirs, their_responses) = b.1.decisions.iter().find_map(|other| match other {
+                Decision::Choice {
+                    prompt: other,
                     options,
+                    responses,
+                    ..
+                } if same(prompt, other) => Some((options, responses)),
+                _ => None,
+            })?;
+            let options: Vec<OptionDelta> = options
+                .iter()
+                .filter_map(|mine| {
+                    let other = theirs.iter().find(|o| same(&o.option, &mine.option))?;
+                    Some(OptionDelta {
+                        option: mine.option.clone(),
+                        change: delta(mine.latest?, other.latest?),
+                    })
                 })
+                .collect();
+            (!options.is_empty()).then(|| DecisionDelta {
+                prompt: prompt.clone(),
+                options,
+                responses: ResponsesPair {
+                    a: *responses,
+                    b: *their_responses,
+                },
             })
-            .collect();
+        })
+        .collect();
     let (mine, theirs) = (a.1, b.1);
     let polled = [mine, theirs].map(|results| results.final_source == FinalSource::Poll);
     let finished = [mine, theirs].map(|results| results.status == SimulationStatus::Completed);
@@ -73,6 +78,8 @@ pub fn compare(a: (&Simulation, &Results), b: (&Simulation, &Results)) -> Compar
         "Several factors differ. Change one at a time to see what each does."
     } else if mine.final_source != theirs.final_source {
         "One factor differs, but the two sides were measured at different points, so the difference cannot be put down to it."
+    } else if support.delta.is_none() {
+        "One factor differs, but no one took a clear position on one side, so support cannot be compared."
     } else if support.clear {
         "One factor differs, and the difference in support is larger than chance alone would explain."
     } else {
@@ -110,6 +117,10 @@ pub fn compare(a: (&Simulation, &Results), b: (&Simulation, &Results)) -> Compar
             b: b.0.config.seed,
         },
         support,
+        support_responses: ResponsesPair {
+            a: Some(a.1.support.responses),
+            b: Some(b.1.support.responses),
+        },
         decisions,
         note,
     }
@@ -129,23 +140,21 @@ fn same(a: &str, b: &str) -> bool {
     one_line(a) == one_line(b)
 }
 
+/// `b - a` with its interval. A side without anyone behind it gives no difference.
 fn delta(a: Share, b: Share) -> ShareDelta {
     let pair = |share: Share| (f64::from(share.count), f64::from(share.total));
-    let (low, high) = newcombe(pair(b), pair(a));
-    let exact = |share: Share| {
-        if share.total == 0 {
-            0.0
-        } else {
-            f64::from(share.count) / f64::from(share.total)
-        }
-    };
+    let exact = |share: Share| f64::from(share.count) / f64::from(share.total);
+    let known = (a.total > 0 && b.total > 0).then(|| {
+        let (low, high) = newcombe(pair(b), pair(a));
+        (exact(b) - exact(a), low, high)
+    });
     ShareDelta {
         a,
         b,
-        delta: round_to(exact(b) - exact(a), 4),
-        low: round_to(low, 4),
-        high: round_to(high, 4),
-        clear: low > 0.0 || high < 0.0,
+        delta: known.map(|(delta, ..)| round_to(delta, 4)),
+        low: known.map(|(_, low, _)| round_to(low, 4)),
+        high: known.map(|(.., high)| round_to(high, 4)),
+        clear: known.is_some_and(|(_, low, high)| low > 0.0 || high < 0.0),
     }
 }
 
@@ -289,10 +298,15 @@ mod tests {
         let change = delta(share(12, 24), share(18, 24));
         assert_eq!(
             (change.delta, change.low, change.high),
-            (0.25, -0.0222, 0.4767)
+            (Some(0.25), Some(-0.0222), Some(0.4767))
         );
         assert!(!change.clear);
-        assert!(!delta(share(0, 0), share(5, 5)).clear);
+        // Nothing can differ from no answers.
+        for (a, b) in [((0, 0), (5, 5)), ((5, 5), (0, 0)), ((0, 0), (0, 0))] {
+            let none = delta(share(a.0, a.1), share(b.0, b.1));
+            assert_eq!((none.delta, none.low, none.high), (None, None, None));
+            assert!(!none.clear);
+        }
     }
 
     #[test]
@@ -307,8 +321,9 @@ mod tests {
             ((10, 10), (10, 10), -0.2775, 0.2775, false),
         ] {
             let change = delta(share(a.0, a.1), share(b.0, b.1));
-            assert!((change.low - low).abs() < 2e-4, "{a:?} {b:?} {change:?}");
-            assert!((change.high - high).abs() < 2e-4, "{a:?} {b:?} {change:?}");
+            let (found_low, found_high) = (change.low.unwrap(), change.high.unwrap());
+            assert!((found_low - low).abs() < 2e-4, "{a:?} {b:?} {change:?}");
+            assert!((found_high - high).abs() < 2e-4, "{a:?} {b:?} {change:?}");
             assert_eq!(change.clear, clear, "{a:?} {b:?}");
         }
     }

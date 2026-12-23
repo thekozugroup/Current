@@ -626,8 +626,9 @@ pub struct AgentState {
     pub stage: Stage,
     /// 0 before the discussion. The final answer carries the number of the last round.
     pub round: u32,
-    /// View of the proposition, -1 (against) to 1 (for).
-    pub stance: f64,
+    /// View of the proposition, -1 (against) to 1 (for). Null when they never took a clear
+    /// position.
+    pub stance: Option<f64>,
     /// Mood, -1 (negative) to 1 (positive). Null when no answer could be read.
     pub sentiment: Option<f64>,
     /// Main emotion. Null when no answer could be read.

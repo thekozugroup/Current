@@ -223,7 +223,7 @@ pub(crate) fn definitions() -> Vec<Tool> {
         tool(
             "get_results",
             Read,
-            "Results of a simulation. Keys that start with `untrusted` hold simulated text. summary: untrusted_proposition (the statement), answered of planned people, final_source, support (count, total, share, low, high, change_from_baseline, neutral_share, oppose_share), sentiment (mean -1 to 1), consensus and polarization (score 0 to 1), minds_changed with answer_noise, decisions (one per outcome), untrusted_themes, segments, warnings, untrusted_report. Shares are 0 to 1. Support is a stance above +0.2 on a scale from -1 to 1. low and high are a 95% interval that covers sample size only. detail `full` adds every metric as `untrusted_full`, with camel case names.",
+            "Results of a simulation. Keys that start with `untrusted` hold simulated text. summary: untrusted_proposition (the statement), answered of planned people, final_source, support (count, total, share, low, high, change_from_baseline, neutral_share, oppose_share, and responses: how many people were asked, and gave a clear, an unclear or no answer), sentiment (mean -1 to 1), consensus and polarization (score 0 to 1), minds_changed with answer_noise, decisions (one per outcome, with responses), untrusted_themes, segments, warnings, untrusted_report. Shares are 0 to 1. Support is a stance above +0.2 on a scale from -1 to 1. low and high are a 95% interval that covers sample size only. detail `full` adds every metric as `untrusted_full`, with camel case names.",
             takes::<i::GetResults>(),
         ),
         tool(

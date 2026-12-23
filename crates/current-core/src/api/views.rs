@@ -154,7 +154,7 @@ struct Poster<'a> {
     agents: HashMap<&'a str, &'a Agent>,
     posts: HashMap<&'a str, &'a Post>,
     received: HashMap<&'a str, Received>,
-    stances: HashMap<(&'a str, u32), f64>,
+    stances: HashMap<(&'a str, u32), Option<f64>>,
 }
 
 impl<'a> Poster<'a> {
@@ -193,7 +193,7 @@ impl<'a> Poster<'a> {
                 .stances
                 .get(&(post.agent_id.as_str(), post.round))
                 .copied()
-                .unwrap_or_default(),
+                .flatten(),
             parent: post
                 .parent_id
                 .as_deref()

@@ -28,7 +28,7 @@ fn state(id: usize, stage: Stage, round: u32, stance: f64) -> AgentState {
         agent_id: format!("a{id}"),
         stage,
         round,
-        stance,
+        stance: Some(stance),
         sentiment: Some(stance),
         emotion: Some(Emotion::Neutral),
         confidence: Some(0.6),
@@ -136,22 +136,22 @@ fn support_bands_and_change() {
 #[test]
 fn polarization_measures_two_camps() {
     let score = |stances: &[f64]| run(&data(stances, stances)).polarization.score;
-    assert_eq!(score(&[1.0, 1.0, -1.0, -1.0]), 1.0);
-    assert_eq!(score(&[0.5, 0.5, -0.5, -0.5]), 0.5);
-    assert_eq!(score(&[1.0, 1.0, 1.0, 1.0]), 0.0);
-    assert_eq!(score(&[0.0; 4]), 0.0);
+    assert_eq!(score(&[1.0, 1.0, -1.0, -1.0]), Some(1.0));
+    assert_eq!(score(&[0.5, 0.5, -0.5, -0.5]), Some(0.5));
+    assert_eq!(score(&[1.0, 1.0, 1.0, 1.0]), Some(0.0));
+    assert_eq!(score(&[0.0; 4]), Some(0.0));
     // One loud opponent among nine supporters is not two camps.
     let mut lone = vec![1.0; 9];
     lone.push(-1.0);
-    assert_eq!(score(&lone), 0.36);
+    assert_eq!(score(&lone), Some(0.36));
 }
 
 #[test]
 fn consensus_is_one_minus_the_spread() {
     let score = |stances: &[f64]| run(&data(stances, stances)).consensus.score;
-    assert_eq!(score(&[1.0, -1.0]), 0.0);
-    assert_eq!(score(&[0.3, 0.3, 0.3]), 1.0);
-    assert_eq!(score(&[0.5, -0.5]), 0.5);
+    assert_eq!(score(&[1.0, -1.0]), Some(0.0));
+    assert_eq!(score(&[0.3, 0.3, 0.3]), Some(1.0));
+    assert_eq!(score(&[0.5, -0.5]), Some(0.5));
 }
 
 #[test]
@@ -349,7 +349,7 @@ fn themes_count_people_not_posts() {
         (themes.items[1].posts, themes.items[1].quotes.len()),
         (3, 1)
     );
-    assert_eq!(themes.other_posts, 1);
+    assert_eq!(themes.other_posts, Some(1));
 }
 
 #[test]
@@ -406,7 +406,10 @@ fn one_agent() {
         (r.support.latest.support.share, r.support.change),
         (1.0, Some(1.0))
     );
-    assert_eq!((r.consensus.score, r.polarization.score), (1.0, 0.0));
+    assert_eq!(
+        (r.consensus.score, r.polarization.score),
+        (Some(1.0), Some(0.0))
+    );
     assert!(r.consensus.note.is_some());
     assert!(!kinds(&r).contains(&WarningKind::LowSpread));
 }
@@ -544,19 +547,19 @@ fn values_no_one_gave_are_left_out() {
         .find(|e| e.emotion == Emotion::Angry);
     let share = angry.unwrap().share;
     assert_eq!((share.count, share.total), (1, 1));
-    // 9 of 4 x (4 + 3 + 4) questions.
+    // 9 of 4 x (4 + 4) questions. Those of the round do not water it down.
     assert_eq!(r.reliability.unclear_answers, 9);
     let text = &r
         .reliability
         .warnings
         .iter()
         .find(|w| w.kind == WarningKind::UnclearAnswers);
-    assert!(text.unwrap().message.starts_with("9 of 44 questions"));
+    assert!(text.unwrap().message.starts_with("9 of 32 questions"));
     d.states
         .iter_mut()
         .filter(|s| s.agent_id != "a1")
         .for_each(|s| s.unclear.clear());
-    d.states.iter_mut().for_each(|s| s.unclear.truncate(2));
+    d.states.iter_mut().for_each(|s| s.unclear.truncate(1));
     assert!(!kinds(&run(&d)).contains(&WarningKind::UnclearAnswers));
 }
 
@@ -771,9 +774,12 @@ fn decreases_can_be_clear() {
     few.push(1.0);
     let s = || crate::model::test_simulation();
     let down = compare((&s(), &one(&many)), (&s(), &one(&few)));
-    assert!(down.support.clear && down.support.high < 0.0, "{down:?}");
+    assert!(
+        down.support.clear && down.support.high < Some(0.0),
+        "{down:?}"
+    );
     let up = compare((&s(), &one(&few)), (&s(), &one(&many)));
-    assert!(up.support.clear && up.support.low > 0.0, "{up:?}");
+    assert!(up.support.clear && up.support.low > Some(0.0), "{up:?}");
 }
 
 #[test]
@@ -864,4 +870,315 @@ fn reliability_warns_about_weak_runs() {
             WarningKind::MissingAnalysis,
         ]
     );
+}
+
+/// `people` who chose from "Yes" and "No" in the last poll: so many of each, then so many
+/// without a clear answer, then so many without a reply.
+fn split(yes: usize, no: usize, unclear: usize, silent: usize) -> RunData {
+    let people = yes + no + unclear + silent;
+    let stances: Vec<f64> = (0..people).map(|i| [1.0, 0.0, -1.0][i % 3]).collect();
+    let mut d = data(&stances, &stances);
+    d.config.outcomes = vec![Outcome {
+        id: "buy".into(),
+        prompt: "Buy?".into(),
+        options: vec!["Yes".into(), "No".into()],
+        ..Outcome::default()
+    }];
+    for i in 0..silent {
+        d.issues.push(Issue {
+            phase: Phase::Final,
+            round: None,
+            agent_id: Some(format!("a{}", people - 1 - i)),
+            message: "No".into(),
+            remote_text: None,
+        });
+    }
+    d.states.retain(|s| {
+        s.stage != Stage::Final || s.agent_id[1..].parse::<usize>().unwrap() < people - silent
+    });
+    for s in &mut d.states {
+        let i: usize = s.agent_id[1..].parse().unwrap();
+        let answer = match s.stage {
+            Stage::Baseline => "No",
+            Stage::Final if i < yes => "Yes",
+            Stage::Final if i < yes + no => "No",
+            Stage::Final => {
+                s.unclear = vec!["buy".into()];
+                continue;
+            }
+            _ => continue,
+        };
+        s.answers = BTreeMap::from([("buy".into(), Answer::Choice(answer.into()))]);
+    }
+    d
+}
+
+fn missing(results: &Results) -> Vec<(Option<&str>, &str)> {
+    results
+        .reliability
+        .warnings
+        .iter()
+        .filter(|w| w.kind == WarningKind::MissingAnswers)
+        .map(|w| (w.outcome_id.as_deref(), w.message.as_str()))
+        .collect()
+}
+
+#[test]
+fn people_without_a_clear_answer_are_counted_beside_the_number() {
+    let r = run(&split(13, 0, 9, 2));
+    let Decision::Choice {
+        options,
+        responses,
+        baseline_responses,
+        ..
+    } = &r.decisions[0]
+    else {
+        panic!()
+    };
+    // The share keeps its meaning.
+    let yes = options[0].latest.unwrap();
+    assert_eq!((yes.count, yes.total, yes.share), (13, 13, 1.0));
+    let last = Responses {
+        asked: 24,
+        clear: 13,
+        unclear: 9,
+        no_reply: 2,
+    };
+    assert_eq!(*responses, Some(last));
+    let first = Responses {
+        asked: 24,
+        clear: 24,
+        ..Responses::default()
+    };
+    assert_eq!(*baseline_responses, Some(first));
+    assert_eq!(
+        (r.support.responses.clear, r.support.responses.no_reply),
+        (22, 2)
+    );
+    assert_eq!(r.support.baseline_responses, first);
+    assert_eq!(
+        missing(&r)[1..],
+        [(
+            Some("buy"),
+            "11 of 24 people gave no clear answer to “Buy?”. They are left out of the shares, so the real split may differ."
+        )]
+    );
+    // As many support as oppose the statement, so two people could tip it.
+    assert_eq!(missing(&r)[0].0, None);
+    assert!(!kinds(&r).contains(&WarningKind::NearUnanimous));
+    let short = headline(&r);
+    assert_eq!(short.top_decision_responses, Some(last));
+    assert_eq!(short.support_responses, Some(r.support.responses));
+
+    let export = crate::report::export::markdown(&crate::model::test_simulation(), &r);
+    assert!(
+        export.contains(
+            "Answers in the final poll: 24 asked, 13 clear, 9 unclear, 2 without a reply. First answers: 24 asked, 24 clear, 0 unclear, 0 without a reply."
+        ),
+        "{export}"
+    );
+    // With everyone's clear answer, agreement is worth a warning again.
+    let r = run(&split(24, 0, 0, 0));
+    assert!(missing(&r).is_empty());
+    assert!(kinds(&r).contains(&WarningKind::NearUnanimous));
+}
+
+#[test]
+fn missing_answers_matter_from_a_tenth_or_from_the_lead_on() {
+    for (yes, no, unclear, silent, warned) in [
+        (18, 0, 1, 1, true),
+        (19, 0, 1, 0, false),
+        (19, 0, 0, 1, false),
+        (20, 19, 1, 0, true),
+        (21, 18, 1, 0, false),
+        (20, 18, 1, 1, true),
+        (18, 20, 1, 1, true),
+        (15, 15, 0, 0, false),
+    ] {
+        let r = run(&split(yes, no, unclear, silent));
+        let found = missing(&r).iter().any(|(id, _)| *id == Some("buy"));
+        assert_eq!(found, warned, "{yes} {no} {unclear} {silent}");
+    }
+}
+
+#[test]
+fn an_unclear_position_warns_about_the_statement() {
+    let mut d = data(&[1.0; 6], &[1.0; 6]);
+    for s in &mut d.states {
+        if s.agent_id == "a0" {
+            s.stance = None;
+            s.unclear = vec!["stance".into()];
+        }
+    }
+    let r = run(&d);
+    assert_eq!(r.answered, 6);
+    assert_eq!(
+        (r.support.responses.clear, r.support.responses.unclear),
+        (5, 1)
+    );
+    assert_eq!(
+        missing(&r),
+        [(
+            None,
+            "1 of 6 people gave no clear answer on whether they support the statement. They are left out of the shares, so the real split may differ."
+        )]
+    );
+    // What the others share says nothing about how alike all of them are.
+    assert!(!kinds(&r).contains(&WarningKind::LowSpread));
+    assert_eq!(r.consensus.note, None);
+}
+
+#[test]
+fn long_runs_do_not_hide_unclear_answers() {
+    let mut d = split(10, 0, 30, 0);
+    let round: Vec<AgentState> = (d.states.iter())
+        .filter(|s| s.stage == Stage::Round)
+        .cloned()
+        .collect();
+    for number in 2..=20 {
+        d.states.extend(round.iter().cloned().map(|mut s| {
+            s.round = number;
+            s.action = Action::Post;
+            s
+        }));
+    }
+    d.config.rounds = 20;
+    assert!(kinds(&run(&d)).contains(&WarningKind::UnclearAnswers));
+}
+
+#[test]
+fn nothing_is_made_from_no_answers() {
+    // No one took a position before the discussion, everyone does after it.
+    let mut d = with_outcomes();
+    for s in d.states.iter_mut().filter(|s| s.stage == Stage::Baseline) {
+        s.stance = None;
+        s.answers.clear();
+    }
+    d.posts = vec![post("p0", 0, 0, None, None), post("p1", 0, 1, None, None)];
+    let r = run(&d);
+    assert_eq!(r.support.latest.support.count, 3);
+    assert_eq!(
+        (r.support.change, headline(&r).support_change),
+        (None, None)
+    );
+    assert_eq!(
+        (r.minds_changed.as_ref(), r.reliability.baseline_spread),
+        (None, None)
+    );
+    assert!(r.segments.iter().all(|s| s.support_change.is_none()));
+    let Decision::Choice { options, .. } = &r.decisions[0] else {
+        panic!()
+    };
+    assert!(
+        options
+            .iter()
+            .all(|o| o.change.is_none() && o.latest.is_some())
+    );
+    let Decision::Scale { mean, change, .. } = &r.decisions[1] else {
+        panic!()
+    };
+    assert!(mean.is_some() && change.is_none());
+    // Posts that were never sorted are not "0 other posts".
+    assert_eq!(r.themes.other_posts, None);
+    let export = crate::report::export::markdown(&crate::model::test_simulation(), &r);
+    for line in [
+        "| Change in support | no answers | |",
+        "| Minds changed | no answers | |",
+        "| Start | no answers | no answers | no answers |",
+        "Posts were not sorted into themes.",
+    ] {
+        assert!(export.contains(line), "{line}: {export}");
+    }
+
+    // The other way round, and with a quote from before anyone was clear.
+    for s in &mut d.states {
+        s.stance = None;
+        s.answers.clear();
+    }
+    d.themes = vec![Theme {
+        id: "t".into(),
+        title: "T".into(),
+        summary: String::new(),
+    }];
+    d.posts[1].theme_id = Some("t".into());
+    d.reactions = vec![Reaction {
+        agent_id: "a1".into(),
+        post_id: "p1".into(),
+        round: 1,
+        kind: ReactionKind::Agree,
+    }];
+    let r = run(&d);
+    assert_eq!(r.themes.other_posts, Some(1));
+    assert_eq!(r.themes.items[0].quotes[0].stance, None);
+    assert_eq!(r.voices.top[0].stance, None);
+    assert_eq!(r.voices.gap, None);
+    for score in [&r.consensus, &r.polarization] {
+        assert_eq!(
+            (score.score, score.label.as_str()),
+            (None, "No clear answers")
+        );
+        assert_eq!(score.note, None);
+    }
+    let export = crate::report::export::markdown(&crate::model::test_simulation(), &r);
+    for line in [
+        "| Support | no clear answers |  |",
+        "| Consensus | No clear answers | |",
+        "| Yes | no clear answers |  | no answers |",
+    ] {
+        assert!(export.contains(line), "{line}: {export}");
+    }
+    let one = data(&[1.0; 4], &[1.0; 4]);
+    let s = crate::model::test_simulation;
+    let both = compare((&s(), &run(&one)), (&s(), &r));
+    assert_eq!(both.support.delta, None);
+    assert_eq!(both.support_responses.b, Some(r.support.responses));
+    let mut other = s();
+    other.config.factors = vec![crate::model::Factor {
+        name: "Price".into(),
+        ..Default::default()
+    }];
+    let note = compare((&other, &run(&one)), (&s(), &r)).note;
+    assert!(note.contains("cannot be compared"), "{note}");
+}
+
+#[test]
+fn segments_have_no_change_without_a_discussion() {
+    let mut d = with_outcomes();
+    d.config.rounds = 0;
+    d.states.retain(|s| s.stage == Stage::Baseline);
+    let r = run(&d);
+    assert_eq!(r.final_source, FinalSource::Baseline);
+    assert!(r.segments.iter().all(|s| s.bands.support.total == 2));
+    assert!(r.segments.iter().all(|s| s.support_change.is_none()));
+}
+
+#[test]
+fn a_round_without_anyone_online_has_no_participation() {
+    let mut d = data(&[0.5; 3], &[0.5; 3]);
+    for s in d.states.iter_mut().filter(|s| s.stage == Stage::Round) {
+        s.action = Action::Idle;
+    }
+    let r = run(&d);
+    assert_eq!(r.engagement.rounds[0].participation, None);
+    assert_eq!(r.engagement.participation, None);
+}
+
+#[test]
+fn a_poll_counts_with_any_clear_answer() {
+    let mut d = data(&[0.5; 4], &[0.5; 4]);
+    for s in d.states.iter_mut().filter(|s| s.stage == Stage::Final) {
+        (s.stance, s.sentiment, s.emotion, s.confidence) = (None, None, None, None);
+        s.reason = "Hm.".into();
+    }
+    assert_eq!(run(&d).final_source, FinalSource::LastRound);
+    // An open answer, a mood: two of four are enough.
+    d.open_answers = vec![OpenAnswer {
+        outcome_id: "why".into(),
+        agent_id: "a0".into(),
+        text: "Because.".into(),
+        group: None,
+    }];
+    d.states.last_mut().unwrap().sentiment = Some(0.0);
+    let r = run(&d);
+    assert_eq!((r.final_source, r.answered), (FinalSource::Poll, 2));
 }

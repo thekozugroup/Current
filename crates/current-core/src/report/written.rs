@@ -5,7 +5,11 @@ use std::fmt::Write as _;
 
 use serde_json::Value;
 
-use super::{Finding, Report, export::percent, themes::note};
+use super::{
+    Finding, Report,
+    export::{counts, share},
+    themes::note,
+};
 use crate::{
     engine::{
         Run, STEADY, Stop,
@@ -57,26 +61,44 @@ fn quotes(results: &Results) -> Vec<Quote> {
 /// The numbers in words, for the model.
 fn digest(proposition: &str, r: &Results) -> String {
     let mut text = String::new();
-    let of = |share: &metrics::Share| format!("{} of {}", share.count, share.total);
-    let bands = &r.support.latest;
+    let of = |share: &metrics::Share| match share.total {
+        0 => "no clear answers".to_owned(),
+        total => format!("{} of {total}", share.count),
+    };
+    let positions = |bands: &metrics::Bands, verbs: [&str; 3]| {
+        if bands.support.total == 0 {
+            return "no one took a clear position.".to_owned();
+        }
+        let [support, neutral, oppose] = verbs;
+        format!(
+            "{} {support} it, {} {neutral}, {} {oppose} it.",
+            of(&bands.support),
+            of(&bands.neutral),
+            of(&bands.oppose)
+        )
+    };
     let _ = writeln!(
         text,
-        "Statement: {}\nAt the end: {} support it, {} are neutral, {} oppose it.",
+        "Statement: {}\nAt the end: {}",
         quoted(proposition, 300),
-        of(&bands.support),
-        of(&bands.neutral),
-        of(&bands.oppose)
+        positions(&r.support.latest, ["support", "are neutral", "oppose"])
     );
+    // Only where it matters, so that a full poll does not cost words.
+    let behind = |responses: &metrics::Responses| match responses.missing() {
+        0 => String::new(),
+        _ => format!(" People behind this: {}.", counts(responses)),
+    };
+    if r.support.responses.missing() > 0 {
+        let _ = writeln!(text, "{}", behind(&r.support.responses).trim_start());
+    }
     if r.final_source != FinalSource::Baseline {
         let first = &r.support.baseline;
         let _ = writeln!(
             text,
-            "At the start: {} supported it, {} were neutral, {} opposed it.",
-            of(&first.support),
-            of(&first.neutral),
-            of(&first.oppose)
+            "At the start: {}",
+            positions(first, ["supported", "were neutral", "opposed"])
         );
-        let mut before = first.support.share;
+        let mut before = &first.support;
         for point in r.opinion.iter().filter(|p| p.stage == Stage::Round) {
             if !point.events.is_empty() {
                 let _ = writeln!(
@@ -84,11 +106,11 @@ fn digest(proposition: &str, r: &Results) -> String {
                     "Round {}: news {}. Support went from {} to {} in that round.",
                     point.round,
                     quoted(&point.events.join(" "), 240),
-                    percent(before),
-                    percent(point.bands.support.share)
+                    share(before),
+                    share(&point.bands.support)
                 );
             }
-            before = point.bands.support.share;
+            before = &point.bands.support;
         }
     }
     let _ = writeln!(
@@ -117,7 +139,10 @@ fn digest(proposition: &str, r: &Results) -> String {
     for decision in &r.decisions {
         match decision {
             Decision::Choice {
-                prompt, options, ..
+                prompt,
+                options,
+                responses,
+                ..
             } => {
                 let options: Vec<String> = options
                     .iter()
@@ -133,9 +158,10 @@ fn digest(proposition: &str, r: &Results) -> String {
                 if !options.is_empty() {
                     let _ = writeln!(
                         text,
-                        "Asked {}: {}.",
+                        "Asked {}: {}.{}",
                         quoted(prompt, 1000),
-                        options.join("; ")
+                        options.join("; "),
+                        responses.as_ref().map(behind).unwrap_or_default()
                     );
                 }
             }
@@ -145,13 +171,15 @@ fn digest(proposition: &str, r: &Results) -> String {
                 max,
                 mean: Some(mean),
                 baseline_mean,
+                responses,
                 ..
             } => {
                 let _ = writeln!(
                     text,
-                    "Asked {} from {min} to {max}: mean {mean}, first {}.",
+                    "Asked {} from {min} to {max}: mean {mean}, first {}.{}",
                     quoted(prompt, 1000),
-                    baseline_mean.map_or_else(|| "unknown".to_owned(), |mean| mean.to_string())
+                    baseline_mean.map_or_else(|| "unknown".to_owned(), |mean| mean.to_string()),
+                    responses.as_ref().map(behind).unwrap_or_default()
                 );
             }
             Decision::Scale { .. } => {}
@@ -317,7 +345,7 @@ mod tests {
             text: "Fine.".into(),
             post_id: Some("x".into()),
             round: Some(1),
-            stance: 0.5,
+            stance: Some(0.5),
         }];
         let report = read(
             &json!({

@@ -214,6 +214,15 @@ async fn a_revision_counts_changes_to_name_and_setup() {
         "running"
     );
     assert_eq!(lab.wait(&id).await["status"], "completed");
+    // The start changes the setup only when it draws the seed.
+    assert_eq!(revision(&get().await), now);
+    let mut config = lab.config();
+    config["seed"] = json!(null);
+    let id = lab.create(config).await;
+    lab.finish(&id).await;
+    let after = lab.call("simulations/get", json!({"id": id})).await;
+    assert!(after["config"]["seed"].is_number());
+    assert_eq!(revision(&after), 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]

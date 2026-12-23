@@ -25,6 +25,45 @@ pub struct Share {
     pub high: f64,
 }
 
+impl Share {
+    /// The share, or `None` when there is no one it could be a share of.
+    pub fn known(&self) -> Option<f64> {
+        (self.total > 0).then_some(self.share)
+    }
+}
+
+/// What came back from the people who were asked a question. `clear`, `unclear` and
+/// `no_reply` add up to `asked`. Shares and means cover the clear answers only.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Responses {
+    /// People who were asked.
+    pub asked: u32,
+    /// Those whose answer could be read.
+    pub clear: u32,
+    /// Those who replied, but gave no clear answer to this question, even when asked twice.
+    pub unclear: u32,
+    /// Those without a reply, or with one that could not be read at all.
+    pub no_reply: u32,
+}
+
+impl Responses {
+    /// People without a clear answer.
+    pub fn missing(&self) -> u32 {
+        self.unclear + self.no_reply
+    }
+}
+
+/// [`Responses`] in the two simulations of a comparison. Null where a side has no result.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ResponsesPair {
+    /// First simulation.
+    pub a: Option<Responses>,
+    /// Second simulation.
+    pub b: Option<Responses>,
+}
+
 /// Where the final numbers come from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -60,8 +99,13 @@ pub struct Support {
     /// First view, before discussion.
     pub baseline: Bands,
     /// Change in the support share, for example 0.12 for 12 points more. Null without
-    /// a discussion.
+    /// a discussion, or when no one gave a clear answer at the start or at the end.
     pub change: Option<f64>,
+    /// How many of the people asked are behind `latest`. After a discussion without a
+    /// final poll, someone counts as clear when they ever took a clear position.
+    pub responses: Responses,
+    /// The same for `baseline`.
+    pub baseline_responses: Responses,
 }
 
 /// One point of the opinion chart.
@@ -94,7 +138,8 @@ pub struct OptionResult {
     pub latest: Option<Share>,
     /// First share.
     pub baseline: Share,
-    /// Difference. Null without a discussion or a final share.
+    /// Difference. Null without a discussion or a final share, or when no one gave a clear
+    /// answer on one side.
     pub change: Option<f64>,
 }
 
@@ -141,8 +186,8 @@ pub struct Quote {
     pub post_id: Option<String>,
     /// Round of the post. Null for private answers.
     pub round: Option<u32>,
-    /// The speaker's stance at the time.
-    pub stance: f64,
+    /// The speaker's stance at the time. Null when they had not taken a clear one.
+    pub stance: Option<f64>,
 }
 
 /// Similar answers to an open question.
@@ -178,6 +223,11 @@ pub enum Decision {
         top: Option<String>,
         /// By segment. Empty without segments.
         segments: Vec<SegmentAnswer>,
+        /// How many of the people asked are behind the final numbers. Null when there was no
+        /// poll that asked this and gives the result.
+        responses: Option<Responses>,
+        /// The same for the first answers.
+        baseline_responses: Option<Responses>,
     },
     /// Result of a `scale`.
     Scale {
@@ -207,6 +257,11 @@ pub enum Decision {
         distribution: Vec<Bin>,
         /// By segment. Empty without segments.
         segments: Vec<SegmentAnswer>,
+        /// How many of the people asked are behind the final numbers. Null when there was no
+        /// poll that asked this and gives the result.
+        responses: Option<Responses>,
+        /// The same for the first answers.
+        baseline_responses: Option<Responses>,
     },
     /// Result of an `open` question.
     Open {
@@ -220,6 +275,12 @@ pub enum Decision {
         groups: Vec<AnswerGroup>,
         /// Answers that fit no group. All of them when grouping did not run.
         ungrouped: Vec<Quote>,
+        /// How many of the people asked are behind the final numbers. Null when there was no
+        /// poll that asked this and gives the result.
+        responses: Option<Responses>,
+        /// The same for the first answers. Null after a discussion, because only the
+        /// last poll asks open questions.
+        baseline_responses: Option<Responses>,
     },
 }
 
@@ -252,9 +313,9 @@ pub struct Sentiment {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Score {
-    /// Value, 0 to 1.
-    pub score: f64,
-    /// Short label.
+    /// Value, 0 to 1. Null when no one took a clear position.
+    pub score: Option<f64>,
+    /// Short label. `No clear answers` without a value.
     pub label: String,
     /// How to read it, when it needs care.
     pub note: Option<String>,
@@ -319,8 +380,8 @@ pub struct ThemeResult {
 pub struct Themes {
     /// Largest first.
     pub items: Vec<ThemeResult>,
-    /// Posts that fit no theme, shown as "Other".
-    pub other_posts: u32,
+    /// Posts that fit no theme, shown as "Other". Null when posts were not sorted.
+    pub other_posts: Option<u32>,
 }
 
 /// A segment's most chosen option.
@@ -343,11 +404,12 @@ pub struct SegmentResult {
     pub id: String,
     /// Name.
     pub name: String,
-    /// Agents in it.
+    /// Agents in it who are behind the final numbers.
     pub size: u32,
     /// Final view.
     pub bands: Bands,
-    /// Change in support. Null without a discussion.
+    /// Change in support. Null without a discussion, or when no one in the segment gave a
+    /// clear answer at the start or at the end.
     pub support_change: Option<f64>,
     /// Final mean sentiment. Null when no one gave a clear answer.
     pub sentiment: Option<f64>,
@@ -377,8 +439,8 @@ pub struct Voice {
     pub agrees: u32,
     /// Disagreements received.
     pub disagrees: u32,
-    /// Final stance.
-    pub stance: f64,
+    /// Final stance. Null when they never took a clear one.
+    pub stance: Option<f64>,
 }
 
 /// Whether those who spoke were like everyone else.
@@ -399,7 +461,7 @@ pub struct VoiceGap {
 pub struct Voices {
     /// Up to five, highest score first.
     pub top: Vec<Voice>,
-    /// Null when no one posted during the rounds.
+    /// Null when no one who posted during the rounds took a clear position.
     pub gap: Option<VoiceGap>,
 }
 
@@ -413,8 +475,8 @@ pub struct RoundActivity {
     pub active: u32,
     /// Online agents who posted, replied or reacted.
     pub participants: u32,
-    /// `participants / active`.
-    pub participation: f64,
+    /// `participants / active`. Null when no one was online.
+    pub participation: Option<f64>,
     /// New posts.
     pub posts: u32,
     /// Replies.
@@ -457,6 +519,8 @@ pub enum WarningKind {
     LowCoverage,
     /// Many steps failed.
     FailedCalls,
+    /// People without a clear answer could change how one question reads.
+    MissingAnswers,
     /// The run stopped early, or too few people answered the final poll.
     Incomplete,
     /// Parts of many answers stayed missing or unclear after asking twice.
@@ -475,6 +539,8 @@ pub struct Warning {
     pub kind: WarningKind,
     /// Sentence for a person.
     pub message: String,
+    /// The outcome it is about. Null for the statement and for the run as a whole.
+    pub outcome_id: Option<String>,
 }
 
 /// How much weight the run can bear.
@@ -483,7 +549,8 @@ pub struct Warning {
 pub struct Reliability {
     /// Agents the user asked for.
     pub planned: u32,
-    /// Agents behind the final numbers.
+    /// Agents behind the final numbers: those with at least one clear answer. See
+    /// `responses` for a single question.
     pub answered: u32,
     /// `answered / planned`.
     pub coverage: f64,
@@ -496,8 +563,9 @@ pub struct Reliability {
     pub failed_poll_rate: Option<f64>,
     /// Mean confidence in the final answers that state one, 0 to 1. Null when none does.
     pub mean_confidence: Option<f64>,
-    /// Spread of the first answers (standard deviation of stance, 0 to 1).
-    pub baseline_spread: f64,
+    /// Spread of the first answers (standard deviation of stance, 0 to 1). Null when no one
+    /// took a clear position.
+    pub baseline_spread: Option<f64>,
     /// Share of posts that nearly repeat an earlier one.
     pub repeated_posts: f64,
     /// Times an agent named a new stance without a reason and kept the old one.
@@ -527,7 +595,7 @@ pub struct Results {
     pub status: SimulationStatus,
     /// Where the final numbers come from.
     pub final_source: FinalSource,
-    /// Agents behind the final numbers.
+    /// Agents behind the final numbers: those with at least one clear answer.
     pub answered: u32,
     /// Support, neutral and oppose.
     pub support: Support,
@@ -541,7 +609,8 @@ pub struct Results {
     pub consensus: Score,
     /// Whether there are two camps.
     pub polarization: Score,
-    /// Whether discussion changed views. Null without a discussion.
+    /// Whether discussion changed views. Null without a discussion, or when no one took a
+    /// clear position both before and after it.
     pub minds_changed: Option<MindsChanged>,
     /// What people wrote about.
     pub themes: Themes,
@@ -563,7 +632,11 @@ pub struct Results {
 pub struct Headline {
     /// Support share so far.
     pub support: Share,
-    /// Change since the first answers. Null without a discussion.
+    /// How many of the people asked are behind `support`. Null in runs from before this was
+    /// counted.
+    #[serde(default)]
+    pub support_responses: Option<Responses>,
+    /// Change since the first answers. Null without a discussion or without clear answers.
     pub support_change: Option<f64>,
     /// Mean sentiment. Null when no one gave a clear answer.
     pub sentiment: Option<f64>,
@@ -571,6 +644,10 @@ pub struct Headline {
     pub sentiment_label: Option<String>,
     /// Most chosen option of the first `choice` outcome.
     pub top_decision: Option<TopDecision>,
+    /// How many of the people asked are behind `top_decision`. Null without one, and in runs
+    /// from before this was counted.
+    #[serde(default)]
+    pub top_decision_responses: Option<Responses>,
     /// The report's headline, once written.
     pub text: Option<String>,
 }
@@ -597,12 +674,12 @@ pub struct ShareDelta {
     pub a: Share,
     /// Share in the second simulation.
     pub b: Share,
-    /// `b - a`.
-    pub delta: f64,
+    /// `b - a`. Null when a side has no clear answers, like the interval.
+    pub delta: Option<f64>,
     /// Lower end of the interval.
-    pub low: f64,
+    pub low: Option<f64>,
     /// Upper end of the interval.
-    pub high: f64,
+    pub high: Option<f64>,
     /// Whether the interval leaves out zero.
     pub clear: bool,
 }
@@ -625,6 +702,8 @@ pub struct DecisionDelta {
     pub prompt: String,
     /// Options both have.
     pub options: Vec<OptionDelta>,
+    /// How many of the people asked are behind each side.
+    pub responses: ResponsesPair,
 }
 
 /// Random seeds of two simulations. Null when one was not started.
@@ -654,6 +733,8 @@ pub struct Comparison {
     pub seeds: SeedPair,
     /// Difference in support.
     pub support: ShareDelta,
+    /// How many of the people asked are behind each side of `support`.
+    pub support_responses: ResponsesPair,
     /// Difference in each shared `choice` that both final polls answered.
     pub decisions: Vec<DecisionDelta>,
     /// One sentence on how to read it.

@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use crate::{
-    metrics::{Decision, Quote, Results, Share},
+    metrics::{Decision, FinalSource, Quote, Responses, Results, Share},
     model::{Simulation, Stage},
     storage::RunData,
     util::one_line,
@@ -14,15 +14,28 @@ pub(crate) fn percent(share: f64) -> String {
     format!("{:.0}%", share * 100.0)
 }
 
-fn points(change: Option<f64>) -> String {
+/// A share, or words when there is no one behind it.
+pub(crate) fn share(share: &Share) -> String {
+    share
+        .known()
+        .map_or_else(|| "no answers".to_owned(), percent)
+}
+
+/// A change since the first answers. Without a discussion there is nothing to compare, and
+/// without clear answers on one side there is no change either.
+fn points(change: Option<f64>, source: FinalSource) -> String {
     match change.map(|change| (change * 100.0).round()) {
-        None => "no discussion".to_owned(),
+        None if source == FinalSource::Baseline => "no discussion".to_owned(),
+        None => "no answers".to_owned(),
         Some(0.0) => "no change".to_owned(),
         Some(points) => format!("{points:+.0} points"),
     }
 }
 
 fn of(share: &Share) -> String {
+    if share.total == 0 {
+        return "no clear answers".to_owned();
+    }
     format!(
         "{} of {} ({})",
         share.count,
@@ -32,7 +45,40 @@ fn of(share: &Share) -> String {
 }
 
 fn interval(share: &Share) -> String {
+    if share.total == 0 {
+        return String::new();
+    }
     format!("{} to {}", percent(share.low), percent(share.high))
+}
+
+/// Who is behind a result, in words.
+pub(crate) fn counts(responses: &Responses) -> String {
+    format!(
+        "{} asked, {} clear, {} unclear, {} without a reply",
+        responses.asked, responses.clear, responses.unclear, responses.no_reply
+    )
+}
+
+/// Lines that say how many people are behind a result and behind the first answers.
+fn answers(
+    out: &mut String,
+    source: FinalSource,
+    latest: Option<&Responses>,
+    baseline: Option<&Responses>,
+) {
+    let last = match source {
+        FinalSource::Poll => "Answers in the final poll",
+        FinalSource::LastRound => "Last known views",
+        FinalSource::Baseline => "Answers",
+    };
+    let baseline = baseline.filter(|_| source != FinalSource::Baseline);
+    let lines: Vec<String> = [(last, latest), ("First answers", baseline)]
+        .into_iter()
+        .filter_map(|(name, responses)| Some(format!("{name}: {}.", counts(responses?))))
+        .collect();
+    if !lines.is_empty() {
+        let _ = writeln!(out, "\n{}", lines.join(" "));
+    }
 }
 
 /// A mean with two decimals, or words when there is nothing to average.
@@ -98,7 +144,7 @@ pub(crate) fn markdown(simulation: &Simulation, results: &Results) -> String {
     let _ = writeln!(
         out,
         "| Change in support | {} | |",
-        points(results.support.change)
+        points(results.support.change, results.final_source)
     );
     let _ = writeln!(
         out,
@@ -108,16 +154,16 @@ pub(crate) fn markdown(simulation: &Simulation, results: &Results) -> String {
             None => mean(None),
         }
     );
-    let _ = writeln!(
-        out,
-        "| Consensus | {} ({:.2}) | |",
-        results.consensus.label, results.consensus.score
-    );
-    let _ = writeln!(
-        out,
-        "| Polarization | {} ({:.2}) | |",
-        results.polarization.label, results.polarization.score
-    );
+    for (name, score) in [
+        ("Consensus", &results.consensus),
+        ("Polarization", &results.polarization),
+    ] {
+        let value = score
+            .score
+            .map(|score| format!(" ({score:.2})"))
+            .unwrap_or_default();
+        let _ = writeln!(out, "| {name} | {}{value} | |", score.label);
+    }
     if let Some(minds) = &results.minds_changed {
         let _ = writeln!(
             out,
@@ -134,7 +180,15 @@ pub(crate) fn markdown(simulation: &Simulation, results: &Results) -> String {
             );
         }
         let _ = writeln!(out, "\n{}", minds.note);
+    } else if results.final_source != FinalSource::Baseline {
+        let _ = writeln!(out, "| Minds changed | no answers | |");
     }
+    answers(
+        &mut out,
+        results.final_source,
+        Some(&results.support.responses),
+        Some(&results.support.baseline_responses),
+    );
     out.push('\n');
 
     if results.opinion.len() > 1 {
@@ -147,16 +201,16 @@ pub(crate) fn markdown(simulation: &Simulation, results: &Results) -> String {
                 out,
                 "| {} | {} | {} | {} | {} |",
                 point.label,
-                percent(point.bands.support.share),
-                percent(point.bands.neutral.share),
-                percent(point.bands.oppose.share),
+                share(&point.bands.support),
+                share(&point.bands.neutral),
+                share(&point.bands.oppose),
                 cell(&point.events.join(" "))
             );
         }
         out.push('\n');
     }
     for decision in &results.decisions {
-        self::decision(&mut out, decision);
+        self::decision(&mut out, decision, results.final_source);
     }
     if !results.themes.items.is_empty() {
         let _ = writeln!(out, "## Themes\n");
@@ -177,6 +231,9 @@ pub(crate) fn markdown(simulation: &Simulation, results: &Results) -> String {
             }
         }
     }
+    if results.themes.other_posts.is_none() {
+        let _ = writeln!(out, "## Themes\n\nPosts were not sorted into themes.\n");
+    }
     if !results.segments.is_empty() {
         let _ = writeln!(
             out,
@@ -189,7 +246,7 @@ pub(crate) fn markdown(simulation: &Simulation, results: &Results) -> String {
                 "| {} | {} | {} | {} | {} |",
                 cell(&segment.name),
                 segment.size,
-                if segment.counts_only {
+                if segment.counts_only && support.total > 0 {
                     format!("{} of {}", support.count, support.total)
                 } else {
                     of(support)
@@ -224,7 +281,7 @@ pub(crate) fn markdown(simulation: &Simulation, results: &Results) -> String {
     };
     let _ = writeln!(
         out,
-        "## Reliability\n\n- {} of {} people answered\n- {} model calls, {failed}\n- Mean confidence {}",
+        "## Reliability\n\n- {} of {} people gave a clear answer\n- {} model calls, {failed}\n- Mean confidence {}",
         reliability.answered,
         reliability.planned,
         usage.calls,
@@ -293,10 +350,14 @@ fn inputs(out: &mut String, simulation: &Simulation) {
     }
 }
 
-fn decision(out: &mut String, decision: &Decision) {
+fn decision(out: &mut String, decision: &Decision, source: FinalSource) {
     match decision {
         Decision::Choice {
-            prompt, options, ..
+            prompt,
+            options,
+            responses,
+            baseline_responses,
+            ..
         } => {
             let _ = writeln!(
                 out,
@@ -314,12 +375,13 @@ fn decision(out: &mut String, decision: &Decision) {
                         .map_or_else(|| "No final poll".to_owned(), of),
                     option.latest.as_ref().map(interval).unwrap_or_default(),
                     if option.latest.is_some() {
-                        points(option.change)
+                        points(option.change, source)
                     } else {
                         String::new()
                     }
                 );
             }
+            answers(out, source, responses.as_ref(), baseline_responses.as_ref());
         }
         Decision::Scale {
             prompt,
@@ -328,7 +390,8 @@ fn decision(out: &mut String, decision: &Decision) {
             mean,
             median,
             baseline_mean,
-            answered,
+            responses,
+            baseline_responses,
             ..
         } => {
             let show = |value: &Option<f64>| {
@@ -341,22 +404,23 @@ fn decision(out: &mut String, decision: &Decision) {
                     one_line(prompt),
                     show(baseline_mean)
                 );
-                out.push('\n');
-                return;
+            } else {
+                let _ = writeln!(
+                    out,
+                    "### {}\n\nOn a scale from {min} to {max}: mean {}, median {}, first mean {}.",
+                    one_line(prompt),
+                    show(mean),
+                    show(median),
+                    show(baseline_mean)
+                );
             }
-            let _ = writeln!(
-                out,
-                "### {}\n\nOn a scale from {min} to {max}: mean {}, median {}, first mean {}. {answered} answers.",
-                one_line(prompt),
-                show(mean),
-                show(median),
-                show(baseline_mean)
-            );
+            answers(out, source, responses.as_ref(), baseline_responses.as_ref());
         }
         Decision::Open {
             prompt,
             groups,
             ungrouped,
+            responses,
             ..
         } => {
             let _ = writeln!(out, "### {}\n", one_line(prompt));
@@ -368,6 +432,7 @@ fn decision(out: &mut String, decision: &Decision) {
                     let _ = writeln!(out, "- {}: {}", answer.agent_name, one_line(&answer.text));
                 }
             }
+            answers(out, FinalSource::Baseline, responses.as_ref(), None);
         }
     }
     out.push('\n');

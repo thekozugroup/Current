@@ -75,7 +75,9 @@ maps each route name to `{ request, response }`.
 | `storage` | The data folder could not be read or written |
 | `internal` | A bug in Current |
 
-`message` is written for people and safe to show. It never contains an API key.
+`message` is written for people and safe to show. It never contains a saved key or a saved
+header value that is hidden, and it does not repeat a text that was refused because it looks
+like a key.
 
 **What the endpoint said** is in `remoteText`, up to 300 characters, or null when it said
 nothing. `message` holds only Current's own words and is complete without it. Whoever runs
@@ -170,18 +172,41 @@ otherwise it is `failed`, and `finalSource` is `baseline`.
 retry, out of `usage.steps`. A step is one answer of one person, one batch of personas and
 so on, however many calls it took. `reliability.failedPollRate` is the share of people whose
 answer failed in the poll that gives the result, so a poll in which nothing worked reads as
-1 even when the rest of the run was fine.
+1 even when the rest of the run was fine. A reply with an unclear answer in it is no failed
+step.
 
-**No data.** A mean without values is `null`, never 0: `sentiment`, `meanSentiment`,
-`meanStance`, `lean`, `meanConfidence`, and with it `label` and `sentimentLabel`.
+**No data.** What is computed from no answers is `null`, never 0. That goes for means
+(`sentiment`, `meanSentiment`, `meanStance`, `lean`, `meanConfidence`, and with it `label`
+and `sentimentLabel`), for every `change` and `supportChange` with no clear answers on one
+side, for `delta`, `low` and `high` in a comparison, for `score` of consensus and
+polarization, `baselineSpread`, `mindsChanged`, `voices.gap` and the `participation` of a
+round no one was online in. `stance` is `null` for someone who never took a clear position,
+also on a post, a quote and in the graph. `themes.otherPosts` is `null` when posts were not
+sorted. A share of no one has `total` 0: show it as "no answers", not as 0%.
+
+**Who is behind a number.** `support.responses` and `responses` of every decision say, for
+the poll that gives the result, how many people were `asked`, how many gave a `clear` answer
+to that question, how many replied but stayed `unclear` after the second question, and how
+many gave `noReply`. The three add up to `asked`. `baselineResponses` has the same for the
+first answers. Shares and means cover the clear answers only. `responses` of a decision is
+`null` when its poll did not give a result (`finalSource` is `lastRound`); for support it
+then counts who ever took a clear position. People a stopped run did not get to were not
+asked. When those without a clear answer are at least 10% of the people asked, or at least as
+many as lie between the first and the second option (for support: between support and oppose),
+a `missingAnswers` warning names the question. Its `outcomeId` is `null` for support. The
+question then gets no `nearUnanimous` warning. The list of simulations has
+`supportResponses` and `topDecisionResponses` beside its numbers, which are `null` for runs
+from before they were counted.
 
 **Unclear answers.** An answer is read when it is a copy of one of the allowed values, or a
 copy with nothing around it but words from short English lists, such as "I would say".
 Capitals, punctuation and the way accents are typed do not matter. For a choice between a
 yes and a no, a few other words for them count too. Everything else, such as a sentence
 that explains a choice, is unclear, and that person is asked once more for just the parts
-that are open. What is still unclear counts as missing and shows up in
-`reliability.unclearAnswers`. See [What Current measures](metrics.md#how-answers-are-read).
+that are open. What is still unclear counts as missing, the stance included, and the rest of
+the reply counts. `reliability.unclearAnswers` has the total for the run. The
+`unclearAnswers` warning looks at the private polls only, and comes when more than 5% of
+their questions stayed unclear. See [What Current measures](metrics.md#how-answers-are-read).
 `reliability.copiedExamples` counts replies that only repeat the format example. With many
 of those, a `copiedExample` warning says not to use the result.
 
@@ -207,8 +232,15 @@ environment variable in `apiKeyEnv`. A saved key wins over the variable. Keys ar
 `secrets.json` in the data folder, readable only by you on macOS and Linux, and no route
 returns them. `keySource` tells where a key comes from. A variable that holds an unexpanded
 placeholder such as `${OPENAI_API_KEY}` counts as unset. `apiKeyEnv` has to be a name:
-letters, digits and underscores, not starting with a digit. A text that looks like a key is
-refused there, is not repeated in the error and is not saved. Saving, changing or deleting a
+letters, digits and underscores, not starting with a digit.
+
+**Keys in the wrong field.** `name`, `apiKeyEnv` and the names of `headers` are refused when
+they look like a key. In `baseUrl`, `defaultModel`, `models` and the header values that are
+shown, a known kind of key is refused. Another long mix of letters and digits can be an id,
+so it is saved, and `warning` says so for as long as it is there. A refused text is not
+repeated in the error and not saved. `baseUrl` takes no user name, password, query or
+fragment. See [Where keys are stored](providers.md#where-keys-are-stored) for what is
+guaranteed and what is not recognised. Saving, changing or deleting a
 provider waits up to 10 seconds for another program that is doing the same, then fails with
 `busy`.
 
@@ -216,10 +248,11 @@ provider waits up to 10 seconds for another program that is doing the same, then
 reads `[hidden]`, and sending `[hidden]` back keeps the stored value. Only the values of
 `anthropic-beta`, `anthropic-version`, `http-referer`, `openai-organization`,
 `openai-project`, `user-agent` and `x-title` are shown. Two headers that differ only in
-capitals are refused.
+capitals are refused, and so is a name with a space, a colon or another character that a
+header's name cannot have.
 
 **Where a key goes.** Redirects are not followed, so a key only reaches the address you
-entered. The error names the address the endpoint pointed to. Plain `http://` is allowed
+entered. `remoteText` has the address the endpoint pointed to. Plain `http://` is allowed
 for model servers on a local network, and `warning` in a provider and in a test result says
 when a key is sent to another machine unencrypted. A new base URL keeps the stored key. When
 it names another host, the reply to that change, or to a test of the draft, says in

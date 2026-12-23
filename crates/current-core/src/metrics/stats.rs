@@ -14,12 +14,10 @@ pub(super) fn mean(values: impl Iterator<Item = f64>) -> Option<f64> {
     (n > 0).then(|| sum / f64::from(n))
 }
 
-/// Population standard deviation, or 0 for no values.
-pub(super) fn stdev(values: impl Iterator<Item = f64> + Clone) -> f64 {
-    let Some(average) = mean(values.clone()) else {
-        return 0.0;
-    };
-    mean(values.map(|value| (value - average).powi(2))).map_or(0.0, f64::sqrt)
+/// Population standard deviation. `None` for no values.
+pub(super) fn stdev(values: impl Iterator<Item = f64> + Clone) -> Option<f64> {
+    let average = mean(values.clone())?;
+    mean(values.map(|value| (value - average).powi(2))).map(f64::sqrt)
 }
 
 pub(super) fn median(values: &[f64]) -> Option<f64> {
@@ -177,8 +175,8 @@ mod tests {
 
     #[test]
     fn spread_and_middle() {
-        assert_eq!(stdev([1.0, -1.0].into_iter()), 1.0);
-        assert_eq!(stdev(std::iter::empty()), 0.0);
+        assert_eq!(stdev([1.0, -1.0].into_iter()), Some(1.0));
+        assert_eq!(stdev(std::iter::empty()), None);
         assert_eq!(median(&[3.0, 1.0, 2.0]), Some(2.0));
         assert_eq!(median(&[4.0, 1.0, 2.0, 3.0]), Some(2.5));
         assert_eq!(median(&[]), None);

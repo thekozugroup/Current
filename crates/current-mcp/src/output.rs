@@ -305,10 +305,21 @@ pub(crate) struct Share {
     pub high: f64,
 }
 
+/// How many of the people asked are behind a result.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub(crate) struct Responses {
+    pub asked: u32,
+    pub clear: u32,
+    /// Replied, but with no clear answer to this question.
+    pub unclear: u32,
+    pub no_reply: u32,
+}
+
 #[derive(Debug, Serialize)]
 pub(crate) struct Support {
     #[serde(flatten)]
     pub latest: Share,
+    pub responses: Responses,
     /// Change in the support share since before the discussion.
     pub change_from_baseline: Option<f64>,
     pub neutral_share: f64,
@@ -325,8 +336,8 @@ pub(crate) struct Sentiment {
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Score {
-    /// 0 to 1.
-    pub score: f64,
+    /// 0 to 1. Null when no one took a clear position.
+    pub score: Option<f64>,
     pub label: String,
     pub note: Option<String>,
 }
@@ -370,6 +381,8 @@ pub(crate) struct Decision {
     pub final_answers: bool,
     /// People whose answer counts here. Unclear answers are left out.
     pub answered: u32,
+    /// Null when nobody was asked in the poll that gives the result.
+    pub responses: Option<Responses>,
     /// For a `choice`.
     pub options: Vec<OptionResult>,
     /// For an `open` question.
@@ -388,7 +401,8 @@ pub(crate) struct Decision {
 pub(crate) struct Quote {
     pub name: String,
     pub text: String,
-    pub stance: f64,
+    /// Null when they had not taken a clear position.
+    pub stance: Option<f64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -478,8 +492,8 @@ pub(crate) struct Post {
     pub seq: u32,
     pub round: u32,
     pub author_id: String,
-    /// Author's stance when they wrote it, -1 to 1.
-    pub stance: f64,
+    /// Author's stance when they wrote it, -1 to 1. Null when they had not taken a clear one.
+    pub stance: Option<f64>,
     pub replies: u32,
     pub agrees: u32,
     pub disagrees: u32,
@@ -520,10 +534,10 @@ pub(crate) struct Delta {
     pub a: Share,
     pub b: Share,
     /// `b` minus `a`.
-    pub delta: f64,
+    pub delta: Option<f64>,
     /// 95% interval of the difference.
-    pub low: f64,
-    pub high: f64,
+    pub low: Option<f64>,
+    pub high: Option<f64>,
     /// Whether the interval leaves out zero.
     pub clear: bool,
 }

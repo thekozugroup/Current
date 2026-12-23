@@ -233,9 +233,10 @@ pub(super) struct Memory<'a> {
 }
 
 fn view_so_far(state: &AgentState) -> String {
-    let position = match stance_label(state.stance) {
-        "neutral" => "are neutral on",
-        label => label,
+    let position = match state.stance.map(stance_label) {
+        Some("neutral") => "are neutral on",
+        Some(label) => label,
+        None => "have no clear position on",
     };
     format!(
         "Your view so far: you {position} the statement.{}",
@@ -705,7 +706,7 @@ mod tests {
             agent_id: "a0".into(),
             stage: Stage::Baseline,
             round: 0,
-            stance: -0.33,
+            stance: Some(-0.33),
             sentiment: Some(0.0),
             emotion: Some(Emotion::Curious),
             confidence: Some(0.5),

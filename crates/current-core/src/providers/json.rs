@@ -55,8 +55,6 @@ pub trait Reading: Sized {
     fn unclear(&self) -> Option<Gap>;
     /// Fills what this reply left open from a second one. What was clear stays.
     fn join(self, second: Self) -> Self;
-    /// Why the reply is no use as it is, asked after the second try.
-    fn flaw(&self) -> Option<String>;
 }
 
 /// A reply that is either usable or not.
@@ -68,9 +66,6 @@ impl<T> Reading for Whole<T> {
     }
     fn join(self, second: Self) -> Self {
         second
-    }
-    fn flaw(&self) -> Option<String> {
-        None
     }
 }
 
@@ -145,17 +140,13 @@ pub async fn ask_until_clear<T: Reading>(
         Err(error) if kept.is_none() => return Err(AskError::Provider(error)),
         Err(error) => Err(error.to_string()),
     };
-    let joined = match (kept, second) {
-        (Some(kept), Ok(second)) => kept.join(second),
-        (Some(kept), Err(_)) => kept,
-        (None, Ok(second)) => second,
+    match (kept, second) {
+        (Some(kept), Ok(second)) => Ok(kept.join(second)),
+        (Some(kept), Err(_)) => Ok(kept),
+        (None, Ok(second)) => Ok(second),
         // Better part of the first reply than nothing.
         (None, Err(reason)) => read_reply(&first.text, true, |value| read(value, Wanted::All))
-            .map_err(|_| AskError::Unusable { reason })?,
-    };
-    match joined.flaw() {
-        Some(reason) => Err(AskError::Unusable { reason }),
-        None => Ok(joined),
+            .map_err(|_| AskError::Unusable { reason }),
     }
 }
 
@@ -226,17 +217,47 @@ fn found(text: &str) -> (Vec<Value>, Option<Value>) {
     (complete, objects.cut)
 }
 
-/// Removes `<think>` blocks, including one that was opened by the chat template.
+/// Removes `<think>` blocks, including one that was opened by the chat template: a closing
+/// tag without an opening one takes everything before it along.
 fn strip_thinking(text: &str) -> String {
-    let mut text = text.to_owned();
-    for tag in ["think", "thinking", "reasoning"] {
-        let (open, close) = (format!("<{tag}>"), format!("</{tag}>"));
-        while let Some(end) = text.find(&close) {
-            let start = text[..end].find(&open).unwrap_or(0);
-            text.replace_range(start..end + close.len(), "");
+    const TAGS: [&str; 3] = ["think>", "thinking>", "reasoning>"];
+    let mut kept = String::with_capacity(text.len());
+    // Where each tag was first opened, in what is kept.
+    let mut opened: [Option<usize>; 3] = [None; 3];
+    let mut rest = text;
+    while let Some(at) = rest.find('<') {
+        let (before, tag) = rest.split_at(at);
+        kept.push_str(before);
+        let name = tag.trim_start_matches('<');
+        let brackets = tag.len() - name.len();
+        // Of "<<think>" only the last bracket belongs to the tag.
+        kept.push_str(tag.get(1..brackets).unwrap_or_default());
+        let closing = name.strip_prefix('/');
+        let found = TAGS
+            .iter()
+            .position(|tag| closing.unwrap_or(name).starts_with(tag));
+        let Some(index) = found else {
+            kept.push('<');
+            rest = name;
+            continue;
+        };
+        rest = closing
+            .unwrap_or(name)
+            .get(TAGS[index].len()..)
+            .unwrap_or_default();
+        if closing.is_none() {
+            opened[index].get_or_insert(kept.len());
+            kept.push('<');
+            kept.push_str(TAGS[index]);
+            continue;
+        }
+        kept.truncate(opened[index].unwrap_or(0));
+        for start in &mut opened {
+            start.take_if(|start| *start >= kept.len());
         }
     }
-    text.trim().to_owned()
+    kept.push_str(rest);
+    kept.trim().to_owned()
 }
 
 #[cfg(test)]
@@ -263,6 +284,30 @@ mod tests {
         ] {
             assert_eq!(first(text), want, "{text}");
         }
+    }
+
+    #[test]
+    fn thinking_is_removed_in_one_pass() {
+        for (text, kept) in [
+            ("<think>a</think>b", "b"),
+            ("a</think>b", "b"),
+            ("x <think>a</think> y <think>b</think> z", "x  y  z"),
+            ("<think>a<think>b</think>c", "c"),
+            ("<think>a</think>b</think>c", "c"),
+            ("<thinking>a</thinking>b<reasoning>c</reasoning>d", "bd"),
+            ("k<think>a<reasoning>b</think>c</reasoning>d", "d"),
+            ("<<think>a</think>b", "<b"),
+            ("1 < 2 and </b> <think>open", "1 < 2 and </b> <think>open"),
+            ("a <", "a <"),
+            ("</think>", ""),
+        ] {
+            assert_eq!(strip_thinking(text), kept, "{text}");
+        }
+        // Quadratic work took half a minute for this.
+        let start = std::time::Instant::now();
+        assert_eq!(strip_thinking(&"</think>".repeat(500_000)), "");
+        assert_eq!(strip_thinking(&"<".repeat(4_000_000)).len(), 4_000_000);
+        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
     }
 
     #[test]

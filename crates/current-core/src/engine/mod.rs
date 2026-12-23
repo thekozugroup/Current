@@ -686,10 +686,6 @@ impl Run {
                     continue;
                 }
             };
-            // The reply counts only with a stance, so this one has one.
-            let Some(stance) = answer.stance else {
-                continue;
-            };
             let unclear = answer.open_points();
             let mut action = Action::Pass;
             if stage == Stage::Baseline && !answer.opinion.is_empty() {
@@ -717,7 +713,7 @@ impl Run {
                 agent_id,
                 stage,
                 round,
-                stance,
+                stance: answer.stance,
                 sentiment: answer.sentiment,
                 emotion: answer.emotion,
                 confidence: answer.confidence,
@@ -730,10 +726,15 @@ impl Run {
             });
         }
         self.writer().step(&record)?;
-        let answered = record.states.len();
+        let opened: HashSet<&str> = (record.open_answers.iter())
+            .map(|open| open.agent_id.as_str())
+            .collect();
+        let answered = (record.states.iter())
+            .filter(|state| metrics::usable(state, opened.contains(state.agent_id.as_str())))
+            .count();
         // Without a discussion the first answers are the result, so the same rule holds.
         if stage == Stage::Final
-            || (stage == Stage::Baseline && self.config.rounds == 0 && answered > 0)
+            || (stage == Stage::Baseline && self.config.rounds == 0 && !record.states.is_empty())
         {
             self.require_majority(stage, answered, society.agents.len(), last_error.as_ref())?;
         }
@@ -767,9 +768,9 @@ impl Run {
             _ => format!("Only {answered} of {people} people"),
         };
         let what = if stage == Stage::Final {
-            "answered the final poll, so there is no final result. The numbers below come from the last round of discussion."
+            "gave a clear answer in the final poll, so there is no final result. The numbers below come from the last round of discussion."
         } else {
-            "gave an answer, so there is no result for the group. The numbers below stand only for those who did."
+            "gave a clear answer, so there is no result for the group. The numbers below stand only for those who did."
         };
         let cause = live.fatal.as_ref().or(error).cloned().unwrap_or_default();
         let reason = if cause.message.is_empty() {
@@ -1152,10 +1153,6 @@ impl Reading for Scenario {
     fn join(self, second: Self) -> Self {
         second
     }
-
-    fn flaw(&self) -> Option<String> {
-        None
-    }
 }
 
 /// What a reply left open: the key and what is allowed there.
@@ -1200,7 +1197,7 @@ struct PrivateAnswer {
     outcomes: BTreeMap<String, String>,
 }
 
-/// Reads whatever is clear. Fails only when nothing is.
+/// Reads whatever is clear, each point for itself. Fails only when nothing is.
 fn read_private(
     value: &Value,
     wanted: Wanted,
@@ -1225,7 +1222,13 @@ fn read_private(
     };
     let usable = match wanted {
         Wanted::All => {
-            answer.stance.is_some() || !answer.opinion.is_empty() || !answer.answers.is_empty()
+            !answer.opinion.is_empty()
+                || !answer.answers.is_empty()
+                || !answer.open.is_empty()
+                || answer.stance.is_some()
+                || answer.sentiment.is_some()
+                || answer.emotion.is_some()
+                || answer.confidence.is_some()
         }
         Wanted::Open => has_any(value, allowed),
     };
@@ -1293,12 +1296,6 @@ impl Reading for PrivateAnswer {
             }
         }
         self
-    }
-
-    fn flaw(&self) -> Option<String> {
-        self.stance
-            .is_none()
-            .then(|| "the key \"stance\" has none of the listed values".to_owned())
     }
 }
 
@@ -1388,10 +1385,6 @@ impl Reading for TurnAnswer {
         }
         self
     }
-
-    fn flaw(&self) -> Option<String> {
-        None
-    }
 }
 
 /// Reads `p3`, `"P3"`, `3` or `post 3` as position 2.
@@ -1419,18 +1412,22 @@ impl TurnAnswer {
     }
 
     /// The new view. A changed stance needs a reason, otherwise the old one stands. An
-    /// agent without an earlier view gets one only when it names a stance.
+    /// agent without an earlier view gets one only when something of it is clear.
     fn into_state(
         self,
         agent_id: String,
         round: u32,
         previous: Option<&AgentState>,
     ) -> Option<AgentState> {
-        let before = previous.map(|state| state.stance);
-        let mut stance = self.stance.or(before)?;
+        let says = self.stance.is_some() || self.sentiment.is_some() || self.emotion.is_some();
+        if previous.is_none() && !says {
+            return None;
+        }
+        let before = previous.and_then(|state| state.stance);
+        let mut stance = self.stance.or(before);
         let mut kept_stance = false;
-        if let Some(before) = before
-            && (stance - before).abs() > 0.01
+        if let (Some(new), Some(old)) = (stance, before)
+            && (new - old).abs() > 0.01
             && self.reason.is_empty()
         {
             stance = before;
@@ -1557,24 +1554,30 @@ mod tests {
         let before = read(json!({"stance": "oppose", "reason": "Costs."}))
             .into_state("a".into(), 1, None)
             .unwrap();
-        assert_eq!((before.stance, before.kept_stance), (-0.67, false));
+        assert_eq!((before.stance, before.kept_stance), (Some(-0.67), false));
 
         let unexplained = read(json!({"stance": "support", "reason": "", "sentiment": "positive"}))
             .into_state("a".into(), 2, Some(&before))
             .unwrap();
-        assert_eq!((unexplained.stance, unexplained.kept_stance), (-0.67, true));
+        assert_eq!(
+            (unexplained.stance, unexplained.kept_stance),
+            (Some(-0.67), true)
+        );
         assert_eq!(unexplained.sentiment, Some(0.5));
         assert_eq!(unexplained.reason, "Costs.");
 
         let explained = read(json!({"stance": "support", "reason": "They dropped the fee."}))
             .into_state("a".into(), 2, Some(&before))
             .unwrap();
-        assert_eq!((explained.stance, explained.kept_stance), (0.67, false));
+        assert_eq!(
+            (explained.stance, explained.kept_stance),
+            (Some(0.67), false)
+        );
 
         let silent = read(json!({"action": "pass"}))
             .into_state("a".into(), 2, Some(&before))
             .unwrap();
-        assert_eq!((silent.stance, silent.kept_stance), (-0.67, false));
+        assert_eq!((silent.stance, silent.kept_stance), (Some(-0.67), false));
         assert!(
             read(json!({"action": "pass"}))
                 .into_state("a".into(), 2, None)
@@ -1628,8 +1631,23 @@ mod tests {
         // The second question names single keys, so one of them alone is an answer.
         assert!(read(&json!({"q2": "No"}), Wanted::Open).is_ok());
         assert!(read(&json!({"confidence": "high"}), Wanted::Open).is_ok());
-        assert!(read(&json!({"confidence": "high"}), Wanted::All).is_err());
+        // What is clear counts, however little it is.
+        assert!(read(&json!({"confidence": "high"}), Wanted::All).is_ok());
+        assert!(read(&json!({"stance": "it depends"}), Wanted::All).is_err());
         assert!(read(&json!({"opinion": "Three."}), Wanted::Open).is_err());
+    }
+
+    #[test]
+    fn a_turn_without_a_position_keeps_what_else_was_said() {
+        let turn = |value: Value| read(value).into_state("a".into(), 1, None);
+        let moody = turn(json!({"action": "pass", "sentiment": "negative"})).unwrap();
+        assert_eq!((moody.stance, moody.sentiment), (None, Some(-0.5)));
+        assert!(turn(json!({"action": "pass"})).is_none());
+        // A first clear position after an unclear one is no change that needs a reason.
+        let first = json!({"action": "pass", "stance": "support"});
+        let now = read(first).into_state("a".into(), 2, Some(&moody)).unwrap();
+        assert_eq!((now.stance, now.kept_stance), (Some(0.67), false));
+        assert_eq!(now.sentiment, Some(-0.5));
     }
 
     #[test]
@@ -1661,6 +1679,18 @@ mod tests {
         assert_eq!(joined.sentiment, Some(-0.5));
         assert_eq!(joined.emotion, Some(Emotion::Angry));
         assert!(joined.unclear.is_empty());
+        // A mood that was clear stays as well.
+        let mood = |value: Value, wanted| read(&value, wanted).unwrap();
+        let clear = mood(
+            json!({"action": "pass", "stance": "?", "sentiment": "positive"}),
+            Wanted::All,
+        );
+        let other = mood(
+            json!({"stance": "oppose", "sentiment": "negative"}),
+            Wanted::Open,
+        );
+        let joined = clear.join(other);
+        assert_eq!((joined.stance, joined.sentiment), (Some(-0.67), Some(0.5)));
         assert!(read(&json!({"sentiment": "mixed"}), Wanted::Open).is_ok());
         assert!(read(&json!({"text": "Hi"}), Wanted::Open).is_err());
     }

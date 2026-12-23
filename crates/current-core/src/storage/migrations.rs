@@ -188,6 +188,31 @@ pub(super) const MIGRATIONS: &[&str] = &[
     ALTER TABLE simulations ADD COLUMN remote_text TEXT;
     ALTER TABLE issues ADD COLUMN remote_text TEXT;
     ",
+    // 5: an answer counts without a clear position, which is NULL then.
+    r"
+    CREATE TABLE agent_states_new (
+        agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+        stage TEXT NOT NULL,
+        round INTEGER NOT NULL,
+        stance REAL,
+        sentiment REAL,
+        emotion TEXT,
+        confidence REAL,
+        action TEXT NOT NULL,
+        answers TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        kept_stance INTEGER NOT NULL DEFAULT 0,
+        unclear TEXT NOT NULL DEFAULT '[]',
+        copied_example INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (agent_id, stage, round)
+    ) STRICT, WITHOUT ROWID;
+    INSERT INTO agent_states_new
+        (agent_id, stage, round, stance, sentiment, emotion, confidence, action, answers, reason, kept_stance, unclear, copied_example)
+        SELECT agent_id, stage, round, stance, sentiment, emotion, confidence, action, answers, reason, kept_stance, unclear, copied_example
+        FROM agent_states;
+    DROP TABLE agent_states;
+    ALTER TABLE agent_states_new RENAME TO agent_states;
+    ",
 ];
 
 /// Brings a database up to the newest schema. Each step commits on its own, and a copy

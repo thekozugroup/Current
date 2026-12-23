@@ -80,8 +80,11 @@ export type AgentState = {
   stage: Stage;
   /** 0 before the discussion. The final answer carries the number of the last round. */
   round: number;
-  /** View of the proposition, -1 (against) to 1 (for). */
-  stance: number;
+  /**
+   * View of the proposition, -1 (against) to 1 (for). Null when they never took a clear
+   * position.
+   */
+  stance: number | null;
   /** Mood, -1 (negative) to 1 (positive). Null when no answer could be read. */
   sentiment: number | null;
   /** Main emotion. Null when no answer could be read. */
@@ -217,6 +220,8 @@ export type Comparison = {
   seeds: SeedPair;
   /** Difference in support. */
   support: ShareDelta;
+  /** How many of the people asked are behind each side of `support`. */
+  supportResponses: ResponsesPair;
   /** Difference in each shared `choice` that both final polls answered. */
   decisions: Array<DecisionDelta>;
   /** One sentence on how to read it. */
@@ -241,6 +246,13 @@ export type Decision = { kind: "choice";
   top: string | null;
   /** By segment. Empty without segments. */
   segments: Array<SegmentAnswer>;
+  /**
+   * How many of the people asked are behind the final numbers. Null when there was no
+   * poll that asked this and gives the result.
+   */
+  responses: Responses | null;
+  /** The same for the first answers. */
+  baselineResponses: Responses | null;
 } | { kind: "scale";
   /** Outcome id. */
   outcomeId: string;
@@ -268,6 +280,13 @@ export type Decision = { kind: "choice";
   distribution: Array<Bin>;
   /** By segment. Empty without segments. */
   segments: Array<SegmentAnswer>;
+  /**
+   * How many of the people asked are behind the final numbers. Null when there was no
+   * poll that asked this and gives the result.
+   */
+  responses: Responses | null;
+  /** The same for the first answers. */
+  baselineResponses: Responses | null;
 } | { kind: "open";
   /** Outcome id. */
   outcomeId: string;
@@ -279,6 +298,16 @@ export type Decision = { kind: "choice";
   groups: Array<AnswerGroup>;
   /** Answers that fit no group. All of them when grouping did not run. */
   ungrouped: Array<Quote>;
+  /**
+   * How many of the people asked are behind the final numbers. Null when there was no
+   * poll that asked this and gives the result.
+   */
+  responses: Responses | null;
+  /**
+   * The same for the first answers. Null after a discussion, because only the
+   * last poll asks open questions.
+   */
+  baselineResponses: Responses | null;
 };
 
 /** A `choice` both simulations asked. */
@@ -287,6 +316,8 @@ export type DecisionDelta = {
   prompt: string;
   /** Options both have. */
   options: Array<OptionDelta>;
+  /** How many of the people asked are behind each side. */
+  responses: ResponsesPair;
 };
 
 /** Confirms a deletion. */
@@ -523,8 +554,8 @@ export type GraphNode = {
 export type GraphState = {
   /** Agent id. */
   agentId: string;
-  /** Stance, -1 to 1. */
-  stance: number;
+  /** Stance, -1 to 1. Null when they never took a clear position. */
+  stance: number | null;
   /** Sentiment, -1 to 1. Null when they gave none. */
   sentiment: number | null;
   /** Main emotion. Null when they gave none. */
@@ -537,7 +568,12 @@ export type GraphState = {
 export type Headline = {
   /** Support share so far. */
   support: Share;
-  /** Change since the first answers. Null without a discussion. */
+  /**
+   * How many of the people asked are behind `support`. Null in runs from before this was
+   * counted.
+   */
+  supportResponses: Responses | null;
+  /** Change since the first answers. Null without a discussion or without clear answers. */
   supportChange: number | null;
   /** Mean sentiment. Null when no one gave a clear answer. */
   sentiment: number | null;
@@ -545,6 +581,11 @@ export type Headline = {
   sentimentLabel: string | null;
   /** Most chosen option of the first `choice` outcome. */
   topDecision: TopDecision | null;
+  /**
+   * How many of the people asked are behind `top_decision`. Null without one, and in runs
+   * from before this was counted.
+   */
+  topDecisionResponses: Responses | null;
   /** The report's headline, once written. */
   text: string | null;
 };
@@ -649,7 +690,10 @@ export type OptionResult = {
   latest: Share | null;
   /** First share. */
   baseline: Share;
-  /** Difference. Null without a discussion or a final share. */
+  /**
+   * Difference. Null without a discussion or a final share, or when no one gave a clear
+   * answer on one side.
+   */
   change: number | null;
 };
 
@@ -734,8 +778,8 @@ export type PostView = {
   occupation: string;
   /** Author's segment, if any. */
   segmentId: string | null;
-  /** Author's stance when they wrote it. */
-  stance: number;
+  /** Author's stance when they wrote it. Null when they had not taken a clear one. */
+  stance: number | null;
   /** What it answers. Null for a new post. */
   parent: ParentPost | null;
   /** Replies from others. */
@@ -967,15 +1011,18 @@ export type Quote = {
   postId: string | null;
   /** Round of the post. Null for private answers. */
   round: number | null;
-  /** The speaker's stance at the time. */
-  stance: number;
+  /** The speaker's stance at the time. Null when they had not taken a clear one. */
+  stance: number | null;
 };
 
 /** How much weight the run can bear. */
 export type Reliability = {
   /** Agents the user asked for. */
   planned: number;
-  /** Agents behind the final numbers. */
+  /**
+   * Agents behind the final numbers: those with at least one clear answer. See
+   * `responses` for a single question.
+   */
   answered: number;
   /** `answered / planned`. */
   coverage: number;
@@ -992,8 +1039,11 @@ export type Reliability = {
   failedPollRate: number | null;
   /** Mean confidence in the final answers that state one, 0 to 1. Null when none does. */
   meanConfidence: number | null;
-  /** Spread of the first answers (standard deviation of stance, 0 to 1). */
-  baselineSpread: number;
+  /**
+   * Spread of the first answers (standard deviation of stance, 0 to 1). Null when no one
+   * took a clear position.
+   */
+  baselineSpread: number | null;
   /** Share of posts that nearly repeat an earlier one. */
   repeatedPosts: number;
   /** Times an agent named a new stance without a reason and kept the old one. */
@@ -1031,6 +1081,29 @@ export type Report = {
   confidenceNote: string;
 };
 
+/**
+ * What came back from the people who were asked a question. `clear`, `unclear` and
+ * `no_reply` add up to `asked`. Shares and means cover the clear answers only.
+ */
+export type Responses = {
+  /** People who were asked. */
+  asked: number;
+  /** Those whose answer could be read. */
+  clear: number;
+  /** Those who replied, but gave no clear answer to this question, even when asked twice. */
+  unclear: number;
+  /** Those without a reply, or with one that could not be read at all. */
+  noReply: number;
+};
+
+/** [`Responses`] in the two simulations of a comparison. Null where a side has no result. */
+export type ResponsesPair = {
+  /** First simulation. */
+  a: Responses | null;
+  /** Second simulation. */
+  b: Responses | null;
+};
+
 /** Every metric of a run, plus the written report. */
 export type Results = {
   /** Which simulation. */
@@ -1039,7 +1112,7 @@ export type Results = {
   status: SimulationStatus;
   /** Where the final numbers come from. */
   finalSource: FinalSource;
-  /** Agents behind the final numbers. */
+  /** Agents behind the final numbers: those with at least one clear answer. */
   answered: number;
   /** Support, neutral and oppose. */
   support: Support;
@@ -1053,7 +1126,10 @@ export type Results = {
   consensus: Score;
   /** Whether there are two camps. */
   polarization: Score;
-  /** Whether discussion changed views. Null without a discussion. */
+  /**
+   * Whether discussion changed views. Null without a discussion, or when no one took a
+   * clear position both before and after it.
+   */
   mindsChanged: MindsChanged | null;
   /** What people wrote about. */
   themes: Themes;
@@ -1077,8 +1153,8 @@ export type RoundActivity = {
   active: number;
   /** Online agents who posted, replied or reacted. */
   participants: number;
-  /** `participants / active`. */
-  participation: number;
+  /** `participants / active`. Null when no one was online. */
+  participation: number | null;
   /** New posts. */
   posts: number;
   /** Replies. */
@@ -1136,9 +1212,9 @@ export type SampleLoaded = {
 
 /** A 0 to 1 score with words. */
 export type Score = {
-  /** Value, 0 to 1. */
-  score: number;
-  /** Short label. */
+  /** Value, 0 to 1. Null when no one took a clear position. */
+  score: number | null;
+  /** Short label. `No clear answers` without a value. */
   label: string;
   /** How to read it, when it needs care. */
   note: string | null;
@@ -1187,11 +1263,14 @@ export type SegmentResult = {
   id: string;
   /** Name. */
   name: string;
-  /** Agents in it. */
+  /** Agents in it who are behind the final numbers. */
   size: number;
   /** Final view. */
   bands: Bands;
-  /** Change in support. Null without a discussion. */
+  /**
+   * Change in support. Null without a discussion, or when no one in the segment gave a
+   * clear answer at the start or at the end.
+   */
   supportChange: number | null;
   /** Final mean sentiment. Null when no one gave a clear answer. */
   sentiment: number | null;
@@ -1252,12 +1331,12 @@ export type ShareDelta = {
   a: Share;
   /** Share in the second simulation. */
   b: Share;
-  /** `b - a`. */
-  delta: number;
+  /** `b - a`. Null when a side has no clear answers, like the interval. */
+  delta: number | null;
   /** Lower end of the interval. */
-  low: number;
+  low: number | null;
   /** Upper end of the interval. */
-  high: number;
+  high: number | null;
   /** Whether the interval leaves out zero. */
   clear: boolean;
 };
@@ -1497,9 +1576,16 @@ export type Support = {
   baseline: Bands;
   /**
    * Change in the support share, for example 0.12 for 12 points more. Null without
-   * a discussion.
+   * a discussion, or when no one gave a clear answer at the start or at the end.
    */
   change: number | null;
+  /**
+   * How many of the people asked are behind `latest`. After a discussion without a
+   * final poll, someone counts as clear when they ever took a clear position.
+   */
+  responses: Responses;
+  /** The same for `baseline`. */
+  baselineResponses: Responses;
 };
 
 /** A topic people wrote about. */
@@ -1532,8 +1618,8 @@ export type ThemeResult = {
 export type Themes = {
   /** Largest first. */
   items: Array<ThemeResult>;
-  /** Posts that fit no theme, shown as "Other". */
-  otherPosts: number;
+  /** Posts that fit no theme, shown as "Other". Null when posts were not sorted. */
+  otherPosts: number | null;
 };
 
 /** A segment's most chosen option. */
@@ -1586,8 +1672,8 @@ export type Voice = {
   agrees: number;
   /** Disagreements received. */
   disagrees: number;
-  /** Final stance. */
-  stance: number;
+  /** Final stance. Null when they never took a clear one. */
+  stance: number | null;
 };
 
 /** Whether those who spoke were like everyone else. */
@@ -1604,7 +1690,7 @@ export type VoiceGap = {
 export type Voices = {
   /** Up to five, highest score first. */
   top: Array<Voice>;
-  /** Null when no one posted during the rounds. */
+  /** Null when no one who posted during the rounds took a clear position. */
   gap: VoiceGap | null;
 };
 
@@ -1614,10 +1700,12 @@ export type Warning = {
   kind: WarningKind;
   /** Sentence for a person. */
   message: string;
+  /** The outcome it is about. Null for the statement and for the run as a whole. */
+  outcomeId: string | null;
 };
 
 /** What a warning is about. */
-export type WarningKind = "lowSpread" | "nearUnanimous" | "repetitivePosts" | "withinNoise" | "lowCoverage" | "failedCalls" | "incomplete" | "unclearAnswers" | "copiedExample" | "missingAnalysis";
+export type WarningKind = "lowSpread" | "nearUnanimous" | "repetitivePosts" | "withinNoise" | "lowCoverage" | "failedCalls" | "missingAnswers" | "incomplete" | "unclearAnswers" | "copiedExample" | "missingAnalysis";
 
 /** Every route with its request and response body. */
 export interface Routes {

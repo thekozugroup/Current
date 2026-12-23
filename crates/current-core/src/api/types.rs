@@ -354,8 +354,8 @@ pub struct EstimateRequest {
 pub struct GraphState {
     /// Agent id.
     pub agent_id: String,
-    /// Stance, -1 to 1.
-    pub stance: f64,
+    /// Stance, -1 to 1. Null when they never took a clear position.
+    pub stance: Option<f64>,
     /// Sentiment, -1 to 1. Null when they gave none.
     pub sentiment: Option<f64>,
     /// Main emotion. Null when they gave none.
@@ -489,8 +489,8 @@ pub struct PostView {
     pub occupation: String,
     /// Author's segment, if any.
     pub segment_id: Option<String>,
-    /// Author's stance when they wrote it.
-    pub stance: f64,
+    /// Author's stance when they wrote it. Null when they had not taken a clear one.
+    pub stance: Option<f64>,
     /// What it answers. Null for a new post.
     pub parent: Option<ParentPost>,
     /// Replies from others.

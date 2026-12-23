@@ -164,27 +164,154 @@ async fn what_stays_unclear_is_missing_and_counted() {
     );
 }
 
+/// Some people never say where they stand, and choose clearly.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_answer_without_a_position_does_not_count() {
-    let lab = Lab::scripted(|ask, mut reply| {
-        // Two sorts of people: one never says where they stand.
-        if private(ask) && ask.system.contains("Test") && ask.system.len() % 3 == 0 {
-            reply["stance"] = json!("7");
+async fn an_answer_without_a_position_keeps_the_rest() {
+    for everyone in [false, true] {
+        let lab = Lab::scripted(move |ask, mut reply| {
+            if everyone || (private(ask) && ask.system.len() % 3 == 0) {
+                reply["stance"] = json!("it depends");
+            }
+            if private(ask) {
+                reply["q1"] = json!("Stay");
+            }
+            reply
+        })
+        .await;
+        let mut config = lab.config();
+        config["stabilityCheck"] = json!(false);
+        let (id, state, results) = lab.run(config).await;
+        assert_eq!(state["status"], "completed", "{state}");
+        assert_eq!(state["usage"]["failedCalls"], 0, "{state}");
+        assert_eq!(results["reliability"]["issues"], json!([]));
+        assert_eq!(results["answered"], 12);
+        let responses = &results["support"]["responses"];
+        assert_eq!(responses["asked"], 12);
+        assert_eq!(responses["noReply"], 0);
+        let clear = responses["clear"].as_u64().unwrap();
+        assert_eq!(clear == 0, everyone, "{responses}");
+        assert_eq!(clear + responses["unclear"].as_u64().unwrap(), 12);
+        assert_eq!(results["support"]["latest"]["support"]["total"], clear);
+        // Everything else they said counts.
+        let choice = &results["decisions"][0];
+        assert_eq!(choice["options"][0]["latest"]["count"], 12);
+        assert_eq!(choice["responses"]["clear"], 12);
+        let list = results["reliability"]["warnings"].as_array().unwrap();
+        let named: Vec<&Value> = list
+            .iter()
+            .filter(|w| w["kind"] == "missingAnswers")
+            .collect();
+        assert_eq!(named.len(), 1, "{list:?}");
+        assert_eq!(named[0]["outcomeId"], Value::Null);
+        if !everyone {
+            continue;
         }
-        reply
-    })
-    .await;
-    let mut config = lab.config();
-    config["rounds"] = json!(0);
-    config["events"] = json!([]);
-    config["stabilityCheck"] = json!(false);
-    let (_, state, results) = lab.run(config).await;
-    assert_eq!(state["status"], "completed", "{state}");
-    let answered = results["answered"].as_u64().unwrap();
-    let issues = results["reliability"]["issues"].as_array().unwrap();
-    assert!(answered > 0 && answered < 12, "{answered}");
-    assert_eq!(answered + issues.len() as u64, 12);
-    assert!(issues[0]["message"].as_str().unwrap().contains("stance"));
+        assert_eq!(results["support"]["change"], Value::Null);
+        assert_eq!(results["consensus"]["score"], Value::Null);
+        assert_eq!(state["headline"]["supportResponses"]["clear"], 0);
+        let graph = lab.call("simulations/graph", json!({"id": id})).await;
+        assert_eq!(graph["frames"][0]["states"][0]["stance"], Value::Null);
+        let posts = lab.call("simulations/posts", json!({"id": id})).await;
+        assert_eq!(posts["posts"][0]["stance"], Value::Null);
+        let export = |format: &str| json!({"id": id, "format": format});
+        let file = lab.call("simulations/export", export("markdown")).await;
+        let text = file["content"].as_str().unwrap();
+        assert!(text.contains("| Support | no clear answers |"), "{text}");
+        assert!(text.contains("12 asked, 0 clear, 12 unclear"), "{text}");
+        let file = lab.call("simulations/export", export("json")).await;
+        let text: Value = serde_json::from_str(file["content"].as_str().unwrap()).unwrap();
+        assert_eq!(text["results"]["support"]["responses"]["unclear"], 12);
+        // Prompts do not make a position up.
+        let seen = lab.model.seen.lock().unwrap();
+        let prompts: Vec<&str> = seen
+            .iter()
+            .flat_map(|body| body["messages"].as_array().unwrap())
+            .filter_map(|message| message["content"].as_str())
+            .collect();
+        let has = |words: &str| prompts.iter().any(|prompt| prompt.contains(words));
+        assert!(has("you have no clear position on the statement"));
+        assert!(!has("you are neutral on"));
+        assert!(has("At the end: no one took a clear position."));
+    }
+}
+
+/// Thirteen copy an option. Eleven say in their own words, twice, that they want the other.
+#[tokio::test(flavor = "multi_thread")]
+async fn unclear_answers_do_not_pass_for_agreement() {
+    for rounds in [0, 12] {
+        let lab = Lab::scripted(|ask, mut reply| {
+            if private(ask) {
+                let words = ask.system.as_bytes().iter().map(|b| usize::from(*b));
+                reply["q1"] = if words.sum::<usize>() % 2 == 0 {
+                    json!("Upgrade now")
+                } else {
+                    json!("Stay with what I have, the price is fine")
+                };
+            }
+            reply
+        })
+        .await;
+        let mut config = small(&lab);
+        config["population"] = json!({"size": 24});
+        config["events"] = json!([]);
+        config["rounds"] = json!(rounds);
+        config["outcomes"] = json!([{"id": "o", "prompt": "What will you do?",
+                                     "options": ["Upgrade now", "Stay with what I have"]}]);
+        let (_, state, results) = lab.run(config).await;
+        assert_eq!(state["status"], "completed", "{state}");
+        let choice = &results["decisions"][0];
+        let responses = &choice["responses"];
+        let (clear, unclear) = (
+            responses["clear"].as_u64().unwrap(),
+            responses["unclear"].as_u64().unwrap(),
+        );
+        assert!(clear > 2 && unclear > 2, "{responses}");
+        assert_eq!((clear + unclear, &responses["asked"]), (24, &json!(24)));
+        assert_eq!(choice["baselineResponses"], *responses);
+        assert_eq!(choice["options"][0]["latest"]["share"], 1.0);
+        let list = results["reliability"]["warnings"].as_array().unwrap();
+        let about: Vec<&Value> = list.iter().filter(|w| w["outcomeId"] == "o").collect();
+        assert_eq!(about.len(), 1, "{list:?}");
+        assert_eq!(
+            about[0]["message"],
+            format!(
+                "{unclear} of 24 people gave no clear answer to “What will you do?”. They are left out of the shares, so the real split may differ."
+            )
+        );
+        let kinds = warnings(&results);
+        assert!(!kinds.contains(&"nearUnanimous"), "{kinds:?}");
+        assert!(kinds.contains(&"unclearAnswers"), "{rounds} {kinds:?}");
+    }
+}
+
+/// Everyone replies to the last poll and no one says anything that can be read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_poll_without_any_clear_answer_fails_the_run() {
+    for rounds in [0, 1] {
+        let lab = Lab::scripted(move |ask, reply| {
+            if final_poll(ask) || (rounds == 0 && private(ask)) {
+                json!({"opinion": "Hard to say.", "stance": "it depends"})
+            } else {
+                reply
+            }
+        })
+        .await;
+        let mut config = small(&lab);
+        config["events"] = json!([]);
+        config["rounds"] = json!(rounds);
+        config["outcomes"] = json!([]);
+        let (_, state, results) = lab.run(config).await;
+        assert_eq!(state["status"], "failed", "{state}");
+        let error = state["error"].as_str().unwrap();
+        assert!(
+            error.starts_with("None of the 6 people gave a clear answer"),
+            "{error}"
+        );
+        assert!(!error.contains("Reason:"), "{error}");
+        let source = ["baseline", "lastRound"][rounds];
+        assert_eq!(results["finalSource"], source, "{results}");
+        assert_eq!(results["reliability"]["failedPollRate"], 0.0);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -205,7 +332,7 @@ async fn a_failed_final_poll_fails_the_run_and_says_so() {
         let error = state["error"].as_str().unwrap();
         assert!(
             error.starts_with(&format!(
-                "{words} answered the final poll, so there is no final result. The numbers below come from the last round of discussion."
+                "{words} gave a clear answer in the final poll, so there is no final result. The numbers below come from the last round of discussion."
             )),
             "{error}"
         );
@@ -260,7 +387,7 @@ async fn without_a_discussion_the_first_answers_need_a_majority_too() {
                 let error = state["error"].as_str().unwrap();
                 assert!(
                     error.starts_with(
-                        "Only 2 of 6 people gave an answer, so there is no result for the group."
+                        "Only 2 of 6 people gave a clear answer, so there is no result for the group."
                     ),
                     "{error}"
                 );

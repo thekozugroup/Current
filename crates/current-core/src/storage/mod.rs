@@ -743,6 +743,7 @@ mod tests {
             assert_eq!(simulation.config.question, "Will it land?");
             let data = store.run_data("sim1").unwrap();
             assert_eq!((data.agents.len(), data.states.len()), (2, 2));
+            assert!(data.states.iter().all(|state| state.stance.is_some()));
             assert_eq!(data.issues.len(), usize::from(version > 1));
             assert!(data.issues.iter().all(|issue| issue.remote_text.is_none()));
             // A statement from before counts as written for the question it was saved with.
@@ -760,7 +761,10 @@ mod tests {
             assert_eq!(number("PRAGMA user_version"), version as i64);
             assert_eq!(number("SELECT count(*) FROM agent_states"), 2);
             let columns = "SELECT count(*) FROM pragma_table_info('simulations') WHERE name = ";
-            assert_eq!(number(&format!("{columns}'revision'")), 0);
+            assert_eq!(
+                number(&format!("{columns}'revision'")),
+                i64::from(version > 3)
+            );
             assert_eq!(
                 number(&format!("{columns}'external_key'")),
                 i64::from(version > 2)

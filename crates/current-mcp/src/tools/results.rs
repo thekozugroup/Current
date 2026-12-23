@@ -193,9 +193,10 @@ pub(super) fn transcript(server: &Server, args: input::Transcript) -> Result<Rep
             let long = !whole && said.chars().count() > POST_SHOWN;
             cut += u32::from(long);
             format!(
-                "- [round {}, stance {:+.1}, {} replies, {} agree, {} disagree] {} ({}){to}: {}",
+                "- [round {}, stance {}, {} replies, {} agree, {} disagree] {} ({}){to}: {}",
                 post.round,
-                post.stance,
+                post.stance
+                    .map_or_else(|| "unknown".to_owned(), |stance| format!("{stance:+.1}")),
                 post.replies,
                 post.agrees,
                 post.disagrees,
@@ -238,13 +239,19 @@ fn delta(change: &current_core::ShareDelta) -> output::Delta {
 }
 
 fn delta_text(change: &output::Delta) -> String {
+    let side = |share: &output::Share| match share.total {
+        0 => "no clear answers".to_owned(),
+        _ => percent(share.share),
+    };
+    let (a, b) = (side(&change.a), side(&change.b));
+    let (Some(delta), Some(low), Some(high)) = (change.delta, change.low, change.high) else {
+        return format!("{a} to {b}, so there is no difference to show");
+    };
     format!(
-        "{} to {}, {} (95% interval {} to {}){}",
-        percent(change.a.share),
-        percent(change.b.share),
-        points(change.delta),
-        points(change.low),
-        points(change.high),
+        "{a} to {b}, {} (95% interval {} to {}){}",
+        points(delta),
+        points(low),
+        points(high),
         if change.clear {
             ""
         } else {
