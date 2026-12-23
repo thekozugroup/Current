@@ -1,0 +1,278 @@
+name: Release
+
+# Builds everything a release contains. A tag such as v1.2.3 ends in a draft release to review and publish by hand.
+# A manual run is a dry run: it builds and checks the same files and keeps them with the workflow run.
+# docs/releasing.md describes the steps.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build and check everything without creating a release
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  RUSTUP_TOOLCHAIN: "1.97.0"
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+defaults:
+  run:
+    shell: bash
+
+# No job here restores a build cache: a release is built from its own sources only.
+jobs:
+  version:
+    name: Version and notes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the version
+        id: version
+        env:
+          TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
+        run: |
+          version=$(packaging/version.sh ${TAG:+"$TAG"})
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Take the notes from the changelog
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TAGGED: ${{ startsWith(github.ref, 'refs/tags/') }}
+        run: |
+          if [ "$TAGGED" = true ]; then
+            packaging/release-notes.sh "$VERSION" > notes.md
+          else
+            # A dry run can come before the section of the version has its name.
+            packaging/release-notes.sh "$VERSION" > notes.md || packaging/release-notes.sh Unreleased > notes.md
+          fi
+          cat notes.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notes
+          path: notes.md
+
+  macos:
+    name: macOS
+    needs: version
+    # Xcode 26 is the first that compiles Icon Composer documents.
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal \
+            --target aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: native-shell/setup-nsh@5ce16dbf260bdee02389660fe5a33ada1b82eac6 # v1.0.0
+        with:
+          version: "0.10.1"
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: cargo-about@0.9.3
+      - name: Package
+        run: packaging/macos/package.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: &downloads
+          name: downloads-${{ github.job }}
+          path: .nsh/dist/*
+          include-hidden-files: true
+          if-no-files-found: error
+      - name: Start what is on the disk image
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          volume=$RUNNER_TEMP/volume
+          hdiutil attach ".nsh/dist/Current-$VERSION-macos-universal.dmg" -nobrowse -readonly -mountpoint "$volume"
+          ls -la "$volume"
+          codesign --verify --deep --strict --verbose=2 "$volume/Current.app"
+          python3 packaging/smoke.py --version "$VERSION" --mcp "$volume/Current.app/Contents/MacOS/current-mcp" \
+            --app "$volume/Current.app/Contents/MacOS/Current"
+          # The other half of the universal programs, where the machine has Rosetta.
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then
+            arch -x86_64 "$volume/Current.app/Contents/MacOS/current-mcp" --version
+          else
+            echo "::notice::The Intel half was built and checked with lipo, but not started: there is no Rosetta here"
+          fi
+          hdiutil detach "$volume" -force
+
+  windows:
+    name: Windows
+    needs: version
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - name: Keep the line endings of the repository
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - uses: native-shell/setup-nsh@5ce16dbf260bdee02389660fe5a33ada1b82eac6 # v1.0.0
+        with:
+          version: "0.10.1"
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: cargo-about@0.9.3
+      - name: Package
+        shell: pwsh
+        run: packaging/windows/package.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: *downloads
+      - name: Install and start
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = ".nsh\dist\Current-$env:VERSION-windows-x64-setup.exe"
+          $run = Start-Process $setup '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+          if ($run.ExitCode -ne 0) { throw "The installer ended with $($run.ExitCode)" }
+          $folder = "$env:LOCALAPPDATA\Programs\Current"
+          Get-ChildItem $folder -Recurse | Select-Object Length, FullName | Format-Table -AutoSize
+          python packaging/smoke.py --version $env:VERSION --mcp "$folder\current-mcp.exe" --app "$folder\Current.exe"
+          exit $LASTEXITCODE
+
+  linux:
+    name: Linux
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal \
+            --target x86_64-unknown-linux-gnu,x86_64-unknown-linux-musl
+      - name: Install the system libraries and Flatpak
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang libgtk-4-dev libwebkitgtk-6.0-dev xvfb \
+            musl-tools flatpak flatpak-builder appstream elfutils
+          # Ubuntu keeps ordinary programs from making the namespaces that flatpak-builder's sandbox needs.
+          sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+          flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak --user install -y --noninteractive flathub org.gnome.Platform//50 org.gnome.Sdk//50
+      - uses: native-shell/setup-nsh@5ce16dbf260bdee02389660fe5a33ada1b82eac6 # v1.0.0
+        with:
+          version: "0.10.1"
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: cargo-about@0.9.3
+      - name: Package
+        run: packaging/linux/package.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: *downloads
+      - name: Start what is in the archive
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          # There is no accessibility bus here, and GTK would wait for one.
+          GTK_A11Y: none
+        run: |
+          tar -xzf ".nsh/dist/Current-$VERSION-linux-x86_64.tar.gz" -C "$RUNNER_TEMP"
+          xvfb-run -a python3 packaging/smoke.py --version "$VERSION" --mcp "$RUNNER_TEMP/Current/current-mcp" \
+            --app "$RUNNER_TEMP/Current/Current"
+      - name: Install the Flatpak and start what is in it
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          GTK_A11Y: none
+        run: |
+          id=io.github.thekozugroup.Current
+          flatpak install --user -y --noninteractive ".nsh/dist/Current-$VERSION-linux-x86_64.flatpak"
+          flatpak info --user --show-permissions "$id"
+          flatpak run --command=current-mcp "$id" --version
+          # The app has to be running in its sandbox a few seconds after the start, with its database made.
+          xvfb-run -a dbus-run-session -- bash -c "
+            flatpak run --env=GTK_A11Y=none $id &
+            sleep 15
+            flatpak ps --columns=application | grep -qx $id
+            flatpak kill $id"
+          find ~/.var/app/$id/data -name current.db | grep .
+
+  files:
+    name: Files and checksums
+    needs: [version, macos, windows, linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: downloads-*
+          path: release
+          merge-multiple: true
+      - name: Check that nothing is missing and write the checksums
+        working-directory: release
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          # The README and docs/releasing.md name these files.
+          cat > ../expected <<EOF
+          Current-$VERSION-linux-x86_64.flatpak
+          Current-$VERSION-linux-x86_64.tar.gz
+          Current-$VERSION-macos-universal.dmg
+          Current-$VERSION-windows-x64-setup.exe
+          Current-$VERSION-windows-x64.zip
+          current-mcp-$VERSION-linux-x86_64.tar.gz
+          current-mcp-$VERSION-macos-universal.tar.gz
+          current-mcp-$VERSION-windows-x64.zip
+          EOF
+          diff <(LC_ALL=C sort ../expected) <(LC_ALL=C ls)
+          sha256sum -- * > ../SHA256SUMS
+          mv ../SHA256SUMS .
+          {
+            echo "| File | Size |"
+            echo "| --- | --- |"
+            find . -type f -printf '| %P | %s bytes |\n' | sort
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: release/*
+          if-no-files-found: error
+
+  draft:
+    name: Draft release
+    if: startsWith(github.ref, 'refs/tags/v') && !inputs.dry_run
+    needs: [version, files]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notes
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          options=()
+          case $VERSION in *-*) options+=(--prerelease) ;; esac
+          gh release create "$TAG" release/* --draft --verify-tag --title "Current $VERSION" --notes-file notes.md \
+            "${options[@]}"

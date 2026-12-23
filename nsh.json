@@ -39,7 +39,19 @@
   },
   "linux": {
     "flatpak": {
-      "runtimeVersion": "50"
+      "runtimeVersion": "50",
+      "finishArgs": [
+        "--share=ipc",
+        "--share=network",
+        "--socket=wayland",
+        "--socket=fallback-x11",
+        "--device=dri"
+      ]
+    }
+  },
+  "macos": {
+    "infoPlist": {
+      "NSLocalNetworkUsageDescription": "Current connects to model servers on your network when you add one as a provider."
     }
   },
   "store": {
@@ -52,6 +64,7 @@
     },
     "linux": {
       "license": "MIT",
+      "developer": "Current contributors",
       "categories": [
         "Science"
       ],

@@ -1,0 +1,21 @@
+# Settings of cargo-about for packaging/licenses/build.sh. Keep `accepted` in step with deny.toml.
+accepted = [
+  "MIT",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-3-Clause",
+  "BSD-2-Clause",
+  "ISC",
+  "0BSD",
+  "MIT-0",
+  "Zlib",
+  "BSL-1.0",
+  "CC0-1.0",
+  "Unicode-3.0",
+  "CDLA-Permissive-2.0",
+  "MPL-2.0",
+]
+ignore-dev-dependencies = true
+ignore-build-dependencies = true
+# Current's own crates, and the ones `nsh` generates around them.
+private = { ignore = true }
