@@ -43,15 +43,27 @@ function tilePath(o, s) {
   );
 }
 
+/** Light along the tile's rim, brightest at the top. It follows the cut shape, so it cannot live in icon.svg. */
+function edgeLight(shape, tile) {
+  // Half of the line falls outside the clip, so it shows at half this width.
+  const width = Math.max(1.5, tile / 128);
+  return `<linearGradient id="edge" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#FFF" stop-opacity=".5"/><stop offset=".3" stop-color="#FFF" stop-opacity=".1"/>
+<stop offset=".8" stop-color="#FFF" stop-opacity=".04"/><stop offset="1" stop-color="#FFF" stop-opacity=".18"/></linearGradient>
+<path d="${shape}" fill="none" stroke="url(#edge)" stroke-width="${width}"/>`;
+}
+
 /** Renders a `size` px PNG whose tile is `tile` px wide and centred on a transparent canvas. */
 function render(size, tile) {
   const art = readFileSync(join(here, artFor(tile)), "utf8");
   const [, viewBox] = art.match(/viewBox="([^"]+)"/);
   const body = art.slice(art.indexOf(">") + 1, art.lastIndexOf("</svg>"));
   const inset = (size - tile) / 2;
+  const shape = tilePath(inset, tile);
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}">
-<clipPath id="tile"><path d="${tilePath(inset, tile)}"/></clipPath>
-<g clip-path="url(#tile)"><svg x="${inset}" y="${inset}" width="${tile}" height="${tile}" viewBox="${viewBox}">${body}</svg></g></svg>`;
+<clipPath id="tile"><path d="${shape}"/></clipPath>
+<g clip-path="url(#tile)"><svg x="${inset}" y="${inset}" width="${tile}" height="${tile}" viewBox="${viewBox}">${body}</svg>
+${tile > 36 ? edgeLight(shape, tile) : ""}</g></svg>`;
   const from = join(temp, "in.svg");
   const to = join(temp, "out.png");
   writeFileSync(from, svg);

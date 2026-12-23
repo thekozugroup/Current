@@ -1,0 +1,113 @@
+name: Icon
+
+# assets/icon/Current.icon is an Icon Composer document. Only Apple's tools can compile it or draw its
+# Liquid Glass, so this job does both on a Mac and uploads the results to look at.
+on:
+  push:
+    paths:
+      - "assets/icon/**"
+      - ".github/workflows/icon.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: icon-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  icon:
+    name: Compile and preview
+    # This image carries Xcode 26, the first with Icon Composer support, as its default Xcode.
+    runs-on: macos-26
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Absolute, because actool can resolve a relative path against an earlier working directory.
+      ICON: ${{ github.workspace }}/assets/icon/Current.icon
+      OUT: ${{ github.workspace }}/icon-build
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compile with actool
+        run: |
+          xcodebuild -version
+          mkdir -p "$OUT/compiled"
+          log="$OUT/actool.log"
+          status=0
+          # --app-icon must match the document's name, or actool writes nothing and still succeeds.
+          xcrun actool "$ICON" \
+            --compile "$OUT/compiled" \
+            --app-icon Current \
+            --include-all-app-icons \
+            --platform macosx \
+            --target-device mac \
+            --minimum-deployment-target 14.0 \
+            --development-region en \
+            --enable-on-demand-resources NO \
+            --output-partial-info-plist "$OUT/partial-info.plist" \
+            --output-format human-readable-text \
+            --errors --warnings --notices > "$log" 2>&1 || status=$?
+          cat "$log"
+          if [ "$status" -ne 0 ]; then
+            echo "::error::actool exited with status $status"
+            exit 1
+          fi
+          # actool can report a problem and still exit with 0. Its report starts at the first section
+          # heading; the lines before that are noise from the frameworks it loads.
+          if sed -n '/^\/\* com\.apple\.actool\./,$p' "$log" | grep -E '(^|[[:space:]])(error|warning): '; then
+            echo "::error::actool reported an error or a warning about $ICON"
+            exit 1
+          fi
+          for file in Assets.car Current.icns; do
+            if [ ! -s "$OUT/compiled/$file" ]; then
+              echo "::error::actool did not write $file"
+              exit 1
+            fi
+          done
+          plutil -p "$OUT/partial-info.plist"
+          xcrun assetutil --info "$OUT/compiled/Assets.car" > "$OUT/assets-info.json"
+          ls -l "$OUT/compiled"
+
+      - name: Render previews with ictool
+        run: |
+          # `xcrun ictool` finds a different tool of the same name, so use the one inside Icon Composer.
+          ictool="$(dirname "$(xcode-select -p)")/Applications/Icon Composer.app/Contents/Executables/ictool"
+          if [ ! -x "$ictool" ]; then
+            echo "::warning::No previews: ictool is not at $ictool"
+            echo "No previews: ictool was not found in this Xcode." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          "$ictool" --version || true
+          mkdir -p "$OUT/previews"
+          missing=0
+          render() { # rendition, size in pixels
+            local png="$OUT/previews/$1-$2.png" report
+            report=$("$ictool" "$ICON" --export-image --output-file "$png" --platform macOS \
+              --rendition "$1" --width "$2" --height "$2" --scale 1 2>&1) || true
+            # Check for the file: ictool's exit status is not a reliable sign.
+            if [ ! -s "$png" ]; then
+              echo "::error::ictool wrote no $1 preview at $2 px: $report"
+              missing=1
+            fi
+          }
+          for rendition in Default Dark ClearLight ClearDark TintedLight TintedDark; do
+            for size in 1024 128 32 16; do
+              render "$rendition" "$size"
+            done
+          done
+          ls -l "$OUT/previews"
+          exit "$missing"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: current-icon
+          path: icon-build
+          if-no-files-found: warn
+          retention-days: 30

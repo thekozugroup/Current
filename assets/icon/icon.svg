@@ -1,17 +1,81 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
   <title>Current</title>
-  <!-- Full-bleed master. build.mjs cuts it to each platform's shape. -->
+  <!-- Full-bleed master for the places that cannot draw Current.icon: Windows, Linux, macOS 14 and 15.
+       build.mjs cuts it to each platform's shape and lights the tile's edge.
+       Three sine waves on an axis at 45 degrees: wavelength 470, amplitude 44, stroke 76, 168 apart.
+       The outlines are the same ones Current.icon/Assets holds. -->
   <defs>
     <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#0B6670"/>
-      <stop offset="1" stop-color="#084C54"/>
+      <stop offset="0" stop-color="#17808C"/>
+      <stop offset=".5" stop-color="#0B6670"/>
+      <stop offset="1" stop-color="#07474F"/>
     </linearGradient>
+    <linearGradient id="front-body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.99"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.9"/>
+    </linearGradient>
+    <linearGradient id="middle-body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#E4F3F5" stop-opacity="0.97"/>
+      <stop offset="1" stop-color="#E4F3F5" stop-opacity="0.86"/>
+    </linearGradient>
+    <linearGradient id="back-body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#C3E5E9" stop-opacity="0.95"/>
+      <stop offset="1" stop-color="#C3E5E9" stop-opacity="0.82"/>
+    </linearGradient>
+    <path id="front" d="M185.93 566.32C191.26 546.48 196.36 524.59 203.57 502.74C210.78 480.88 220.31 458.93 234.24 439.46C248.17 419.99 266.59 403.51 287.1 391.45C307.6 379.4 329.87 371.43 351.63 365.08C373.38 358.73 394.7 353.86 413.49 348.38C432.28 342.89 448.31 336.79 460.79 329.45C473.27 322.11 482.44 313.8 490.36 302.74C498.28 291.67 504.88 277.39 510.67 259.86C516.45 242.33 521.33 221.81 527.09 200.37A38 38 0 0 1 600.48 220.09C595.15 239.94 590.05 261.82 582.84 283.67C575.63 305.53 566.1 327.49 552.17 346.96C538.24 366.43 519.82 382.9 499.32 394.96C478.81 407.02 456.54 414.98 434.79 421.33C413.03 427.68 391.71 432.55 372.92 438.04C354.13 443.52 338.1 449.63 325.62 456.96C313.14 464.3 303.97 472.61 296.05 483.68C288.14 494.74 281.53 509.02 275.75 526.55C269.96 544.08 265.09 564.6 259.32 586.04A38 38 0 0 1 185.93 566.32Z"/>
+    <path id="middle" d="M283.38 743.48C290.8 730.2 296.91 713.1 302.48 693.27C308.06 673.44 313.12 651.13 320.1 628.62C327.08 606.12 336.18 583.28 349.88 562.81C363.58 542.34 382.1 524.76 403.05 511.95C424 499.14 446.97 490.77 469.41 484.17C491.85 477.57 513.86 472.59 533.15 466.92C552.44 461.25 568.74 454.89 581.3 447.21C593.86 439.53 603.01 430.79 610.96 418.91C618.92 407.04 625.51 391.57 631.31 372.87C637.11 354.16 642.08 332.5 648.35 310.17C654.62 287.85 662.34 264.79 674.29 243.43A38 38 0 0 1 740.62 280.52C733.2 293.8 727.09 310.9 721.52 330.73C715.94 350.56 710.88 372.87 703.9 395.38C696.92 417.88 687.82 440.72 674.12 461.19C660.42 481.66 641.9 499.24 620.95 512.05C600 524.86 577.03 533.23 554.59 539.83C532.15 546.43 510.14 551.41 490.85 557.08C471.56 562.75 455.26 569.11 442.7 576.79C430.14 584.47 420.99 593.21 413.04 605.09C405.08 616.96 398.49 632.43 392.69 651.13C386.89 669.84 381.92 691.5 375.65 713.83C369.38 736.15 361.66 759.21 349.71 780.57A38 38 0 0 1 283.38 743.48Z"/>
+    <path id="back" d="M423.52 803.91C428.85 784.06 433.95 762.18 441.16 740.33C448.37 718.47 457.9 696.51 471.83 677.04C485.76 657.57 504.18 641.1 524.68 629.04C545.19 616.98 567.46 609.02 589.21 602.67C610.97 596.32 632.29 591.45 651.08 585.96C669.87 580.48 685.9 574.37 698.38 567.04C710.86 559.7 720.03 551.39 727.95 540.32C735.86 529.26 742.47 514.98 748.25 497.45C754.04 479.92 758.91 459.4 764.68 437.96A38 38 0 0 1 838.07 457.68C832.74 477.52 827.64 499.41 820.43 521.26C813.22 543.12 803.69 565.07 789.76 584.54C775.83 604.01 757.41 620.49 736.9 632.55C716.4 644.6 694.13 652.57 672.37 658.92C650.62 665.27 629.3 670.14 610.51 675.62C591.72 681.11 575.69 687.21 563.21 694.55C550.73 701.89 541.56 710.2 533.64 721.26C525.72 732.33 519.12 746.61 513.33 764.14C507.55 781.67 502.67 802.19 496.91 823.63A38 38 0 0 1 423.52 803.91Z"/>
+    <mask id="front-lit" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <use href="#front" fill="#FFF"/>
+      <use href="#front" fill="#000" transform="translate(3 5)" filter="url(#soft)"/>
+    </mask>
+    <mask id="front-shade" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <use href="#front" fill="#FFF"/>
+      <use href="#front" fill="#000" transform="translate(-5 -9)" filter="url(#softer)"/>
+    </mask>
+    <mask id="middle-lit" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <use href="#middle" fill="#FFF"/>
+      <use href="#middle" fill="#000" transform="translate(3 5)" filter="url(#soft)"/>
+    </mask>
+    <mask id="middle-shade" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <use href="#middle" fill="#FFF"/>
+      <use href="#middle" fill="#000" transform="translate(-5 -9)" filter="url(#softer)"/>
+    </mask>
+    <mask id="back-lit" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <use href="#back" fill="#FFF"/>
+      <use href="#back" fill="#000" transform="translate(3 5)" filter="url(#soft)"/>
+    </mask>
+    <mask id="back-shade" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <use href="#back" fill="#FFF"/>
+      <use href="#back" fill="#000" transform="translate(-5 -9)" filter="url(#softer)"/>
+    </mask>
+    <filter id="soft" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <feGaussianBlur stdDeviation="2.5"/>
+    </filter>
+    <filter id="softer" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <feGaussianBlur stdDeviation="8"/>
+    </filter>
+    <filter id="shadow" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <feGaussianBlur stdDeviation="15"/>
+    </filter>
   </defs>
   <rect width="1024" height="1024" fill="url(#ground)"/>
-  <g fill="none" stroke="#F4F8F8" stroke-width="86">
-    <path d="M126 1087C150 1018 176 949 196 879C216 812 228 742 227 668C226 615 219 560 222 509C226 457 244 411 270 366C299 316 338 269 376 222C421 167 463 110 496 51C530 -8 556 -70 580 -132"/>
-    <path d="M271 1134C295 1065 319 996 349 928C378 864 415 803 467 746C503 705 547 667 580 625C613 583 631 536 641 487C653 431 655 372 658 314C661 245 666 176 678 110C691 44 710 -20 729 -84"/>
-    <path d="M416 1182C439 1113 464 1043 490 985C515 929 538 889 581 842C611 808 655 770 701 712C747 653 779 575 793 511C808 439 810 372 812 314C815 246 819 189 830 133C840 77 857 19 875 -41"/>
+  <g id="back-stroke">
+    <use href="#back" transform="translate(0 16)" fill="#022F36" opacity="0.34" filter="url(#shadow)"/>
+    <use href="#back" fill="url(#back-body)"/>
+    <rect width="1024" height="1024" fill="#0B6670" opacity=".3" mask="url(#back-shade)"/>
+    <rect width="1024" height="1024" fill="#FFF" opacity=".85" mask="url(#back-lit)"/>
   </g>
-  <circle cx="430" cy="492" r="100" fill="#F4F8F8"/>
+  <g id="middle-stroke">
+    <use href="#middle" transform="translate(0 16)" fill="#022F36" opacity="0.4" filter="url(#shadow)"/>
+    <use href="#middle" fill="url(#middle-body)"/>
+    <rect width="1024" height="1024" fill="#0B6670" opacity=".3" mask="url(#middle-shade)"/>
+    <rect width="1024" height="1024" fill="#FFF" opacity=".85" mask="url(#middle-lit)"/>
+  </g>
+  <g id="front-stroke">
+    <use href="#front" transform="translate(0 16)" fill="#022F36" opacity="0.46" filter="url(#shadow)"/>
+    <use href="#front" fill="url(#front-body)"/>
+    <rect width="1024" height="1024" fill="#0B6670" opacity=".3" mask="url(#front-shade)"/>
+    <rect width="1024" height="1024" fill="#FFF" opacity=".85" mask="url(#front-lit)"/>
+  </g>
 </svg>
