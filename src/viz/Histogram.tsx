@@ -16,7 +16,7 @@ export function Histogram(props: { bins: Bin[]; minLabel: string; maxLabel: stri
       .map((bin) => `${binName(bin)}: ${people(bin.count)}`)
       .join(", ");
   return (
-    <View role="image" accessibilityLabel={`Answers. ${summary()}`} class="max-w-[360px] gap-1.5">
+    <View role="image" accessibilityLabel={`Answers. ${summary()}`} class="gap-1.5">
       <View class="flex-row items-end gap-0.5">
         <Each of={props.bins} key={(_, index) => index}>
           {(bin) => (

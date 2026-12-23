@@ -46,7 +46,7 @@ function ChoiceResult(props: { decision: Choice; running: boolean }) {
               <Text style={{ width: grown(88) }} class="text-sm tabular-nums text-foreground">{shareAndCount(option().shown)}</Text>
               <If when={known(option().change)}>
                 {(change) => (
-                  <View style={{ width: grown(84) }} class="flex-row items-center gap-1.5">
+                  <View style={{ width: grown(84) }} class="flex-row items-center justify-end gap-1.5">
                     <ChangeMark change={change().value} />
                     <Text class="text-xs tabular-nums text-subtle-foreground">{changeText(change().value)}</Text>
                   </View>
@@ -171,7 +171,7 @@ export function Decisions(props: { results: Results; running: boolean; outcome: 
                 </If>
                 <Doubt warning={doubtAbout(props.results, decision().outcomeId)} ofEveryone={topOfEveryone(decision())} />
                 <Doubt warning={warningsAbout(props.results, "unsortedText", decision().outcomeId)} />
-                <ResponseCounts last={decision().responses} first={decision().baselineResponses} source={props.results.finalSource} as="one of the options or a number on the scale" />
+                <ResponseCounts last={decision().responses} first={decision().baselineResponses} source={props.results.finalSource} as="one of the options or a number on the scale" doubted={doubtAbout(props.results, decision().outcomeId) !== undefined} />
               </Entry>
             )}
           </Each>

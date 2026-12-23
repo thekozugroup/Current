@@ -72,7 +72,7 @@ function DecisionPart(props: { decision: Decision; running: boolean; plan: RowPl
         <If when={missing() === null ? ifLeftOut(reading().responses) : null}>
           {(responses) => (
             <View style={{ width: leftOutWidth(responses(), besideForm(responses())) }}>
-              <LeftOutLine responses={responses()} form={besideForm(responses())} />
+              <LeftOutLine responses={responses()} form={besideForm(responses())} atEnd />
             </View>
           )}
         </If>
@@ -120,6 +120,8 @@ function ScaleLine(props: { decision: Scale }) {
 }
 
 const SHOWN_OUTCOMES = 4;
+/** How many of its answers an outcome shows, but for one of them: a single one does not say how people divided. */
+const LEAST_ANSWERS = 2;
 const PART_GAP = 14;
 const MOST_PART_GAP = 32;
 const PROMPT_GAP = 6;
@@ -147,14 +149,20 @@ function plansFor(decisions: readonly Decision[], running: boolean, width: numbe
 function AllOutcomes(props: FaceProps) {
   const running = () => props.simulation.status === "running";
   const all = () => props.results.decisions;
-  const shown = () => all().slice(0, SHOWN_OUTCOMES);
-  const rest = () => all().length - shown().length;
-  const planned = computed(() => plansFor(shown(), running(), props.room.width, props.room.height - (rest() > 0 ? restFoot() : 0)));
+  /** As many outcomes as there is room for with enough of their answers. */
+  const planned = computed(() => {
+    for (let count = Math.min(SHOWN_OUTCOMES, all().length); ; count--) {
+      const shown = all().slice(0, count);
+      const planned = plansFor(shown, running(), props.room.width, props.room.height - (count < all().length ? restFoot() : 0));
+      if (count <= 1 || planned.plans.filter(({ forms, rest }) => rest > 0 && forms.length < LEAST_ANSWERS).length <= 1) return { ...planned, shown };
+    }
+  });
+  const rest = () => all().length - planned().shown.length;
   return (
     <If when={all().length > 0} else={<Nothing>{noOutcomes}</Nothing>}>
       <View class="flex-1 justify-between">
         <View style={{ gap: planned().gap }}>
-          <Each of={shown()} key={(decision) => decision.outcomeId}>
+          <Each of={planned().shown} key={(decision) => decision.outcomeId}>
             {(decision, index) => <DecisionPart decision={decision()} running={running()} plan={planned().plans[index()]} />}
           </Each>
         </View>

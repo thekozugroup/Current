@@ -105,8 +105,9 @@ test("a run where nobody took a side still shows its outcomes", async () => {
   await openRun(app, noViews.name);
   await app.waitFor("id:open-support >> text:Nobody gave a clear answer: 24 unclear");
   await app.waitFor("id:open-decisions-1 >> text:/of 24/");
-  await app.waitFor("id:open-changed >> text:Nobody gave two clear views");
-  await app.waitFor("id:open-agreement >> text:Nobody gave a clear answer");
+  // Support says it once, for all that is made of the views.
+  await app.waitFor("id:left-out-widgets >> text:/(Agreement.*Minds changed|Minds changed.*Agreement).*\\(nobody gave a clear answer\\)/");
+  for (const widget of ["changed", "agreement"]) expect(app.shows(`id:open-${widget}`)).toBe(false);
   await app.press("role:tab[Simulation]");
   await app.waitFor("text:24 no clear view");
   await app.waitFor("id:outputs >> text:Nobody gave a clear answer: 24 unclear");
@@ -227,3 +228,13 @@ for (const colorScheme of ["light", "dark"] as const) {
     await shootStill(app, `results-unclear-space-${colorScheme}`);
   }, 300_000);
 }
+
+test("the details of support say once that there is no result", async () => {
+  const app = await openOn([noViews], "small");
+  await openRun(app, noViews.name);
+  await app.press("id:open-support");
+  await app.waitFor("id:widget-detail >> text:/^Nobody gave a clear answer on whether/");
+  await app.waitFor("id:response-counts");
+  expect(app.count("id:widget-detail >> text:/^Nobody gave/")).toBe(1);
+  expect(app.count("id:widget-detail >> text:/^Enough people are missing/")).toBe(0);
+}, 60_000);

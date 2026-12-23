@@ -20,6 +20,8 @@ export function Support(props: { results: Results; statement: string }) {
   };
   const lines = () => {
     const { support: latest } = support().latest;
+    // The doubt over it has said already that there is no result.
+    if (isEmpty(latest) && doubtAbout(props.results, null)) return [];
     const found = isEmpty(latest) ? `${nobodyAnswered}.` : `Support: ${shareText(latest)}, ${intervalText(latest)}.`;
     const { change, changeBeyondNoise } = support();
     return change === null ? [found] : [found, sinceFirst(change, changeBeyondNoise)];
@@ -41,8 +43,8 @@ export function Support(props: { results: Results; statement: string }) {
             <StackedBar bands={support().latest} label={barLabel(lastName(), support().latest)} />
           </Part>
         </If>
-        <Lines lines={lines()} />
-        <ResponseCounts last={support().responses} first={support().baselineResponses} source={props.results.finalSource} as="a position on the statement" />
+        <If when={lines().length > 0}><Lines lines={lines()} /></If>
+        <ResponseCounts last={support().responses} first={support().baselineResponses} source={props.results.finalSource} as="a position on the statement" doubted={doubtAbout(props.results, null) !== undefined} />
       </View>
     </Detail>
   );

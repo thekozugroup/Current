@@ -100,7 +100,7 @@ export function Opinion(props: { results: Results }) {
           <OpinionTable points={points()} />
         </If>
         <EventList points={points()} />
-        <LeftOutLine responses={ifInDoubt(props.results.support.responses)} form="parts" />
+        <LeftOutLine responses={ifInDoubt(props.results.support.responses)} form="parts" legend />
       </Detail>
     </If>
   );

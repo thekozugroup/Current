@@ -14,9 +14,11 @@ export interface ResultsSetting {
   size?: { width: number; height: number };
   /** What each of these routes fails with, one message for each time, before it answers. */
   failing?: Record<string, string[]>;
+  /** How many milliseconds each of these routes takes. The others answer at once. */
+  slow?: Record<string, number>;
 }
 
-const { size, failing = {}, ...scenario } = JSON.parse((await Storage.getItem("test.setting")) ?? "{}") as ResultsSetting;
+const { size, failing = {}, slow = {}, ...scenario } = JSON.parse((await Storage.getItem("test.setting")) ?? "{}") as ResultsSetting;
 const requests: Record<string, number> = {};
 /** How many points of the graph the app had each time it asked for more. */
 const graphs: number[] = [];
@@ -31,9 +33,11 @@ const core = fakeResults({
   },
 });
 useTransport(
-  withLibrary((route, body) => {
+  withLibrary(async (route, body) => {
+    if (slow[route]) await new Promise((resolve) => setTimeout(resolve, slow[route]));
     const message = failing[route]?.shift();
-    return message ? Promise.reject(new Error(JSON.stringify({ code: "internal", message, fields: [], remoteText: null }))) : core(route, body);
+    if (message) throw new Error(JSON.stringify({ code: "internal", message, fields: [], remoteText: null }));
+    return core(route, body);
   }),
 );
 useNative({

@@ -53,7 +53,7 @@ export function Segments(props: { results: Results }) {
             </If>
             <HeadCell width={64} align="right">Sentiment</HeadCell>
             <If when={choices()}>
-              <HeadCell class="w-[120px] pl-3 @[760px]:w-[200px]">Top choice</HeadCell>
+              <HeadCell class="w-[160px] pl-3 @[760px]:w-[200px]">Top choice</HeadCell>
             </If>
           </TableLine>
           <Each of={props.results.segments} key={(segment) => segment.id}>
@@ -75,7 +75,7 @@ export function Segments(props: { results: Results }) {
                 </If>
                 <Cell width={64} align="right">{feeling(segment().sentiment)}</Cell>
                 <If when={choices()}>
-                  <Cell class="w-[120px] pl-3 @[760px]:w-[200px]">{topChoiceOf(props.results, segment())}</Cell>
+                  <Cell class="w-[160px] pl-3 @[760px]:w-[200px]">{topChoiceOf(props.results, segment())}</Cell>
                 </If>
               </TableLine>
             )}

@@ -100,7 +100,7 @@ export function OpinionFace(props: FaceProps) {
               <EventNote points={points()} />
               <BandLegend bands={point().bands} />
             </If>
-            <LeftOutLine responses={responses()} form="parts" />
+            <LeftOutLine responses={responses()} form="parts" legend />
           </View>
         )}
       </If>

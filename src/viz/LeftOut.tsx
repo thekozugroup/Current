@@ -33,15 +33,16 @@ function lineText(responses: Responses, form: LeftOutForm): string {
   return responses.inDoubt ? `${leftOutOf(responses)}: ${leftOutText(responses)}` : leftOutText(responses);
 }
 
-/** How wide the line gets at most, with its mark. */
-export const leftOutWidth = (responses: Responses, form: LeftOutForm): number => (responses.inDoubt ? 21 : 16) + Math.ceil(safeWidth(lineText(responses, form), grown(12)));
+/** How wide the line gets at most, with the mark of a caution. */
+export const leftOutWidth = (responses: Responses, form: LeftOutForm): number => (responses.inDoubt ? 21 : 0) + Math.ceil(safeWidth(lineText(responses, form), grown(12)));
 
 /**
  * The people who are missing from a number, on one line under it: "4 left out" where there is little room, "3 unclear,
  * 1 no reply" elsewhere. Where the core says that they could change what the number says, the line is a caution. Draws
- * nothing when nobody is missing.
+ * nothing when nobody is missing. As a `legend` of a bar or a chart of views it has the mark of who is unclear;
+ * `atEnd` puts it against the right edge.
  */
-export function LeftOutLine(props: { responses: Responses | null | undefined; form: LeftOutForm }) {
+export function LeftOutLine(props: { responses: Responses | null | undefined; form: LeftOutForm; legend?: boolean; atEnd?: boolean }) {
   return (
     <If when={ifLeftOut(props.responses)}>
       {(responses) => (
@@ -49,8 +50,8 @@ export function LeftOutLine(props: { responses: Responses | null | undefined; fo
           when={responses().inDoubt && CautionMarks() === "marked"}
           else={
             <View class="flex-row items-center gap-1.5">
-              <BandMark band="unclear" size={8} />
-              <Cut class={`${captionText} min-w-0 flex-1 tabular-nums text-muted-foreground`}>{lineText(responses(), props.form)}</Cut>
+              <If when={props.legend && CautionMarks() === "marked"}><BandMark band="unclear" size={8} /></If>
+              <Cut class={`${captionText} min-w-0 flex-1 tabular-nums text-muted-foreground ${props.atEnd ? "text-right" : ""}`}>{lineText(responses(), props.form)}</Cut>
             </View>
           }
         >

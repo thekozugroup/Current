@@ -1,6 +1,6 @@
 import { Text, View, type JSX } from "nsh";
 import { Button as BaseButton, Table, TableBody, TableCell, TableHead, TableRow } from "nsh/base";
-import { createCuts, Cut, grown, Tooltip } from "../ui";
+import { createCuts, Cut, grown } from "../ui";
 import { focusRingInside, washTransition } from "../ui/styles";
 
 /** Rows of figures under one line of column names, with a hairline between rows. */
@@ -37,7 +37,9 @@ export function TableLink(props: {
         accessibilityLabel={props.label}
         accessibilityDescription={props.description}
         onPress={() => props.onPress()}
-        tooltip={cuts.texts() ? <Tooltip label={cuts.texts()} /> : undefined}
+        tooltip={cuts.tooltip()}
+        onFocusIn={cuts.onFocusIn}
+        onFocusOut={cuts.onFocusOut}
         style={{ minHeight: grown(40) }}
         class={`${line} flex-1 py-2 hover:bg-accent active:bg-accent-active ${washTransition} ${focusRingInside}`}
       >

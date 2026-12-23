@@ -79,6 +79,17 @@ test("a simulation that could not be read says why, and is read again on request
   expect(app.shows("text:This simulation could not be read")).toBe(false);
 }, 60_000);
 
+test("a simulation that takes a moment to read says that it is being read, and nothing else", async () => {
+  const app = await openResults({ runs: [full], slow: { "simulations/get": 2_000 } });
+  await openRun(app, full.name);
+  const reading = "role:progressbar[Reading the simulation]";
+  await app.waitFor(reading);
+  expect(app.shows("id:widget-grid")).toBe(false);
+  expect(app.shows("text:This simulation could not be read")).toBe(false);
+  await app.waitFor("id:widget-support");
+  expect(app.shows(reading)).toBe(false);
+}, 60_000);
+
 test("settings lead back to the page they were opened from", async () => {
   const app = await openResults({ runs: [full] });
   await openRun(app, full.name);

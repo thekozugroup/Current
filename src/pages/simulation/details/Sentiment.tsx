@@ -1,6 +1,6 @@
 import { Text, View } from "nsh";
 import type { OpinionPoint, Results } from "../../../api/types";
-import { signed } from "../../../ui";
+import { Part, signed } from "../../../ui";
 import { Cell, DataTable, HeadCell, TableLine } from "../../../viz/DataTable";
 import { known, nobodyFelt, pointName, shareText } from "../../../viz/format";
 import { LineEnds } from "../../../viz/LineEnds";
@@ -65,14 +65,16 @@ export function Sentiment(props: { results: Results }) {
           </DataTable>
         </If>
         <If when={hasLine(points())}>
-          <ScoreLine
-            height={120}
-            values={points().map((point) => point.meanSentiment)}
-            label={sentimentSummary(points())}
-          />
-          <LineEnds points={points()} text={({ meanSentiment }) => feeling(meanSentiment)} />
+          <Part title="Over the run">
+            <ScoreLine
+              height={96}
+              values={points().map((point) => point.meanSentiment)}
+              label={sentimentSummary(points())}
+            />
+            <LineEnds points={points()} text={({ meanSentiment }) => feeling(meanSentiment)} />
+          </Part>
         </If>
-        <ResponseCounts last={now().responses} first={now().baselineResponses} source={props.results.finalSource} as="a mood" />
+        <ResponseCounts last={now().responses} first={now().baselineResponses} source={props.results.finalSource} as="a mood" doubted={warningsAbout(props.results, "missingMood") !== undefined} />
       </View>
     </Detail>
   );

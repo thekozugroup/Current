@@ -171,19 +171,25 @@ export function isToCome(topic: Topic, simulation: Simulation, results: Results)
   }
 }
 
+/** What is worked out from people's views on the statement, besides support. */
+const fromViews: readonly Topic["kind"][] = ["opinion", "changed", "agreement", "segments"];
+
 /**
  * Why a run that is over has nothing on a subject that needs room of its own, as in "stopped after round 2 of 6", or
  * `null`. A figure that is missing keeps its place, as its absence says something about the answers.
  */
-export function whyNothing({ kind }: Topic, simulation: Simulation, results: Results): string | null {
+export function whyNothing(topic: Topic, simulation: Simulation, results: Results): string | null {
   if (simulation.status === "running") return null;
+  const { kind } = topic;
+  const inSentence = (reason: string) => reason.charAt(0).toLowerCase() + reason.slice(1);
+  // The widget of support says it for all that is made of the views.
+  if (fromViews.includes(kind) && isEmpty(results.support.latest.support) && isMissing(readingOf(topic, simulation, results))) return inSentence(nobodyAnswered);
   const isMissingHere =
     (kind === "report" && results.report === null) ||
     (kind === "themes" && results.themes.items.length === 0) ||
     (kind === "posts" && results.notablePosts.length === 0);
   if (!isMissingHere) return null;
-  const reason = reasonFor(kind, simulation, results);
-  return reason.charAt(0).toLowerCase() + reason.slice(1);
+  return inSentence(reasonFor(kind, simulation, results));
 }
 
 /** Whether a widget has no figure in this simulation, now or later, so that one sentence in a small one is enough. */

@@ -1,9 +1,13 @@
 import type { NotablePost, NotableReason } from "../../../api/types";
 import { counted } from "../../../ui/numbers";
 
-/** What a post or a person drew from others, in words. */
+/** What a post or a person drew from others, in words. What there was none of is not named. */
 export const drewText = ({ replies, agrees, disagrees }: Pick<NotablePost, "replies" | "agrees" | "disagrees">, between = ", "): string =>
-  [counted(replies, "reply", "replies"), counted(agrees, "agreement", "agreements"), counted(disagrees, "disagreement", "disagreements")].join(between);
+  [
+    replies > 0 && counted(replies, "reply", "replies"),
+    agrees > 0 && counted(agrees, "agreement", "agreements"),
+    disagrees > 0 && counted(disagrees, "disagreement", "disagreements"),
+  ].filter(Boolean).join(between) || "no responses";
 
 /** What a post has more of than any other, and its count. Those that follow by their score stand out in nothing. */
 const mosts: Record<NotableReason, { name: string; count: (post: NotablePost) => number } | null> = {

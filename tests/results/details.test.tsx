@@ -27,8 +27,9 @@ for (const colorScheme of ["light", "dark"] as const) {
 test("charts of a sheet take its whole width", async () => {
   const app = await openResults({ runs: [full], size });
   await openRun(app, full.name);
-  for (const widget of ["agreement", "activity"]) {
-    const last = `id:widget-detail >> text:${widget === "agreement" ? "Final poll" : "6"}`;
+  const lasts = { agreement: "Final poll", activity: "6", sentiment: "Final poll", tone: "/ of 28$/", "decisions-all": "10, completely fair" };
+  for (const [widget, text] of Object.entries(lasts)) {
+    const last = `id:widget-detail >> text:${text}`;
     await app.press(`id:open-${widget}`);
     await app.waitFor("id:widget-detail");
     await still(app);

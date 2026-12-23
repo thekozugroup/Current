@@ -21,9 +21,10 @@ const notAsked: [string, Count] = ["Not asked", "notReached"];
 
 /**
  * Who is behind a number and who is not, in the last answers and the first: one line while nobody is missing.
- * Nothing for a run that did not count them. `as` is what an answer could not be read as.
+ * Nothing for a run that did not count them. `as` is what an answer could not be read as,
+ * `doubted` that a `Doubt` over it says already that the missing ones matter.
  */
-export function ResponseCounts(props: { last: Responses | null; first: Responses | null; source: FinalSource; as: string }) {
+export function ResponseCounts(props: { last: Responses | null; first: Responses | null; source: FinalSource; as: string; doubted?: boolean }) {
   const rows = () => {
     // Where the numbers are the first answers, they are not counted twice.
     const last = props.last && { name: lastNames[props.source], counts: props.last };
@@ -68,7 +69,7 @@ export function ResponseCounts(props: { last: Responses | null; first: Responses
             )}
           </Each>
         </DataTable>
-        <If when={rows().some(({ counts }) => counts.inDoubt)}>
+        <If when={rows().some(({ counts }) => counts.inDoubt && counts.clear > 0) && !props.doubted}>
           <Caution lines={2}>Enough people are missing to change the result</Caution>
         </If>
         <If when={rows().some(({ counts }) => counts.unclear > 0)}>

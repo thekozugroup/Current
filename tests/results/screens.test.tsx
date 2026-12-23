@@ -73,9 +73,8 @@ for (const colorScheme of schemes) {
     await shootOverview(app, `dash-no-analysis-${colorScheme}`, 2, 620);
     await app.press("role:treeitem[Harbour district]");
     await openRun(app, "Nobody answered");
-    for (const widget of ["support", "agreement", "changed", "opinion", "segments"]) {
-      await app.waitFor(`id:open-${widget} >> text:/^Nobody gave (a|two) clear/`);
-    }
+    await app.waitFor("id:open-support >> text:/^Nobody gave a clear answer/");
+    await app.waitFor("id:left-out-widgets >> text:/^Not shown: .*Opinion over rounds.*\\(nobody gave a clear answer\\)/");
     for (const widget of ["sentiment", "tone"]) await app.waitFor(`id:open-${widget} >> text:/^Nobody said how they feel/`);
     await shootOverview(app, `dash-nobody-answered-${colorScheme}`, 2, 620);
     await app.press("role:treeitem[Harbour district]");

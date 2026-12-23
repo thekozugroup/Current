@@ -178,9 +178,11 @@ test("a notable post says what it has most of, and the posts are not read again 
   await app.waitFor("id:open-posts >> text:/: most (dis)?agreement, \\d+$/ >> nth=0");
   await app.press("id:open-posts");
   await app.waitFor("id:widget-detail >> text:Most replies");
-  await app.waitFor("id:widget-detail >> text:/ · \\d+ repl(y|ies), \\d+ agreements?, \\d+ disagreements?$/ >> nth=0");
+  await app.waitFor("id:widget-detail >> text:/ · \\d+ repl(y|ies)(, \\d+ agreements?)?(, \\d+ disagreements?)?$/ >> nth=0");
   // Five posts, of which those that follow by their score have no label.
   expect(app.count("id:widget-detail >> text:Show person")).toBe(5);
+  // Each button is told from the others by whom it shows.
+  expect(app.count("id:widget-detail >> role:button[/^Show .+, (first answers|round \\d+)$/]")).toBe(5);
   expect(app.count("id:widget-detail >> text:/^Most /") <= 3).toBe(true);
   expect(requestsOf(app)["simulations/results"]! > 0).toBe(true);
   expect(requestsOf(app)["simulations/posts"]).toBe(undefined);
@@ -411,4 +413,36 @@ test("a change of views is set against people who were asked twice, in the engin
   await openRun(app, full.name);
   await app.press("id:open-changed");
   await app.waitFor("id:widget-detail >> text:Asking the same question twice changed 3 of 28 views. The change after the discussion cannot be told apart from that.");
+}, 60_000);
+
+test("with many outcomes the widget shows fewer of them, and enough answers of each", async () => {
+  const app = await openResults({ runs: [{ name: "Everything", outcomes: 8 }], size: tall });
+  await openRun(app, "Everything");
+  await app.waitFor("id:open-decisions-all >> text:/^and \\d more outcomes$/");
+  const shown = ["Walk or cycle in", "Take the bus", "A place to unload before ten", "A late bus on weekdays"];
+  expect(shown.filter((answer) => !app.shows(`id:open-decisions-all >> text:${answer}`))).toEqual([]);
+}, 60_000);
+
+test("who is left out of a figure is said in line with it, and has a mark only in a chart's legend", async () => {
+  const app = await openResults({ runs: [{ name: "Some missing", people: 60, unclear: { views: 2 } }], size: tall });
+  await openRun(app, "Some missing");
+  await app.waitFor("id:open-support >> text:2 left out");
+  const left = (selector: string) => app.layout(selector)!.x;
+  expect(left("id:open-support >> text:2 left out")).toBe(left("id:open-support >> text:/^\\d+%$/"));
+  expect(left("id:open-opinion >> text:2 unclear") > left("id:open-opinion >> text:News in round 3") - 1).toBe(true);
+}, 60_000);
+
+test("the row of a table tells by key what is cut in it", async () => {
+  const refused: FakeRun = { name: "Refused", status: "failed", refused: true, reached: -1 };
+  const app = await openResults({ runs: [refused], size: { width: 880, height: 700 } });
+  await app.press("role:treeitem[Harbour district]");
+  const row = "role:button[Open Refused]";
+  await app.waitFor(row);
+  const reason = "text:/^The endpoint rejected the API key/";
+  expect(app.count(reason)).toBe(1);
+  for (let step = 0; step < 12 && app.count(reason) === 1; step++) await app.keyboard.press("tab");
+  expect(app.count(reason)).toBe(2);
+  // One more step is on another control.
+  await app.keyboard.press("tab");
+  await app.waitUntil(() => app.count(reason) === 1);
 }, 60_000);
