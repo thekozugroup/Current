@@ -3,8 +3,8 @@
 use super::{
     stats::newcombe,
     types::{
-        Comparison, Decision, DecisionDelta, FactorDifference, FinalSource, OptionDelta,
-        ResponsesPair, Results, SeedPair, Share, ShareDelta,
+        Comparison, ComparisonCaveat, Decision, DecisionDelta, FactorDifference, FinalSource,
+        OptionDelta, ResponsesPair, Results, SeedPair, Share, ShareDelta,
     },
 };
 use crate::{
@@ -19,7 +19,19 @@ pub fn compare(a: (&Simulation, &Results), b: (&Simulation, &Results)) -> Compar
     if order {
         other_differences.push("Order of factors".to_owned());
     }
-    let support = delta(a.1.support.latest.support, b.1.support.latest.support);
+    let support_responses = ResponsesPair {
+        a: Some(a.1.support.responses),
+        b: Some(b.1.support.responses),
+    };
+    let partial = [a.1, b.1].iter().any(|results| {
+        results.status != SimulationStatus::Completed
+            || results.final_source == FinalSource::LastRound
+    });
+    let support = delta(
+        a.1.support.latest.support,
+        b.1.support.latest.support,
+        &support_responses,
+    );
     let decisions = a
         .1
         .decisions
@@ -43,23 +55,25 @@ pub fn compare(a: (&Simulation, &Results), b: (&Simulation, &Results)) -> Compar
                 } if same(prompt, other) => Some((options, responses)),
                 _ => None,
             })?;
+            let responses = ResponsesPair {
+                a: *responses,
+                b: *their_responses,
+            };
             let options: Vec<OptionDelta> = options
                 .iter()
                 .filter_map(|mine| {
                     let other = theirs.iter().find(|o| same(&o.option, &mine.option))?;
                     Some(OptionDelta {
                         option: mine.option.clone(),
-                        change: delta(mine.latest?, other.latest?),
+                        change: delta(mine.latest?, other.latest?, &responses),
                     })
                 })
                 .collect();
             (!options.is_empty()).then(|| DecisionDelta {
                 prompt: prompt.clone(),
                 options,
-                responses: ResponsesPair {
-                    a: *responses,
-                    b: *their_responses,
-                },
+                caveat: caveat(&responses, partial),
+                responses,
             })
         })
         .collect();
@@ -80,6 +94,8 @@ pub fn compare(a: (&Simulation, &Results), b: (&Simulation, &Results)) -> Compar
         "One factor differs, but the two sides were measured at different points, so the difference cannot be put down to it."
     } else if support.delta.is_none() {
         "One factor differs, but no one took a clear position on one side, so support cannot be compared."
+    } else if in_doubt(&support_responses) {
+        "One factor differs, but the people without a clear position could change the support on one side or both, so the difference in support cannot be called clear."
     } else if support.clear {
         "One factor differs, and the difference in support is larger than chance alone would explain."
     } else {
@@ -117,10 +133,8 @@ pub fn compare(a: (&Simulation, &Results), b: (&Simulation, &Results)) -> Compar
             b: b.0.config.seed,
         },
         support,
-        support_responses: ResponsesPair {
-            a: Some(a.1.support.responses),
-            b: Some(b.1.support.responses),
-        },
+        caveat: caveat(&support_responses, partial),
+        support_responses,
         decisions,
         note,
     }
@@ -140,8 +154,23 @@ fn same(a: &str, b: &str) -> bool {
     one_line(a) == one_line(b)
 }
 
-/// `b - a` with its interval. A side without anyone behind it gives no difference.
-fn delta(a: Share, b: Share) -> ShareDelta {
+/// Whether people without a clear answer could change a side.
+fn in_doubt(responses: &ResponsesPair) -> bool {
+    let sides = [responses.a, responses.b];
+    sides.into_iter().flatten().any(|side| side.in_doubt)
+}
+
+fn caveat(responses: &ResponsesPair, partial: bool) -> Option<ComparisonCaveat> {
+    if in_doubt(responses) {
+        Some(ComparisonCaveat::MissingAnswers)
+    } else {
+        partial.then_some(ComparisonCaveat::PartialRun)
+    }
+}
+
+/// `b - a` with its interval. A side without anyone behind it gives no difference, and one in
+/// doubt no clear one.
+fn delta(a: Share, b: Share, responses: &ResponsesPair) -> ShareDelta {
     let pair = |share: Share| (f64::from(share.count), f64::from(share.total));
     let exact = |share: Share| f64::from(share.count) / f64::from(share.total);
     let known = (a.total > 0 && b.total > 0).then(|| {
@@ -154,7 +183,7 @@ fn delta(a: Share, b: Share) -> ShareDelta {
         delta: known.map(|(delta, ..)| round_to(delta, 4)),
         low: known.map(|(_, low, _)| round_to(low, 4)),
         high: known.map(|(.., high)| round_to(high, 4)),
-        clear: known.is_some_and(|(_, low, high)| low > 0.0 || high < 0.0),
+        clear: !in_doubt(responses) && known.is_some_and(|(_, low, high)| low > 0.0 || high < 0.0),
     }
 }
 
@@ -289,13 +318,13 @@ fn asked(outcome: &Outcome) -> Outcome {
 mod tests {
     use super::*;
     use crate::{
-        metrics::stats::share,
+        metrics::{Responses, stats::share},
         model::{Event, OutcomeKind, Segment, test_simulation},
     };
 
     #[test]
     fn interval_uses_both_samples() {
-        let change = delta(share(12, 24), share(18, 24));
+        let change = delta(share(12, 24), share(18, 24), &ResponsesPair::default());
         assert_eq!(
             (change.delta, change.low, change.high),
             (Some(0.25), Some(-0.0222), Some(0.4767))
@@ -303,7 +332,7 @@ mod tests {
         assert!(!change.clear);
         // Nothing can differ from no answers.
         for (a, b) in [((0, 0), (5, 5)), ((5, 5), (0, 0)), ((0, 0), (0, 0))] {
-            let none = delta(share(a.0, a.1), share(b.0, b.1));
+            let none = delta(share(a.0, a.1), share(b.0, b.1), &ResponsesPair::default());
             assert_eq!((none.delta, none.low, none.high), (None, None, None));
             assert!(!none.clear);
         }
@@ -320,11 +349,39 @@ mod tests {
             ((4, 4), (2, 4), -0.85, 0.1021, false),
             ((10, 10), (10, 10), -0.2775, 0.2775, false),
         ] {
-            let change = delta(share(a.0, a.1), share(b.0, b.1));
+            let change = delta(share(a.0, a.1), share(b.0, b.1), &ResponsesPair::default());
             let (found_low, found_high) = (change.low.unwrap(), change.high.unwrap());
             assert!((found_low - low).abs() < 2e-4, "{a:?} {b:?} {change:?}");
             assert!((found_high - high).abs() < 2e-4, "{a:?} {b:?} {change:?}");
             assert_eq!(change.clear, clear, "{a:?} {b:?}");
+        }
+    }
+
+    #[test]
+    fn a_side_in_doubt_makes_no_difference_clear() {
+        let judged = |in_doubt| {
+            Some(Responses {
+                in_doubt,
+                ..Responses::default()
+            })
+        };
+        for (a, b) in [(true, false), (false, true), (true, true), (false, false)] {
+            let pair = ResponsesPair {
+                a: judged(a),
+                b: judged(b),
+            };
+            let change = delta(share(0, 40), share(40, 40), &pair);
+            assert_eq!(change.clear, !a && !b);
+            // The numbers themselves stay.
+            assert_eq!(change.delta, Some(1.0));
+            for partial in [false, true] {
+                let expected = match (a || b, partial) {
+                    (true, _) => Some(ComparisonCaveat::MissingAnswers),
+                    (false, true) => Some(ComparisonCaveat::PartialRun),
+                    (false, false) => None,
+                };
+                assert_eq!(caveat(&pair, partial), expected);
+            }
         }
     }
 

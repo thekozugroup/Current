@@ -1,6 +1,6 @@
 //! Reading results: metrics, posts and comparisons.
 
-use current_core::{PostsRequest, SimulationStatus};
+use current_core::{ComparisonCaveat, PostsRequest, SimulationStatus};
 use serde_json::Value;
 
 use super::{
@@ -238,7 +238,7 @@ fn delta(change: &current_core::ShareDelta) -> output::Delta {
     }
 }
 
-fn delta_text(change: &output::Delta) -> String {
+fn delta_text(change: &output::Delta, caveat: Option<ComparisonCaveat>) -> String {
     let side = |share: &output::Share| match share.total {
         0 => "no clear answers".to_owned(),
         _ => percent(share.share),
@@ -252,7 +252,9 @@ fn delta_text(change: &output::Delta) -> String {
         points(delta),
         points(low),
         points(high),
-        if change.clear {
+        if caveat == Some(ComparisonCaveat::MissingAnswers) {
+            ", in doubt because of people without a clear answer"
+        } else if change.clear {
             ""
         } else {
             ", not clearly different from zero"
@@ -320,8 +322,10 @@ pub(super) fn compare(server: &Server, args: input::Compare) -> Result<Reply, To
                         change: delta(&o.change),
                     })
                     .collect(),
+                caveat: d.caveat,
             })
             .collect(),
+        caveat: comparison.caveat,
         note: comparison.note,
         warning,
         basis: BASIS.to_owned(),
@@ -354,14 +358,17 @@ pub(super) fn compare(server: &Server, args: input::Compare) -> Result<Reply, To
             line(&result.other_differences.join(", "))
         ));
     }
-    text.push_str(&format!("\n\nSupport: {}", delta_text(&result.support)));
+    text.push_str(&format!(
+        "\n\nSupport: {}",
+        delta_text(&result.support, result.caveat)
+    ));
     for decision in &result.decisions {
         text.push_str(&format!("\n\n{}", line(&decision.prompt)));
         for option in &decision.options {
             text.push_str(&format!(
                 "\n- {}: {}",
                 line(&option.option),
-                delta_text(&option.change)
+                delta_text(&option.change, decision.caveat)
             ));
         }
     }

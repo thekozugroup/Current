@@ -390,6 +390,13 @@ async fn full_flow_to_comparison() {
     let full = &call["structuredContent"];
     let latest = &full["untrusted_full"]["support"]["latest"];
     let support = &full["summary"]["support"];
+    let mood = &full["untrusted_full"]["sentiment"];
+    for name in ["positive", "neutral", "negative"] {
+        let short = &full["summary"]["sentiment"][format!("{name}_share")];
+        assert_eq!(*short, mood[name]["share"]);
+    }
+    let behind = &full["untrusted_full"]["support"]["responses"];
+    assert_eq!(support["responses"]["in_doubt"], behind["inDoubt"]);
     // The group is split unevenly, so a mix-up shows.
     assert_ne!(latest["neutral"]["share"], latest["oppose"]["share"]);
     assert_eq!(support["share"], latest["support"]["share"]);
@@ -408,6 +415,10 @@ async fn full_flow_to_comparison() {
         "Reliability: ",
         "Emotions: ",
         "- Round 1: ",
+        "- weighted share ",
+        "Notable posts. ",
+        "- most replies, round ",
+        "% negative)",
     ] {
         assert!(shown.contains(part), "{part} missing in {shown}");
     }
@@ -443,6 +454,7 @@ async fn full_flow_to_comparison() {
     let call = client.call("compare_simulations", json!({"a": id, "b": copy_id}));
     let compared = &call["structuredContent"];
     assert_eq!(compared["warning"], Value::Null);
+    assert_eq!(compared["caveat"], Value::Null);
     assert_eq!(compared["a"]["status"], "completed");
     assert_eq!(compared["a"]["answered"], 8);
     assert_eq!(compared["factors"][0]["factor"], "Price");
@@ -1179,6 +1191,7 @@ async fn a_run_that_stopped_early_is_not_shown_as_a_whole_one() {
     assert_eq!(compared["a"]["status"], "completed");
     assert_eq!(compared["b"]["status"], "cancelled");
     assert!(compared["warning"].as_str().unwrap().contains("cancelled"));
+    assert_eq!(compared["caveat"], "partialRun");
     assert!(text(&call).starts_with("Warning: "), "{}", text(&call));
     assert!(!call.to_string().contains("so any difference shows"));
 

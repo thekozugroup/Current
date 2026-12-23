@@ -222,11 +222,19 @@ export type Comparison = {
   support: ShareDelta;
   /** How many of the people asked are behind each side of `support`. */
   supportResponses: ResponsesPair;
+  /**
+   * Why the difference in support needs care. Null when nothing speaks against it.
+   * `missingAnswers` goes before `partialRun`. Every decision has its own.
+   */
+  caveat: ComparisonCaveat | null;
   /** Difference in each shared `choice` that both final polls answered. */
   decisions: Array<DecisionDelta>;
   /** One sentence on how to read it. */
   note: string;
 };
+
+/** Why a difference cannot be taken as it is. */
+export type ComparisonCaveat = "missingAnswers" | "partialRun";
 
 /** A setup in a request. Fields left out take their defaults. */
 export type ConfigDraft = Partial<SimulationConfig>;
@@ -318,6 +326,11 @@ export type DecisionDelta = {
   options: Array<OptionDelta>;
   /** How many of the people asked are behind each side. */
   responses: ResponsesPair;
+  /**
+   * Why these differences need care. Null when nothing speaks against them.
+   * `missingAnswers` goes before `partialRun`.
+   */
+  caveat: ComparisonCaveat | null;
 };
 
 /** Confirms a deletion. */
@@ -570,7 +583,7 @@ export type Headline = {
   support: Share;
   /**
    * How many of the people asked are behind `support`. Null in runs from before this was
-   * counted.
+   * stored.
    */
   supportResponses: Responses | null;
   /** Change since the first answers. Null without a discussion or without clear answers. */
@@ -654,6 +667,48 @@ export type ModelList = {
   models: Array<string>;
 };
 
+/**
+ * People by how they feel. The limits are those of the sentiment label, so one person
+ * alone has the label of their group.
+ */
+export type Moods = {
+  /** Sentiment of +0.2 and above. */
+  positive: Share;
+  /** Sentiment between -0.2 and +0.2, without the ends. */
+  neutral: Share;
+  /** Sentiment of -0.2 and below. */
+  negative: Share;
+};
+
+/** A post that others responded to. */
+export type NotablePost = {
+  /** Post id. */
+  postId: string;
+  /** Why it is here. */
+  reason: NotableReason;
+  /** Who wrote it. */
+  agentId: string;
+  /** Their name. */
+  agentName: string;
+  /** Their occupation. */
+  occupation: string;
+  /** Round it was written in. 0 for a first reaction, from before the discussion. */
+  round: number;
+  /** Text. */
+  text: string;
+  /** The author's stance at the time. Null when they had not taken a clear one. */
+  stance: number | null;
+  /** Replies from others. */
+  replies: number;
+  /** Agreements from others. */
+  agrees: number;
+  /** Disagreements from others. */
+  disagrees: number;
+};
+
+/** Why a post stands out. */
+export type NotableReason = "mostReplies" | "mostAgreement" | "mostDisagreement" | "nextByScore";
+
 /** One point of the opinion chart. */
 export type OpinionPoint = {
   /** When. `final` is the private poll, drawn after the last round. */
@@ -666,6 +721,11 @@ export type OpinionPoint = {
   bands: Bands;
   /** Mean sentiment, -1 to 1. Null when no one gave a clear one. */
   meanSentiment: number | null;
+  /**
+   * Whether people agree with each other at this point. The last point has the same
+   * values as `consensus` of the results.
+   */
+  consensus: Score;
   /** News that arrived at the start of this round. */
   events: Array<string>;
 };
@@ -1094,6 +1154,13 @@ export type Responses = {
   unclear: number;
   /** Those without a reply, or with one that could not be read at all. */
   noReply: number;
+  /**
+   * Whether the people without a clear answer could change how the result reads: they
+   * are at least a tenth of those asked, or at least as many as lie between the first
+   * and the second option, for the statement between support and oppose. True exactly
+   * when the poll that gives the result has a `missingAnswers` warning for the question.
+   */
+  inDoubt: boolean;
 };
 
 /** [`Responses`] in the two simulations of a comparison. Null where a side has no result. */
@@ -1137,6 +1204,11 @@ export type Results = {
   segments: Array<SegmentResult>;
   /** Whose posts drew engagement. */
   voices: Voices;
+  /**
+   * Up to five posts that drew the most responses, each once. Empty when no one
+   * responded to anyone.
+   */
+  notablePosts: Array<NotablePost>;
   /** Activity. */
   engagement: Engagement;
   /** How much weight the run can bear. */
@@ -1301,6 +1373,17 @@ export type Sentiment = {
    * mean.
    */
   label: string | null;
+  /**
+   * People who feel positive, +0.2 and above, among those with a clear answer. Null
+   * when no one gave one, like `neutral` and `negative`.
+   */
+  positive: Share | null;
+  /** People between -0.2 and +0.2, without the ends. */
+  neutral: Share | null;
+  /** People who feel negative, -0.2 and below. */
+  negative: Share | null;
+  /** The same three for the first answers. Null when no one gave a clear one. */
+  baseline: Moods | null;
   /** All eight emotions, from most positive to most negative. */
   emotions: Array<EmotionShare>;
 };
@@ -1337,7 +1420,7 @@ export type ShareDelta = {
   low: number | null;
   /** Upper end of the interval. */
   high: number | null;
-  /** Whether the interval leaves out zero. */
+  /** Whether the interval leaves out zero. Never true when `inDoubt` is on either side. */
   clear: boolean;
 };
 
@@ -1666,6 +1749,8 @@ export type Voice = {
   segmentId: string | null;
   /** `2 x replies + agrees + 0.5 x disagrees`. */
   score: number;
+  /** `score` as a part of the scores of everyone, 0 to 1. */
+  share: number;
   /** Replies received from others. */
   replies: number;
   /** Agreements received. */
@@ -1688,7 +1773,7 @@ export type VoiceGap = {
 
 /** Most engaged voices. Measures engagement, not persuasion. */
 export type Voices = {
-  /** Up to five, highest score first. */
+  /** Up to eight, highest score first. */
   top: Array<Voice>;
   /** Null when no one who posted during the rounds took a clear position. */
   gap: VoiceGap | null;

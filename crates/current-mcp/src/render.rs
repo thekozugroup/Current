@@ -60,14 +60,19 @@ fn responses(responses: &core::Responses) -> output::Responses {
         clear: responses.clear,
         unclear: responses.unclear,
         no_reply: responses.no_reply,
+        in_doubt: responses.in_doubt,
     }
 }
 
 /// Who is behind a result, in words.
 fn behind(responses: &output::Responses) -> String {
     format!(
-        "{} asked, {} clear, {} unclear, {} without a reply",
-        responses.asked, responses.clear, responses.unclear, responses.no_reply
+        "{} asked, {} clear, {} unclear, {} without a reply{}",
+        responses.asked,
+        responses.clear,
+        responses.unclear,
+        responses.no_reply,
+        if responses.in_doubt { ", in doubt" } else { "" }
     )
 }
 
@@ -213,6 +218,9 @@ pub(crate) fn summary(simulation: &Simulation, results: &Results) -> Summary {
             mean: results.sentiment.mean,
             baseline_mean: results.sentiment.baseline_mean,
             label: results.sentiment.label.clone(),
+            positive_share: results.sentiment.positive.map(|share| share.share),
+            neutral_share: results.sentiment.neutral.map(|share| share.share),
+            negative_share: results.sentiment.negative.map(|share| share.share),
         },
         consensus: score(&results.consensus),
         polarization: score(&results.polarization),
@@ -431,9 +439,11 @@ pub(crate) fn summary_text(name: &str, state: SimulationStatus, summary: &Summar
         "- Sentiment: {}. Consensus: {}. Polarization: {}.\n",
         match &summary.sentiment.label {
             Some(label) => format!(
-                "{} ({})",
+                "{} ({}; {} positive, {} negative)",
                 label.to_lowercase(),
-                signed(summary.sentiment.mean)
+                signed(summary.sentiment.mean),
+                percent(summary.sentiment.positive_share.unwrap_or_default()),
+                percent(summary.sentiment.negative_share.unwrap_or_default())
             ),
             None => signed(None),
         },
@@ -513,13 +523,15 @@ pub(crate) fn full_text(results: &Results) -> String {
     let mut text = String::from("\n### Opinion over the run\n");
     for point in &results.opinion {
         text.push_str(&format!(
-            "- {}: support {}, neutral {}, oppose {}, mean stance {}, sentiment {}\n",
+            "- {}: support {}, neutral {}, oppose {}, mean stance {}, sentiment {}, consensus {}\n",
             line(&point.label),
             known(&point.bands.support),
             known(&point.bands.neutral),
             known(&point.bands.oppose),
             signed(point.bands.mean_stance),
             signed(point.mean_sentiment),
+            (point.consensus.score)
+                .map_or_else(|| "no data".to_owned(), |score| format!("{score:.2}")),
         ));
     }
     if let Some(minds) = &results.minds_changed {
@@ -610,7 +622,8 @@ pub(crate) fn full_text(results: &Results) -> String {
     if !results.voices.top.is_empty() {
         let voices = results.voices.top.iter().map(|voice| {
             format!(
-                "- {} replies, {} agree, {} disagree, stance {}: {}, {}",
+                "- weighted share {}, {} replies, {} agree, {} disagree, stance {}: {}, {}",
+                percent(voice.share),
                 voice.replies,
                 voice.agrees,
                 voice.disagrees,
@@ -620,6 +633,26 @@ pub(crate) fn full_text(results: &Results) -> String {
             )
         });
         text.push_str(&format!("\nMost engaged voices. {}\n", quoted(voices)));
+    }
+    if !results.notable_posts.is_empty() {
+        let posts = results.notable_posts.iter().map(|post| {
+            let reason = match post.reason {
+                core::NotableReason::MostReplies => "most replies",
+                core::NotableReason::MostAgreement => "most agreement",
+                core::NotableReason::MostDisagreement => "most disagreement",
+                core::NotableReason::NextByScore => "next by weighted responses",
+            };
+            format!(
+                "- {reason}, round {}, {} replies, {} agree, {} disagree: {}: {}",
+                post.round,
+                post.replies,
+                post.agrees,
+                post.disagrees,
+                post.agent_name,
+                clip(&post.text, QUOTE)
+            )
+        });
+        text.push_str(&format!("\nNotable posts. {}\n", quoted(posts)));
     }
     let r = &results.reliability;
     text.push_str(&format!(
@@ -651,10 +684,11 @@ mod tests {
             clear: 13,
             unclear: 9,
             no_reply: 2,
+            in_doubt: true,
         };
         assert_eq!(
             behind(&responses(&people)),
-            "24 asked, 13 clear, 9 unclear, 2 without a reply"
+            "24 asked, 13 clear, 9 unclear, 2 without a reply, in doubt"
         );
     }
 }

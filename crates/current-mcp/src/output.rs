@@ -89,6 +89,8 @@ pub(crate) struct SimulationRow {
     pub population_size: u32,
     /// Share whose stance is above +0.2, from 0 to 1. Null until there are answers.
     pub support: Option<f64>,
+    /// Whether people without a clear answer could change it. Null when that is not known.
+    pub support_in_doubt: Option<bool>,
     pub created_at: String,
 }
 
@@ -313,6 +315,8 @@ pub(crate) struct Responses {
     /// Replied, but with no clear answer to this question.
     pub unclear: u32,
     pub no_reply: u32,
+    /// Whether those without a clear answer could change how the result reads.
+    pub in_doubt: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -332,6 +336,10 @@ pub(crate) struct Sentiment {
     pub mean: Option<f64>,
     pub baseline_mean: Option<f64>,
     pub label: Option<String>,
+    /// Shares of people. Null when no one said how they feel.
+    pub positive_share: Option<f64>,
+    pub neutral_share: Option<f64>,
+    pub negative_share: Option<f64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -538,7 +546,7 @@ pub(crate) struct Delta {
     /// 95% interval of the difference.
     pub low: Option<f64>,
     pub high: Option<f64>,
-    /// Whether the interval leaves out zero.
+    /// Whether the interval leaves out zero. False when a side is in doubt.
     pub clear: bool,
 }
 
@@ -552,6 +560,7 @@ pub(crate) struct OptionDelta {
 pub(crate) struct DecisionDelta {
     pub prompt: String,
     pub options: Vec<OptionDelta>,
+    pub caveat: Option<current_core::ComparisonCaveat>,
 }
 
 /// One of the two runs in a comparison.
@@ -575,6 +584,8 @@ pub(crate) struct Comparison {
     /// put down to the factors alone.
     pub other_differences: Vec<String>,
     pub support: Delta,
+    /// Why the difference in support needs care.
+    pub caveat: Option<current_core::ComparisonCaveat>,
     pub decisions: Vec<DecisionDelta>,
     pub note: String,
     pub basis: String,

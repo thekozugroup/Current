@@ -943,6 +943,7 @@ fn people_without_a_clear_answer_are_counted_beside_the_number() {
         clear: 13,
         unclear: 9,
         no_reply: 2,
+        in_doubt: true,
     };
     assert_eq!(*responses, Some(last));
     let first = Responses {
@@ -973,7 +974,7 @@ fn people_without_a_clear_answer_are_counted_beside_the_number() {
     let export = crate::report::export::markdown(&crate::model::test_simulation(), &r);
     assert!(
         export.contains(
-            "Answers in the final poll: 24 asked, 13 clear, 9 unclear, 2 without a reply. First answers: 24 asked, 24 clear, 0 unclear, 0 without a reply."
+            "Answers in the final poll: 24 asked, 13 clear, 9 unclear, 2 without a reply, so the result is in doubt. First answers: 24 asked, 24 clear, 0 unclear, 0 without a reply."
         ),
         "{export}"
     );
@@ -1181,4 +1182,489 @@ fn a_poll_counts_with_any_clear_answer() {
     d.states.last_mut().unwrap().sentiment = Some(0.0);
     let r = run(&d);
     assert_eq!((r.final_source, r.answered), (FinalSource::Poll, 2));
+}
+
+#[test]
+fn every_point_has_its_own_agreement() {
+    // Apart, then together, then in between.
+    let mut d = data(&[1.0, -1.0], &[0.5, 0.5]);
+    for s in d.states.iter_mut().filter(|s| s.stage == Stage::Final) {
+        s.stance = Some(if s.agent_id == "a0" { 0.5 } else { -0.5 });
+    }
+    let r = run(&d);
+    let scores: Vec<_> = r.opinion.iter().map(|p| p.consensus.score).collect();
+    assert_eq!(scores, [Some(0.0), Some(1.0), Some(0.5)]);
+    assert_eq!(r.opinion[2].consensus, r.consensus);
+
+    let r = run(&data(&[0.3; 4], &[]));
+    assert_eq!(r.opinion.len(), 1);
+    assert_eq!(r.opinion[0].consensus, r.consensus);
+}
+
+/// The note on high agreement depends on who gave no clear answer up to that point.
+#[test]
+fn agreement_at_a_point_looks_at_what_was_known_by_then() {
+    let mut d = data(&[1.0; 6], &[1.0; 6]);
+    d.config.rounds = 3;
+    d.states.retain(|s| s.stage != Stage::Final);
+    let again: Vec<_> = (d.states.iter())
+        .filter(|s| s.stage == Stage::Round)
+        .map(|s| AgentState {
+            round: 2,
+            ..s.clone()
+        })
+        .collect();
+    d.states.extend(again);
+    d.agents.push(agent(6, None));
+    let failed = |round| Issue {
+        phase: Phase::Rounds,
+        round: Some(round),
+        agent_id: Some("a6".into()),
+        message: "No".into(),
+        remote_text: None,
+    };
+    d.issues = vec![failed(2)];
+    let r = run(&d);
+    assert_eq!(r.final_source, FinalSource::LastRound);
+    let noted: Vec<_> = (r.opinion.iter())
+        .map(|p| p.consensus.note.is_some())
+        .collect();
+    assert_eq!(noted, [true, true, false]);
+    assert_eq!(r.opinion[2].consensus, r.consensus);
+
+    // What failed after the last round with views counts for the end, not for the start.
+    d.issues = vec![failed(3)];
+    let r = run(&d);
+    assert!(r.support.responses.in_doubt && r.opinion[1].consensus.note.is_some());
+    assert_eq!(r.opinion[2].consensus, r.consensus);
+    assert_eq!(r.consensus.note, None);
+}
+
+#[test]
+fn moods_have_the_limits_of_the_label() {
+    let mut d = data(&[0.0; 6], &[0.0; 6]);
+    let felt = [
+        Some(0.2),
+        Some(0.19),
+        Some(-0.19),
+        Some(-0.2),
+        Some(-1.0),
+        None,
+    ];
+    for s in d.states.iter_mut().filter(|s| s.stage == Stage::Final) {
+        let i: usize = s.agent_id[1..].parse().unwrap();
+        s.sentiment = felt[i];
+    }
+    let mood = run(&d).sentiment;
+    let counts = |shares: [Share; 3]| shares.map(|share| (share.count, share.total));
+    let latest = [mood.positive, mood.neutral, mood.negative].map(Option::unwrap);
+    assert_eq!(counts(latest), [(1, 5), (2, 5), (2, 5)]);
+    assert_eq!(latest[0], share(1, 5));
+    let first = mood.baseline.unwrap();
+    assert_eq!(
+        counts([first.positive, first.neutral, first.negative]),
+        [(0, 6), (6, 6), (0, 6)]
+    );
+    for value in [-1.0, -0.6, -0.2, -0.19, 0.0, 0.19, 0.2, 0.6, 1.0] {
+        let mut d = data(&[0.0], &[]);
+        d.states[0].sentiment = Some(value);
+        let mood = run(&d).sentiment;
+        let expected = match mood.label.as_deref().unwrap() {
+            "Positive" | "Very positive" => [1, 0, 0],
+            "Mixed" => [0, 1, 0],
+            _ => [0, 0, 1],
+        };
+        let shares = [mood.positive, mood.neutral, mood.negative];
+        assert_eq!(shares.map(|share| share.unwrap().count), expected);
+    }
+    // No one says how they feel at the end, then at the start.
+    for (stage, now, before) in [(Stage::Final, false, true), (Stage::Baseline, true, false)] {
+        let mut d = data(&[0.0; 3], &[0.0; 3]);
+        for s in d.states.iter_mut().filter(|s| s.stage == stage) {
+            s.sentiment = None;
+        }
+        let mood = run(&d).sentiment;
+        for share in [mood.positive, mood.neutral, mood.negative] {
+            assert_eq!(share.is_some(), now);
+        }
+        assert_eq!(mood.baseline.is_some(), before);
+    }
+}
+
+/// Ten people with a post each. `(post, replies, agrees, disagrees)` from people 10 and up.
+fn responded(posts: &[(usize, usize, usize, usize)]) -> RunData {
+    let people = 20;
+    let mut d = data(&vec![0.0; people], &vec![0.0; people]);
+    d.posts = (0..10)
+        .map(|i| Post {
+            seq: i + 1,
+            ..post(&format!("p{i}"), i as usize, 0, None, None)
+        })
+        .collect();
+    for &(to, replies, agrees, disagrees) in posts {
+        let parent = format!("p{to}");
+        for i in 0..replies {
+            let id = format!("r{to}-{i}");
+            d.posts.push(Post {
+                seq: 100,
+                ..post(&id, 10 + i, 1, Some(&parent), None)
+            });
+        }
+        let kinds = [
+            (agrees, ReactionKind::Agree),
+            (disagrees, ReactionKind::Disagree),
+        ];
+        for (many, kind) in kinds {
+            for i in 0..many {
+                d.reactions.push(Reaction {
+                    agent_id: format!("a{}", 10 + i),
+                    post_id: parent.clone(),
+                    round: 1,
+                    kind,
+                });
+            }
+        }
+    }
+    d
+}
+
+#[test]
+fn voices_have_their_part_of_all_responses() {
+    let all: Vec<_> = (0..10).map(|i| (i, 1, 0, 0)).collect();
+    let voices = run(&responded(&all)).voices.top;
+    assert_eq!(voices.len(), 8);
+    // The two who are not listed count as well.
+    assert!(voices.iter().all(|voice| voice.share == 0.1));
+    let order: Vec<_> = voices.iter().map(|v| v.agent_id.as_str()).collect();
+    assert_eq!(order, ["a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7"]);
+
+    let voices = run(&responded(&[(4, 1, 1, 0), (2, 0, 0, 2)])).voices.top;
+    let shares: Vec<_> = voices.iter().map(|v| (v.score, v.share)).collect();
+    assert_eq!(shares, [(3.0, 0.75), (1.0, 0.25)]);
+    // People of one name keep their order.
+    let mut d = responded(&all);
+    for agent in &mut d.agents {
+        agent.name = "Sam".into();
+    }
+    d.agents.reverse();
+    assert_eq!(run(&d).voices.top[0].agent_id, "a0");
+    assert!(run(&responded(&[])).voices.top.is_empty());
+}
+
+#[test]
+fn notable_posts_have_a_reason_that_holds() {
+    use NotableReason::{MostAgreement, MostDisagreement, MostReplies, NextByScore};
+    let chosen = |d: &RunData| -> Vec<(String, NotableReason)> {
+        (run(d).notable_posts.into_iter())
+            .map(|post| (post.post_id, post.reason))
+            .collect()
+    };
+    let expect = |posts: &[(usize, usize, usize, usize)], expected: &[(&str, NotableReason)]| {
+        let found = chosen(&responded(posts));
+        let found: Vec<_> = found.iter().map(|(id, r)| (id.as_str(), *r)).collect();
+        assert_eq!(found, expected, "{posts:?}");
+    };
+    expect(&[], &[]);
+    // The order is that of the reasons, not of the scores.
+    expect(
+        &[
+            (1, 0, 0, 3),
+            (2, 0, 9, 0),
+            (3, 2, 0, 0),
+            (4, 1, 3, 0),
+            (5, 1, 1, 0),
+            (6, 1, 0, 0),
+        ],
+        &[
+            ("p3", MostReplies),
+            ("p2", MostAgreement),
+            ("p1", MostDisagreement),
+            ("p4", NextByScore),
+            ("p5", NextByScore),
+        ],
+    );
+    // One post leads in everything: the others did not get the most of anything.
+    expect(
+        &[(7, 3, 3, 3), (1, 0, 2, 0), (2, 0, 0, 1)],
+        &[
+            ("p7", MostReplies),
+            ("p1", NextByScore),
+            ("p2", NextByScore),
+        ],
+    );
+    // Level with a post that is listed already, so this one has the most as well.
+    expect(
+        &[(7, 3, 2, 0), (1, 0, 2, 0)],
+        &[("p7", MostReplies), ("p1", MostAgreement)],
+    );
+    // Among equals the higher score goes first, then the earlier post.
+    expect(
+        &[(1, 1, 0, 0), (5, 1, 1, 0)],
+        &[("p5", MostReplies), ("p1", NextByScore)],
+    );
+    expect(
+        &[(5, 1, 0, 0), (1, 1, 0, 0)],
+        &[("p1", MostReplies), ("p5", NextByScore)],
+    );
+
+    // Responses to oneself do not count.
+    let mut d = responded(&[]);
+    d.posts.push(post("own", 0, 1, Some("p0"), None));
+    assert!(chosen(&d).is_empty());
+
+    // It says who wrote it and what they thought then.
+    let mut d = responded(&[(3, 1, 2, 1)]);
+    for s in d.states.iter_mut().filter(|s| s.agent_id == "a3") {
+        s.stance = Some(if s.stage == Stage::Baseline {
+            -0.5
+        } else {
+            1.0
+        });
+    }
+    let r = run(&d);
+    assert_eq!(
+        r.notable_posts,
+        [NotablePost {
+            post_id: "p3".into(),
+            reason: MostReplies,
+            agent_id: "a3".into(),
+            agent_name: "Agent 3".into(),
+            occupation: "Baker".into(),
+            round: 0,
+            text: d.posts[3].content.clone(),
+            stance: Some(-0.5),
+            replies: 1,
+            agrees: 2,
+            disagrees: 1,
+        }]
+    );
+    let export = crate::report::export::markdown(&crate::model::test_simulation(), &r);
+    for part in [
+        "| Agent 3, Baker | 100% | 1 | 2 | 1 | 1.00 |",
+        "Most replies: 1 replies, 2 agree, 1 disagree.",
+        "(Agent 3, Baker, first reaction)",
+        "| Sentiment: neutral | 20 of 20 (100%) |",
+        "| Point | Support | Neutral | Oppose | Consensus | News |",
+    ] {
+        assert!(export.contains(part), "{part} is missing from\n{export}");
+    }
+}
+
+/// The flag on the counts, the warning and the headline are one verdict.
+#[test]
+fn the_flag_and_the_warning_never_disagree() {
+    let mut seen = [0; 2];
+    for yes in 0..8 {
+        for no in 0..8 {
+            for unclear in 0..4 {
+                for silent in 0..2 {
+                    if yes + no + unclear == 0 {
+                        continue;
+                    }
+                    let r = run(&split(yes, no, unclear, silent));
+                    let warned = |id| missing(&r).iter().any(|(about, _)| *about == id);
+                    let Decision::Choice { responses, .. } = &r.decisions[0] else {
+                        panic!()
+                    };
+                    if let Some(responses) =
+                        responses.filter(|_| r.final_source == FinalSource::Poll)
+                    {
+                        // Recomputed from what was put in.
+                        let (asked, left_out) = (yes + no + unclear + silent, unclear + silent);
+                        let expected = left_out > 0
+                            && (left_out * 10 >= asked || left_out >= yes.abs_diff(no));
+                        assert_eq!(
+                            responses.in_doubt, expected,
+                            "{yes} {no} {unclear} {silent}"
+                        );
+                        seen[usize::from(expected)] += 1;
+                    }
+                    let flag = responses.is_some_and(|responses| responses.in_doubt);
+                    assert_eq!(flag, warned(Some("buy")));
+                    let support = r.support.responses;
+                    assert_eq!(support.in_doubt, warned(None));
+                    let short = headline(&r);
+                    assert_eq!(short.support_responses, Some(support));
+                    assert!(
+                        short
+                            .top_decision_responses
+                            .is_none_or(|top| top.in_doubt == flag)
+                    );
+                }
+            }
+        }
+    }
+    assert!(seen.iter().all(|times| *times > 20), "{seen:?}");
+}
+
+#[test]
+fn first_answers_have_a_verdict_of_their_own() {
+    let mut d = split(24, 0, 0, 0);
+    for s in d.states.iter_mut().filter(|s| s.stage == Stage::Baseline) {
+        // Three gave no answer, and the rest are two apart.
+        let i: usize = s.agent_id[1..].parse().unwrap();
+        s.answers = match i {
+            0..3 => BTreeMap::new(),
+            _ => BTreeMap::from([(
+                "buy".into(),
+                Answer::Choice(if i.is_multiple_of(2) { "Yes" } else { "No" }.into()),
+            )]),
+        };
+        s.stance = (i > 2).then_some(1.0);
+    }
+    let r = run(&d);
+    let Decision::Choice {
+        responses,
+        baseline_responses,
+        ..
+    } = &r.decisions[0]
+    else {
+        panic!()
+    };
+    assert!(!responses.unwrap().in_doubt && baseline_responses.unwrap().in_doubt);
+    assert!(r.support.baseline_responses.in_doubt);
+    // Three of 24 are over a tenth. Two of 24 are not, and only the gap can tell.
+    let mut d = split(24, 0, 0, 0);
+    for s in d.states.iter_mut().filter(|s| s.stage == Stage::Baseline) {
+        let i: usize = s.agent_id[1..].parse().unwrap();
+        s.stance = (i > 1).then_some(if i.is_multiple_of(2) { 1.0 } else { -1.0 });
+        s.answers = match i {
+            0..2 => BTreeMap::new(),
+            _ => BTreeMap::from([("buy".into(), Answer::Choice(["Yes", "No"][i % 2].into()))]),
+        };
+    }
+    let r = run(&d);
+    let Decision::Choice {
+        baseline_responses, ..
+    } = &r.decisions[0]
+    else {
+        panic!()
+    };
+    assert!(baseline_responses.unwrap().in_doubt && r.support.baseline_responses.in_doubt);
+}
+
+#[test]
+fn a_comparison_with_a_side_in_doubt_claims_nothing() {
+    let setup = crate::model::test_simulation();
+    let mut other = setup.clone();
+    other.config.factors = vec![crate::model::Factor {
+        name: "Price".into(),
+        value: "5".into(),
+        ..Default::default()
+    }];
+    let side = |stance: f64, unclear: usize| {
+        let mut d = data(&[stance; 30], &[stance; 30]);
+        for s in d.states.iter_mut().filter(|s| s.stage == Stage::Final) {
+            if s.agent_id[1..].parse::<usize>().unwrap() < unclear {
+                s.stance = None;
+            }
+        }
+        run(&d)
+    };
+    let whole = compare((&setup, &side(-1.0, 0)), (&other, &side(1.0, 2)));
+    assert_eq!((whole.support.clear, whole.caveat), (true, None));
+    assert!(whole.note.contains("larger than chance"));
+    for (a, b) in [(3, 0), (0, 3)] {
+        let found = compare((&setup, &side(-1.0, a)), (&other, &side(1.0, b)));
+        assert!(!found.support.clear);
+        assert_eq!(found.caveat, Some(ComparisonCaveat::MissingAnswers));
+        assert!(
+            found.note.contains("cannot be called clear"),
+            "{}",
+            found.note
+        );
+        let [mine, theirs] = [found.support_responses.a, found.support_responses.b];
+        assert_eq!(
+            (mine.unwrap().in_doubt, theirs.unwrap().in_doubt),
+            (a > 0, b > 0)
+        );
+    }
+    for (status, source) in [
+        (SimulationStatus::Cancelled, FinalSource::Poll),
+        (SimulationStatus::Completed, FinalSource::LastRound),
+    ] {
+        let mut stopped = side(1.0, 0);
+        (stopped.status, stopped.final_source) = (status, source);
+        let found = compare((&setup, &side(-1.0, 0)), (&other, &stopped));
+        assert_eq!(found.caveat, Some(ComparisonCaveat::PartialRun));
+        let found = compare((&setup, &stopped), (&other, &side(-1.0, 0)));
+        assert_eq!(found.caveat, Some(ComparisonCaveat::PartialRun));
+    }
+
+    // Each decision has a verdict of its own.
+    let sure = run(&split(30, 0, 0, 0));
+    let unsure = run(&split(0, 26, 4, 0));
+    let found = compare((&setup, &sure), (&other, &unsure));
+    let change = &found.decisions[0];
+    assert_eq!(change.caveat, Some(ComparisonCaveat::MissingAnswers));
+    assert!(change.options.iter().all(|option| !option.change.clear));
+    let found = compare((&setup, &sure), (&other, &run(&split(0, 30, 0, 0))));
+    assert_eq!(found.decisions[0].caveat, None);
+    assert!(found.decisions[0].options[0].change.clear);
+}
+
+#[test]
+fn stored_headlines_without_a_verdict_lose_their_counts_only() {
+    let now = headline(&run(&split(24, 0, 0, 0)));
+    let text = serde_json::to_string(&now).unwrap();
+    assert_eq!(Headline::stored(&text).as_ref(), Some(&now));
+    let mut old: serde_json::Value = serde_json::from_str(&text).unwrap();
+    for key in ["supportResponses", "topDecisionResponses"] {
+        old[key].as_object_mut().unwrap().remove("inDoubt").unwrap();
+    }
+    let expected = Headline {
+        support_responses: None,
+        top_decision_responses: None,
+        ..now
+    };
+    assert_eq!(Headline::stored(&old.to_string()).as_ref(), Some(&expected));
+    // From before anything was counted.
+    for key in ["supportResponses", "topDecisionResponses"] {
+        old.as_object_mut().unwrap().remove(key);
+    }
+    assert_eq!(Headline::stored(&old.to_string()), Some(expected));
+    assert_eq!(Headline::stored("{}"), None);
+}
+
+/// A mean and free text have no gap between options, so only the tenth counts.
+#[test]
+fn scales_and_open_questions_are_in_doubt_from_a_tenth_on() {
+    for (left_out, expected) in [(0, false), (1, false), (2, true)] {
+        let mut d = data(&[1.0; 20], &[]);
+        d.config.outcomes = [("trust", OutcomeKind::Scale), ("why", OutcomeKind::Open)]
+            .map(|(id, kind)| Outcome {
+                id: id.into(),
+                kind,
+                ..Outcome::default()
+            })
+            .to_vec();
+        for s in d.states.iter_mut().skip(left_out) {
+            s.answers = BTreeMap::from([("trust".into(), Answer::Scale(5.0))]);
+            d.open_answers.push(OpenAnswer {
+                outcome_id: "why".into(),
+                agent_id: s.agent_id.clone(),
+                text: "Taste".into(),
+                group: None,
+            });
+        }
+        let r = run(&d);
+        for decision in &r.decisions {
+            let (Decision::Scale {
+                responses,
+                baseline_responses,
+                ..
+            }
+            | Decision::Open {
+                responses,
+                baseline_responses,
+                ..
+            }) = decision
+            else {
+                panic!()
+            };
+            assert_eq!(responses.unwrap().in_doubt, expected, "{left_out}");
+            assert_eq!(baseline_responses, responses);
+        }
+        assert_eq!(missing(&r).len(), if expected { 2 } else { 0 });
+    }
 }

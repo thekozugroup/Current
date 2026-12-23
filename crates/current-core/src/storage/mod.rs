@@ -644,7 +644,7 @@ fn simulation_row(row: &Row<'_>) -> rusqlite::Result<Simulation> {
         remote_text: row.get("remote_text")?,
         usage: from_json(row, "usage")?,
         // A cached summary: when its shape changes, it is simply absent until the next run.
-        headline: headline.and_then(|text| serde_json::from_str::<Headline>(&text).ok()),
+        headline: headline.and_then(|text| Headline::stored(&text)),
         proposition: row.get("proposition")?,
         brief: row.get("brief")?,
         provider_name: row.get("provider_name")?,
@@ -745,6 +745,15 @@ mod tests {
             assert_eq!((data.agents.len(), data.states.len()), (2, 2));
             assert!(data.states.iter().all(|state| state.stance.is_some()));
             assert_eq!(data.issues.len(), usize::from(version > 1));
+            // Everything the results have now is computed from what was stored then.
+            let results = crate::metrics::compute("sim1", simulation.status, &data).unwrap();
+            assert!(results.sentiment.positive.is_some());
+            assert!(results.opinion.iter().all(|p| p.consensus.score.is_some()));
+            let notable: Vec<_> = (results.notable_posts.iter())
+                .map(|post| (post.post_id.as_str(), post.replies))
+                .collect();
+            assert_eq!(notable, [("post1", 1)]);
+            assert_eq!(results.voices.top[0].share, 1.0);
             assert!(data.issues.iter().all(|issue| issue.remote_text.is_none()));
             // A statement from before counts as written for the question it was saved with.
             let origin = store.statement_origin("sim1").unwrap();

@@ -191,12 +191,23 @@ many gave `noReply`. The three add up to `asked`. `baselineResponses` has the sa
 first answers. Shares and means cover the clear answers only. `responses` of a decision is
 `null` when its poll did not give a result (`finalSource` is `lastRound`); for support it
 then counts who ever took a clear position. People a stopped run did not get to were not
-asked. When those without a clear answer are at least 10% of the people asked, or at least as
-many as lie between the first and the second option (for support: between support and oppose),
-a `missingAnswers` warning names the question. Its `outcomeId` is `null` for support. The
-question then gets no `nearUnanimous` warning. The list of simulations has
-`supportResponses` and `topDecisionResponses` beside its numbers, which are `null` for runs
-from before they were counted.
+asked. When those without a clear answer are at least 10% of the people asked, or at least
+as many as lie between the first and the second option (for support: between support and
+oppose), `inDoubt` is true and a `missingAnswers` warning names the question. Its
+`outcomeId` is `null` for support. The question then gets no `nearUnanimous` warning.
+`inDoubt` is there wherever the counts are, also for the first answers, which have no
+warning of their own. The list of simulations has `supportResponses` and `topDecisionResponses` beside
+its numbers, which are `null` for runs from before they were stored with `inDoubt`.
+
+**Mood, voices and posts.** `sentiment` has `positive`, `neutral` and `negative` as shares of
+the people who said how they feel at the end, and `baseline` with the same three for the first
+answers. Each is `null` when no one did. `opinion[].consensus` is the agreement at that point,
+in the shape of `consensus`: its `score` is `null` when no one took a clear position, and the
+last point equals `consensus`. `voices.top` has up to eight people. `share` is their part, from
+0 to 1, of the scores of everyone, so it needs no further arithmetic. `notablePosts` has up to
+five posts that others responded to, in this order: `reason` is `mostReplies`, `mostAgreement`,
+`mostDisagreement` or `nextByScore`. The first three hold for the whole run. The list is empty
+when no one responded to anyone. The formulas are in [What Current measures](metrics.md).
 
 **Unclear answers.** An answer is read when it is a copy of one of the allowed values, or a
 copy with nothing around it but words from short English lists, such as "I would say".
@@ -213,9 +224,13 @@ of those, a `copiedExample` warning says not to use the result.
 **Comparing.** `simulations/compare` lists every part of the setup that differs, the
 statement included. `seeds` is separate because two runs normally have different ones.
 `clear` means that the 95% interval of a difference (Newcombe's hybrid score interval)
-leaves out 0. `note` says how to read the result. When a side is not a final poll, it names
-where the numbers of each side come from, and it calls a difference variation between runs
-only for the final polls of two completed runs with the same setup.
+leaves out 0 and that neither side is `inDoubt`. `caveat` says why the difference in support
+needs care: `missingAnswers` when a side is in doubt, otherwise `partialRun` when a side is
+not the result of a completed run, otherwise `null`. Each entry of `decisions` has a
+`caveat` of its own. `partialRun` leaves `clear` as it is. `note` says how to read the
+result. When a side is not a final poll, it names where the numbers of each side come from,
+and it calls a difference variation between runs only for the final polls of two completed
+runs with the same setup.
 
 **Drawing the graph.** `layout` in `simulations/graph` has a position for every agent, from
 0 to 1 in both directions, and their number of followers. People of one segment are

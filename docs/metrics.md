@@ -87,7 +87,9 @@ Leaving people out can turn a split into an agreement, so every result says who 
 it: how many were asked, how many answers were clear, how many stayed unclear and how many
 people gave no reply at all. When those without a clear answer are at least 10% of the people
 asked, or at least as many as the gap between the first and the second option (for support:
-between support and oppose), a warning names the question.
+between support and oppose), a warning names the question and its counts are marked as in
+doubt. The same rule marks the first answers, the numbers in the list of simulations and both
+sides of a comparison.
 
 What is computed from no answers is shown as no answers or no data, not as 0. A change needs
 clear answers on both sides.
@@ -103,16 +105,32 @@ how many calls they can add.
 | Opinion over rounds | Support, neutral and oppose shares after each round, with events marked. An agent that was not active in a round keeps its last stance | Shows when opinion moved and what it moved after |
 | Decisions | For each choice outcome, the share picking each option in the final poll and the change from baseline. For each scale outcome, the mean, median and distribution. For each open outcome, the answers grouped | These are the outputs you defined |
 | Sentiment | Mean sentiment from −1 to +1, labelled very negative (≤ −0.6), negative (≤ −0.2), mixed (< 0.2), positive (< 0.6) or very positive | How the scenario feels, which can differ from whether people accept it |
+| Sentiment shares | Share of agents who feel positive (sentiment of +0.2 and above), neutral (between −0.2 and +0.2, without the ends) and negative (−0.2 and below), at the end and in the first answers. The limits are those of the label | Tells a mild mood that everyone shares from strong moods that cancel out |
 | Tone | Share of agents reporting each emotion: enthusiastic, hopeful, curious, neutral, skeptical, anxious, frustrated, angry | Separates, for example, anxious opposition from angry opposition |
-| Consensus | 1 − standard deviation of stance, limited to 0–1 | Whether the population holds one view |
+| Consensus | 1 − standard deviation of stance, limited to 0–1. Computed for the final answers, and in the same way for the first answers and after each round | Whether the population holds one view |
 | Polarization | 2 · p₊ · p₋ · (μ₊ − μ₋), where p₊ and p₋ are the support and oppose shares and μ₊ and μ₋ their mean stances. 0 when either side is empty, and no value when no one took a clear position | Tells "everyone is lukewarm" apart from "two camps" |
 | Minds changed | Agents whose band in the final poll differs from their baseline band, divided by agents with a clear stance both times. Not reported without any | How far discussion moved people |
 | Answer noise | Agents whose band differs between the baseline and the stability check | The change you get with no discussion at all. Minds changed means little unless it exceeds this |
 | Core themes | Four to seven themes. Share is the number of distinct agents who wrote about the theme divided by the number who wrote anything. Lean is the mean stance of those agents | The reasons behind the numbers |
 | Segments | Size, support, sentiment and most chosen option for each segment. Segments under 10 agents show counts, not percentages | Who differs |
-| Most engaged voices | Agents ranked by 2 × replies received + agreements + 0.5 × disagreements | Who the conversation formed around. It measures attention, not persuasion |
+| Leading voices | Up to eight agents ranked by 2 × replies received + agreements + 0.5 × disagreements, without what they did to their own posts. An agent's share is that score divided by the scores of all agents, listed or not | Who the conversation formed around. It measures attention, not persuasion |
+| Notable posts | Up to five posts, see [Notable posts](#notable-posts) | What to read first |
 | Voice gap | Support among agents who posted during discussion minus support among all agents | Whether the loud part of the population differs from the whole |
 | Engagement | Posts, replies and reactions per round, and participation: agents who posted, replied or reacted, divided by the agents who were active in that round | How much the topic matters to this population |
+
+## Notable posts
+
+First come the post with the most replies, the one with the most agreement and the one with
+the most disagreement, then the posts with the next highest scores, up to five in all. The
+score is the one of the leading voices, and responses of authors to their own posts do not
+count. Among equals the higher score goes first, then the earlier post.
+
+Each post is listed once, for the first of these reasons that holds. When the post with the
+most replies also got the most agreement, no other post is named for agreement, unless it got
+just as much. A post without any response is never listed.
+
+Current does not say that a post changed minds. It knows who changed their view in a round,
+but not which of the posts they read was the reason.
 
 ## Intervals
 
@@ -146,7 +164,10 @@ lower = Δ − √((p_B − l_B)² + (u_A − p_A)²)
 upper = Δ + √((u_B − p_B)² + (p_A − l_A)²)
 ```
 
-A difference is called clear only when this interval excludes 0. The simpler
+A difference is called clear only when this interval excludes 0 and neither side is in doubt
+because of missing answers, see [How answers are read](#how-answers-are-read): people who are
+left out could change the difference, and the interval does not know about them. The comparison
+says so, and it also says when a side is not the result of a completed run. The simpler
 normal-approximation interval calls small differences clear too often at the sample
 sizes a simulation uses, which is why it is not used here.
 

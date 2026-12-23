@@ -45,6 +45,11 @@ pub struct Responses {
     pub unclear: u32,
     /// Those without a reply, or with one that could not be read at all.
     pub no_reply: u32,
+    /// Whether the people without a clear answer could change how the result reads: they
+    /// are at least a tenth of those asked, or at least as many as lie between the first
+    /// and the second option, for the statement between support and oppose. True exactly
+    /// when the poll that gives the result has a `missingAnswers` warning for the question.
+    pub in_doubt: bool,
 }
 
 impl Responses {
@@ -122,6 +127,9 @@ pub struct OpinionPoint {
     pub bands: Bands,
     /// Mean sentiment, -1 to 1. Null when no one gave a clear one.
     pub mean_sentiment: Option<f64>,
+    /// Whether people agree with each other at this point. The last point has the same
+    /// values as `consensus` of the results.
+    pub consensus: Score,
     /// News that arrived at the start of this round.
     pub events: Vec<String>,
 }
@@ -294,6 +302,19 @@ pub struct EmotionShare {
     pub share: Share,
 }
 
+/// People by how they feel. The limits are those of the sentiment label, so one person
+/// alone has the label of their group.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Moods {
+    /// Sentiment of +0.2 and above.
+    pub positive: Share,
+    /// Sentiment between -0.2 and +0.2, without the ends.
+    pub neutral: Share,
+    /// Sentiment of -0.2 and below.
+    pub negative: Share,
+}
+
 /// Mood of the population.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -305,6 +326,15 @@ pub struct Sentiment {
     /// `Very negative`, `Negative`, `Mixed`, `Positive` or `Very positive`. Null without a
     /// mean.
     pub label: Option<String>,
+    /// People who feel positive, +0.2 and above, among those with a clear answer. Null
+    /// when no one gave one, like `neutral` and `negative`.
+    pub positive: Option<Share>,
+    /// People between -0.2 and +0.2, without the ends.
+    pub neutral: Option<Share>,
+    /// People who feel negative, -0.2 and below.
+    pub negative: Option<Share>,
+    /// The same three for the first answers. Null when no one gave a clear one.
+    pub baseline: Option<Moods>,
     /// All eight emotions, from most positive to most negative.
     pub emotions: Vec<EmotionShare>,
 }
@@ -433,6 +463,8 @@ pub struct Voice {
     pub segment_id: Option<String>,
     /// `2 x replies + agrees + 0.5 x disagrees`.
     pub score: f64,
+    /// `score` as a part of the scores of everyone, 0 to 1.
+    pub share: f64,
     /// Replies received from others.
     pub replies: u32,
     /// Agreements received.
@@ -459,10 +491,53 @@ pub struct VoiceGap {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Voices {
-    /// Up to five, highest score first.
+    /// Up to eight, highest score first.
     pub top: Vec<Voice>,
     /// Null when no one who posted during the rounds took a clear position.
     pub gap: Option<VoiceGap>,
+}
+
+/// Why a post stands out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum NotableReason {
+    /// No post got more replies.
+    MostReplies,
+    /// No post got more agreement.
+    MostAgreement,
+    /// No post got more disagreement.
+    MostDisagreement,
+    /// The next highest score, counted as for [`Voice::score`], among the posts not listed
+    /// for another reason.
+    NextByScore,
+}
+
+/// A post that others responded to.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct NotablePost {
+    /// Post id.
+    pub post_id: String,
+    /// Why it is here.
+    pub reason: NotableReason,
+    /// Who wrote it.
+    pub agent_id: String,
+    /// Their name.
+    pub agent_name: String,
+    /// Their occupation.
+    pub occupation: String,
+    /// Round it was written in. 0 for a first reaction, from before the discussion.
+    pub round: u32,
+    /// Text.
+    pub text: String,
+    /// The author's stance at the time. Null when they had not taken a clear one.
+    pub stance: Option<f64>,
+    /// Replies from others.
+    pub replies: u32,
+    /// Agreements from others.
+    pub agrees: u32,
+    /// Disagreements from others.
+    pub disagrees: u32,
 }
 
 /// Activity in one round.
@@ -618,6 +693,9 @@ pub struct Results {
     pub segments: Vec<SegmentResult>,
     /// Whose posts drew engagement.
     pub voices: Voices,
+    /// Up to five posts that drew the most responses, each once. Empty when no one
+    /// responded to anyone.
+    pub notable_posts: Vec<NotablePost>,
     /// Activity.
     pub engagement: Engagement,
     /// How much weight the run can bear.
@@ -633,7 +711,7 @@ pub struct Headline {
     /// Support share so far.
     pub support: Share,
     /// How many of the people asked are behind `support`. Null in runs from before this was
-    /// counted.
+    /// stored.
     #[serde(default)]
     pub support_responses: Option<Responses>,
     /// Change since the first answers. Null without a discussion or without clear answers.
@@ -650,6 +728,22 @@ pub struct Headline {
     pub top_decision_responses: Option<Responses>,
     /// The report's headline, once written.
     pub text: Option<String>,
+}
+
+impl Headline {
+    /// Reads a stored headline. Counts from before `inDoubt` was stored are dropped: a guess
+    /// would hide the doubt.
+    pub(crate) fn stored(text: &str) -> Option<Self> {
+        let mut stored: serde_json::Value = serde_json::from_str(text).ok()?;
+        for key in ["supportResponses", "topDecisionResponses"] {
+            if let Some(counts) = stored.get_mut(key)
+                && counts.get("inDoubt").is_none()
+            {
+                counts.take();
+            }
+        }
+        serde_json::from_value(stored).ok()
+    }
 }
 
 /// A factor that differs between two simulations. When the notes differ, the values carry
@@ -680,8 +774,19 @@ pub struct ShareDelta {
     pub low: Option<f64>,
     /// Upper end of the interval.
     pub high: Option<f64>,
-    /// Whether the interval leaves out zero.
+    /// Whether the interval leaves out zero. Never true when `inDoubt` is on either side.
     pub clear: bool,
+}
+
+/// Why a difference cannot be taken as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ComparisonCaveat {
+    /// People without a clear answer could change a side, see [`Responses::in_doubt`]. No
+    /// difference is called clear then.
+    MissingAnswers,
+    /// A side is not the result of a completed run.
+    PartialRun,
 }
 
 /// One option in both simulations.
@@ -704,6 +809,9 @@ pub struct DecisionDelta {
     pub options: Vec<OptionDelta>,
     /// How many of the people asked are behind each side.
     pub responses: ResponsesPair,
+    /// Why these differences need care. Null when nothing speaks against them.
+    /// `missingAnswers` goes before `partialRun`.
+    pub caveat: Option<ComparisonCaveat>,
 }
 
 /// Random seeds of two simulations. Null when one was not started.
@@ -735,6 +843,9 @@ pub struct Comparison {
     pub support: ShareDelta,
     /// How many of the people asked are behind each side of `support`.
     pub support_responses: ResponsesPair,
+    /// Why the difference in support needs care. Null when nothing speaks against it.
+    /// `missingAnswers` goes before `partialRun`. Every decision has its own.
+    pub caveat: Option<ComparisonCaveat>,
     /// Difference in each shared `choice` that both final polls answered.
     pub decisions: Vec<DecisionDelta>,
     /// One sentence on how to read it.

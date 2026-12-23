@@ -149,7 +149,8 @@ fn metrics_have_something_to_show() {
         leans.iter().any(|l| *l > 0.2) && leans.iter().any(|l| *l < 0.0),
         "{leans:?}"
     );
-    assert_eq!(results.voices.top.len(), 5);
+    assert_eq!(results.voices.top.len(), 8);
+    assert_eq!(results.notable_posts.len(), 5);
     assert_eq!(results.reliability.warnings, []);
     match &results.decisions[..] {
         [

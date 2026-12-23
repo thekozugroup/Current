@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use crate::{
-    metrics::{Decision, FinalSource, Quote, Responses, Results, Share},
+    metrics::{Decision, FinalSource, NotableReason, Quote, Responses, Results, Share},
     model::{Simulation, Stage},
     storage::RunData,
     util::one_line,
@@ -54,8 +54,16 @@ fn interval(share: &Share) -> String {
 /// Who is behind a result, in words.
 pub(crate) fn counts(responses: &Responses) -> String {
     format!(
-        "{} asked, {} clear, {} unclear, {} without a reply",
-        responses.asked, responses.clear, responses.unclear, responses.no_reply
+        "{} asked, {} clear, {} unclear, {} without a reply{}",
+        responses.asked,
+        responses.clear,
+        responses.unclear,
+        responses.no_reply,
+        if responses.in_doubt {
+            ", so the result is in doubt"
+        } else {
+            ""
+        }
     )
 }
 
@@ -154,6 +162,22 @@ pub(crate) fn markdown(simulation: &Simulation, results: &Results) -> String {
             None => mean(None),
         }
     );
+    let moods = &results.sentiment;
+    for (name, share) in [
+        ("positive", &moods.positive),
+        ("neutral", &moods.neutral),
+        ("negative", &moods.negative),
+    ] {
+        if let Some(share) = share {
+            let _ = writeln!(
+                out,
+                "| Sentiment: {} | {} | {} |",
+                name,
+                of(share),
+                interval(share)
+            );
+        }
+    }
     for (name, score) in [
         ("Consensus", &results.consensus),
         ("Polarization", &results.polarization),
@@ -194,16 +218,18 @@ pub(crate) fn markdown(simulation: &Simulation, results: &Results) -> String {
     if results.opinion.len() > 1 {
         let _ = writeln!(
             out,
-            "### Opinion over the run\n\n| Point | Support | Neutral | Oppose | News |\n|---|---|---|---|---|"
+            "### Opinion over the run\n\n| Point | Support | Neutral | Oppose | Consensus | News |\n|---|---|---|---|---|---|"
         );
         for point in &results.opinion {
             let _ = writeln!(
                 out,
-                "| {} | {} | {} | {} | {} |",
+                "| {} | {} | {} | {} | {} | {} |",
                 point.label,
                 share(&point.bands.support),
                 share(&point.bands.neutral),
                 share(&point.bands.oppose),
+                (point.consensus.score)
+                    .map_or_else(|| "no answers".to_owned(), |score| format!("{score:.2}")),
                 cell(&point.events.join(" "))
             );
         }
@@ -260,6 +286,7 @@ pub(crate) fn markdown(simulation: &Simulation, results: &Results) -> String {
         }
         out.push('\n');
     }
+    voices(&mut out, results);
     if let Some(report) = &results.report {
         let _ = writeln!(out, "## Findings\n");
         for finding in &report.findings {
@@ -299,6 +326,57 @@ pub(crate) fn markdown(simulation: &Simulation, results: &Results) -> String {
     }
     let _ = writeln!(out, "\n{}", reliability.caveat);
     out
+}
+
+/// Whose posts and which posts drew the most responses.
+fn voices(out: &mut String, results: &Results) {
+    if !results.voices.top.is_empty() {
+        let _ = writeln!(
+            out,
+            "## Leading voices\n\nWhose posts others responded to. A reply counts 2, an agreement 1 and a disagreement 0.5. The share is out of everyone's total. It measures attention, not persuasion.\n\n| Person | Share | Replies | Agree | Disagree | Stance |\n|---|---|---|---|---|---|"
+        );
+        for voice in &results.voices.top {
+            let _ = writeln!(
+                out,
+                "| {}, {} | {} | {} | {} | {} | {} |",
+                cell(&voice.name),
+                cell(&voice.occupation),
+                percent(voice.share),
+                voice.replies,
+                voice.agrees,
+                voice.disagrees,
+                mean(voice.stance)
+            );
+        }
+        out.push('\n');
+    }
+    if !results.notable_posts.is_empty() {
+        let _ = writeln!(out, "## Notable posts\n");
+        for post in &results.notable_posts {
+            let reason = match post.reason {
+                NotableReason::MostReplies => "Most replies",
+                NotableReason::MostAgreement => "Most agreement",
+                NotableReason::MostDisagreement => "Most disagreement",
+                NotableReason::NextByScore => "Next by weighted responses",
+            };
+            let _ = writeln!(
+                out,
+                "{reason}: {} replies, {} agree, {} disagree.\n",
+                post.replies, post.agrees, post.disagrees
+            );
+            quote(
+                out,
+                &Quote {
+                    agent_id: post.agent_id.clone(),
+                    agent_name: format!("{}, {}", post.agent_name, one_line(&post.occupation)),
+                    text: post.text.clone(),
+                    post_id: None,
+                    round: Some(post.round),
+                    stance: post.stance,
+                },
+            );
+        }
+    }
 }
 
 fn inputs(out: &mut String, simulation: &Simulation) {
