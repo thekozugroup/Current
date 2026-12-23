@@ -154,9 +154,9 @@ session, and against the [Codex MCP documentation](https://learn.chatgpt.com/doc
 
 ### Grok Build
 
-The page that used to describe Cursor's MCP settings now leads to the documentation of
-Grok Build, which still reads `~/.cursor/mcp.json` for every project and
-`.cursor/mcp.json` for one:
+Grok Build reads the files that Cursor used: `~/.cursor/mcp.json` for every project, and
+`.cursor/mcp.json` in a folder for that project only. Cursor's own MCP page now leads to
+Grok Build's.
 
 ```json
 {
@@ -204,6 +204,17 @@ you point its `--data-dir` at that folder.
 
 Not tried by us as a client's command. The options were checked against
 `flatpak run --help`.
+
+### Another client
+
+Any client that can start a local MCP server works. It needs three things:
+
+- **Transport:** stdio
+- **Command:** `/path/to/current-mcp`
+- **Arguments:** none, unless you want one of the [options](#options)
+
+Many clients take the JSON shown for [Claude Desktop](#claude-desktop). If the file already
+has `mcpServers`, add only the `"current": { … }` part inside it, after a comma.
 
 ### Options
 
@@ -265,12 +276,22 @@ well, so the count can be higher than what the endpoint received by one for each
 
 ## Long runs
 
-A run makes many model calls and can take minutes.
+A run makes many model calls and can take minutes. The time depends on how long the
+endpoint takes for one reply and on how many requests go at once (`concurrency`).
+`estimate_simulation` says about how many replies in a row that is.
 
 - `run_simulation`, `simulate` and `get_simulation` wait 45 seconds by default and 600 at
-  most. If the run is not over by then they return its id and progress, and
-  `get_simulation` goes on waiting. Clients often give up on a call after a minute, so
-  raise the client's own limit before you ask for longer waits.
+  most (`wait_seconds`). If the run is not over by then they return its id and progress, and
+  `get_simulation` goes on waiting. With `wait_seconds: 0` they return at once.
+- A client has a limit of its own. When it gives up first, only the reply is lost, not the
+  run:
+
+  | Client | Longest call by default | To change it |
+  |---|---|---|
+  | Claude Code | 30 minutes without a sign of progress, so any wait here fits | `timeout` of the server in `.mcp.json` |
+  | Codex | 60 seconds | `tool_timeout_sec`, as [above](#codex) |
+  | Claude Desktop, Grok Build | Not in the pages we checked. Stay with the 45 seconds | |
+
 - If a call to `simulate` is lost, the run goes on. With an `idempotency_key`, the same
   call again returns the run that is already there and pays for nothing twice. Without
   one, `list_simulations` finds it.
@@ -282,41 +303,45 @@ A run makes many model calls and can take minutes.
   server started are stopped at once and saved as cancelled, with what they had collected.
   If the process is killed outright, the run is shown as running for up to 90 seconds and
   then as failed with "Interrupted".
-- Running a failed or cancelled simulation again deletes what it had collected, so
-  `run_simulation` asks for `discard_previous: true` first.
+- Running a failed or cancelled simulation again deletes what it had collected. So does a new
+  setup. Both `run_simulation` and `update_simulation` ask for `discard_previous: true`
+  first. Another name or space deletes nothing.
 
 ## Tools
 
-`space` and `provider` arguments take an id or an exact name.
+`space` and `provider` arguments take an id or an exact name. In
+`create_simulation` and `simulate`, a name that no space has makes a new space, and the reply
+says so: `space_created` is true.
 
 | Tool | Arguments | What it does |
 |---|---|---|
 | `list_spaces` | none | Lists spaces, which are projects that group simulations |
 | `create_space` | `name`, `description?` | Creates a space, or says which one has the name |
+| `rename_space` | `space`, `name` | Renames a space |
+| `delete_space` | `space` | Deletes a space without simulations. One with simulations is left alone |
 | `list_providers` | none | Lists model endpoints. Never returns keys or header values |
 | `test_provider` | `provider?`, `model?` | Sends one small request and reports the reply time or the error. Without a `model` and a default model it asks for the list of models first |
-| `list_simulations` | `space?`, `limit?`, `offset?` | Lists simulations, newest first, 25 at a time |
+| `list_simulations` | `space?`, `status?`, `limit?`, `offset?` | Lists simulations, newest first, 25 at a time |
 | `create_simulation` | `space`, `name`, `question`, `idempotency_key?`, `context?`, `factors?`, `population?`, `outcomes?`, `events?`, `rounds?`, `provider?`, `model?`, `proposition?`, `temperature?`, `concurrency?`, `active_share?`, `stability_check?`, `seed?` | Saves a draft. An unknown space name creates the space. An incomplete setup comes back with `ready: false` and what to fix |
-| `update_simulation` | `id`, `name?`, `space?`, and any part of the setup | Changes a draft. On a failed or cancelled simulation it deletes the earlier run's data and says so. A completed one keeps its setup |
+| `update_simulation` | `id`, `name?`, `space?`, `discard_previous?`, and any part of the setup | Changes a draft, or a failed or cancelled simulation. A completed one keeps its setup |
 | `duplicate_simulation` | `id`, `name?`, `changes?` | Copies a setup, optionally changing any part of it |
-| `estimate_simulation` | `id` or `setup` | Planned and most possible requests to the endpoint, tokens, limits, problems and warnings |
-| `run_simulation` | `id`, `wait?`, `timeout_seconds?`, `discard_previous?` | Runs a draft, or a failed or cancelled simulation again |
-| `simulate` | the arguments of `create_simulation`, `timeout_seconds?` | Creates, runs and waits in one call |
-| `get_simulation` | `id`, `wait_seconds?` | Setup, status, progress, estimate and usage |
+| `estimate_simulation` | `id` or `setup` | Planned and most possible requests to the endpoint, tokens, limits, what the time depends on, problems and warnings |
+| `run_simulation` | `id`, `wait_seconds?`, `discard_previous?` | Runs a draft, or a failed or cancelled simulation again |
+| `simulate` | the arguments of `create_simulation`, `wait_seconds?` | Creates, runs and waits in one call |
+| `get_simulation` | `id`, `wait_seconds?`, `setup?` | Status, progress, setup, estimate and usage. While it is running, the setup only with `setup: true` |
 | `get_results` | `id`, `detail?` (`summary` or `full`) | Results. `full` adds every metric |
-| `get_transcript` | `id`, `round?`, `agent?`, `theme?`, `limit?`, `offset?` | What the simulated people wrote, 20 posts at a time |
+| `get_transcript` | `id`, `round?`, `author?`, `theme?`, `limit?`, `offset?` | What the simulated people wrote, 20 posts at a time and 200 at most. A page of long posts ends sooner, at about 40,000 bytes: go on from `next_offset` |
 | `compare_simulations` | `a`, `b` | Differing factors and changes (`b` minus `a`) with 95% intervals. Warns when a run stopped early |
-| `cancel_simulation` | `id` | Stops a run and keeps what was collected |
+| `cancel_simulation` | `id` | Stops a run for good and keeps what was collected |
 | `delete_simulation` | `id` | Deletes a simulation and its results |
 
-The shapes of the nested arguments:
-
-Every length and range the engine enforces is in the tools' schemas (`maxLength`,
-`maxItems`, `minimum`, `maximum`).
+The schemas of `create_simulation` and `simulate` have the length and range of every
+argument. These are the shapes of the nested ones:
 
 - `factors`: up to 20 of `{ "name", "value", "note"? }`
 - `population`: `{ "size"?: 4 to 200, "segments"?: up to 12 of { "name", "description"?, "share": 0 to 100 } }`
-- `outcomes`: up to 8 of `{ "kind": "choice" | "scale" | "open", "prompt", "options"?, "scale_min"?, "scale_max"?, "min_label"?, "max_label"? }`
+- `outcomes`: up to 8 of `{ "kind": "choice" | "scale" | "open", "prompt", "options"?, "scale_min"?, "scale_max"?, "min_label"?, "max_label"? }`.
+  A `choice` needs 2 to 10 `options`. A `scale` goes from 0 to 10 unless you say otherwise
 - `events`: up to 20 of `{ "round", "content" }`
 - `changes`: any part of the setup, as in `update_simulation`. `factors` are matched by
   name: an existing name gets the new value, a new name is added, and `remove_factors`
@@ -405,7 +430,8 @@ If the run is not over after 45 seconds, the reply holds its id, and `get_simula
 that id waits on.
 
 **3. Copy it and change one thing.** Do this after the first run, so that the copy keeps
-the same statement and seed and the two can be compared. A copy that asks another question loses the statement, and the reply says so.
+the same statement and seed and the two can be compared. A copy that asks another question
+loses the statement, and the reply says so.
 
 ```json
 { "name": "duplicate_simulation", "arguments": {
