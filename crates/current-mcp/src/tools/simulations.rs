@@ -6,7 +6,7 @@ use std::{
 };
 
 use current_core::{
-    ErrorCode, Results, Simulation, SimulationConfig, SimulationCreate, SimulationDuplicate,
+    ErrorReason, Results, Simulation, SimulationConfig, SimulationCreate, SimulationDuplicate,
     SimulationStatus, SimulationUpdate,
 };
 use serde_json::{Map, Value};
@@ -44,18 +44,16 @@ fn simulation_line(s: &output::SimulationRow) -> String {
     let support = s
         .support
         .map(|share| format!(", support {}{of}{doubt}", percent(share)))
-        // Every completed run has a poll behind it.
-        .or_else(|| {
-            (s.status == input::Status::Completed).then(|| ", no clear answers on support".into())
-        })
+        .or_else(|| (s.support_total == Some(0)).then(|| ", no clear answers on support".into()))
         .unwrap_or_default();
     format!(
-        "\n- {} / {} ({}{support}), created {}, id `{}`",
+        "\n- {} / {} ({}{support}), created {}, id `{}`{}",
         line(&s.space.name),
         line(&s.name),
         word(s.status),
         s.created_at,
-        s.id
+        s.id,
+        (s.error.as_ref()).map_or_else(String::new, |error| format!(". {}", line(error)))
     )
 }
 
@@ -91,9 +89,7 @@ pub(super) fn list_simulations(
         .take(limit as usize)
         .map(|s| output::SimulationRow {
             support: s.headline.as_ref().and_then(|h| h.support.known()),
-            support_total: (s.headline.as_ref())
-                .filter(|h| h.support.known().is_some())
-                .map(|h| h.support.total),
+            support_total: s.headline.as_ref().map(|h| h.support.total),
             support_in_doubt: (s.headline.as_ref())
                 .and_then(|h| h.support_responses)
                 .map(|responses| responses.in_doubt),
@@ -107,6 +103,7 @@ pub(super) fn list_simulations(
             question: clip(&s.question, QUESTION),
             rounds: s.rounds,
             population_size: s.population_size,
+            error: s.error.map(|error| clip(&error, QUESTION)),
             created_at: s.created_at,
         })
         .collect();
@@ -287,14 +284,26 @@ pub(super) fn undo(server: &Server, made: &Made) -> Result<(), ToolError> {
 }
 
 /// The simulation an earlier call with this key made.
-pub(super) fn earlier(
-    server: &Server,
-    place: &input::Place,
-) -> Result<Option<Simulation>, ToolError> {
-    match place.idempotency_key.as_deref().map(str::trim) {
+pub(super) fn earlier(server: &Server, key: Option<&str>) -> Result<Option<Simulation>, ToolError> {
+    match key.map(str::trim) {
         None | Some("") => Ok(None),
         Some(key) => Ok(server.core.simulation_by_key(key)?),
     }
+}
+
+/// What to say when an idempotency key was used before.
+fn existing_text(draft: &output::Draft, simulation: &Simulation) -> String {
+    let next = match simulation.status {
+        SimulationStatus::Draft => "run_simulation with this id.",
+        _ => "get_simulation with this id.",
+    };
+    format!(
+        "This idempotency key was used before, so nothing was created and the other arguments were ignored. It belongs to “{}”, id `{}`, which is {}.{}",
+        line(&draft.name),
+        draft.id,
+        word(draft.status),
+        draft_text(draft, next)
+    )
 }
 
 /// The reply when an idempotency key was used before.
@@ -304,17 +313,7 @@ fn existing(
     space_created: bool,
 ) -> Result<Reply, ToolError> {
     let draft = draft(server, simulation)?;
-    let next = match simulation.status {
-        SimulationStatus::Draft => "run_simulation with this id.",
-        _ => "get_simulation with this id.",
-    };
-    let text = format!(
-        "This idempotency key was used before, so nothing was created and the other arguments were ignored. It belongs to “{}”, id `{}`, which is {}.{}",
-        line(&draft.name),
-        draft.id,
-        word(draft.status),
-        draft_text(&draft, next)
-    );
+    let text = existing_text(&draft, simulation);
     let result = output::Created {
         draft,
         space_created,
@@ -329,7 +328,7 @@ pub(super) fn create(
     setup: input::Setup,
 ) -> Result<Reply, ToolError> {
     let _turn = place.idempotency_key.is_some().then(|| server.creating());
-    if let Some(simulation) = earlier(server, &place)? {
+    if let Some(simulation) = earlier(server, place.idempotency_key.as_deref())? {
         return existing(server, &simulation, false);
     }
     let provider = find_provider(server, setup.provider.as_deref())?;
@@ -513,7 +512,7 @@ fn try_update(
         expected_revision: Some(before.revision),
     }) {
         Ok(after) => after,
-        Err(error) if error.code == ErrorCode::Conflict => return Ok(None),
+        Err(error) if error.reason == Some(ErrorReason::RevisionChanged) => return Ok(None),
         Err(error) => return Err(error.into()),
     };
     if changes.proposition.is_none()
@@ -557,7 +556,38 @@ pub(super) const KEEP: &str = "Read what is there with get_results, or keep it a
 const STATEMENT_GONE: &str =
     "Statement removed, because it no longer fits: the model writes a new one";
 
+/// The reply when the key of a copy was used before. Says so when that copy is not what this
+/// call asks for: another call made it, or the first one ended before it was changed.
+fn existing_copy(
+    server: &Server,
+    source_id: String,
+    simulation: &Simulation,
+    changes: &input::Changes,
+) -> Result<Reply, ToolError> {
+    let mut draft = draft(server, simulation)?;
+    let missing = apply(server, &mut simulation.config.clone(), changes).unwrap_or_default();
+    if !missing.is_empty() {
+        draft.warnings.push(format!(
+            "That simulation differs from what this call asks for. Missing: {}. Use another key for another copy, or change this one with update_simulation.",
+            missing.join("; ")
+        ));
+    }
+    let text = existing_text(&draft, simulation);
+    let result = output::Duplicated {
+        draft,
+        source_id,
+        changed: Vec::new(),
+        existed: true,
+    };
+    reply(text, &result)
+}
+
 pub(super) fn duplicate(server: &Server, args: input::Duplicate) -> Result<Reply, ToolError> {
+    let _turn = args.idempotency_key.is_some().then(|| server.creating());
+    // Asked again, the original may have changed or be gone. The copy is what counts.
+    if let Some(copy) = earlier(server, args.idempotency_key.as_deref())? {
+        return existing_copy(server, args.id, &copy, &args.changes.unwrap_or_default());
+    }
     let source = server.core.simulation(&args.id)?;
     let changes = args.changes.unwrap_or_default();
     // Checked before anything is copied, so that a mistake leaves nothing behind.
@@ -567,12 +597,19 @@ pub(super) fn duplicate(server: &Server, args: input::Duplicate) -> Result<Reply
         .core
         .estimate(config)
         .map_err(|error| ToolError::from(error).inside("changes"))?;
-    let copy = server.core.duplicate_simulation(SimulationDuplicate {
-        id: args.id.clone(),
-        name: args.name,
-        space_id: None,
-        external_key: None,
-    })?;
+    let made = server
+        .core
+        .find_or_duplicate_simulation(SimulationDuplicate {
+            id: args.id.clone(),
+            name: args.name,
+            space_id: None,
+            external_key: args.idempotency_key,
+        })?;
+    let copy = made.simulation;
+    if !made.created {
+        // Another process used the same key a moment ago.
+        return existing_copy(server, args.id, &copy, &changes);
+    }
     // The copy carries the statement and seed that make the two comparable.
     let mut config = copy.config.clone();
     let updated = apply(server, &mut config, &changes).and_then(|changed| {
@@ -625,6 +662,7 @@ pub(super) fn duplicate(server: &Server, args: input::Duplicate) -> Result<Reply
     );
     let result = output::Duplicated {
         draft,
+        existed: false,
         source_id: args.id,
         changed,
     };

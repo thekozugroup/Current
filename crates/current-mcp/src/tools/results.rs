@@ -1,10 +1,10 @@
 //! Reading results: metrics, posts and comparisons.
 
-use current_core::{PostsRequest, Results, Simulation, SimulationStatus};
+use current_core::{Agent, PostsRequest, Results, Simulation, SimulationStatus, Theme};
 
 use super::{
     Reply, count, fitting, more, next_page, reply,
-    runs::{WAIT_MORE, cost_text, usage_out},
+    runs::{UNSAVED, WAIT_MORE, cost_text, is_unsaved, usage_out},
     simulations::{cost, run_again},
 };
 use crate::{
@@ -29,6 +29,13 @@ pub(super) fn get_results(server: &Server, args: input::GetResults) -> Result<Re
     let simulation = server.core.simulation(&args.id)?;
     let results = server.core.results(&args.id)?;
     let next = match (simulation.status, results.is_some()) {
+        (SimulationStatus::Running, _)
+            if is_unsaved(simulation.status, simulation.error.as_ref()) =>
+        {
+            simulation.error.as_ref().map(|error| {
+                format!("Warnings can be missing here until the end is saved. {error} {UNSAVED}")
+            })
+        }
         (SimulationStatus::Running, true) => Some(format!(
             "The run is still going and these numbers will change. {WAIT_MORE}"
         )),
@@ -117,6 +124,43 @@ fn post_line(post: &output::Post) -> String {
     )
 }
 
+fn author_id(people: &[Agent], wanted: &str) -> Result<String, ToolError> {
+    people
+        .iter()
+        .find(|person| person.id == wanted || person.name.eq_ignore_ascii_case(wanted))
+        .map(|person| person.id.clone())
+        .ok_or_else(|| {
+            ToolError::field("author", "Nobody in this simulation has this id or name.")
+                .next("Read the transcript without `author` to see who wrote.")
+        })
+}
+
+fn theme_id(status: SimulationStatus, themes: &[Theme], wanted: &str) -> Result<String, ToolError> {
+    if themes.is_empty() {
+        let message = if status == SimulationStatus::Running {
+            "Themes are worked out after the discussion, so there are none yet."
+        } else {
+            "This simulation has no themes."
+        };
+        return Err(ToolError::field("theme", message).next("Read the transcript without `theme`."));
+    }
+    if wanted.eq_ignore_ascii_case("other") {
+        return Ok("other".to_owned());
+    }
+    themes
+        .iter()
+        .find(|theme| theme.id == wanted || theme.title.eq_ignore_ascii_case(wanted))
+        .map(|theme| theme.id.clone())
+        .ok_or_else(|| {
+            let titles: Vec<_> = themes.iter().map(|theme| theme.title.as_str()).collect();
+            ToolError::field(
+                "theme",
+                "There is no such theme. Use one of the titles below, or other.",
+            )
+            .quote(titles.join("; "))
+        })
+}
+
 pub(super) fn transcript(server: &Server, args: input::Transcript) -> Result<Reply, ToolError> {
     let simulation = server.core.simulation(&args.id)?;
     let limit = args.limit.unwrap_or(PAGE);
@@ -124,78 +168,22 @@ pub(super) fn transcript(server: &Server, args: input::Transcript) -> Result<Rep
         return Err(ToolError::field("limit", "Choose between 1 and 200 posts."));
     }
     let offset = args.offset.unwrap_or(0);
-    // Computing results takes long, so only for a page that names themes.
-    let load_themes = || -> Result<_, ToolError> {
-        let results = server.core.results(&args.id)?;
-        Ok(results.map_or_else(Vec::new, |results| results.themes.items))
-    };
-    let mut themes = match args.theme {
-        Some(_) => load_themes()?,
-        None => Vec::new(),
-    };
-    let agent_id = match args.author.as_deref().map(str::trim) {
-        None => None,
-        Some(wanted) => Some(
-            server
-                .core
-                .graph(&args.id)?
-                .agents
-                .into_iter()
-                .find(|a| a.id == wanted || a.name.eq_ignore_ascii_case(wanted))
-                .ok_or_else(|| {
-                    ToolError::field("author", "Nobody in this simulation has this id or name.")
-                        .next("Read the transcript without `author` to see who wrote.")
-                })?
-                .id,
-        ),
-    };
-    let theme_id = match args.theme.as_deref().map(str::trim) {
-        None => None,
-        Some(_) if themes.is_empty() => {
-            return Err(ToolError::field(
-                "theme",
-                if simulation.status == SimulationStatus::Running {
-                    "Themes are worked out after the discussion, so there are none yet."
-                } else {
-                    "This simulation has no themes."
-                },
-            )
-            .next("Read the transcript without `theme`."));
-        }
-        Some(wanted) if wanted.eq_ignore_ascii_case("other") => Some("other".to_owned()),
-        Some(wanted) => Some(
-            themes
-                .iter()
-                .find(|t| t.id == wanted || t.title.eq_ignore_ascii_case(wanted))
-                .ok_or_else(|| {
-                    ToolError::field(
-                        "theme",
-                        "There is no such theme. Use one of the titles below, or other.",
-                    )
-                    .quote(
-                        themes
-                            .iter()
-                            .map(|theme| theme.title.as_str())
-                            .collect::<Vec<_>>()
-                            .join("; "),
-                    )
-                })?
-                .id
-                .clone(),
-        ),
-    };
-    let page = server.core.posts(&PostsRequest {
-        id: args.id.clone(),
-        round: args.round,
-        agent_id,
-        theme_id,
-        kind: None,
-        offset: Some(offset),
-        limit: Some(limit),
+    // One load of the run: names are looked up in what the posts are read from.
+    let (page, themes) = server.core.read_posts(&args.id, |people, themes| {
+        Ok::<_, ToolError>(PostsRequest {
+            id: args.id.clone(),
+            round: args.round,
+            agent_id: (args.author.as_deref())
+                .map(|wanted| author_id(people, wanted.trim()))
+                .transpose()?,
+            theme_id: (args.theme.as_deref())
+                .map(|wanted| theme_id(simulation.status, themes, wanted.trim()))
+                .transpose()?,
+            kind: None,
+            offset: Some(offset),
+            limit: Some(limit),
+        })
     })?;
-    if args.theme.is_none() && page.posts.iter().any(|view| view.post.theme_id.is_some()) {
-        themes = load_themes()?;
-    }
     let posts = page
         .posts
         .into_iter()
@@ -374,13 +362,6 @@ pub(super) fn compare(server: &Server, args: input::Compare) -> Result<Reply, To
             partial.join(", and ")
         )
     });
-    // The note ends with what is given on its own as well.
-    let chance_note = comparison.chance_note;
-    let note = chance_note
-        .as_deref()
-        .and_then(|chance| comparison.note.strip_suffix(chance))
-        .map_or(comparison.note.as_str(), str::trim_end)
-        .to_owned();
     let mut result = output::Comparison {
         unusable,
         a,
@@ -443,8 +424,8 @@ pub(super) fn compare(server: &Server, args: input::Compare) -> Result<Reply, To
             .collect(),
         differences: comparison.differences,
         caveat: comparison.caveat.map(Caveat::from),
-        note,
-        chance_note,
+        note: comparison.note,
+        chance_note: comparison.chance_note,
         warning,
         basis: BASIS.to_owned(),
     };
@@ -458,6 +439,9 @@ pub(super) fn compare(server: &Server, args: input::Compare) -> Result<Reply, To
     }
     reply(text, &result)
 }
+
+/// Room for the reason in front of a question that is not compared.
+const REASON: usize = 75;
 
 /// Cuts the texts of the two setups.
 fn shorten(comparison: &mut output::Comparison, most: usize) {
@@ -478,10 +462,7 @@ fn shorten(comparison: &mut output::Comparison, most: usize) {
     }
     for left_out in &mut comparison.not_compared {
         left_out.prompt = clip(&left_out.prompt, most);
-        // It ends with the question.
-        if let Some((why, _)) = left_out.message.split_once(": ") {
-            left_out.message = format!("{why}: “{}”", left_out.prompt);
-        }
+        left_out.message = clip(&left_out.message, REASON + most);
     }
 }
 
@@ -544,8 +525,39 @@ fn comparison_text(result: &output::Comparison) -> String {
         }
     }
     text.push_str(&format!("\n\n{}", line(&result.note)));
-    if let Some(chance) = &result.chance_note {
-        text.push_str(&format!(" {chance}"));
-    }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use current_core::{Core, CoreOptions};
+
+    use super::*;
+    use crate::ledger::Limits;
+
+    /// The numbers of a run take long to compute, and loading it takes longest of all.
+    #[test]
+    fn a_page_of_posts_loads_the_run_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open(dir.path(), CoreOptions::default()).unwrap();
+        let id = core.load_sample().unwrap().simulation_id;
+        let results = core.results(&id).unwrap().unwrap();
+        let theme = results.themes.items[0].title.clone();
+        let author = results.themes.items[0].quotes[0].agent_name.clone();
+        let server = Server::new(Arc::clone(&core), Limits::default());
+        for (author, theme) in [
+            (None, None),
+            (Some(author), None),
+            (None, Some(theme.clone())),
+            (None, Some("other".to_owned())),
+        ] {
+            let before = core.loads();
+            let args = serde_json::json!({"id": id, "author": author, "theme": theme});
+            let page = transcript(&server, serde_json::from_value(args).unwrap()).unwrap();
+            assert_eq!(core.loads(), before + 1, "{author:?} {theme:?}");
+            assert!(author.is_none() || page.text.contains(author.as_deref().unwrap()));
+        }
+    }
 }

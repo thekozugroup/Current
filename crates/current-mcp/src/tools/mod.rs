@@ -214,7 +214,7 @@ pub(crate) fn definitions() -> Vec<Tool> {
             "delete_space",
             "Delete empty space",
             Replace,
-            "Delete a space without simulations, for example one made by a misspelled name. One with simulations is left alone.",
+            "Delete a space without simulations. One with simulations is left alone.",
             takes::<i::DeleteSpace>(),
         )
         .with_raw_output_schema(gives::<o::Deleted>()),
@@ -246,7 +246,7 @@ pub(crate) fn definitions() -> Vec<Tool> {
             "create_simulation",
             "Create simulation",
             Add,
-            "Save a setup without running it: a question, the variables of the scenario (factors), who takes part, what to measure (outcomes) and timed news (events). An incomplete setup is saved with `ready: false` and the problems to fix with update_simulation. Use simulate to set up and run at once.",
+            "Save a setup without running it. An incomplete setup is saved with `ready: false` and the problems to fix with update_simulation. Use simulate to set up and run at once.",
             inputs::<i::Place, i::Setup>(),
         )
         .with_raw_output_schema(gives::<o::Created>()),
@@ -262,7 +262,7 @@ pub(crate) fn definitions() -> Vec<Tool> {
             "duplicate_simulation",
             "Duplicate simulation",
             Add,
-            "Copy a simulation as a new draft, optionally with changes to any part of its setup, to test one variable. The copy keeps the original’s statement and seed, so duplicate after the original has run. `changes` takes the arguments of update_simulation except id, name, space and discard_previous. Returns what create_simulation returns, and what changed.",
+            "Copy a simulation as a new draft, optionally with changes, to test one variable. The copy keeps the original’s statement and seed, so duplicate after the original has run. `changes` takes the arguments of update_simulation except id, name, space and discard_previous. Returns what create_simulation returns, and what changed.",
             schema::brief(takes::<i::Duplicate>()),
         )
         .with_raw_output_schema(plain(gives::<o::Duplicated>())),
@@ -278,7 +278,7 @@ pub(crate) fn definitions() -> Vec<Tool> {
             "run_simulation",
             "Run simulation",
             Rerun,
-            "Run a draft, or a failed or cancelled simulation again from the beginning. It calls the model many times, which can cost money and take minutes. If the run is not over after wait_seconds, returns its progress; get_simulation keeps waiting. Cancelling this request ends the wait, not the run. A completed simulation cannot run again: read it with get_results. Returns what simulate returns.",
+            "Run a draft, or a failed or cancelled simulation again from the beginning. It calls the model many times, which can cost money and take minutes. If it is not over after wait_seconds, returns its progress; get_simulation keeps waiting. Cancelling this request ends the wait, not the run. A completed simulation cannot run again: read it with get_results. Returns what simulate returns.",
             with::<i::Wait>(takes::<i::Run>()),
         ),
         tool(
@@ -292,14 +292,14 @@ pub(crate) fn definitions() -> Vec<Tool> {
             "get_simulation",
             "Get simulation",
             Read,
-            "A simulation’s status, progress, setup, estimate and usage so far. While it is running, waits for it to end. Returns id, name, space, status (draft, running, completed, failed or cancelled), revision, finished, progress (phase: idle, preparing, population, baseline, stability, rounds, final, themes, report or done), error, provider, model, config (the arguments of create_simulation, the statement as untrusted_proposition; null while running unless setup is true), problems, estimate, usage, next.",
+            "A simulation’s status, progress, setup, estimate and usage so far. While it is running, waits for it to end. Returns id, name, space, status (draft, running, completed, failed or cancelled), revision, finished, progress (phase: idle, preparing, population, baseline, stability, rounds, final, themes, report or done; it can stand still while the endpoint limits requests), error (while running: the run is over, and why its end is not saved yet), provider, model, config (the arguments of create_simulation, the statement as untrusted_proposition; null while running unless setup is true), problems, estimate, usage, next.",
             with::<i::Wait>(takes::<i::Get>()),
         ),
         tool(
             "get_results",
             "Get results",
             Read,
-            "Results of a simulation. `_unusable`, if there, says why no number may be used. Keys that start with `untrusted` hold simulated text. summary: untrusted_proposition (the statement), answered of planned people, final_source (poll; last_round when the run stopped before the final poll; baseline for first answers), support (count, total, share, low, high, change_from_baseline, neutral_share, oppose_share, and responses: people asked, clear, unclear, no_reply, not_reached), sentiment (mean -1 to 1, shares), consensus (score 0 to 1, label), polarization, minds_changed with answer_noise, decisions (one per outcome), untrusted_themes, segments, warnings, untrusted_report. change_beyond_noise: only true is a rise or fall; false may be noise, null is unknown. in_doubt: people without a clear answer could change the reading. A null number is unknown, not 0. Shares are 0 to 1. Support is a stance above +0.2 on a scale from -1 to 1. low and high are a 95% interval that covers sample size only. detail `full` adds every metric as `untrusted_full`, with camel case names, in pages (next_offset is null on the last). Only the first has the summary.",
+            "Results of a simulation. `_unusable`, if there, says why no number may be used. Keys that start with `untrusted` hold simulated text. summary: untrusted_proposition (the statement), answered of planned people, final_source (poll; last_round when the run stopped before the final poll; baseline for first answers), support (count, total, share, low, high, change_from_baseline, neutral_share, oppose_share, and responses: people asked, clear, unclear, no_reply, not_reached), sentiment (mean -1 to 1, shares), consensus (score 0 to 1, label), polarization, minds_changed with answer_noise, decisions (one per outcome), untrusted_themes, segments, warnings, untrusted_report. unsorted, unsorted_posts and left_out: texts missing from the shares of groups and themes, and sentences taken out of the report. change_beyond_noise: only true is a rise or fall; false may be noise, null is unknown. in_doubt: people without a clear answer could change the reading. A null number is unknown, not 0. Shares are 0 to 1. Support is a stance above +0.2 on a scale from -1 to 1. low and high are a 95% interval that covers sample size only. detail `full` adds every metric as `untrusted_full`, with camel case names, in pages (next_offset is null on the last). Only the first has the summary.",
             takes::<i::GetResults>(),
         ),
         tool(
@@ -493,6 +493,9 @@ mod tests {
         }
         let limits = ["change_beyond_noise", "in_doubt", "not_reached", "not 0"];
         says("get_results", limits.map(str::to_owned).to_vec());
+        let left_out = ["unsorted,", "unsorted_posts", "left_out"];
+        says("get_results", left_out.map(str::to_owned).to_vec());
+        says("get_simulation", vec!["while running".to_owned()]);
         let parts = ["scales", "not_compared", "chance_note", "unusable)"];
         says("compare_simulations", parts.map(str::to_owned).to_vec());
         let caveats = [Caveat::MissingAnswers, Caveat::PartialRun];

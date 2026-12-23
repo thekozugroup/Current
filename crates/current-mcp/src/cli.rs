@@ -10,7 +10,10 @@ use std::{
     process::ExitCode,
 };
 
-use current_core::{Core, Provider, ProviderDraft, ProviderKind, ProviderProbe};
+use current_core::{
+    Core, ErrorReason, Provider, ProviderDraft, ProviderKind, ProviderProbe, ProviderWarning,
+    ProviderWarningReason,
+};
 use serde_json::{Value, json};
 
 use crate::{
@@ -247,25 +250,9 @@ fn new_provider(options: Vec<(String, String)>, key_stdin: bool) -> Result<New, 
     })
 }
 
-const KEY_PREFIXES: [&str; 17] = [
-    "sk-",
-    "sk_",
-    "gsk_",
-    "xai-",
-    "hf_",
-    "r8_",
-    "pplx-",
-    "nvapi-",
-    "csk-",
-    "fw_",
-    "AIza",
-    "ghp_",
-    "ghs_",
-    "github_pat_",
-    "glpat-",
-    "xox",
-    "Bearer",
-];
+/// Starts of keys and of what comes with one that are only a mistake here, on top of those
+/// that the engine knows.
+const MORE_STARTS: [&str; 3] = ["ghs_", "xox", "Bearer"];
 
 /// Whether a value given as an option or a variable name is neither, most likely a pasted
 /// key.
@@ -282,7 +269,8 @@ pub(crate) fn looks_like_a_key(value: &str) -> bool {
 pub(crate) fn has_the_shape_of_a_key(value: &str) -> bool {
     let value = value.trim();
     (value.len() > 64 && !value.contains(' '))
-        || KEY_PREFIXES.iter().any(|prefix| value.starts_with(prefix))
+        || current_core::words::starts_like_a_key(value)
+        || MORE_STARTS.iter().any(|start| value.starts_with(start))
         || value.split(['_', '.', ' ']).any(|part| {
             // A long run of letters mixed with digits, as keys have and names do not.
             part.len() >= 20
@@ -324,14 +312,12 @@ fn words(error: current_core::ApiError) -> String {
     fields.join(" ")
 }
 
-/// The engine speaks of the field for the key that the app has. Here a key comes with
-/// `--key-stdin`, and one that was typed into the command is in the shell's history.
-const KEY_FIELD: &str = "API key field";
-
-/// Why the engine refused a new endpoint, in the words of the command line.
+/// Why the engine refused a new endpoint, in the words of the command line. The engine
+/// speaks of the field for the key that the app has. Here a key comes with `--key-stdin`, and
+/// one that was typed into the command is in the shell's history.
 fn refusal(mut error: current_core::ApiError) -> String {
     for field in &mut error.fields {
-        if field.message.contains(KEY_FIELD) {
+        if let Some(ErrorReason::LooksLikeKey | ErrorReason::PartsInUrl) = field.reason {
             let what = match field.field.as_str() {
                 "name" => "The value of --name looks like a key, not a name",
                 "baseUrl" => "Keys, passwords and parameters do not belong in --base-url",
@@ -347,12 +333,15 @@ fn refusal(mut error: current_core::ApiError) -> String {
     words(error)
 }
 
-/// A warning of the engine, in the words of the command line.
-fn warning(text: &str) -> String {
-    text.replace(
-        "enter it in the API key field instead",
-        "revoke it, remove the endpoint and add it again with --key-stdin",
-    )
+/// The warnings of the engine, in the words of the command line.
+fn warnings(warnings: &[ProviderWarning]) -> Vec<String> {
+    warnings
+        .iter()
+        .map(|warning| match warning.reason {
+            ProviderWarningReason::LooksLikeKey => "Something in this endpoint looks like a key, and it is stored and shown as it is. If it is a key, revoke it, remove the endpoint and add it again with --key-stdin.".to_owned(),
+            ProviderWarningReason::Unencrypted => warning.message.clone(),
+        })
+        .collect()
 }
 
 fn perform(action: Action, data_dir: Option<PathBuf>) -> Result<Answer, String> {
@@ -487,12 +476,7 @@ fn add(core: &Core, new: New) -> Result<Answer, String> {
             timeout_secs: new.timeout,
         })
         .map_err(refusal)?;
-    let mut warnings: Vec<String> = provider
-        .warning
-        .as_deref()
-        .map(warning)
-        .into_iter()
-        .collect();
+    let mut warnings = warnings(&provider.warnings);
     if let (current_core::KeySource::None, Some(name)) =
         (provider.key_source, &provider.api_key_env)
     {
@@ -557,7 +541,8 @@ fn test(core: &Core, provider: &Provider) -> Result<Answer, String> {
         ),
         Some(error) => format!("“{}” did not work: {error}{quote}", provider.name),
     };
-    let warning = tested.warning.as_deref().map(warning);
+    let warnings = warnings(&tested.warnings);
+    let warning = (!warnings.is_empty()).then(|| warnings.join(" "));
     if let Some(warning) = &warning {
         text.push_str(&format!("\nWarning: {warning}"));
     }

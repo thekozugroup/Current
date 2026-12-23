@@ -14,7 +14,7 @@ use std::{
 };
 
 use current_core::{
-    Core, ErrorCode, INTERRUPTED, RunRequest, RunState, Simulation, SimulationStatus,
+    Core, ErrorCode, ErrorReason, RunRequest, RunState, Simulation, SimulationStatus,
     providers::Gate,
 };
 
@@ -111,8 +111,11 @@ impl Page {
                 .filter(|now| !run.starting && now.started_at == run.at)
                 .map_or(0, |now| now.usage.calls);
             back = back.saturating_add(run.reserved.saturating_sub(sent));
+            let over = (now.as_ref())
+                .filter(|now| now.status == SimulationStatus::Running && now.error.is_some())
+                .map_or("", |_| ", over but not saved yet");
             let name = now.map(|now| now.name).unwrap_or_default();
-            names.push(format!("“{}” (`{id}`)", line(&name)));
+            names.push(format!("“{}” (`{id}`{over})", line(&name)));
         }
         (names.join(", "), back)
     }
@@ -124,7 +127,7 @@ fn spent(core: &Core, id: &str, run: &Going) -> Option<u32> {
         Ok(now) if run.at.is_none() || now.started_at == run.at => {
             if now.status == SimulationStatus::Running {
                 None
-            } else if now.error.as_deref() == Some(INTERRUPTED) {
+            } else if now.error_reason == Some(ErrorReason::Interrupted) {
                 // Another program took it for dead, or it is.
                 Some(run.reserved)
             } else {
@@ -350,9 +353,9 @@ impl Ledger {
                 );
                 self.used_up(core, &page, &what, estimate.max_calls)
             }
-            ErrorCode::Conflict => match core.simulation(id).map(|now| now.status) {
-                Ok(SimulationStatus::Running) => already_running(),
-                Ok(SimulationStatus::Completed) => already_completed(),
+            ErrorCode::Conflict => match error.reason {
+                Some(ErrorReason::AlreadyRunning) => already_running(),
+                Some(ErrorReason::AlreadyCompleted) => already_completed(),
                 _ => ToolError::new(
                     "The simulation changed while its run was starting, so nothing was started.",
                 )

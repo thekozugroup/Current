@@ -2247,7 +2247,6 @@ async fn a_summary_says_what_the_full_result_says() {
     assert!(text(&call).contains(&line), "{line} in {}", text(&call));
     // What a clear difference leaves open is said once in the text.
     let chance = compared["chance_note"].as_str().unwrap();
-    assert!(!compared["note"].as_str().unwrap().contains(chance));
     assert_eq!(text(&call).matches(chance).count(), 1);
 
     // Clear is what the interval says, for every difference, and there are both kinds.
@@ -2296,7 +2295,7 @@ async fn a_result_in_doubt_is_said_to_be() {
         (&json!(true), &json!(true))
     );
     let shown = text(&call);
-    assert!(shown.contains(" without a reply, in doubt"));
+    assert!(shown.contains(" without a reply, so the result is in doubt"));
     // So is all that hangs on the same answers.
     let (summary, whole) = (&results["summary"], &results["untrusted_full"]);
     for key in ["consensus", "polarization", "minds_changed"] {
@@ -3473,13 +3472,10 @@ async fn the_largest_setup_fits_into_every_answer() {
         let left_out = &call["structuredContent"]["not_compared"];
         assert_eq!(left_out.as_array().unwrap().len(), 8);
         assert_eq!(left_out[0]["reason"], "different_options");
-        let question = format!(": “{}”", left_out[0]["prompt"].as_str().unwrap());
-        assert!(
-            left_out[0]["message"]
-                .as_str()
-                .unwrap()
-                .ends_with(&question)
-        );
+        // The reason stays, and the question is cut in both.
+        let message = left_out[0]["message"].as_str().unwrap();
+        assert!(message.starts_with("Only one run offers some options of this question: “0 "));
+        assert!(message.ends_with("..."), "{message}");
         assert_eq!(
             call["structuredContent"]["factors"]
                 .as_array()
@@ -3860,6 +3856,248 @@ async fn a_comparison_says_when_the_missing_people_could_explain_it() {
         assert!(line.is_some_and(|line| line.ends_with(doubt)), "{shown}");
     }
     assert!(!shown.contains("larger than chance"), "{shown}");
+    client.close();
+}
+
+/// Shares of themes and groups leave out what nobody could sort, and a report can have gaps.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_share_says_which_texts_it_leaves_out() {
+    let endpoint = Endpoint::start(Behaviour {
+        inventive: true,
+        ..Behaviour::default()
+    })
+    .await;
+    let (dir, mut client) = setup(&endpoint);
+    let ran = client.ok("simulate", small("Gaps"));
+    let args = json!({"id": ran["id"]});
+    let results = client.ok("get_results", args.clone());
+    let summary = &results["summary"];
+    assert_eq!(summary["unsorted_posts"], 0);
+    let open = |summary: &Value| -> Value {
+        let decisions = summary["decisions"].as_array().unwrap();
+        let open = decisions.iter().find(|decision| decision["kind"] == "open");
+        open.unwrap().clone()
+    };
+    assert_eq!(open(summary)["unsorted"], 0);
+    assert_eq!(summary["decisions"][0]["unsorted"], Value::Null);
+    let left_out = &summary["untrusted_report"]["left_out"];
+    assert_eq!(left_out, 2, "{summary}");
+    let call = client.call("get_results", args.clone());
+    let shown = text(&call);
+    assert!(!shown.contains("73.4") && !shown.contains("could not be sorted"));
+    let said = "### Report\n2 sentences were left out of the report, because";
+    assert!(shown.contains(said), "{shown}");
+    assert!(!shown.contains("Confidence:"), "{shown}");
+
+    let db = rusqlite::Connection::open(dir.path().join("current.db")).unwrap();
+    db.busy_timeout(Duration::from_secs(10)).unwrap();
+    let lost = |posts: u32| {
+        db.execute(
+            "UPDATE posts SET theme_id = NULL, unsorted = 1 WHERE id IN
+             (SELECT id FROM posts WHERE NOT unsorted LIMIT ?1)",
+            [posts],
+        )
+        .unwrap();
+    };
+    lost(1);
+    db.execute(
+        "UPDATE open_answers SET answer_group = NULL, unsorted = 1 WHERE agent_id IN
+         (SELECT agent_id FROM open_answers LIMIT 3)",
+        [],
+    )
+    .unwrap();
+    let call = client.call("get_results", args.clone());
+    let (shown, summary) = (text(&call), &call["structuredContent"]["summary"]);
+    assert_eq!(summary["unsorted_posts"], 1);
+    let answers = open(summary);
+    assert_eq!(
+        (&answers["unsorted"], &answers["answered"]),
+        (&json!(3), &json!(8))
+    );
+    // The shares are of the five that were sorted.
+    let groups = answers["untrusted_groups"].as_array().unwrap();
+    for group in groups {
+        let share = group["count"].as_f64().unwrap() / 5.0;
+        assert!(
+            (group["share"].as_f64().unwrap() - share).abs() < 1e-9,
+            "{answers}"
+        );
+    }
+    for said in [
+        "### Themes\n1 post could not be sorted, and these shares leave it out.\n",
+        "  - 3 of 8 answers could not be sorted, and the groups leave them out\n",
+        "answers could not be sorted into groups. The shares",
+    ] {
+        assert!(shown.contains(said), "{said} missing in {shown}");
+    }
+    lost(1);
+    let shown = text(&client.call("get_results", args));
+    let said = "### Themes\n2 posts could not be sorted, and these shares leave them out.\n";
+    assert!(shown.contains(said), "{shown}");
+    client.close();
+}
+
+/// A run whose end cannot be saved is neither going on nor failed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_whose_end_cannot_be_saved_is_explained() {
+    let endpoint = Endpoint::start(Behaviour::default()).await;
+    let (dir, mut client) = setup(&endpoint);
+    let db = rusqlite::Connection::open(dir.path().join("current.db")).unwrap();
+    db.busy_timeout(Duration::from_secs(10)).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER no_end BEFORE UPDATE OF status ON simulations
+         WHEN NEW.status IN ('completed', 'cancelled', 'failed')
+         BEGIN SELECT RAISE(ABORT, 'disk trouble'); END",
+    )
+    .unwrap();
+    let long = with(small("Unsaved"), json!({"wait_seconds": 600}));
+    // The wait ends long before its time.
+    let call = client.call("simulate", long);
+    let state = &call["structuredContent"];
+    let args = json!({"id": state["id"]});
+    let now = json!({"id": state["id"], "wait_seconds": 0});
+    let calls = [
+        client.call("run_simulation", args.clone()),
+        client.call("get_simulation", now),
+        client.call("get_results", args.clone()),
+        client.call("cancel_simulation", args.clone()),
+    ];
+    let why = "The run is over, but its end could not be saved yet.";
+    assert_eq!(
+        (&state["status"], &state["finished"]),
+        (&json!("running"), &json!(false))
+    );
+    for (call, name) in [
+        (&call, "simulate"),
+        (&calls[1], "get_simulation"),
+        (&calls[2], "get_results"),
+        (&calls[3], "cancel_simulation"),
+    ] {
+        let said = text(call);
+        assert!(said.contains(why), "{name}: {said}");
+        assert_eq!(said.matches(why).count(), 1, "{name}: {said}");
+        assert!(said.contains("do not start another run"), "{name}: {said}");
+        assert!(!said.contains("It failed"), "{name}: {said}");
+        assert!(!said.contains("keep waiting"), "{name}: {said}");
+    }
+    let refused = text(&calls[0]);
+    assert!(refused.contains("running"), "{refused}");
+    let error = state["error"].as_str().unwrap();
+    assert!(error.starts_with(why), "{error}");
+    let list = client.call("list_simulations", json!({}));
+    let row = &list["structuredContent"]["simulations"][0];
+    assert_eq!(row["status"], "running");
+    assert!(row["error"].as_str().unwrap().starts_with(why), "{row}");
+    assert!(text(&list).contains(why), "{}", text(&list));
+    assert!(!text(&list).contains("no clear answers"), "{}", text(&list));
+
+    db.execute_batch("DROP TRIGGER no_end").unwrap();
+    let done = client.ok(
+        "get_simulation",
+        json!({"id": state["id"], "wait_seconds": 90}),
+    );
+    assert_eq!(done["finished"], true, "{done}");
+    assert_ne!(done["status"], "failed", "{done}");
+    assert_eq!(done["error"], Value::Null);
+    let list = client.ok("list_simulations", json!({}));
+    assert!(list["simulations"][0]["support"].is_number(), "{list}");
+    client.close();
+}
+
+/// The endpoint is not to blame for a program that was closed.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_interrupted_run_does_not_send_anyone_to_the_endpoint() {
+    let endpoint = Endpoint::slow(300).await;
+    let (dir, mut client) = setup(&endpoint);
+    let args = with(
+        small("Gone"),
+        json!({"idempotency_key": "g", "wait_seconds": 0}),
+    );
+    client.ok("simulate", args.clone());
+    // While it is going on, nothing is known, which is not the same as nobody being clear.
+    let list = client.call("list_simulations", json!({}));
+    let row = &list["structuredContent"]["simulations"][0];
+    assert_eq!(
+        (&row["status"], &row["support"], &row["error"]),
+        (&json!("running"), &Value::Null, &Value::Null)
+    );
+    assert!(!text(&list).contains("no clear answers"), "{}", text(&list));
+    client.kill();
+    let db = rusqlite::Connection::open(dir.path().join("current.db")).unwrap();
+    db.execute("UPDATE simulations SET heartbeat_at = 1", [])
+        .unwrap();
+    let mut client = Client::start(dir.path());
+    let call = client.call("simulate", args);
+    assert_eq!(call["structuredContent"]["error"], "Interrupted", "{call}");
+    let said = text(&call);
+    assert!(
+        said.contains("The program that ran it was closed"),
+        "{said}"
+    );
+    assert!(!said.contains("test_provider"), "{said}");
+    client.close();
+}
+
+/// A repeated call gives the same copy, whatever has happened since.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_makes_repeated_copies_safe() {
+    let endpoint = Endpoint::start(Behaviour::default()).await;
+    let (dir, mut client) = setup(&endpoint);
+    let original = client.ok("simulate", small("Original"));
+    let cheaper = json!({"factors": [{"name": "Price", "value": "3.00"}],
+        "events": [{"round": 1, "content": "Tea is free. "}],
+        "outcomes": [{"kind": "scale", "prompt": "Trust in the owner?"}],
+        "population": {"segments": [{"name": "Regulars", "share": 100}]}});
+    let args = json!({"id": original["id"], "name": "Copy", "changes": cheaper,
+        "idempotency_key": "copy-1"});
+    let first = checked(&mut client, "duplicate_simulation", args.clone());
+    assert_eq!(first["existed"], false);
+    let call = client.call("duplicate_simulation", args.clone());
+    let second = &call["structuredContent"];
+    assert_eq!(
+        (&second["id"], &second["existed"]),
+        (&first["id"], &json!(true))
+    );
+    assert_eq!(second["revision"], first["revision"]);
+    assert_eq!(second["changed"], json!([]));
+    assert!(text(&call).contains("used before"), "{}", text(&call));
+    assert!(!text(&call).contains("differs from"), "{}", text(&call));
+    // Also after the copy has run and the original is gone.
+    client.ok("run_simulation", json!({"id": first["id"]}));
+    client.ok("delete_simulation", json!({"id": original["id"]}));
+    let third = client.call("duplicate_simulation", args.clone());
+    assert_eq!(third["structuredContent"]["id"], first["id"], "{third}");
+    assert_eq!(third["structuredContent"]["status"], "completed");
+    assert!(!text(&third).contains("differs from"), "{}", text(&third));
+    // Another request under the same key is not passed off as done.
+    let other = with(args.clone(), json!({"changes": {"rounds": 4}}));
+    let call = client.call("duplicate_simulation", other);
+    assert_eq!(call["structuredContent"]["id"], first["id"]);
+    assert!(text(&call).contains("differs from"), "{}", text(&call));
+    assert_eq!(client.ok("list_simulations", json!({}))["total"], 1);
+
+    // Two programs at once make one copy, with the changes in it.
+    let mut other = Client::start(dir.path());
+    for i in 0..10 {
+        let args = json!({"id": first["id"], "idempotency_key": format!("k{i}"),
+            "changes": {"rounds": 3}});
+        let call = [("duplicate_simulation", args)];
+        let theirs = other.post_all(&call);
+        let ours = client.together(&call);
+        let theirs = other.results(&theirs);
+        let copies: Vec<_> = (ours.iter().chain(&theirs))
+            .map(|call| {
+                assert_ne!(call["isError"], true, "{}", text(call));
+                &call["structuredContent"]
+            })
+            .collect();
+        assert_eq!(copies[0]["id"], copies[1]["id"]);
+        assert_ne!(copies[0]["existed"], copies[1]["existed"]);
+        let copy = client.ok("get_simulation", json!({"id": copies[0]["id"]}));
+        assert_eq!(copy["config"]["rounds"], 3, "{copy}");
+    }
+    assert_eq!(client.ok("list_simulations", json!({}))["total"], 11);
+    other.close();
     client.close();
 }
 

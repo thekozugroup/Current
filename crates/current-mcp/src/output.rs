@@ -90,12 +90,14 @@ pub(crate) struct SimulationRow {
     pub question: String,
     pub rounds: u32,
     pub population_size: u32,
-    /// Share, 0 to 1. Null until there are answers.
+    /// Share, 0 to 1. Null until the run is over.
     pub support: Option<f64>,
     /// People with a clear answer.
     pub support_total: Option<u32>,
     /// Whether the others could change it. Null when unknown.
     pub support_in_doubt: Option<bool>,
+    /// Why it failed, or why the end of a running one is not saved.
+    pub error: Option<String>,
     pub created_at: String,
 }
 
@@ -179,6 +181,8 @@ pub(crate) struct Duplicated {
     pub source_id: String,
     /// What differs from the source.
     pub changed: Vec<String>,
+    /// True when the idempotency key was used before: this is that simulation.
+    pub existed: bool,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -239,7 +243,7 @@ pub(crate) struct RunResult {
     /// True when an idempotency key led to this earlier simulation.
     pub existed: bool,
     pub progress: Progress,
-    /// Why it failed.
+    /// Why it failed. While it is running: why its end is not saved yet.
     pub error: Option<String>,
     /// What the endpoint said about it.
     pub untrusted_endpoint_text: Option<String>,
@@ -298,7 +302,7 @@ pub(crate) struct SimulationDetail {
     pub finished: bool,
     pub progress: Progress,
     pub revision: u32,
-    /// Why the run failed.
+    /// Why the run failed. While it is running: why its end is not saved yet.
     pub error: Option<String>,
     /// What the endpoint said about it.
     pub untrusted_endpoint_text: Option<String>,
@@ -440,6 +444,9 @@ pub(crate) struct Decision {
     pub options: Vec<OptionResult>,
     /// For an `open` question.
     pub untrusted_groups: Vec<OpenGroup>,
+    /// Answers to an `open` question that the model could not sort. The shares of the groups
+    /// leave them out.
+    pub unsorted: Option<u32>,
     /// Mean of a `scale`.
     pub mean: Option<f64>,
     pub median: Option<f64>,
@@ -509,6 +516,8 @@ pub(crate) struct Report {
     pub risks: Vec<String>,
     pub recommendations: Vec<String>,
     pub confidence_note: String,
+    /// Sentences taken out, because they stated numbers that the results do not have.
+    pub left_out: u32,
 }
 
 /// Where the final numbers come from.
@@ -551,6 +560,8 @@ pub(crate) struct Summary {
     pub minds_changed: Option<MindsChanged>,
     pub decisions: Vec<Decision>,
     pub untrusted_themes: Vec<Theme>,
+    /// Posts the model could not sort. The shares of the themes leave them out.
+    pub unsorted_posts: u32,
     pub segments: Vec<SegmentResult>,
     /// Reasons to be careful with these numbers.
     pub warnings: Vec<String>,

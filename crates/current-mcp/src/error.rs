@@ -1,7 +1,7 @@
 //! Tool failures. They reach the client as results with `isError: true`, written so
 //! that the caller knows what to do next.
 
-use current_core::{ApiError, ErrorCode, FieldError};
+use current_core::{ApiError, ErrorCode, ErrorReason, FieldError};
 use serde_json::Value;
 
 use crate::{program, render::quoted};
@@ -144,6 +144,12 @@ impl From<ApiError> for ToolError {
             };
         }
         let next = match error.code {
+            ErrorCode::Storage if error.reason == Some(ErrorReason::DiskFull) => {
+                "Ask the user to free some space on the disk that holds the data folder. Then call the tool again."
+            }
+            ErrorCode::Storage if error.reason == Some(ErrorReason::NewerData) => {
+                "Ask the user to install the current-mcp of the same version as the app."
+            }
             ErrorCode::NotFound => {
                 "Check the id. list_simulations, list_spaces and list_providers show the ids that exist."
             }
@@ -197,6 +203,19 @@ mod tests {
         assert!(text(ErrorCode::Busy).contains("Wait a moment"));
         assert!(!text(ErrorCode::Busy).contains("folder"));
         assert!(text(ErrorCode::Storage).contains("folder"));
+    }
+
+    /// Whatever the engine says about it.
+    #[test]
+    fn a_full_disk_is_not_a_folder_that_cannot_be_written() {
+        let text = |reason| {
+            let mut error = ApiError::new(ErrorCode::Storage, "It did not work.");
+            error.reason = reason;
+            ToolError::from(error).text()
+        };
+        assert!(text(Some(ErrorReason::DiskFull)).contains("free some space"));
+        assert!(text(Some(ErrorReason::NewerData)).contains("same version"));
+        assert!(text(None).contains("can write to it"));
     }
 
     #[test]

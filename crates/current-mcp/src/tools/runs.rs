@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use current_core::{RunState, SimulationStatus};
+use current_core::{ErrorReason, RunState, SimulationStatus};
 use rmcp::model::ProgressNotificationParam;
 
 use super::{
@@ -31,6 +31,20 @@ const POLL: Duration = Duration::from_millis(250);
 const STOPPING: u32 = 10;
 
 pub(super) const WAIT_MORE: &str = "Call get_simulation to keep waiting.";
+/// Said about a run that is going on.
+const MAY_PAUSE: &str = "Its progress can stand still while the endpoint limits requests.";
+
+/// How long to wait for the end of a run that is over to be saved.
+const SAVING: Duration = Duration::from_secs(10);
+
+/// What to do about a run that is over and still counts as running, because its end cannot
+/// be saved.
+pub(super) const UNSAVED: &str = "Tell the user the reason. The answers are kept, so do not start another run. Call get_simulation later to see whether the end was saved. If this server closes first, the run counts as failed.";
+
+/// Whether a run is over although it still counts as running. Its error then says why.
+pub(super) fn is_unsaved(status: SimulationStatus, error: Option<&String>) -> bool {
+    status == SimulationStatus::Running && error.is_some()
+}
 
 fn progress_out(state: &RunState) -> output::Progress {
     let progress = &state.progress;
@@ -86,7 +100,8 @@ async fn follow(
     seconds: u32,
     context: &Context,
 ) -> Result<RunState, ToolError> {
-    let deadline = Instant::now() + Duration::from_secs(u64::from(seconds));
+    let mut deadline = Instant::now() + Duration::from_secs(u64::from(seconds));
+    let mut over = false;
     let token = context.meta.get_progress_token();
     let mut sent = None;
     let step = async {
@@ -114,6 +129,11 @@ async fn follow(
                 if let Err(error) = context.peer.notify_progress(update).await {
                     tracing::debug!("Progress was not delivered: {error}");
                 }
+            }
+            // Nothing more happens in such a run, and what is wrong can last.
+            if !over && is_unsaved(state.status, state.error.as_ref()) {
+                over = true;
+                deadline = deadline.min(Instant::now() + SAVING);
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if !running || left.is_zero() {
@@ -180,9 +200,11 @@ fn run_reply(server: &Server, followed: &Followed) -> Result<Reply, ToolError> {
     let summary = results
         .as_ref()
         .map(|results| render::summary(&simulation, results));
+    let unsaved = is_unsaved(status, simulation.error.as_ref());
     let next = match status {
+        SimulationStatus::Running if unsaved => Some(UNSAVED.to_owned()),
         SimulationStatus::Running => Some(format!(
-            "{WAIT_MORE}{}",
+            "{WAIT_MORE} {MAY_PAUSE}{}",
             if server.ledger.has(&state.id) {
                 " The run stops if this server is closed."
             } else {
@@ -190,6 +212,12 @@ fn run_reply(server: &Server, followed: &Followed) -> Result<Reply, ToolError> {
             }
         )),
         SimulationStatus::Draft => Some("Call run_simulation to run it.".to_owned()),
+        SimulationStatus::Failed if simulation.error_reason == Some(ErrorReason::Interrupted) => {
+            Some(format!(
+                "The program that ran it was closed, or the computer slept. {}",
+                again()
+            ))
+        }
         SimulationStatus::Failed => Some(format!(
             "Check the endpoint with test_provider. {}",
             again()
@@ -243,6 +271,10 @@ fn run_reply(server: &Server, followed: &Followed) -> Result<Reply, ToolError> {
         });
     }
     let body = match &result.summary {
+        _ if unsaved => format!(
+            "“{name}”, id `{id}`. {}",
+            result.error.as_deref().unwrap_or_default()
+        ),
         _ if running => {
             let lead = match waited {
                 0 => "Running".to_owned(),
@@ -333,7 +365,7 @@ fn set_going(
     setup: &input::Setup,
 ) -> Result<(String, bool, bool), ToolError> {
     let _turn = place.idempotency_key.is_some().then(|| server.creating());
-    if let Some(simulation) = earlier(server, place)? {
+    if let Some(simulation) = earlier(server, place.idempotency_key.as_deref())? {
         return Ok((simulation.id, true, false));
     }
     let provider = find_provider(server, setup.provider.as_deref())?;
@@ -467,12 +499,14 @@ fn detail(server: &Server, state: &RunState, with_setup: bool) -> Result<Reply, 
     } else {
         Vec::new()
     };
+    let unsaved = is_unsaved(status, simulation.error.as_ref());
     let next = match simulation.status {
         SimulationStatus::Draft if !problems.is_empty() => {
             "Fix the problems with update_simulation.".to_owned()
         }
         SimulationStatus::Draft => "Call run_simulation to run it.".to_owned(),
-        SimulationStatus::Running => WAIT_MORE.to_owned(),
+        SimulationStatus::Running if unsaved => UNSAVED.to_owned(),
+        SimulationStatus::Running => format!("{WAIT_MORE} {MAY_PAUSE}"),
         SimulationStatus::Completed => "Call get_results.".to_owned(),
         SimulationStatus::Failed | SimulationStatus::Cancelled => format!(
             "get_results shows what was collected. {}",
@@ -490,14 +524,15 @@ fn detail(server: &Server, state: &RunState, with_setup: bool) -> Result<Reply, 
         word(status),
         simulation.id,
     );
-    if simulation.status == SimulationStatus::Running {
+    if status == SimulationStatus::Running && !unsaved {
         text.push_str(&format!(
             "\nProgress: {} ({:.0}%).",
             progress.message, progress.percent
         ));
     }
     if let Some(error) = &simulation.error {
-        text.push_str(&format!("\nIt failed. {error}"));
+        let failed = if unsaved { "" } else { "It failed. " };
+        text.push_str(&format!("\n{failed}{error}"));
     }
     if let Some(said) = &simulation.remote_text {
         text.push_str(&format!("\n\n{}\n", quoted([said])));
@@ -557,7 +592,11 @@ pub(super) async fn cancel(
         .await?;
     }
     let state = follow(server, &id, STOPPING, context).await?;
-    let text = if state.status == SimulationStatus::Running {
+    let text = if let Some(error) =
+        (state.error.as_ref()).filter(|error| is_unsaved(state.status, Some(error)))
+    {
+        format!("There was nothing to stop in `{id}`. {error}\n\nNext: {UNSAVED}")
+    } else if state.status == SimulationStatus::Running {
         format!(
             "Asked the run `{id}` to stop. It has not confirmed yet. If the program that started it is gone, it takes up to 90 seconds until the run counts as failed.\n\nNext: {WAIT_MORE}"
         )

@@ -4,6 +4,9 @@ use current_core::{self as core, Decision, Results, Share, Simulation, Simulatio
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+pub(crate) use current_core::words::percent;
+use current_core::words::{counts, left_out, share as known};
+
 use crate::{
     input::AnswerKind,
     output::{self, FinalSource, Summary},
@@ -39,10 +42,6 @@ const LEGEND: &str = "Support is a stance above +0.2, oppose below -0.2, on a sc
 /// A mean with its sign.
 fn signed(value: Option<f64>) -> String {
     value.map_or_else(|| "no data".to_owned(), |value| format!("{value:+.2}"))
-}
-
-pub(crate) fn percent(share: f64) -> String {
-    format!("{:.0}%", share * 100.0)
 }
 
 /// A difference between shares, in percentage points.
@@ -122,18 +121,14 @@ pub(crate) fn responses(responses: &core::Responses) -> output::Responses {
 
 /// Who is behind a result, in words.
 fn behind(responses: &output::Responses) -> String {
-    format!(
-        "{} asked, {} clear, {} unclear, {} without a reply{}{}",
-        responses.asked,
-        responses.clear,
-        responses.unclear,
-        responses.no_reply,
-        match responses.not_reached {
-            0 => String::new(),
-            late => format!(", {late} not asked before the run ended"),
-        },
-        if responses.in_doubt { ", in doubt" } else { "" }
-    )
+    counts(&core::Responses {
+        asked: responses.asked,
+        clear: responses.clear,
+        unclear: responses.unclear,
+        no_reply: responses.no_reply,
+        not_reached: responses.not_reached,
+        in_doubt: responses.in_doubt,
+    })
 }
 
 /// Who is behind a result, only when that is not everyone.
@@ -142,13 +137,6 @@ fn missing(responses: &output::Responses) -> String {
         return String::new();
     }
     format!(" People: {}.", behind(responses))
-}
-
-/// A share of a band, or words when there is no one it could be a share of.
-pub(crate) fn known(share: &Share) -> String {
-    share
-        .known()
-        .map_or_else(|| "no answers".to_owned(), percent)
 }
 
 fn quote(quote: &core::Quote) -> output::Quote {
@@ -168,6 +156,7 @@ fn decision(decision: &Decision) -> output::Decision {
         responses: None,
         options: Vec::new(),
         untrusted_groups: Vec::new(),
+        unsorted: None,
         mean: None,
         median: None,
         baseline_mean: None,
@@ -236,6 +225,7 @@ fn decision(decision: &Decision) -> output::Decision {
             groups,
             ungrouped,
             answered,
+            unsorted,
             responses: behind,
             ..
         } => {
@@ -264,6 +254,7 @@ fn decision(decision: &Decision) -> output::Decision {
                 final_answers: *answered > 0 || behind.is_some(),
                 answered: (*answered > 0 || behind.is_some()).then_some(*answered),
                 untrusted_groups: shown,
+                unsorted: Some(*unsorted),
                 ..empty(AnswerKind::Open, prompt)
             }
         }
@@ -349,6 +340,7 @@ fn whole_summary(simulation: &Simulation, results: &Results) -> Summary {
                 quote: theme.quotes.first().map(quote),
             })
             .collect(),
+        unsorted_posts: results.themes.unsorted_posts,
         segments: results
             .segments
             .iter()
@@ -388,6 +380,7 @@ fn whole_summary(simulation: &Simulation, results: &Results) -> Summary {
             risks: report.risks.clone(),
             recommendations: report.recommendations.clone(),
             confidence_note: report.confidence_note.clone(),
+            left_out: report.left_out,
         }),
     }
 }
@@ -485,6 +478,11 @@ fn decisions_text(simulation: &Simulation, summary: &Summary) -> String {
             }
         }
         if decision.kind == AnswerKind::Open {
+            if let (Some(unsorted @ 1..), Some(answered)) = (decision.unsorted, decision.answered) {
+                text.push_str(&format!(
+                    "  - {unsorted} of {answered} answers could not be sorted, and the groups leave them out\n"
+                ));
+            }
             if !decision.untrusted_groups.is_empty() {
                 let answers = decision.untrusted_groups.iter().map(|group| {
                     let example = group.example.as_deref().unwrap_or_default();
@@ -525,12 +523,17 @@ fn report_text(report: &output::Report) -> String {
         report
             .findings
             .iter()
-            .map(|finding| format!("- {}: {}", finding.title, finding.detail)),
+            .map(|finding| match finding.detail.as_str() {
+                "" => format!("- {}", finding.title),
+                detail => format!("- {}: {detail}", finding.title),
+            }),
     );
     lines.extend(report.risks.iter().map(|risk| format!("- Risk: {risk}")));
     let checks = report.recommendations.iter();
     lines.extend(checks.map(|check| format!("- Next check: {check}")));
-    lines.push(format!("Confidence: {}", report.confidence_note));
+    if !report.confidence_note.is_empty() {
+        lines.push(format!("Confidence: {}", report.confidence_note));
+    }
     quoted(lines)
 }
 
@@ -689,7 +692,14 @@ pub(crate) fn summary_text(
                 theme.title
             )
         });
-        text.push_str(&format!("\n### Themes\n{}\n", quoted(themes)));
+        let left_out = match summary.unsorted_posts {
+            0 => String::new(),
+            1 => "1 post could not be sorted, and these shares leave it out.\n".to_owned(),
+            posts => {
+                format!("{posts} posts could not be sorted, and these shares leave them out.\n")
+            }
+        };
+        text.push_str(&format!("\n### Themes\n{left_out}{}\n", quoted(themes)));
     }
     if !summary.segments.is_empty() {
         text.push_str("\n### Segments\n");
@@ -729,7 +739,12 @@ pub(crate) fn summary_text(
         }
     }
     if let Some(report) = &summary.untrusted_report {
-        text.push_str(&format!("\n### Report\n{}\n", report_text(report)));
+        let left_out =
+            left_out(report.left_out).map_or_else(String::new, |note| format!("{note}\n"));
+        text.push_str(&format!(
+            "\n### Report\n{left_out}{}\n",
+            report_text(report)
+        ));
     }
     text
 }
@@ -1068,7 +1083,7 @@ mod tests {
         };
         assert_eq!(
             behind(&responses(&people)),
-            "24 asked, 13 clear, 9 unclear, 2 without a reply, in doubt"
+            "24 asked, 13 clear, 9 unclear, 2 without a reply, so the result is in doubt"
         );
         let stopped = core::Responses {
             clear: 5,
@@ -1078,7 +1093,7 @@ mod tests {
             not_reached: 3,
             in_doubt: true,
         };
-        let behind = " People: 5 asked, 5 clear, 0 unclear, 0 without a reply, 3 not asked before the run ended, in doubt.";
+        let behind = " People: 5 asked, 5 clear, 0 unclear, 0 without a reply, 3 not asked before the run ended, so the result is in doubt.";
         assert_eq!(missing(&responses(&stopped)), behind);
         let all = core::Responses {
             not_reached: 0,

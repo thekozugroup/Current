@@ -428,3 +428,27 @@ async fn a_run_whose_plan_fits_can_still_be_too_large() {
         }
     }
 }
+
+/// An endpoint that limits requests slows a run down and costs it nobody, although each
+/// refused request counts.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_on_an_endpoint_that_limits_requests_ends_well() {
+    let limited = Behaviour {
+        rate: Some(3),
+        ..Behaviour::default()
+    };
+    let mut till = Till::open(1_000, limited).await;
+    let setup = json!({"population": {"size": 24}, "rounds": 3, "concurrency": 32,
+        "wait_seconds": 90});
+    let call = till.client.call("simulate", with(small("Limited"), setup));
+    let done = &call["structuredContent"];
+    assert_eq!(done["status"], "completed", "{}", text(&call));
+    let refused = *till.endpoint.refused.lock().unwrap();
+    assert!(refused > 3, "{refused}");
+    let calls = number(&done["usage"]["calls"]);
+    assert!(calls <= number(&done["estimate"]["max_calls"]));
+    assert_eq!(till.check("a run that was refused often"), calls);
+    let people = &done["summary"]["support"]["responses"];
+    assert_eq!(people["clear"], 24, "{people}");
+    till.client.close();
+}

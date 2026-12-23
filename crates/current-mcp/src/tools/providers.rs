@@ -87,6 +87,7 @@ pub(super) async fn test_provider(
             id: Some(provider.id.clone()),
             draft: None,
             model: args.model,
+            // For the user to give, in the app: with it a saved key goes to another host.
             send_key_to: None,
         };
         let named = named(probe.model.as_deref(), &provider);

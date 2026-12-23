@@ -47,7 +47,8 @@ below use `/path/to/current-mcp`; replace it with the full path to your copy.
 A run needs a model endpoint: an OpenAI-compatible URL or the Anthropic API. **You add it
 yourself. An agent cannot.** An endpoint receives your API key, so whoever picks the
 address picks who gets the key. An agent can be talked into things by text it reads, and
-so the server has no tool that adds or changes an endpoint, a key or a header.
+so the server has no tool that adds or changes an endpoint, a key or a header. For the same
+reason no tool can allow a saved key to go to a new address. Only you can, in the app.
 
 Add one in the desktop app under **Settings**, or in a terminal:
 
@@ -246,8 +247,9 @@ requests fit. `estimate_simulation` shows both, the limits and whether the run f
 
 - **For one run.** A run whose `max_calls` is above `--max-calls-per-run` is refused.
 - **While it runs.** A run never sends more than its `max_calls`. When it has sent that many
-  and needs another one, it ends as failed, says so and keeps what it has. Retries count, so
-  a run on an endpoint that fails often can stop there although nothing was unclear.
+  and needs another one, it ends as failed, says so and keeps what it has. Requests that are
+  sent again count, also those that the endpoint refused because it limits how many it takes.
+  The run then sends fewer at once, so a limit slows it down and rarely uses up `max_calls`.
 - **In total.** Every run sets its `max_calls` aside when it starts. When it is over, however
   it ended, the number of requests it sent takes the place of that number. A run that does not
   fit into what is left of `--max-total-calls` is refused. `test_provider` counts what it
@@ -292,6 +294,14 @@ endpoint takes for one reply and on how many requests go at once (`concurrency`)
   | Codex | 60 seconds | `tool_timeout_sec`, as [above](#codex) |
   | Claude Desktop, Grok Build | Not in the pages we checked. Stay with the 45 seconds | |
 
+- Progress can stand still while the endpoint limits requests. One pause takes 45 seconds at
+  most, and several can follow each other. The run is `running` all that time.
+- A run can be over although its `status` is still `running`: its end could not be saved, for
+  example because the disk is full. `error` then says so and why, in `get_simulation`,
+  `list_simulations` and wherever a call waits, and waiting ends after 10 seconds. The server
+  keeps trying to save. Nothing is lost while it is open, so do not start another run.
+  When it closes first, the run counts as failed. Another program that reads the same data
+  sees only `running`.
 - If a call to `simulate` is lost, the run goes on. With an `idempotency_key`, the same
   call again returns the run that is already there and pays for nothing twice. Without
   one, `list_simulations` finds it.
@@ -321,10 +331,10 @@ says so: `space_created` is true.
 | `delete_space` | `space` | Deletes a space without simulations. One with simulations is left alone |
 | `list_providers` | none | Lists model endpoints. Never returns keys or header values |
 | `test_provider` | `provider?`, `model?` | Sends one small request and reports the reply time or the error. Without a `model` and a default model it asks for the list of models first |
-| `list_simulations` | `space?`, `status?`, `limit?`, `offset?` | Lists simulations, newest first, 25 at a time. `support` comes with how many people are behind it, and without the warnings: those are in `get_results` |
+| `list_simulations` | `space?`, `status?`, `limit?`, `offset?` | Lists simulations, newest first, 25 at a time. `support` comes with how many people are behind it, and without the warnings: those are in `get_results`. `support` is `null` while a run is going on |
 | `create_simulation` | `space`, `name`, `question`, `idempotency_key?`, `context?`, `factors?`, `population?`, `outcomes?`, `events?`, `rounds?`, `provider?`, `model?`, `proposition?`, `temperature?`, `concurrency?`, `active_share?`, `stability_check?`, `seed?` | Saves a draft. An unknown space name creates the space. An incomplete setup comes back with `ready: false` and what to fix |
 | `update_simulation` | `id`, `name?`, `space?`, `discard_previous?`, and any part of the setup | Changes a draft, or a failed or cancelled simulation. A completed one keeps its setup |
-| `duplicate_simulation` | `id`, `name?`, `changes?` | Copies a setup, optionally changing any part of it |
+| `duplicate_simulation` | `id`, `name?`, `changes?`, `idempotency_key?` | Copies a setup, optionally changing any part of it. The same key again returns the same copy, and `warnings` says if it differs from what the call asks for |
 | `estimate_simulation` | `id` or `setup` | Planned and most possible requests to the endpoint, tokens, limits, what the time depends on, problems and warnings |
 | `run_simulation` | `id`, `wait_seconds?`, `discard_previous?` | Runs a draft, or a failed or cancelled simulation again |
 | `simulate` | the arguments of `create_simulation`, `wait_seconds?` | Creates, runs and waits in one call |
@@ -382,8 +392,12 @@ to go on. Answers without pages cut long texts of the setup instead.
   reading.
 - **`null` is not 0.** A run that stopped before its final poll has no final answers to its
   questions. The text then says so and shows the first answers.
+- **`unsorted_posts` and `unsorted`** count the posts and the answers to an open question that
+  the model could not sort. The shares of themes and groups leave them out.
+- **`left_out`** counts the sentences taken out of the report, because the model stated numbers
+  in them that the results do not have.
 - **In a comparison**, `clear` is true only when the interval leaves out zero and neither side
-  is in doubt or unusable. `chance_note` says what a clear difference leaves open.
+  is in doubt or unusable. `chance_note` says what a clear difference leaves open, and `note` ends with the same.
   `not_compared` lists each question that is not compared, with the reason: `open` questions
   have no numbers to compare, `only_in_first`, `only_in_second`, `different_kind`,
   `different_scale` and `no_final_poll`. With `different_options`, the options that both runs

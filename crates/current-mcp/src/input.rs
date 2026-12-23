@@ -348,6 +348,9 @@ pub(crate) struct Duplicate {
     pub name: Option<String>,
     /// What to change in the copy.
     pub changes: Option<Changes>,
+    /// As in create_simulation: the same key returns the same copy.
+    #[schemars(length(max = limits::EXTERNAL_KEY))]
+    pub idempotency_key: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

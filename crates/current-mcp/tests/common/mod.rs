@@ -203,6 +203,10 @@ pub struct Behaviour {
     pub broken: Option<String>,
     /// Every third person takes no clear position.
     pub vague: bool,
+    /// Answers so many requests in each tenth of a second and refuses the others.
+    pub rate: Option<usize>,
+    /// States a number in the report that nobody gave it.
+    pub inventive: bool,
 }
 
 fn poisoned(value: Value) -> Value {
@@ -249,6 +253,11 @@ struct Model {
     requests: Arc<Mutex<Vec<HashMap<String, String>>>>,
     /// Who has been asked for a first answer an odd number of times.
     asked: Mutex<HashSet<String>>,
+    /// The tenth of a second that is going on, and how many requests came in it.
+    window: Mutex<(u128, usize)>,
+    started: Instant,
+    /// How many requests were refused for their rate.
+    refused: Arc<Mutex<usize>>,
 }
 
 impl Respond for Model {
@@ -270,6 +279,20 @@ impl Respond for Model {
         if let Some(message) = behaviour.refuse {
             return ResponseTemplate::new(401)
                 .set_body_json(json!({"error": {"message": message}}));
+        }
+        if let Some(rate) = behaviour.rate {
+            let now = self.started.elapsed().as_millis() / 100;
+            let mut window = self.window.lock().unwrap();
+            if window.0 != now {
+                *window = (now, 0);
+            }
+            window.1 += 1;
+            if window.1 > rate {
+                *self.refused.lock().unwrap() += 1;
+                return ResponseTemplate::new(429)
+                    .insert_header("retry-after", "0")
+                    .set_body_json(json!({"error": {"message": "Slow down"}}));
+            }
         }
         if let Some(words) = &behaviour.broken
             && String::from_utf8_lossy(&request.body).contains(words)
@@ -302,6 +325,10 @@ impl Respond for Model {
             {
                 reply["stance"] = json!("who knows");
             }
+        }
+        if behaviour.inventive && reply.get("headline").is_some() {
+            reply["summary"] = json!("They discussed the price. In the end 73.4 percent cheered.");
+            reply["confidenceNote"] = json!("About 61.7 percent sure.");
         }
         let is_test = reply.is_string();
         let reply = if behaviour.hostile {
@@ -338,6 +365,8 @@ pub struct Endpoint {
     pub keys: Arc<Mutex<Vec<String>>>,
     /// All headers of every request.
     pub requests: Arc<Mutex<Vec<HashMap<String, String>>>>,
+    /// How many requests it refused for their rate.
+    pub refused: Arc<Mutex<usize>>,
 }
 
 impl Endpoint {
@@ -347,6 +376,7 @@ impl Endpoint {
             behaviour: Arc::new(Mutex::new(behaviour)),
             keys: Arc::default(),
             requests: Arc::default(),
+            refused: Arc::default(),
         };
         Mock::given(any())
             .respond_with(Model {
@@ -354,6 +384,9 @@ impl Endpoint {
                 keys: Arc::clone(&endpoint.keys),
                 requests: Arc::clone(&endpoint.requests),
                 asked: Mutex::default(),
+                window: Mutex::default(),
+                started: Instant::now(),
+                refused: Arc::clone(&endpoint.refused),
             })
             .mount(&endpoint.server)
             .await;

@@ -203,7 +203,7 @@ fn open(data_dir: Option<PathBuf>) -> Result<Arc<Core>, current_core::ApiError> 
         None => Core::global(),
     };
     core.map_err(|mut error| {
-        if error.message == current_core::NEWER_DATA {
+        if error.reason == Some(current_core::ErrorReason::NewerData) {
             error.message = format!(
                 "The data folder was last opened by a newer version of Current than this server, {}. The app and the server must be the same version when they share a data folder. Install the current-mcp of the app’s version. Nothing was changed.",
                 env!("CARGO_PKG_VERSION")

@@ -1,6 +1,8 @@
 //! Turning tool arguments into the core's setup and back.
 
-use current_core::{Simulation, SimulationConfig};
+use current_core::{OutcomeKind, Simulation, SimulationConfig};
+use serde::Serialize;
+use serde_json::Value;
 
 use super::providers::find_provider;
 use crate::{
@@ -35,7 +37,7 @@ fn segment_in(segment: &input::Segment) -> current_core::Segment {
 }
 
 fn outcome_in(outcome: &input::Outcome) -> current_core::Outcome {
-    current_core::Outcome {
+    let mut outcome = current_core::Outcome {
         id: String::new(),
         kind: outcome.kind.into(),
         prompt: outcome.prompt.clone(),
@@ -44,7 +46,12 @@ fn outcome_in(outcome: &input::Outcome) -> current_core::Outcome {
         scale_max: outcome.scale_max,
         min_label: outcome.min_label.clone(),
         max_label: outcome.max_label.clone(),
+    };
+    if outcome.kind == OutcomeKind::Scale {
+        let (min, max) = outcome.range();
+        (outcome.scale_min, outcome.scale_max) = (Some(min), Some(max));
     }
+    outcome
 }
 
 fn event_in(event: &input::Event) -> current_core::Event {
@@ -102,6 +109,24 @@ pub(super) fn problems(estimate: &current_core::Estimate) -> Vec<output::Problem
             message: problem.message.clone(),
         })
         .collect()
+}
+
+/// Whether two lists say the same. The engine gives saved items an id and trims their texts.
+fn alike<T: Serialize>(saved: &[T], given: &[T]) -> bool {
+    fn plain(value: Value) -> Value {
+        match value {
+            Value::Object(fields) => fields
+                .into_iter()
+                .filter(|(name, _)| name != "id")
+                .map(|(name, value)| (name, plain(value)))
+                .collect(),
+            Value::Array(items) => items.into_iter().map(plain).collect(),
+            Value::String(text) => text.trim().into(),
+            other => other,
+        }
+    }
+    let read = |list: &[T]| serde_json::to_value(list).map(plain).ok();
+    saved.len() == given.len() && read(saved) == read(given)
 }
 
 /// Applies the changes to a setup and says what each one did. Errors name the arguments
@@ -177,17 +202,26 @@ pub(super) fn apply(
             config.population.size = size;
         }
         if let Some(segments) = &population.segments {
-            config.population.segments = segments.iter().map(segment_in).collect();
-            changed.push(format!("Segments replaced, now {}", segments.len()));
+            let segments: Vec<_> = segments.iter().map(segment_in).collect();
+            if !alike(&config.population.segments, &segments) {
+                changed.push(format!("Segments replaced, now {}", segments.len()));
+                config.population.segments = segments;
+            }
         }
     }
     if let Some(outcomes) = &changes.outcomes {
-        config.outcomes = outcomes.iter().map(outcome_in).collect();
-        changed.push(format!("Outcomes replaced, now {}", outcomes.len()));
+        let outcomes: Vec<_> = outcomes.iter().map(outcome_in).collect();
+        if !alike(&config.outcomes, &outcomes) {
+            changed.push(format!("Outcomes replaced, now {}", outcomes.len()));
+            config.outcomes = outcomes;
+        }
     }
     if let Some(events) = &changes.events {
-        config.events = events.iter().map(event_in).collect();
-        changed.push(format!("Events replaced, now {}", events.len()));
+        let events: Vec<_> = events.iter().map(event_in).collect();
+        if !alike(&config.events, &events) {
+            changed.push(format!("Events replaced, now {}", events.len()));
+            config.events = events;
+        }
     }
     if let Some(wanted) = &changes.provider {
         let provider = find_provider(server, Some(wanted))?;
