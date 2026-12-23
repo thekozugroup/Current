@@ -33,13 +33,13 @@ body:
     validations:
       required: true
   - type: dropdown
-    id: provider-kind
+    id: endpoint-kind
     attributes:
-      label: Provider type
+      label: Endpoint type
       options:
         - OpenAI-compatible
         - Anthropic
-        - Not related to a provider
+        - Not related to an endpoint
     validations:
       required: true
   - type: input

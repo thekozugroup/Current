@@ -1,2 +1,7 @@
 # Shell scripts keep Unix line endings in every checkout, or they fail on Windows runners.
 *.sh text eol=lf
+
+# Not written here: left out of the language statistics, and folded in diffs.
+vendor/** linguist-vendored linguist-generated
+src/api/types.ts linguist-generated
+nsh.lock linguist-generated
