@@ -52,7 +52,7 @@ pub(super) fn list_simulations(
         .skip(offset as usize)
         .take(limit as usize)
         .map(|s| output::SimulationRow {
-            support: s.headline.as_ref().map(|h| h.support.share),
+            support: s.headline.as_ref().and_then(|h| h.support.known()),
             status: render::status(s.status).to_owned(),
             space: output::Ref {
                 name: names.get(&s.space_id).cloned().unwrap_or_default(),
@@ -77,6 +77,8 @@ pub(super) fn list_simulations(
         let support = s
             .support
             .map(|share| format!(", support {}", percent(share)))
+            // Every completed run has a poll behind it.
+            .or_else(|| (s.status == "completed").then(|| ", no clear answers on support".into()))
             .unwrap_or_default();
         text.push_str(&format!(
             "\n- {} / {} ({}{support}), created {}, id `{}`",

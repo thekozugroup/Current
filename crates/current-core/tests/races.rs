@@ -214,8 +214,8 @@ async fn a_revision_counts_changes_to_name_and_setup() {
         "running"
     );
     assert_eq!(lab.wait(&id).await["status"], "completed");
-    // The start changes the setup only when it draws the seed.
-    assert_eq!(revision(&get().await), now);
+    // The start raises the revision by one, whether it draws the seed or not.
+    assert_eq!(revision(&get().await), now + 1);
     let mut config = lab.config();
     config["seed"] = json!(null);
     let id = lab.create(config).await;
