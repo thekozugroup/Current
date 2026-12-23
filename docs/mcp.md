@@ -16,7 +16,7 @@ in the other.
 Build it from source with a recent Rust toolchain:
 
 ```sh
-git clone <this repository>
+git clone https://github.com/thekozugroup/Current.git
 cd <the cloned folder>
 cargo build --release -p current-mcp
 ```

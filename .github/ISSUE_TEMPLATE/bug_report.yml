@@ -1,0 +1,83 @@
+name: Bug report
+description: Something in Current does not work as you expected.
+title: "Bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not paste API keys, the contents of secrets.json or private text. Report security problems through the Security tab, not here.
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - macOS
+        - Windows
+        - Linux (Flatpak)
+        - Linux (other)
+    validations:
+      required: true
+  - type: input
+    id: os-version
+    attributes:
+      label: Operating system version
+      placeholder: For example macOS 15.5, Windows 11 24H2 or Fedora 42
+    validations:
+      required: true
+  - type: input
+    id: app-version
+    attributes:
+      label: Current version
+      description: Shown in Settings under About. For the MCP server, run current-mcp --version.
+    validations:
+      required: true
+  - type: dropdown
+    id: provider-kind
+    attributes:
+      label: Provider type
+      options:
+        - OpenAI-compatible
+        - Anthropic
+        - Not related to a provider
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Service and model
+      description: Name the service and the model. Do not include an API key.
+      placeholder: For example Ollama and the model name, or N/A
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Current
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: Include the exact error message and screenshots if they help. Remove API keys.
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send
+      options:
+        - label: I searched the existing issues.
+          required: true
+        - label: I removed API keys and private text.
+          required: true

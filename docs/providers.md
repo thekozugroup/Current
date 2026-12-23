@@ -1,0 +1,117 @@
+# Providers
+
+A provider is one model endpoint: its type, its base URL, a key if it needs one and the models you use. Add providers in **Settings**. A simulation can only use a provider you have added.
+
+## Add a provider
+
+1. Open **Settings** and add a provider.
+2. Pick a preset, or pick **Custom endpoint** and choose the type.
+3. Check the base URL.
+4. Enter an API key, or the name of an environment variable that holds it.
+5. Choose a model. Current can ask the endpoint for its list, or you can type the model name.
+6. Test the connection. Current sends one small request and shows how long it took or what the endpoint said.
+
+Presets contain no model names, because those change often.
+
+## Endpoint types
+
+| Type | Requests Current sends | How the key is sent |
+| --- | --- | --- |
+| OpenAI-compatible | `POST {base URL}/chat/completions` and `GET {base URL}/models` | `Authorization: Bearer <key>` |
+| Anthropic | `POST {base URL}/v1/messages` and `GET {base URL}/v1/models` | `x-api-key: <key>` |
+
+Without a key, Current sends no key header. If you paste a full route such as `.../chat/completions` or `.../v1/messages` as the base URL, Current removes the route. Keys and query parameters are not accepted inside the URL.
+
+## Presets
+
+| Preset | Type | Base URL | Environment variable often used | Keys or download |
+| --- | --- | --- | --- | --- |
+| OpenAI | OpenAI-compatible | `https://api.openai.com/v1` | `OPENAI_API_KEY` | [API keys](https://platform.openai.com/api-keys) |
+| Anthropic | Anthropic | `https://api.anthropic.com` | `ANTHROPIC_API_KEY` | [API keys](https://platform.claude.com/settings/keys) |
+| OpenRouter | OpenAI-compatible | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` | [API keys](https://openrouter.ai/keys) |
+| Ollama | OpenAI-compatible | `http://localhost:11434/v1` | none | [Download](https://ollama.com/download) |
+| LM Studio | OpenAI-compatible | `http://localhost:1234/v1` | none | [Download](https://lmstudio.ai) |
+| Groq | OpenAI-compatible | `https://api.groq.com/openai/v1` | `GROQ_API_KEY` | [API keys](https://console.groq.com/keys) |
+| Together AI | OpenAI-compatible | `https://api.together.ai/v1` | `TOGETHER_API_KEY` | [API keys](https://api.together.ai/settings/api-keys) |
+| Mistral | OpenAI-compatible | `https://api.mistral.ai/v1` | `MISTRAL_API_KEY` | [API keys](https://console.mistral.ai/api-keys) |
+| DeepSeek | OpenAI-compatible | `https://api.deepseek.com` | `DEEPSEEK_API_KEY` | [API keys](https://platform.deepseek.com/api_keys) |
+| Google Gemini | OpenAI-compatible | `https://generativelanguage.googleapis.com/v1beta/openai` | `GEMINI_API_KEY` | [API keys](https://aistudio.google.com/apikey) |
+| Custom endpoint | OpenAI-compatible (change if needed) | you enter it | you choose | |
+
+## Examples
+
+### OpenAI
+
+Pick the **OpenAI** preset, paste a key and choose a model from the list. If a model wants `max_completion_tokens` in place of `max_tokens`, or does not accept a temperature, Current notices from the error and sends the request again without the problem.
+
+### Anthropic
+
+Pick the **Anthropic** preset. The base URL has no `/v1` at the end. Current sends the header `anthropic-version: 2023-06-01`, asks for low effort and limits temperature to 1, and drops either setting if the model rejects it.
+
+### OpenRouter and Groq
+
+Pick the preset, paste the key and choose a model. Use the model names exactly as the service lists them.
+
+### Ollama
+
+1. Install Ollama and download a model with `ollama pull <model>`.
+2. Pick the **Ollama** preset. No key is needed.
+3. Choose the model from the list.
+
+### LM Studio
+
+1. In LM Studio, download and load a model, then start its local server.
+2. Pick the **LM Studio** preset. No key is needed.
+3. Choose the model from the list.
+
+### vLLM
+
+vLLM has no preset. Pick **Custom endpoint**, type OpenAI-compatible, and enter `http://localhost:8000/v1`, which uses vLLM's default port. Change the host and port to match your server. If you started it with `--api-key`, enter that key. See the [vLLM quickstart](https://docs.vllm.ai/en/latest/getting_started/quickstart/).
+
+### Any other OpenAI-compatible server
+
+Pick **Custom endpoint** and enter the URL that comes before `/chat/completions`. The endpoint does not need to support `response_format` or `/models`. If it has no model list, type the model name.
+
+## Keys from environment variables
+
+Instead of saving a key, you can give the name of an environment variable, such as `OPENAI_API_KEY`. Current reads it when it makes a request. A saved key takes priority over the variable.
+
+The variable must be set for the process that runs the simulation. Apps started from a desktop launcher often do not see variables set in your shell profile. For the MCP server, set the variable in your MCP client's configuration.
+
+## Where keys are stored
+
+API keys are saved in `secrets.json` in the data folder. They never go into the database, logs, error messages or API responses. On macOS and Linux only your user account can read the file (mode 0600). The file is not encrypted, so anything that can read your files can read the keys.
+
+Custom headers whose names contain `auth`, `key`, `token`, `secret`, `cookie`, `password` or `credential` are treated the same way. Other header values are stored in the database, so do not put secrets in them.
+
+The database, `current.db`, is in the same folder:
+
+| System | Data folder |
+| --- | --- |
+| macOS | `~/Library/Application Support/Current` |
+| Windows | `%APPDATA%\Current\data` |
+| Linux | `~/.local/share/current` |
+| Linux, Flatpak | `~/.var/app/io.github.thekozugroup.Current/data/current` |
+
+<!-- TODO(orchestrator): check the Flatpak data folder on an installed bundle -->
+
+Set the `CURRENT_DATA_DIR` environment variable to use another folder. The MCP server also accepts `--data-dir <path>`. The app and the server must use the same folder to see each other's providers and simulations.
+
+## What leaves your computer
+
+A run sends your question, background, factors, events, the generated personas and their posts to the endpoint you chose. With a local server such as Ollama, those requests stay on your computer. Check your provider's data terms before you paste confidential material.
+
+## Timeouts and retries
+
+Each attempt has a limit of 120 seconds by default, adjustable from 5 to 1,800 seconds per provider. Current makes up to four attempts when it meets a rate limit, a server error, a timeout or a lost connection. Requests to `localhost` skip the system proxy.
+
+## When the test fails
+
+| Message says | What to check |
+| --- | --- |
+| Rejected the API key | The key, and that it belongs to this service |
+| Did not find the URL or the model | The base URL and the model name |
+| Could not reach the endpoint | That the server is running and the address is right |
+| Did not reply in time | Raise the timeout or pick a faster model |
+| Limiting requests | Lower **Concurrency** under Advanced, or try later |
+| No credit left | Add credit with the provider |
