@@ -14,6 +14,7 @@ use crate::{
     api::{types::*, validate, views},
     engine::{self, Estimate, Live, Run, prompts},
     error::{ApiError, ErrorCode, FieldError},
+    keys::{self, Look},
     layout, limits,
     metrics::{self, Comparison, Results},
     model::{
@@ -439,7 +440,10 @@ impl Core {
             ok: outcome.is_ok(),
             latency_ms: u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX),
             model,
-            warning: both(moved, unencrypted(&provider, &secrets)),
+            warning: both(
+                moved,
+                both(unencrypted(&provider, &secrets), in_the_open(&provider)),
+            ),
             remote_text: outcome.as_ref().err().and_then(ProviderError::remote_text),
             error: outcome.err().map(|error| error.to_string()),
         })
@@ -1151,54 +1155,38 @@ fn moved_key(
     })
 }
 
-/// Whether a text is a key rather than the name of a variable that holds one.
-fn looks_like_key(text: &str) -> bool {
-    const PREFIXES: [&str; 20] = [
-        "sk",
-        "gsk_",
-        "csk-",
-        "hf_",
-        "r8_",
-        "AIza",
-        "xai",
-        "pk_",
-        "rk_",
-        "ghp_",
-        "gho_",
-        "github_pat_",
-        "glpat-",
-        "nvapi-",
-        "pplx-",
-        "fw_",
-        "tgp_",
-        "AKIA",
-        "eyJ",
-        "ya29.",
-    ];
-    if PREFIXES.iter().any(|prefix| text.starts_with(prefix)) {
-        return true;
-    }
-    let hex = text.chars().filter(|c| *c != '-');
-    if hex.clone().count() >= 32 && hex.clone().all(|c| c.is_ascii_hexdigit()) {
-        return true;
-    }
-    if text.chars().count() < 24 {
-        return false;
-    }
-    // Names are words with a few numbers. A key changes between capitals, small letters and
-    // digits all the time.
-    let longest = text.split(['_', '-', '.']).max_by_key(|part| part.len());
-    let letters: Vec<char> = longest.unwrap_or_default().chars().collect();
-    let class = |c: char| (c.is_ascii_digit(), c.is_ascii_uppercase());
-    let changes = letters
-        .windows(2)
-        .filter(|pair| class(pair[0]) != class(pair[1]))
-        .count();
-    let numbers = letters
-        .chunk_by(|a, b| a.is_ascii_digit() == b.is_ascii_digit())
-        .filter(|run| run[0].is_ascii_digit())
-        .count();
-    letters.len() >= 16 && (numbers >= 3 || changes * 2 >= letters.len())
+/// A warning when a part of a setup that is stored and shown as it is could be a key.
+/// What surely is one is refused, see [`apply`]. The rest can also be an id.
+fn in_the_open(provider: &Provider) -> Option<String> {
+    let models = std::iter::once(&provider.default_model).chain(&provider.models);
+    // Ids of organizations and projects look like keys and are none.
+    let values = provider
+        .headers
+        .iter()
+        .filter(|(name, _)| !is_secret_header(name) && !name.to_lowercase().starts_with("openai-"))
+        .map(|(_, value)| value)
+        // Names are checked when they are entered. Earlier versions did not.
+        .chain(provider.headers.keys());
+    let found: Vec<&str> = [
+        ("the base URL", keys::find(&provider.base_url).is_some()),
+        (
+            "a model name",
+            models.into_iter().any(|model| keys::find(model).is_some()),
+        ),
+        (
+            "a header",
+            values.into_iter().any(|value| keys::find(value).is_some()),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(place, found)| found.then_some(place))
+    .collect();
+    (!found.is_empty()).then(|| {
+        format!(
+            "Something in {} looks like a key. It is stored and shown as it is. If it is a key, enter it in the API key field instead.",
+            found.join(" and ")
+        )
+    })
 }
 
 /// A warning when a key or a secret header goes over the network in the clear. Allowed,
@@ -1230,7 +1218,7 @@ fn key_source(provider: &Provider, secrets: &ProviderSecrets) -> KeySource {
 fn public(mut provider: Provider, secrets: &BTreeMap<String, ProviderSecrets>) -> Provider {
     let secrets = secrets.get(&provider.id).cloned().unwrap_or_default();
     provider.key_source = key_source(&provider, &secrets);
-    provider.warning = unencrypted(&provider, &secrets);
+    provider.warning = both(unencrypted(&provider, &secrets), in_the_open(&provider));
     for (name, value) in &mut provider.headers {
         if is_secret_header(name) {
             HIDDEN.clone_into(value);
@@ -1280,8 +1268,15 @@ fn apply(
     draft: ProviderDraft,
 ) -> Result<(Provider, ProviderSecrets), ApiError> {
     let mut check = validate::Checker::default();
+    // What was typed is never repeated where it may be a key.
+    let surely = |text: &str| keys::find(text) == Some(Look::Known);
     if let Some(name) = draft.name {
         provider.name = name.trim().to_owned();
+        check.require(
+            keys::find(&provider.name).is_none(),
+            "name",
+            "This looks like a key, not a name. Enter it in the API key field instead, where it is kept out of the database.",
+        );
     }
     if let Some(kind) = draft.kind {
         provider.kind = kind;
@@ -1306,6 +1301,11 @@ fn apply(
                 && url.fragment().is_none(),
             "baseUrl",
             "Leave keys and parameters out of the URL. Use the API key field or a header.",
+        );
+        check.require(
+            !surely(&provider.base_url),
+            "baseUrl",
+            "There is a key in this URL. Take it out and enter it in the API key field, where it is kept out of the database.",
         );
     }
     if let Some(model) = draft.default_model {
@@ -1338,6 +1338,15 @@ fn apply(
         "defaultModel",
         "the model name",
     );
+    const MODEL_IS_KEY: &str = "This looks like a key, not a model name. Enter it in the API key field instead, where it is kept out of the database.";
+    check.require(
+        !surely(&provider.default_model),
+        "defaultModel",
+        MODEL_IS_KEY,
+    );
+    for (index, model) in provider.models.iter().enumerate() {
+        check.require(!surely(model), format!("models[{index}]"), MODEL_IS_KEY);
+    }
     // Values from before every header counted as a secret, when they could not move.
     for (name, value) in &mut provider.headers {
         if is_secret_header(name) && value != HIDDEN {
@@ -1360,6 +1369,22 @@ fn apply(
             if name.is_empty() {
                 continue;
             }
+            if keys::find(&name).is_some() {
+                check.require(
+                    false,
+                    "headers",
+                    "The name of a header looks like a key. Enter the key in the API key field instead, or as the header's value, where it is kept out of the database.",
+                );
+                continue;
+            }
+            if reqwest::header::HeaderName::from_bytes(name.as_bytes()).is_err() {
+                check.require(
+                    false,
+                    "headers",
+                    "The name of a header has characters that are not allowed there, such as a space or a colon. Enter only the name, such as X-Api-Key, and put the rest in its value.",
+                );
+                continue;
+            }
             let shown = clip(&name, 60);
             check.limit(&name, validate::HEADER_NAME, "headers", "the header's name");
             check.limit(
@@ -1374,12 +1399,16 @@ fn apply(
                 format!("The header \"{shown}\" is there twice. Capitals make no difference in a header's name. Keep one of them."),
             );
             check.require(
-                reqwest::header::HeaderName::from_bytes(name.as_bytes()).is_ok()
-                    && reqwest::header::HeaderValue::from_str(value).is_ok(),
+                reqwest::header::HeaderValue::from_str(value).is_ok(),
                 "headers",
-                format!("\"{shown}\" is not a valid header."),
+                format!("The value of the header \"{shown}\" has characters that cannot be sent. Enter it again."),
             );
             if !is_secret_header(&name) {
+                check.require(
+                    !surely(value),
+                    "headers",
+                    format!("The value of the header \"{shown}\" looks like a key, and this header is stored and shown as it is. Enter the key in the API key field instead."),
+                );
                 provider.headers.insert(name, value.to_owned());
                 continue;
             }
@@ -1413,8 +1442,7 @@ fn apply(
         let name = name.trim();
         let is_name = !name.starts_with(|c: char| c.is_ascii_digit())
             && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-        // What was typed is never repeated, because it may be the key.
-        if looks_like_key(name) {
+        if keys::find(name).is_some() {
             check.require(
                 false,
                 "apiKeyEnv",
@@ -1492,44 +1520,6 @@ mod tests {
             "{KEY}",
         ] {
             assert!(!is_placeholder(value), "{value}");
-        }
-    }
-
-    #[test]
-    fn keys_are_told_from_the_names_of_variables() {
-        for key in [
-            "sk-very-secret",
-            "sk_live_abc",
-            "gsk_4fj29dkfj",
-            "hf_abcdef",
-            "r8_abcdef",
-            "AIzaSyA-123",
-            "xai-abc",
-            "pk_live_1",
-            "AKIAIOSFODNN7EXAMPLE",
-            "ghp_abc",
-            "0123456789abcdef0123456789abcdef",
-            "deadbeefDEADBEEFdeadbeefDEADBEEF",
-            "f47ac10b-58cc-4372-a567-0e02b2c3d479",
-            "Zx81kQ02mVb7LpR4tYw9Nc3J",
-            "a8f3k2m9x4q7z1w6e5r0t8y3",
-            "K7QX2M9PL4VN8RT3WY6ZB1CD",
-            "AbCdEfGhIjKlMnOpQrStUvWx",
-        ] {
-            assert!(looks_like_key(key), "{key}");
-        }
-        for name in [
-            "OPENAI_API_KEY",
-            "OPENAI_API_KEY_2",
-            "AWS_BEDROCK_EU_WEST_1_LONG_LIVED_KEY_2",
-            "MY_COMPANY_INTERNAL_GATEWAY_TOKEN_FOR_MODELS",
-            "MyCompanyOpenAiProductionKey",
-            "my_long_lowercase_variable_name",
-            "SKYNET_KEY",
-            "key",
-            "",
-        ] {
-            assert!(!looks_like_key(name), "{name}");
         }
     }
 

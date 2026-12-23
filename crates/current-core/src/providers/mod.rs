@@ -52,11 +52,11 @@ pub enum ProviderError {
     },
     /// A 3xx. Following it could hand the credentials to another host.
     #[error(
-        "The endpoint redirects to {target}. Current does not follow redirects, because they can send your key to another server. If you trust that address, enter it as the base URL."
+        "The endpoint redirects to another address. Current does not follow redirects, because they can send your key to another server. If you trust that address, enter it as the base URL."
     )]
     Redirected {
-        /// Scheme, host and port of the new address.
-        target: String,
+        /// Scheme, host and port of the new address. The endpoint chose it.
+        remote: String,
     },
     /// The endpoint answered with success and an error message inside.
     #[error("The endpoint reported an error.")]
@@ -159,9 +159,9 @@ impl ProviderError {
             | Self::Quota { remote }
             | Self::Rejected { remote, .. }
             | Self::Server { remote, .. }
+            | Self::Redirected { remote }
             | Self::Refused { remote } => (!remote.is_empty()).then(|| clip(remote, MAX_REMOTE)),
-            Self::Redirected { .. }
-            | Self::Timeout { .. }
+            Self::Timeout { .. }
             | Self::Unreachable { .. }
             | Self::Blocked { .. }
             | Self::BadReply { .. }

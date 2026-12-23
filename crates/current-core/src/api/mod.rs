@@ -16,6 +16,7 @@ use crate::{
     core::{Core, runtime},
     engine::Estimate,
     error::{ApiError, ErrorCode},
+    keys,
     metrics::{Comparison, Results},
     model::{Provider, Simulation, Space},
     providers::{ProviderPreset, presets},
@@ -205,7 +206,11 @@ fn unknown_fields(sent: &Value, known: &Value, path: &str, check: &mut validate:
             for (name, value) in sent {
                 let dot = if path.is_empty() { "" } else { "." };
                 // Names can be long, and a value may have been sent as one by mistake.
-                let field = format!("{path}{dot}{}", clip(name, 60));
+                let shown = match keys::find(name) {
+                    Some(_) => "[hidden]".to_owned(),
+                    None => clip(name, 60),
+                };
+                let field = format!("{path}{dot}{shown}");
                 match known.get(name) {
                     Some(known) => unknown_fields(value, known, &field, check),
                     None => {
@@ -218,10 +223,7 @@ fn unknown_fields(sent: &Value, known: &Value, path: &str, check: &mut validate:
                         check.require(
                             false,
                             field,
-                            format!(
-                                "There is no field named \"{}\" here. {hint}",
-                                clip(name, 60)
-                            ),
+                            format!("There is no field named \"{shown}\" here. {hint}"),
                         );
                     }
                 }

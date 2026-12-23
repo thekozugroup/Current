@@ -33,8 +33,8 @@ fn core() -> (tempfile::TempDir, Arc<Core>) {
     (dir, core)
 }
 
-/// Tests an endpoint and returns the error.
-async fn problem(kind: &str, base: &str) -> String {
+/// Tests an endpoint that does not work.
+async fn failed_test(kind: &str, base: &str) -> Value {
     let (_dir, core) = core();
     let draft = json!({"kind": kind, "baseUrl": base, "apiKey": KEY, "defaultModel": "m",
                        "headers": {"X-Token": "second-secret"}});
@@ -42,6 +42,12 @@ async fn problem(kind: &str, base: &str) -> String {
         .await
         .unwrap();
     assert_eq!(test["ok"], false, "{test}");
+    test
+}
+
+/// The error of [`failed_test`].
+async fn problem(kind: &str, base: &str) -> String {
+    let test = failed_test(kind, base).await;
     test["error"].as_str().unwrap().to_owned()
 }
 
@@ -52,12 +58,15 @@ async fn redirects_are_named_and_not_followed() {
             let thief = server(ResponseTemplate::new(200)).await;
             let to = format!("{}/v1/x?token=abc", thief.uri());
             let front = server(ResponseTemplate::new(status).insert_header("location", to)).await;
-            let error = problem(kind, &format!("{}/v1", front.uri())).await;
+            let test = failed_test(kind, &format!("{}/v1", front.uri())).await;
+            let error = test["error"].as_str().unwrap();
             assert!(
                 thief.received_requests().await.unwrap().is_empty(),
                 "{kind} {status}"
             );
-            assert!(error.contains(&thief.uri()), "{error}");
+            // The address is the endpoint's choice, so it is not in Current's own words.
+            assert_eq!(test["remoteText"], thief.uri());
+            assert!(!error.contains(&thief.uri()), "{error}");
             assert!(
                 error.contains("base URL") && !error.contains("abc"),
                 "{error}"
@@ -466,18 +475,22 @@ async fn with_a_placeholder_in_the_environment() {
     assert_eq!(test["ok"], Value::Bool(true), "{test}");
 }
 
+/// Texts that look like keys. The known kinds are put together here, so that no scanner
+/// takes this file for a leak.
+fn pasted_keys() -> Vec<String> {
+    let mut keys: Vec<String> = ["gsk_", "hf_", "r8_", "AIza", "sk-proj-", "xai-"]
+        .iter()
+        .map(|prefix| format!("{prefix}4fJ29dkF7jQ0x8LmP3vR6tYw"))
+        .collect();
+    keys.push("0123456789abcdef0123456789abcdef".into());
+    keys.push("Zx81kQ02mVb7LpR4tYw9Nc3J".into());
+    keys
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_key_in_the_field_for_a_variable_is_refused_and_forgotten() {
     let lab = Lab::new("openai", Fault::None, 0).await;
-    for key in [
-        "gsk_4fj29dkfj",
-        "hf_abcdefgh",
-        "r8_abcdefgh",
-        "AIzaSyA1234",
-        "sk-abc-def",
-        "0123456789abcdef0123456789abcdef",
-        "Zx81kQ02mVb7LpR4tYw9Nc3J",
-    ] {
+    for key in &pasted_keys() {
         let draft = json!({"name": "P", "kind": "openai", "baseUrl": "http://localhost:1/v1", "apiKeyEnv": key});
         for (route, body) in [
             ("providers/create", draft.clone()),
@@ -600,6 +613,10 @@ async fn a_stored_key_that_moves_to_another_host_is_pointed_out() {
         moved(&warning) && warning.as_str().unwrap().contains("unencrypted"),
         "{warning}"
     );
+    // Another port is another server.
+    let warning = update(json!({"baseUrl": "http://four.test:8080/v1"})).await;
+    assert!(moved(&warning), "{warning}");
+    assert!(warning.as_str().unwrap().contains("four.test:8080"));
     // Trying a draft would send the key there too.
     let draft = json!({"baseUrl": "http://localhost:1/v1", "defaultModel": "m"});
     let test = json!({"id": lab.provider, "draft": draft});
@@ -699,5 +716,135 @@ async fn a_refusal_is_quoted_like_an_error() {
         let quoted = tested["remoteText"].as_str().unwrap();
         assert!(quoted.starts_with("[hidden] word"), "{quoted}");
         assert!(quoted.chars().count() <= 300, "{quoted}");
+    }
+}
+
+/// Every field of an endpoint that is stored and shown as it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_in_the_wrong_field_is_refused_and_forgotten() {
+    let lab = Lab::new("openai", Fault::None, 0).await;
+    let draft = json!({"name": "P", "kind": "openai", "baseUrl": "http://localhost:1/v1"});
+    let with = |field: &str, value: Value| {
+        let mut draft = draft.clone();
+        draft[field] = value;
+        draft
+    };
+    for key in &pasted_keys() {
+        let known = key.contains(['_', '-']) || key.starts_with("AIza");
+        let mut cases = vec![
+            ("name", json!(key), true),
+            ("name", json!(format!("My {key}")), true),
+            ("headers", json!({key: "x"}), true),
+            ("headers", json!({format!("Bearer {key}"): "x"}), true),
+            (
+                "headers",
+                json!({format!("Authorization: Bearer {key}"): ""}),
+                true,
+            ),
+            ("baseUrl", json!(format!("https://{key}@x.test/v1")), true),
+            (
+                "baseUrl",
+                json!(format!("https://me:{key}@x.test/v1")),
+                true,
+            ),
+            (
+                "baseUrl",
+                json!(format!("https://x.test/v1?key={key}")),
+                true,
+            ),
+            ("baseUrl", json!(format!("https://x.test/v1#{key}")), true),
+        ];
+        cases.extend([
+            ("baseUrl", json!(format!("https://x.test/{key}/v1")), known),
+            ("defaultModel", json!(key), known),
+            ("models", json!(["model-a", key]), known),
+            ("headers", json!({"User-Agent": key}), known),
+        ]);
+        for (field, value, refused) in cases {
+            let body = with(field, value.clone());
+            if refused {
+                for (route, body) in [
+                    ("providers/create", body.clone()),
+                    (
+                        "providers/update",
+                        json!({"id": lab.provider, field: value}),
+                    ),
+                    ("providers/test", json!({"draft": body.clone()})),
+                ] {
+                    let error = lab.fail(route, body).await;
+                    assert_eq!(error.code, ErrorCode::Invalid);
+                    assert!(error.fields[0].field.contains(field), "{error:?}");
+                    let text = format!("{error:?} {error} {}", json!(error));
+                    assert!(!text.contains(key.as_str()), "{field}: {text}");
+                }
+            } else {
+                // It may as well be an id, so it stays, with a warning.
+                let saved = lab.call("providers/create", body).await;
+                let warning = saved["warning"].as_str().unwrap_or_default();
+                assert!(warning.contains("looks like a key"), "{field}: {saved}");
+                let list = lab.call("providers/list", json!({})).await;
+                assert!(list.to_string().contains("looks like a key"));
+                lab.call("providers/delete", json!({"id": saved["id"]}))
+                    .await;
+            }
+        }
+        if known {
+            assert!(files_with(lab.dir.path(), key).is_empty(), "{key}");
+        }
+        // Nor as the name of a field that does not exist.
+        let error = lab.fail("providers/create", with(key, json!("x"))).await;
+        assert!(!format!("{error:?}").contains(key.as_str()), "{error:?}");
+    }
+    let refuse = |name: &str| lab.fail("providers/create", with("headers", json!({name: "x"})));
+    for name in ["Authorization: Bearer abc", "X Key", "Clé", "X-Key:"] {
+        let error = refuse(name).await;
+        assert!(error.message.contains("not allowed there"), "{error}");
+        assert!(!format!("{error:?}").contains(name), "{error:?}");
+    }
+    // An organization's id looks like a key and is none.
+    let id = format!("org-{}", "4fJ29dkF7jQ0x8LmP3vR6tYw");
+    let saved = lab
+        .call(
+            "providers/create",
+            with("headers", json!({"OpenAI-Organization": id})),
+        )
+        .await;
+    assert_eq!(saved["warning"], Value::Null);
+}
+
+/// Endpoints that quote a request back, in every form an error takes.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_quote_of_an_endpoint_shows_a_secret() {
+    let (key, bearer) = ("tok/en+4fJ29dkF==", "Qm7/xY+2");
+    let long = format!("{key}-and-more");
+    let encoded = "tok%2Fen%2B4fJ29dkF%3D%3D";
+    let escaped = "tok\\/en\\u002b4fJ29dkF==";
+    let quote = format!(
+        "key {key}, url {encoded}, json {escaped}, long {long}, whole Bearer {bearer}, part {bearer}."
+    );
+    let bodies = [
+        json!({"error": {"message": quote}}).to_string(),
+        format!("{{\"strange\": \"{quote}\"}}"),
+        quote.clone(),
+    ];
+    for body in bodies {
+        let endpoint = server(ResponseTemplate::new(400).set_body_string(body)).await;
+        let (_dir, core) = core();
+        let test = send(
+            &core,
+            "providers/test",
+            json!({"draft": {"name": "P", "kind": "openai", "baseUrl": format!("{}/v1", endpoint.uri()),
+                             "apiKey": key, "defaultModel": "m",
+                             "headers": {"X-Long": long, "X-Auth": format!("Bearer {bearer}")}}}),
+        )
+        .await
+        .unwrap();
+        let text = test["remoteText"].as_str().unwrap();
+        assert!(
+            text.contains(
+                "key [hidden], url [hidden], json [hidden], long [hidden], whole [hidden], part [hidden]."
+            ),
+            "{text}"
+        );
     }
 }

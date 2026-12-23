@@ -76,17 +76,36 @@ Pick **Custom endpoint** and enter the URL that comes before `/chat/completions`
 
 Instead of saving a key, you can give the name of an environment variable, such as `OPENAI_API_KEY`. Current reads it when it makes a request. A saved key takes priority over the variable.
 
-The field takes a name, not the key: letters, digits and underscores, not starting with a digit, up to 64 characters. If the text looks like a key, Current refuses it, does not repeat it in the message and does not save it. Enter the key in the API key field instead.
+The field takes a name, not the key: letters, digits and underscores, not starting with a digit, up to 64 characters. If the text looks like a key, Current refuses it, see [Where keys are stored](#where-keys-are-stored).
 
 The variable must be set for the process that runs the simulation. Apps started from a desktop launcher often do not see variables set in your shell profile. For the MCP server, set the variable in your MCP client's configuration.
 
 ## Where keys are stored
 
-API keys are saved in `secrets.json` in the data folder. They never go into the database, logs, error messages or API responses, and a key pasted into the field for a variable name is refused for the same reason. On macOS and Linux only your user account can read the file (mode 0600). The file is not encrypted, so anything that can read your files can read the keys.
+API keys are saved in `secrets.json` in the data folder. On macOS and Linux only your user account can read the file (mode 0600). The file is not encrypted, so anything that can read your files can read the keys.
 
 Custom header values are treated the same way: they are saved in `secrets.json` and shown as `[hidden]`. The exceptions are a few headers that carry no credential and are useful to see, such as `anthropic-version`, `HTTP-Referer` and `X-Title`; their values are stored in the database and shown as written.
 
-Current does not follow redirects, so a key is only ever sent to the host in the base URL. If an endpoint answers with a redirect, the error names the address it pointed to so you can correct the base URL. When a key would be sent over plain `http://` to a host other than your own computer, Current warns that it is sent unencrypted. `localhost`, addresses such as `127.0.0.1`, `[::1]` and `0.0.0.0` count as your own computer.
+For a key in the API key field, and for the value of any other header, Current guarantees:
+
+- it is saved in `secrets.json` and nowhere else;
+- no API response and no message in Current's own words contains it;
+- where an endpoint quotes it back, `[hidden]` stands in its place, also when it is written the way JSON or a URL writes it. A secret of fewer than four characters, or one the endpoint has encoded in another way, such as Base64, is not recognised there.
+
+All other fields are stored in the database and shown as they are, so Current checks them for a key that went into the wrong place. It looks for the start of a known kind of key, such as `sk-`, followed by a long mix of letters and digits, and for other long mixes that can be a key or an id. A refused text is not saved and not repeated in the message.
+
+| Field | Known kind of key | Other long mix |
+| --- | --- | --- |
+| Name of the endpoint | Refused | Refused |
+| Name of an environment variable | Refused | Refused |
+| Name of a header | Refused | Refused |
+| Base URL | Refused, and so is anything before an `@`, after a `?` or after a `#` | Warning |
+| Model names | Refused | Warning |
+| Value of a header that is shown | Refused | Warning, except for the ids of organizations and projects |
+
+A key that is short or built in an unusual way is not recognised in these fields. Enter keys only in the API key field or as the value of a header.
+
+Current does not follow redirects, so a key is only ever sent to the host in the base URL. If an endpoint answers with a redirect, the test shows the address it pointed to beside the error, as words of the endpoint, so you can correct the base URL. When a key would be sent over plain `http://` to a host other than your own computer, Current warns that it is sent unencrypted. `localhost`, addresses such as `127.0.0.1`, `[::1]` and `0.0.0.0` count as your own computer.
 
 When you change the base URL, the saved key and header values stay. If the new URL names another host, Current says once that the stored key will now be sent there. Enter another key if the old one belongs to the old address.
 

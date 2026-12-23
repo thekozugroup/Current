@@ -140,8 +140,8 @@ impl Http {
         let status = response.status();
         let retry_after = retry_after(response.headers());
         if status.is_redirection() {
-            let target = redirect_target(&response);
-            return Err((ProviderError::Redirected { target }, None));
+            let remote = self.quotable(&redirect_target(&response));
+            return Err((ProviderError::Redirected { remote }, None));
         }
         let mut bytes: Vec<u8> = Vec::new();
         while let Some(chunk) = response
@@ -299,21 +299,37 @@ impl Http {
         }
     }
 
+    /// Hides every secret of this endpoint in a text, also when it is written the way JSON
+    /// or a URL writes it.
     fn redact(&self, text: &str) -> String {
         let secrets = self
             .endpoint
             .api_key
             .iter()
-            .chain(self.endpoint.headers.values())
+            .chain(self.endpoint.headers.values());
+        let mut secrets: Vec<&str> = secrets
             // A header may hold `Bearer <key>`: hide the key on its own as well.
             .flat_map(|secret| {
                 let whole = secret.expose().trim();
                 [whole, whole.rsplit(' ').next().unwrap_or(whole)]
             })
-            .filter(|secret| secret.len() >= 4);
-        secrets.fold(text.to_owned(), |text, secret| {
-            text.replace(secret, "[hidden]")
-        })
+            .filter(|secret| secret.len() >= 4)
+            .collect();
+        // One secret can start another. The rest of the longer one must not stay.
+        secrets.sort_unstable_by_key(|secret| std::cmp::Reverse(secret.len()));
+        secrets.dedup();
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(first) = rest.chars().next() {
+            if let Some(length) = secrets.iter().find_map(|secret| spelled(rest, secret)) {
+                out.push_str("[hidden]");
+                rest = rest.get(length..).unwrap_or_default();
+            } else {
+                out.push(first);
+                rest = rest.get(first.len_utf8()..).unwrap_or_default();
+            }
+        }
+        out
     }
 
     /// Sends a chat body, leaving out optional parameters the endpoint turns out to reject.
@@ -356,7 +372,8 @@ impl Http {
     }
 }
 
-/// Scheme, host and port of a redirect. The rest of the address can hold a secret.
+/// Scheme, host and port of a redirect, or nothing when it names none. The rest of the
+/// address can hold a secret.
 fn redirect_target(response: &reqwest::Response) -> String {
     response
         .headers()
@@ -364,10 +381,53 @@ fn redirect_target(response: &reqwest::Response) -> String {
         .and_then(|location| location.to_str().ok())
         .and_then(|location| response.url().join(location).ok())
         .filter(reqwest::Url::has_host)
-        .map_or_else(
-            || "an address it does not name".to_owned(),
-            |url| url.origin().ascii_serialization(),
-        )
+        .map(|url| url.origin().ascii_serialization())
+        .unwrap_or_default()
+}
+
+/// Length of `secret` at the start of `text`. Each character may be written as it is, with
+/// a backslash or as `\u002b` like in JSON, or as `%2B` like in a URL.
+fn spelled(text: &str, secret: &str) -> Option<usize> {
+    let mut rest = text;
+    for c in secret.chars() {
+        rest = plain(rest, c)
+            .or_else(|| in_json(rest, c))
+            .or_else(|| in_url(rest, c))?;
+    }
+    Some(text.len() - rest.len())
+}
+
+fn plain(text: &str, c: char) -> Option<&str> {
+    // In JSON, a backslash and a quote never stand alone.
+    text.strip_prefix(c)
+        .filter(|_| c != '\\' || !text.starts_with("\\\\"))
+}
+
+fn in_json(text: &str, c: char) -> Option<&str> {
+    let rest = text.strip_prefix('\\')?;
+    if matches!(c, '/' | '"' | '\\')
+        && let Some(rest) = rest.strip_prefix(c)
+    {
+        return Some(rest);
+    }
+    let rest = rest.strip_prefix('u')?;
+    let code = u32::from_str_radix(rest.get(..4)?, 16).ok()?;
+    (code == u32::from(c)).then(|| rest.get(4..)).flatten()
+}
+
+fn in_url(text: &str, c: char) -> Option<&str> {
+    if c == ' ' {
+        return text.strip_prefix('+').or_else(|| text.strip_prefix("%20"));
+    }
+    let mut rest = text;
+    for byte in c.encode_utf8(&mut [0; 4]).bytes() {
+        let code = rest.strip_prefix('%')?.get(..2)?;
+        if u8::from_str_radix(code, 16) != Ok(byte) {
+            return None;
+        }
+        rest = rest.get(3..)?;
+    }
+    Some(rest)
 }
 
 fn is_web_page(bytes: &[u8]) -> bool {
@@ -522,8 +582,13 @@ pub(crate) fn is_loopback(url: &reqwest::Url) -> bool {
 }
 
 pub(super) fn header_name(name: &str) -> Result<HeaderName, ProviderError> {
-    HeaderName::from_bytes(name.trim().as_bytes())
-        .map_err(|_| ProviderError::Setup(format!("\"{name}\" is not a valid header name.")))
+    // The name is not repeated: it can be a key that went into the wrong field.
+    HeaderName::from_bytes(name.trim().as_bytes()).map_err(|_| {
+        ProviderError::Setup(
+            "The name of a header is not valid. Enter it again in the endpoint's settings."
+                .to_owned(),
+        )
+    })
 }
 
 /// A header value marked sensitive, so no layer logs it.
@@ -541,6 +606,37 @@ pub(super) fn secret_value(name: &str, value: &str) -> Result<HeaderValue, Provi
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_key_is_hidden_however_it_is_written() {
+        let secret = "aB/c+d=9\"é";
+        let json = serde_json::to_string(secret).unwrap();
+        for written in [
+            secret,
+            json.trim_matches('"'),
+            json.trim_start_matches('"').strip_suffix('"').unwrap(),
+            "aB\\/c+d=9\\\"\\u00e9",
+            "aB\\u002Fc\\u002bd\\u003d9\\u0022\\u00E9",
+            "aB%2Fc%2Bd%3D9%22%C3%A9",
+            "aB%2fc%2bd=9%22%c3%a9",
+        ] {
+            assert_eq!(spelled(written, secret), Some(written.len()), "{written}");
+        }
+        assert_eq!(spelled("Basic+x%20y z", "Basic x y"), Some(11));
+        assert_eq!(spelled("a\\\\b", "a\\b"), Some(4));
+        assert_eq!(spelled("a\\b", "a\\b"), Some(3));
+        for other in [
+            "aB/c+d",
+            "aB%2Gc",
+            "aB\\u00",
+            "ab/c+d=9\"é",
+            "",
+            "aB%",
+            "aB%é",
+        ] {
+            assert_eq!(spelled(other, secret), None, "{other}");
+        }
+    }
 
     #[test]
     fn retry_after_reads_seconds_millis_and_dates() {
