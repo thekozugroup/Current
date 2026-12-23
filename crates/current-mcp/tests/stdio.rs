@@ -5,7 +5,7 @@
 mod common;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     process::{Command, Stdio},
     thread,
     time::{Duration, Instant},
@@ -1678,6 +1678,38 @@ async fn a_person_sets_up_endpoints_on_the_command_line() {
         assert_eq!(out.code, 1, "{bad:?}");
         assert!(out.stderr.starts_with("Error: "), "{bad:?}: {}", out.stderr);
     }
+    // A key in the wrong place. Joined here, so that no text in the source looks like one.
+    let key = ["gh", "p_", &"aB3dE5fG7h".repeat(4)[..36]].concat();
+    let header = format!("{key}=v");
+    let open = format!("X-Title={key}");
+    let url = format!("https://example.invalid/v1?key={key}");
+    for (option, value) in [
+        ("--name", &key),
+        ("--model", &key),
+        ("--header", &header),
+        ("--header", &open),
+        ("--base-url", &url),
+    ] {
+        let mut args = vec!["add", "--kind", "openai"];
+        for (needed, usual) in [
+            ("--name", "K"),
+            ("--model", "m"),
+            ("--base-url", "https://example.invalid/v1"),
+        ] {
+            if needed != option {
+                args.extend([needed, usual]);
+            }
+        }
+        args.extend([option, value]);
+        let out = run(&args, "");
+        assert_eq!(out.code, 1, "{option}");
+        for part in [option, "Use --key-stdin", "shell’s history"] {
+            assert!(out.stderr.contains(part), "{part} missing: {}", out.stderr);
+        }
+        assert!(!out.stderr.contains("API key field"), "{}", out.stderr);
+        assert!(!out.stderr.contains(&key), "{}", out.stderr);
+    }
+
     for name in ["My box", "Plain", "Gateway", "Unset"] {
         assert_eq!(run(&["remove", name], "").code, 0);
     }
@@ -1957,6 +1989,7 @@ async fn a_summary_says_what_the_full_result_says() {
     let posts = client.ok("get_transcript", json!({"id": id, "limit": 200}));
     let posts = posts["posts"].as_array().unwrap();
     let mut uneven = 0;
+    let mut reasons = HashSet::new();
     for notable in full["notablePosts"].as_array().unwrap() {
         let post = posts
             .iter()
@@ -1968,7 +2001,24 @@ async fn a_summary_says_what_the_full_result_says() {
         assert_eq!(post["agrees"], notable["agrees"]);
         assert_eq!(post["disagrees"], notable["disagrees"]);
         uneven += usize::from(notable["agrees"] != notable["disagrees"]);
+        let reason = match notable["reason"].as_str().unwrap() {
+            "mostReplies" => "most replies",
+            "mostAgreement" => "most agreement",
+            "mostDisagreement" => "most disagreement",
+            "nextByScore" => "next by weighted responses",
+            other => panic!("{other}"),
+        };
+        reasons.insert(reason);
+        says(format!(
+            "> - {reason}, round {}, {} replies, {} agree, {} disagree: {}: ",
+            notable["round"],
+            notable["replies"],
+            notable["agrees"],
+            notable["disagrees"],
+            notable["agentName"].as_str().unwrap()
+        ));
     }
+    assert_eq!(reasons.len(), 4, "a swap would not show");
     assert!(uneven > 0, "a swap would not show");
 
     // A comparison has the right run on the right side, and the right ends of intervals.
@@ -2053,6 +2103,64 @@ async fn a_result_in_doubt_is_said_to_be() {
     assert_eq!(compared["support"]["clear"], false);
     assert_eq!(compared["decisions"][0]["caveat"], Value::Null);
     assert_eq!(text(&call).matches(", in doubt because").count(), 1);
+    client.close();
+}
+
+/// Without a clear position there is no score, which is not the same as a score of zero.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missing_score_is_not_a_zero() {
+    let endpoint = Endpoint::start(Behaviour::default()).await;
+    let (dir, mut client) = setup(&endpoint);
+    let id = id(&client.ok("simulate", small("Silent")));
+    let db = rusqlite::Connection::open(dir.path().join("current.db")).unwrap();
+    db.execute("UPDATE agent_states SET stance = NULL", [])
+        .unwrap();
+    let call = client.call("get_results", json!({"id": id, "detail": "full"}));
+    let results = &call["structuredContent"];
+    let shown = text(&call);
+    let points = results["untrusted_full"]["opinion"].as_array().unwrap();
+    assert!(!points.is_empty());
+    for point in points {
+        assert_eq!(point["consensus"]["score"], Value::Null, "{point}");
+        let label = point["label"].as_str().unwrap();
+        let line = shown
+            .lines()
+            .find(|line| line.starts_with(&format!("- {label}: support")))
+            .unwrap();
+        assert!(line.contains("mean stance no data"), "{line}");
+        assert!(line.ends_with("consensus no data"), "{line}");
+    }
+    assert_eq!(results["summary"]["consensus"]["score"], Value::Null);
+    assert!(shown.contains("Consensus: no clear answers. Polarization: no clear answers."));
+    client.close();
+}
+
+/// Four changes at the same moment, over and over: every one finds its turn.
+#[tokio::test(flavor = "multi_thread")]
+async fn four_changes_at_once_are_never_refused() {
+    let endpoint = Endpoint::start(Behaviour::default()).await;
+    let (_dir, mut client) = setup(&endpoint);
+    let id = id(&client.ok("create_simulation", small("Busy")));
+    for i in 0..25 {
+        let results = client.together(&[
+            ("update_simulation", json!({"id": id, "rounds": 3 + i % 5})),
+            (
+                "update_simulation",
+                json!({"id": id, "question": format!("Question {i}?")}),
+            ),
+            (
+                "update_simulation",
+                json!({"id": id, "population": {"size": 10 + i}}),
+            ),
+            (
+                "update_simulation",
+                json!({"id": id, "context": format!("Context {i}.")}),
+            ),
+        ]);
+        for result in &results {
+            assert_ne!(result["isError"], true, "{i}: {}", text(result));
+        }
+    }
     client.close();
 }
 

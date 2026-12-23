@@ -301,8 +301,13 @@ async fn a_test_costs_what_it_sent() {
     till.client.ok("test_provider", json!({"model": "m"}));
     assert_eq!(till.check("the question"), 3);
     // One is left, which is enough for the list only.
-    let stopped = till.client.ok("test_provider", json!({}));
+    let call = till.client.call("test_provider", json!({}));
+    let stopped = &call["structuredContent"];
     assert_eq!(stopped["ok"], false);
+    // The limit is the reason, so there is nothing to change about the endpoint.
+    let advice = text(&call);
+    assert!(advice.contains("Next: Ask the user to raise the limit with --max-total-calls"));
+    assert!(!advice.contains("change an endpoint"), "{advice}");
     let error = stopped["error"].as_str().unwrap();
     assert!(
         error.contains("Nothing is left of the 4 requests"),
@@ -312,6 +317,61 @@ async fn a_test_costs_what_it_sent() {
     let message = till.client.fail("test_provider", json!({}));
     assert!(message.contains("0 of the 4 requests"), "{message}");
     assert_eq!(till.check("nothing"), 4);
+    till.client.close();
+}
+
+/// Runs give back what they did not send, so waiting comes first when that can be enough.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_only_has_to_wait_is_told_so() {
+    let behaviour = Behaviour {
+        delay: 100,
+        ..Behaviour::default()
+    };
+    let mut till = Till::open(150, behaviour).await;
+    let going = till.client.ok(
+        "simulate",
+        with(small("First"), json!({"timeout_seconds": 0})),
+    );
+    let most = number(&going["estimate"]["max_calls"]);
+    let going = id(&going);
+    assert!(most < 150 && 150 < 2 * most, "{most}");
+    let next = id(&till.client.ok("create_simulation", small("Second")));
+    let large = with(small("Large"), json!({"population": {"size": 20}}));
+    let large = till.client.ok("create_simulation", large);
+    assert!(number(&large["estimate"]["max_calls"]) > 150);
+
+    let left = format!("{} of the 150", 150 - most);
+    let named = format!("“First” (`{going}`)");
+    let estimate = till.client.call("estimate_simulation", json!({"id": next}));
+    let facts = &estimate["structuredContent"];
+    assert_eq!(number(&facts["total_set_aside"]), most);
+    assert_eq!(number(&facts["total_left"]), 150 - most);
+    let refused = till.client.fail("run_simulation", json!({"id": next}));
+    for said in [&text(&estimate), &refused] {
+        for part in [&left, &format!("{most} "), "set aside", &named] {
+            assert!(said.contains(part), "{part} missing in {said}");
+        }
+        let wait = said.find("Wait with get_simulation").unwrap();
+        assert!(wait < said.find("ask the user to raise").unwrap(), "{said}");
+        // What was sent does not come back.
+        let (_, back) = said.split_once("At most ").unwrap();
+        let back: usize = back.split(' ').next().unwrap().parse().unwrap();
+        assert!(0 < back && back <= most, "{said}");
+        assert!(back < most || said == &text(&estimate), "{said}");
+    }
+    // Everything given back would not be enough for this one.
+    let about = json!({"id": large["id"]});
+    let estimate = till.client.call("estimate_simulation", about.clone());
+    let refused = till.client.fail("run_simulation", about);
+    for said in [&text(&estimate), &refused] {
+        assert!(said.contains("Ask the user to raise the limit"), "{said}");
+        assert!(!said.contains("Wait with"), "{said}");
+    }
+
+    till.behave(|now| now.delay = 0);
+    let done = json!({"id": going, "wait_seconds": 60});
+    assert_eq!(till.client.ok("get_simulation", done)["finished"], true);
+    till.client.ok("run_simulation", json!({"id": next}));
     till.client.close();
 }
 

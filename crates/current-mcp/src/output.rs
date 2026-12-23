@@ -191,13 +191,14 @@ pub(crate) struct Estimate {
     pub cost: Cost,
     /// Calls by step.
     pub breakdown: Map<String, Value>,
-    /// What `max_calls` may be for one run on this server.
+    /// Most `max_calls` of one run.
     pub run_limit: u32,
-    /// What is left of the requests this server may send in total.
+    /// Requests this server may still send in total.
     pub total_left: u32,
+    /// Requests set aside for runs going on.
+    pub total_set_aside: u32,
     /// Whether `max_calls` fits both.
     pub within_limits: bool,
-    /// People per segment.
     pub segments: Vec<SegmentSize>,
     /// What would keep it from running.
     pub problems: Vec<Problem>,

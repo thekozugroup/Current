@@ -198,7 +198,7 @@ pub(crate) fn definitions() -> Vec<Tool> {
         tool(
             "estimate_simulation",
             Read,
-            "What a run costs: calls (requests to the endpoint that are planned) and max_calls (the most it can send, with second questions after unclear answers), whether max_calls fits this server’s limits, people per segment, problems and warnings. Takes the id of a simulation or a setup that is not saved. Use it before a large run.",
+            "What a run costs: calls (planned requests to the endpoint) and max_calls (the most it can send, with second questions after unclear answers), whether max_calls fits this server’s limits, people per segment, problems and warnings. Takes an id or an unsaved setup. Use it before a large run.",
             schema::brief(takes::<i::Estimate>()),
         )
         .with_raw_output_schema(gives::<o::Estimate>()),
@@ -211,7 +211,7 @@ pub(crate) fn definitions() -> Vec<Tool> {
         tool(
             "simulate",
             Run,
-            "Create a simulation, run it and wait for the results, in one call. A population of simulated people reacts to the scenario and discusses it. Takes the arguments of create_simulation (its schema describes the nested ones) and timeout_seconds. Pass an idempotency_key: if the call times out in your client, the run goes on, and the same call with the same key returns it and does not pay twice. Without a key, find it with list_simulations. Returns id, status, finished, progress, error, estimate and usage, setup_warnings, summary (as in get_results, null until finished), next. Simulated reactions, not a forecast.",
+            "Create a simulation, run it and wait, in one call. A population of simulated people reacts to the scenario and discusses it. Takes the arguments of create_simulation (its schema describes the nested ones) and timeout_seconds. Pass an idempotency_key: if the call times out in your client, the run goes on, and the same call with the same key returns it and does not pay twice. Without a key, find it with list_simulations. Returns id, status, finished, progress, error, estimate and usage, setup_warnings, summary (as in get_results, null until finished), next. Simulated reactions, not a forecast.",
             schema::brief(schema::with::<i::Wait>(inputs::<i::Place, i::Setup>())),
         ),
         tool(

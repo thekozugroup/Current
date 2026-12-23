@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use current_core::ProviderProbe;
+use current_core::{ProviderProbe, providers::Gate};
 
 use super::{Context, Reply, blocking, reply, word};
 use crate::{
@@ -82,7 +82,7 @@ pub(super) async fn test_provider(
         .next("Wait for them to answer, then call the tool again."));
     };
     let (closing, cancelled) = (server.closing.clone(), context.ct.clone());
-    let (provider, tested, named) = blocking(server, move |server| {
+    let (provider, tested, named, stopped) = blocking(server, move |server| {
         let _permit = permit;
         let provider = find_provider(server, args.provider.as_deref())?;
         let probe = ProviderProbe {
@@ -98,10 +98,11 @@ pub(super) async fn test_provider(
                 biased;
                 () = closing.cancelled() => Err(is_closing()),
                 () = cancelled.cancelled() => Err(ToolError::new("The request was cancelled.")),
-                tested = server.core.test_provider_through(probe, Some(gate)) => Ok(tested?),
+                tested = server.core.test_provider_through(probe, Some(Arc::clone(&gate) as Arc<dyn Gate>)) => Ok(tested?),
             }
         })?;
-        Ok((provider, tested, named))
+        let stopped = (gate.refused()).then(|| server.ledger.after_stopped_test(&server.core));
+        Ok((provider, tested, named, stopped))
     })
     .await?;
     let (model, untrusted_model) = if named {
@@ -123,10 +124,13 @@ pub(super) async fn test_provider(
             if let Some(said) = &tested.remote_text {
                 text.push_str(&format!("\n\n{}", quoted([said])));
             }
-            text.push_str(&format!(
-                "\n\nNext: Tell the user. Only the user can change an endpoint, in the Current app under Settings or with `{}`.",
-                program::command("providers")
-            ));
+            let next = stopped.unwrap_or_else(|| {
+                format!(
+                    "Tell the user. Only the user can change an endpoint, in the Current app under Settings or with `{}`.",
+                    program::command("providers")
+                )
+            });
+            text.push_str(&format!("\n\nNext: {next}"));
         }
     }
     if let Some(warning) = &tested.warning {

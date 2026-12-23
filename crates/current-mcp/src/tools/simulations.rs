@@ -1,5 +1,10 @@
 //! Setting up simulations: list, create, change, duplicate and estimate.
 
+use std::{
+    hash::{BuildHasher, RandomState},
+    time::Duration,
+};
+
 use current_core::{
     ErrorCode, PostsRequest, Simulation, SimulationConfig, SimulationCreate, SimulationDuplicate,
     SimulationStatus, SimulationUpdate,
@@ -15,7 +20,9 @@ use super::{
 };
 use crate::{
     error::{ToolError, tool_field},
-    input, output,
+    input,
+    ledger::set_aside,
+    output,
     render::{self, clip, line, percent},
     server::Server,
 };
@@ -124,13 +131,7 @@ fn over_limit(server: &Server, estimate: &current_core::Estimate) -> Option<Stri
             "This run can send up to {most} requests to the endpoint and this server allows {limit} for one run, so it will refuse this one. Use fewer people or rounds, or ask the user to raise the limit."
         ));
     }
-    let left = server.ledger.left(&server.core);
-    (most > left).then(|| {
-        format!(
-            "This run can send up to {most} requests to the endpoint and {left} of the {} this server may send in total are left, so it will refuse this one. Ask the user to raise the limit.",
-            server.ledger.limits.total
-        )
-    })
+    server.ledger.shortage(&server.core, most)
 }
 
 /// The endpoint a saved setup names, when it still exists.
@@ -385,14 +386,24 @@ fn change_lines(changed: &[String]) -> String {
 }
 
 /// How often a change is applied again to a setup that somebody else changed meanwhile.
-const TRIES: usize = 3;
+const TRIES: usize = 5;
+
+/// A pause before another try, random so that calls that got in each other's way do not do
+/// it again: up to 10 ms after the first try and up to 10 ms more after each other one.
+fn pause(tried: u64) {
+    let random = RandomState::new().hash_one(tried);
+    std::thread::sleep(Duration::from_micros(random % (tried * 10_000)));
+}
 
 pub(super) fn update(
     server: &Server,
     target: &input::Target,
     changes: &input::Changes,
 ) -> Result<Reply, ToolError> {
-    for _ in 0..TRIES {
+    for tried in 0..TRIES {
+        if tried > 0 {
+            pause(tried as u64);
+        }
         if let Some(done) = try_update(server, target, changes)? {
             return Ok(done);
         }
@@ -611,12 +622,14 @@ pub(super) fn estimate(server: &Server, args: input::Estimate) -> Result<Reply, 
         _ => Map::new(),
     };
     let refusal = over_limit(server, &estimate);
+    let (total_left, total_set_aside) = server.ledger.left(&server.core);
     let result = output::Estimate {
         id,
         cost: cost(&estimate),
         breakdown,
         run_limit: server.ledger.limits.calls,
-        total_left: server.ledger.left(&server.core),
+        total_left,
+        total_set_aside,
         within_limits: refusal.is_none(),
         problems: problems(&estimate),
         segments: estimate
@@ -630,13 +643,14 @@ pub(super) fn estimate(server: &Server, args: input::Estimate) -> Result<Reply, 
         warnings: estimate.warnings,
     };
     let mut text = format!(
-        "{name} plans {} requests to the endpoint and can send up to {}, with second questions after unclear answers. Requests that fail and are repeated count too, and the run ends when it has sent that many. That is roughly {} tokens sent and {} received. Limits compare with the upper number: this server allows {} for one run and has {} left in total.",
+        "{name} plans {} requests to the endpoint and can send up to {}, with second questions after unclear answers. Requests that fail and are repeated count too, and the run ends when it has sent that many. That is roughly {} tokens sent and {} received. Limits compare with the upper number: this server allows {} for one run and has {} left in total{}.",
         result.cost.calls,
         result.cost.max_calls,
         result.cost.prompt_tokens,
         result.cost.completion_tokens,
         result.run_limit,
         result.total_left,
+        set_aside(result.total_set_aside),
     );
     if let Some(refusal) = refusal {
         text.push_str(&format!("\nWarning: {refusal}"));

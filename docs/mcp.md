@@ -246,8 +246,14 @@ requests fit. `estimate_simulation` shows both, the limits and whether the run f
   one ends.
 - `test_provider` runs twice at a time at most. More are refused at once.
 
-A refusal names the numbers and the option. An agent cannot raise a limit. You can, in
-your client's configuration, for example with `"args": ["--max-calls-per-run", "4000"]`.
+A refusal names the numbers and the option. When a run is refused only because of what is
+set aside for others, it names those runs and says to wait for them first, because they give
+back what they did not send.
+
+An agent that has only the MCP tools cannot raise a limit. You can, in your client's
+configuration, for example with `"args": ["--max-calls-per-run", "4000"]`. An agent that has
+a terminal of its own could start a server with other options, as it could
+[run other programs](#how-keys-are-handled).
 
 The limits count the runs of one server process, not those of the app or of a second
 client. If another program deletes, changes or restarts a run before the server has counted
@@ -320,7 +326,7 @@ Calls may come at the same time, also from several clients. Changes to one simul
 up, a run starts only with the setup that was checked, and two calls that name the same
 new space or `idempotency_key` end up with one. `revision` in a result goes up with every
 change. If a simulation keeps changing while `update_simulation` works, it gives up after
-three tries and says so.
+five tries, with a short random pause between them, and says so.
 
 Each tool returns a short Markdown text and the same facts as structured content. Shares
 in results are 0 to 1. Support means a stance above +0.2 on a scale from -1 to 1. The 95%

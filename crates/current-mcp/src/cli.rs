@@ -321,6 +321,37 @@ fn words(error: current_core::ApiError) -> String {
     fields.join(" ")
 }
 
+/// The engine speaks of the field for the key that the app has. Here a key comes with
+/// `--key-stdin`, and one that was typed into the command is in the shell's history.
+const KEY_FIELD: &str = "API key field";
+
+/// Why the engine refused a new endpoint, in the words of the command line.
+fn refusal(mut error: current_core::ApiError) -> String {
+    for field in &mut error.fields {
+        if field.message.contains(KEY_FIELD) {
+            let what = match field.field.as_str() {
+                "name" => "The value of --name looks like a key, not a name",
+                "baseUrl" => "Keys, passwords and parameters do not belong in --base-url",
+                "defaultModel" => "The value of --model looks like a key, not a model name",
+                "apiKeyEnv" => "The value of --key-env looks like a key, not a variable’s name",
+                _ => "What --header was given looks like a key in a place that is not kept secret",
+            };
+            field.message = format!(
+                "{what}, so nothing was saved. If it holds a key, that may now be in your shell’s history: consider revoking it. Use --key-stdin to save a key."
+            );
+        }
+    }
+    words(error)
+}
+
+/// A warning of the engine, in the words of the command line.
+fn warning(text: &str) -> String {
+    text.replace(
+        "enter it in the API key field instead",
+        "revoke it, remove the endpoint and add it again with --key-stdin",
+    )
+}
+
 fn perform(action: Action, data_dir: Option<PathBuf>) -> Result<Answer, String> {
     if action == Action::Help {
         return Ok(Answer {
@@ -458,8 +489,13 @@ fn add(core: &Core, new: New) -> Result<Answer, String> {
             api_key_env,
             timeout_secs: new.timeout,
         })
-        .map_err(words)?;
-    let mut warnings: Vec<String> = provider.warning.iter().cloned().collect();
+        .map_err(refusal)?;
+    let mut warnings: Vec<String> = provider
+        .warning
+        .as_deref()
+        .map(warning)
+        .into_iter()
+        .collect();
     if let (current_core::KeySource::None, Some(name)) =
         (provider.key_source, &provider.api_key_env)
     {
@@ -524,7 +560,8 @@ fn test(core: &Core, provider: &Provider) -> Result<Answer, String> {
         ),
         Some(error) => format!("“{}” did not work: {error}{quote}", provider.name),
     };
-    if let Some(warning) = &tested.warning {
+    let warning = tested.warning.as_deref().map(warning);
+    if let Some(warning) = &warning {
         text.push_str(&format!("\nWarning: {warning}"));
     }
     Ok(Answer {
@@ -533,7 +570,7 @@ fn test(core: &Core, provider: &Provider) -> Result<Answer, String> {
             "name": provider.name, "ok": tested.ok, "model": model,
             "untrusted_model": untrusted_model,
             "latency_ms": tested.latency_ms, "error": tested.error,
-            "untrusted_endpoint_text": said, "warning": tested.warning
+            "untrusted_endpoint_text": said, "warning": warning
         }),
         worked: tested.ok,
     })

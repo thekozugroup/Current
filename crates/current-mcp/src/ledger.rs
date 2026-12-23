@@ -7,7 +7,10 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use current_core::{
@@ -71,6 +74,25 @@ impl Book {
             .saturating_sub(self.reserved())
     }
 
+    /// The runs that are going on, by name and id, and how many requests they give back at
+    /// most: what is set aside for them and not sent yet.
+    fn going_on(&self, core: &Core) -> (String, u32) {
+        let mut back = 0_u32;
+        let mut names = Vec::with_capacity(self.going.len());
+        for (id, run) in &self.going {
+            let now = core.simulation(id).ok();
+            // While a run starts, the number is still that of the one before.
+            let sent = now
+                .as_ref()
+                .filter(|now| !run.starting && now.started_at == run.at)
+                .map_or(0, |now| now.usage.calls);
+            back = back.saturating_add(run.reserved.saturating_sub(sent));
+            let name = now.map(|now| now.name).unwrap_or_default();
+            names.push(format!("“{}” (`{id}`)", line(&name)));
+        }
+        (names.join(", "), back)
+    }
+
     /// Replaces what was set aside for runs that are over by what they sent.
     fn settle(&mut self, core: &Core) {
         let mut used = 0_u32;
@@ -109,9 +131,17 @@ pub(crate) struct Ledger {
 }
 
 /// Counts the requests of an endpoint test one by one, as far as the total allows.
-struct TestGate {
+pub(crate) struct TestGate {
     book: Arc<Mutex<Book>>,
     total: u32,
+    refused: AtomicBool,
+}
+
+impl TestGate {
+    /// Whether the test was stopped because nothing was left.
+    pub(crate) fn refused(&self) -> bool {
+        self.refused.load(Ordering::Relaxed)
+    }
 }
 
 impl std::fmt::Debug for TestGate {
@@ -124,6 +154,7 @@ impl Gate for TestGate {
     fn admit(&self) -> Result<(), String> {
         let mut book = self.book.lock().unwrap_or_else(PoisonError::into_inner);
         if book.left(self.total) == 0 {
+            self.refused.store(true, Ordering::Relaxed);
             return Err(format!(
                 "Nothing is left of the {} requests this server may send in total, so the test stopped.",
                 self.total
@@ -156,11 +187,50 @@ impl Ledger {
         self.book().settle(core);
     }
 
-    /// Requests the server may still send.
-    pub(crate) fn left(&self, core: &Core) -> u32 {
+    /// Requests the server may still send, and those set aside for runs that are going on.
+    pub(crate) fn left(&self, core: &Core) -> (u32, u32) {
         let mut book = self.book();
         book.settle(core);
-        book.left(self.limits.total)
+        (book.left(self.limits.total), book.reserved())
+    }
+
+    /// Why this server would refuse a run now because of the total, and what to do.
+    pub(crate) fn shortage(&self, core: &Core, most: u32) -> Option<String> {
+        let mut book = self.book();
+        book.settle(core);
+        let left = book.left(self.limits.total);
+        (most > left).then(|| {
+            format!(
+                "This run can send up to {most} requests to the endpoint and {left} of the {} this server may send in total are left{}, so it will refuse this one now. {}",
+                self.limits.total,
+                set_aside(book.reserved()),
+                self.advice(core, &book, most)
+            )
+        })
+    }
+
+    /// What to do when so many requests are not left: wait, if that can be enough.
+    fn advice(&self, core: &Core, book: &Book, needed: u32) -> String {
+        let raise = format!(
+            "the user to raise the limit with --max-total-calls or CURRENT_MCP_MAX_TOTAL_CALLS {ONLY_THE_USER}"
+        );
+        let (names, back) = book.going_on(core);
+        if needed > book.left(self.limits.total).saturating_add(back) {
+            return format!("Ask {raise}");
+        }
+        format!(
+            "Wait with get_simulation until these are over, then try again: {names}. At most {back} requests come back. The other way is to ask {raise}"
+        )
+    }
+
+    /// What to do after a test that stopped because nothing was left.
+    pub(crate) fn after_stopped_test(&self, core: &Core) -> String {
+        let mut book = self.book();
+        book.settle(core);
+        if book.left(self.limits.total) > 0 {
+            return "A run has given requests back since. Call test_provider again.".to_owned();
+        }
+        self.advice(core, &book, 1)
     }
 
     /// Whether a run is being started right now. Does not wait.
@@ -171,26 +241,33 @@ impl Ledger {
     }
 
     /// What an endpoint test asks before each of its requests. An error when nothing is left.
-    pub(crate) fn gate(&self, core: &Core) -> Result<Arc<dyn Gate>, ToolError> {
+    pub(crate) fn gate(&self, core: &Core) -> Result<Arc<TestGate>, ToolError> {
         let mut book = self.book();
         book.settle(core);
         if book.left(self.limits.total) == 0 {
-            return Err(self.used_up("No request was sent: a test needs at least 1", 0, &book));
+            return Err(self.used_up(
+                core,
+                &book,
+                "No request was sent: a test needs at least 1",
+                1,
+            ));
         }
         Ok(Arc::new(TestGate {
             book: Arc::clone(&self.book),
             total: self.limits.total,
+            refused: AtomicBool::new(false),
         }))
     }
 
-    fn used_up(&self, what: &str, left: u32, book: &Book) -> ToolError {
+    fn used_up(&self, core: &Core, book: &Book, what: &str, needed: u32) -> ToolError {
         ToolError::new(format!(
-            "{what}, and {left} of the {} requests this server may send to endpoints in total are left. {} were sent and {} are set aside for runs that are going on.",
+            "{what}, and {} of the {} requests this server may send to endpoints in total are left. {} were sent and {} are set aside for runs that are going on.",
+            book.left(self.limits.total),
             self.limits.total,
             book.used,
             book.reserved()
         ))
-        .next(format!("Ask the user to raise the limit with --max-total-calls or CURRENT_MCP_MAX_TOTAL_CALLS {ONLY_THE_USER}"))
+        .next(self.advice(core, book, needed))
     }
 
     /// Starts a run of the setup in `simulation`, and of no other one. Sets aside the most
@@ -204,7 +281,7 @@ impl Ledger {
     ) -> Result<RunState, ToolError> {
         let id = &simulation.id;
         let estimate = core.estimate(simulation.config.clone())?;
-        let (left, most) = {
+        let (shortage, most) = {
             let mut book = self.book();
             book.settle(core);
             if book.going.contains_key(id) {
@@ -214,6 +291,14 @@ impl Ledger {
                 return Err(self.too_many(core, &book));
             }
             let left = book.left(self.limits.total);
+            // Said with the numbers of this moment. The engine refuses the run.
+            let shortage = (estimate.max_calls > left).then(|| {
+                let what = format!(
+                    "Nothing was started: this run can send up to {} requests to the endpoint ({} planned)",
+                    estimate.max_calls, estimate.calls
+                );
+                self.used_up(core, &book, &what, estimate.max_calls)
+            });
             let most = estimate.max_calls.min(self.limits.calls).min(left);
             let run = Going {
                 at: None,
@@ -221,7 +306,7 @@ impl Ledger {
                 starting: true,
             };
             book.going.insert(id.clone(), run);
-            (left, most)
+            (shortage, most)
         };
         let started = core.start_run(&RunRequest {
             id: id.clone(),
@@ -249,14 +334,7 @@ impl Ledger {
                 ))
                 .next(format!("Either use fewer people or rounds, or ask the user to raise the limit with --max-calls-per-run or CURRENT_MCP_MAX_CALLS {ONLY_THE_USER}"))
             }
-            ErrorCode::OverLimit => self.used_up(
-                &format!(
-                    "Nothing was started: this run can send up to {} requests to the endpoint ({} planned)",
-                    estimate.max_calls, estimate.calls
-                ),
-                left,
-                &book,
-            ),
+            ErrorCode::OverLimit => shortage.unwrap_or_else(|| error.into()),
             ErrorCode::Conflict => {
                 drop(book);
                 match core.simulation(id).map(|now| now.status) {
@@ -273,21 +351,21 @@ impl Ledger {
     }
 
     fn too_many(&self, core: &Core, book: &Book) -> ToolError {
-        let going: Vec<String> = book
-            .going
-            .keys()
-            .map(|id| {
-                let name = core.simulation(id).map(|s| s.name).unwrap_or_default();
-                format!("“{}” (`{id}`)", line(&name))
-            })
-            .collect();
         ToolError::new(format!(
             "Nothing was started: {} of {} allowed runs are going on: {}.",
-            going.len(),
+            book.going.len(),
             self.limits.runs,
-            going.join(", ")
+            book.going_on(core).0
         ))
         .next(format!("Wait for one with get_simulation, or stop one with cancel_simulation. Only the user can raise the limit, with --max-concurrent-runs or CURRENT_MCP_MAX_RUNS {ONLY_THE_USER}"))
+    }
+}
+
+/// What to add to the number of requests that are left.
+pub(crate) fn set_aside(requests: u32) -> String {
+    match requests {
+        0 => String::new(),
+        _ => format!(", with {requests} more set aside for runs that are going on"),
     }
 }
 
