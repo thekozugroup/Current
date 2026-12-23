@@ -541,10 +541,18 @@ fn an_unusable_result_is_marked_and_never_clear() {
             (
                 &against,
                 bad,
-                "Do not use this comparison: the second run’s",
+                "Do not use this comparison: the second run’s result is not usable. The setups",
             ),
-            (bad, &against, "Do not use this comparison: the first run’s"),
-            (bad, bad, "Do not use this comparison: neither run’s"),
+            (
+                bad,
+                &against,
+                "Do not use this comparison: the first run’s result is not usable. The setups",
+            ),
+            (
+                bad,
+                bad,
+                "Do not use this comparison: neither run’s result is usable. The setups",
+            ),
         ] {
             let compared = compare((&setup, a), (&setup, b));
             assert!(!compared.support.clear && compared.chance_note.is_none());
@@ -656,48 +664,113 @@ fn a_comparison_covers_scales_and_names_the_rest() {
         (scale.a, scale.b, scale.delta),
         (Some(4.0), Some(7.0), Some(3.0))
     );
-    assert!(
-        scale.clear && scale.low > Some(0.0) && scale.high < Some(5.0),
-        "{scale:?}"
+    // Worked out by hand: 0.4 and 0.7 of the scale, 40 people each, no spread.
+    assert_eq!(
+        (scale.low, scale.high, scale.clear),
+        (Some(2.19), Some(3.44), true)
     );
     assert_eq!((scale.decimals, scale.prompt.as_str()), (1, "trust?"));
     // Support, two options and one scale.
     assert_eq!(found.differences, 4);
-    let chance = found.chance_note.unwrap();
-    assert!(chance.contains("Of the 4 differences here"), "{chance}");
-    assert!(found.note.ends_with(&chance));
-    use NotComparedReason as Why;
-    let named: Vec<_> = (found.not_compared.iter())
-        .map(|left| (left.prompt.as_str(), left.reason))
-        .collect();
+    let chance = "A clear difference is beyond chance among the people in these two runs. Whole runs vary too, so run each setup again to check. Of the 4 differences here, about 1 in 20 can look clear by chance.";
+    assert_eq!(found.chance_note.as_deref(), Some(chance));
     assert_eq!(
-        named,
-        [
-            ("why?", Why::Open),
-            ("kind?", Why::DifferentKind),
-            ("ends?", Why::DifferentScale),
-            ("first?", Why::OnlyInFirst),
-            ("second?", Why::OnlyInSecond),
-        ]
+        found.note,
+        format!(
+            "The setups are the same, so any difference shows how much results vary between runs. {chance}"
+        )
     );
+    use NotComparedReason as Why;
+    let named = |found: &Comparison| -> Vec<(String, Why, String)> {
+        (found.not_compared.iter())
+            .map(|left| (left.prompt.clone(), left.reason, left.message.clone()))
+            .collect()
+    };
+    let left_out =
+        |prompt: &str, reason, why: &str| (prompt.to_owned(), reason, format!("{why}: “{prompt}”"));
+    let open = left_out("why?", Why::Open, "Answers in free text are not compared");
     assert_eq!(
-        found.not_compared[3].message,
-        "Only the first run asks this question: “first?”"
+        named(&found),
+        [
+            open.clone(),
+            left_out(
+                "kind?",
+                Why::DifferentKind,
+                "The two runs ask for different kinds of answers to this question"
+            ),
+            left_out(
+                "ends?",
+                Why::DifferentScale,
+                "The two runs use different scales for this question"
+            ),
+            left_out(
+                "first?",
+                Why::OnlyInFirst,
+                "Only the first run asks this question"
+            ),
+            left_out(
+                "second?",
+                Why::OnlyInSecond,
+                "Only the second run asks this question"
+            ),
+        ]
     );
     // Without a final poll there is no answer to compare, and the questions do not vanish.
     let stopped = side(theirs.clone(), 7.0, SimulationStatus::Cancelled);
-    let found = compare((&setup, &b), (&setup, &stopped));
-    assert!(found.scales.is_empty() && found.decisions.is_empty());
-    let reasons: Vec<_> = found.not_compared.iter().map(|left| left.reason).collect();
-    let late = Why::NoFinalPoll;
-    assert_eq!(reasons, [late, late, Why::Open, late, late, late]);
+    let late = |prompt| {
+        left_out(
+            prompt,
+            Why::NoFinalPoll,
+            "A run without a final poll has no final answers to this question",
+        )
+    };
+    const END: &str = "the last round of discussion";
+    for (first, second, sources, which) in [
+        (&b, &stopped, ["its final poll", END], "second"),
+        (&stopped, &b, [END, "its final poll"], "first"),
+    ] {
+        let found = compare((&setup, first), (&setup, second));
+        assert!(found.scales.is_empty() && found.decisions.is_empty());
+        assert_eq!(
+            named(&found),
+            [
+                late("buy?"),
+                late("trust?"),
+                open.clone(),
+                late("kind?"),
+                late("ends?"),
+                late("second?"),
+            ]
+        );
+        assert_eq!(
+            found.note,
+            format!(
+                "The setups are the same, but these are not the final polls of two completed runs, so the difference does not show how much results vary between runs. The first run’s numbers come from {}, the second run’s from {}. The {which} run was not completed.",
+                sources[0], sources[1]
+            )
+        );
+    }
     // Options that only one side offers are left out, and that is said.
     let mut other = theirs;
     other[0].options.push("Later".into());
     let other = side(other, 7.0, DONE);
     let found = compare((&setup, &b), (&setup, &other));
-    assert_eq!(found.not_compared[0].reason, Why::DifferentOptions);
-    assert_eq!(found.decisions[0].options.len(), 2);
+    assert_eq!(
+        named(&found),
+        [
+            left_out(
+                "buy?",
+                Why::DifferentOptions,
+                "Only one run offers some options of this question"
+            ),
+            open,
+        ]
+    );
+    let shared = found.decisions[0].options.iter();
+    let shared: Vec<_> = shared
+        .map(|o| (o.option.as_str(), o.change.delta))
+        .collect();
+    assert_eq!(shared, [("Yes", Some(0.0)), ("No", Some(0.0))]);
     assert_eq!(found.scales[0].delta, Some(0.0));
     assert!(!found.scales[0].clear);
 }
@@ -709,10 +782,16 @@ fn a_shared_seed_is_said() {
     let r = run(&data(&[0.0; 4], &[1.0; 4]));
     let note = |a: &Simulation, b: &Simulation| compare((a, &r), (b, &r)).note;
     setup.config.seed = Some(7);
-    assert!(note(&setup, &setup).starts_with("The setups and seeds are the same"));
+    assert_eq!(
+        note(&setup, &setup),
+        "The setups and seeds are the same, so any difference shows how much results vary with the same mix of people. With another seed they can vary more."
+    );
     let mut other = setup.clone();
     other.config.seed = Some(8);
-    assert!(note(&setup, &other).starts_with("The setups are the same"));
+    assert_eq!(
+        note(&setup, &other),
+        "The setups are the same, so any difference shows how much results vary between runs."
+    );
 }
 
 fn with_outcomes() -> RunData {
@@ -1209,11 +1288,6 @@ fn compare_names_what_each_side_measured() {
         };
         compare((&setup, &side(a)), (&setup, &side(b))).note
     };
-    let varies = "any difference shows how much results vary";
-    assert_eq!(
-        note((Poll, Completed), (Poll, Completed)),
-        "The setups are the same, so any difference shows how much results vary between runs."
-    );
     let runs = [
         (Poll, Completed),
         (Poll, Cancelled),
@@ -1228,30 +1302,30 @@ fn compare_names_what_each_side_measured() {
     };
     for a in runs {
         for b in runs {
-            let text = note(a, b);
-            let both_final = a == (Poll, Completed) && b == (Poll, Completed);
-            assert_eq!(text.contains(varies), both_final, "{text}");
-            let named = a.0 != b.0 || a.0 != Poll;
-            assert_eq!(text.contains("numbers come from"), named, "{text}");
-            if named {
-                assert!(
-                    text.contains(name(a.0)) && text.contains(name(b.0)),
-                    "{text}"
-                );
+            let mut expected = if (a, b) == ((Poll, Completed), (Poll, Completed)) {
+                "The setups are the same, so any difference shows how much results vary between runs."
+            } else {
+                "The setups are the same, but these are not the final polls of two completed runs, so the difference does not show how much results vary between runs."
             }
-            if a.0 != b.0 {
-                let (first, second) = text.split_once("the second run’s from").unwrap();
-                assert!(
-                    first.contains(name(a.0)) && second.contains(name(b.0)),
-                    "{text}"
-                );
-            }
-            let incomplete = a.1 != Completed || b.1 != Completed;
-            assert_eq!(
-                text.contains("not completed") || text.contains("Neither run was"),
-                incomplete,
-                "{text}"
-            );
+            .to_owned();
+            expected += &match (a.0, b.0) {
+                (Poll, Poll) => String::new(),
+                (one, two) if one == two => {
+                    format!(" Both runs’ numbers come from {}.", name(one))
+                }
+                (one, two) => format!(
+                    " The first run’s numbers come from {}, the second run’s from {}.",
+                    name(one),
+                    name(two)
+                ),
+            };
+            expected += match (a.1 == Completed, b.1 == Completed) {
+                (true, true) => "",
+                (false, true) => " The first run was not completed.",
+                (true, false) => " The second run was not completed.",
+                (false, false) => " Neither run was completed.",
+            };
+            assert_eq!(note(a, b), expected);
         }
     }
     // A factor is no explanation when the sides were measured at different points.
@@ -1263,8 +1337,10 @@ fn compare_names_what_each_side_measured() {
     }];
     let polled = run(&data(&[0.0; 4], &[1.0; 4]));
     let first = run(&data(&[0.0; 4], &[]));
-    let text = compare((&setup, &polled), (&other, &first)).note;
-    assert!(text.contains("measured at different points"), "{text}");
+    assert_eq!(
+        compare((&setup, &polled), (&other, &first)).note,
+        "One factor differs, but the two sides were measured at different points, so the difference cannot be put down to it. The first run’s numbers come from its final poll, the second run’s from the first answers. A clear difference is beyond chance among the people in these two runs. Whole runs vary too, so run each setup again to check."
+    );
 }
 
 #[test]
@@ -1294,11 +1370,14 @@ fn decreases_can_be_clear() {
     few.push(1.0);
     let s = || crate::model::test_simulation();
     let down = compare((&s(), &one(&many)), (&s(), &one(&few)));
+    let sides = |found: &Comparison| (found.support.a.count, found.support.b.count);
+    assert_eq!((sides(&down), down.support.delta), ((9, 1), Some(-0.8)));
     assert!(
         down.support.clear && down.support.high < Some(0.0),
         "{down:?}"
     );
     let up = compare((&s(), &one(&few)), (&s(), &one(&many)));
+    assert_eq!((sides(&up), up.support.delta), ((1, 9), Some(0.8)));
     assert!(up.support.clear && up.support.low > Some(0.0), "{up:?}");
 }
 
@@ -1604,13 +1683,19 @@ fn nobodys_clear_answer_is_no_result() {
         ..Default::default()
     }];
     let clear = run(&split(5, 5, 0, 0));
-    for (theirs, side) in [(&clear, "one side"), (&r, "either side")] {
-        let note = compare((&setup, &r), (&other, theirs)).note;
-        assert!(!note.contains("could explain"), "{note}");
-        if r.final_source == theirs.final_source {
-            let expected = format!("no one took a clear position on {side}, so support cannot");
-            assert!(note.contains(&expected), "{note}");
-        }
+    for (theirs, expected) in [
+        (
+            &clear,
+            "Do not use this comparison: the first run’s result is not usable. One factor differs, but the two sides were measured at different points, so the difference cannot be put down to it. The first run’s numbers come from the last round of discussion, the second run’s from its final poll.",
+        ),
+        (
+            &r,
+            "Do not use this comparison: neither run’s result is usable. One factor differs, but no one took a clear position on either side, so support cannot be compared. Both runs’ numbers come from the last round of discussion.",
+        ),
+    ] {
+        let found = compare((&setup, &r), (&other, theirs));
+        assert_eq!(found.note, expected);
+        assert_eq!((found.support.delta, found.differences), (None, 0));
     }
 }
 
@@ -1769,7 +1854,10 @@ fn nothing_is_made_from_no_answers() {
         ..Default::default()
     }];
     let note = compare((&other, &run(&one)), (&s(), &r)).note;
-    assert!(note.contains("cannot be compared"), "{note}");
+    assert_eq!(
+        note,
+        "One factor differs, but no one took a clear position on one side, so support cannot be compared."
+    );
 }
 
 #[test]
@@ -2225,15 +2313,17 @@ fn a_comparison_with_a_side_in_doubt_claims_nothing() {
     };
     let whole = compare((&setup, &side(-1.0, 0)), (&other, &side(1.0, 2)));
     assert_eq!((whole.support.clear, whole.caveat), (true, None));
-    assert!(whole.note.contains("larger than chance"));
+    assert_eq!(whole.support.delta, Some(1.0));
+    const LARGER: &str = "One factor differs, and the difference in support is larger than chance among these people would explain.";
+    const CHANCE: &str = "A clear difference is beyond chance among the people in these two runs. Whole runs vary too, so run each setup again to check.";
+    assert_eq!(whole.note, format!("{LARGER} {CHANCE}"));
     for (a, b) in [(3, 0), (0, 3)] {
         let found = compare((&setup, &side(-1.0, a)), (&other, &side(1.0, b)));
         assert!(!found.support.clear);
         assert_eq!(found.caveat, Some(ComparisonCaveat::MissingAnswers));
-        assert!(
-            found.note.contains("cannot be called clear"),
-            "{}",
-            found.note
+        assert_eq!(
+            found.note,
+            "One factor differs, but the difference in support cannot be called clear. People without a clear answer could explain the difference in support."
         );
         let [mine, theirs] = [found.support_responses.a, found.support_responses.b];
         assert_eq!(
@@ -2241,28 +2331,67 @@ fn a_comparison_with_a_side_in_doubt_claims_nothing() {
             (a > 0, b > 0)
         );
     }
-    for (status, source) in [
-        (SimulationStatus::Cancelled, FinalSource::Poll),
-        (SimulationStatus::Completed, FinalSource::LastRound),
+    // A run that was stopped is named, whichever side it is on.
+    let polled = side(-1.0, 0);
+    let mut stopped = side(1.0, 0);
+    stopped.status = SimulationStatus::Cancelled;
+    let mut unpolled = side(1.0, 0);
+    unpolled.final_source = FinalSource::LastRound;
+    const APART: &str = "One factor differs, but the two sides were measured at different points, so the difference cannot be put down to it.";
+    const POLL: &str = "its final poll";
+    const ROUND: &str = "the last round of discussion";
+    let sources = |a: &str, b: &str| {
+        format!("{APART} The first run’s numbers come from {a}, the second run’s from {b}.")
+    };
+    for (a, b, delta, expected) in [
+        (
+            &polled,
+            &stopped,
+            1.0,
+            format!("{LARGER} The second run was not completed."),
+        ),
+        (
+            &stopped,
+            &polled,
+            -1.0,
+            format!("{LARGER} The first run was not completed."),
+        ),
+        (&polled, &unpolled, 1.0, sources(POLL, ROUND)),
+        (&unpolled, &polled, -1.0, sources(ROUND, POLL)),
     ] {
-        let mut stopped = side(1.0, 0);
-        (stopped.status, stopped.final_source) = (status, source);
-        let found = compare((&setup, &side(-1.0, 0)), (&other, &stopped));
+        let found = compare((&setup, a), (&other, b));
         assert_eq!(found.caveat, Some(ComparisonCaveat::PartialRun));
-        let found = compare((&setup, &stopped), (&other, &side(-1.0, 0)));
-        assert_eq!(found.caveat, Some(ComparisonCaveat::PartialRun));
+        assert_eq!(found.support.delta, Some(delta));
+        assert_eq!(found.note, format!("{expected} {CHANCE}"));
     }
 
     // Each decision has a verdict of its own.
     let sure = run(&split(30, 0, 0, 0));
     let unsure = run(&split(0, 26, 4, 0));
     let found = compare((&setup, &sure), (&other, &unsure));
-    let change = &found.decisions[0];
-    assert_eq!(change.caveat, Some(ComparisonCaveat::MissingAnswers));
-    assert!(change.options.iter().all(|option| !option.change.clear));
+    let changes = |found: &Comparison| -> Vec<(String, Option<f64>, bool)> {
+        let [decision] = &found.decisions[..] else {
+            panic!("{:?}", found.decisions)
+        };
+        assert_eq!(decision.prompt, "Buy?");
+        (decision.options.iter())
+            .map(|o| (o.option.clone(), o.change.delta, o.change.clear))
+            .collect()
+    };
+    let expected = |clear| {
+        [
+            ("Yes".to_owned(), Some(-1.0), clear),
+            ("No".to_owned(), Some(1.0), clear),
+        ]
+    };
+    assert_eq!(
+        found.decisions[0].caveat,
+        Some(ComparisonCaveat::MissingAnswers)
+    );
+    assert_eq!(changes(&found), expected(false));
     let found = compare((&setup, &sure), (&other, &run(&split(0, 30, 0, 0))));
     assert_eq!(found.decisions[0].caveat, None);
-    assert!(found.decisions[0].options[0].change.clear);
+    assert_eq!(changes(&found), expected(true));
 }
 
 #[test]
@@ -2355,9 +2484,12 @@ fn a_comparison_names_every_difference_the_missing_people_could_explain() {
     };
     let (unsure, sure) = (side(0, 20), side(20, 0));
     let doubt = " People without a clear answer could explain the difference in support and in the answers to “Buy?”";
-    for (a, b) in [(&unsure, &sure), (&sure, &unsure)] {
+    const UNCLEAR: &str =
+        "One factor differs, but the difference in support cannot be called clear.";
+    for (a, b, delta) in [(&unsure, &sure, -0.5), (&sure, &unsure, 0.5)] {
         let found = compare((&setup, a), (&other, b));
-        assert_eq!(found.support.delta.map(f64::abs), Some(0.5));
+        assert_eq!(found.support.delta, Some(delta));
+        assert_eq!(found.decisions[0].options[0].change.delta, Some(delta));
         let decision = &found.decisions[0];
         for (change, caveat) in [
             (&found.support, found.caveat),
@@ -2368,8 +2500,7 @@ fn a_comparison_names_every_difference_the_missing_people_could_explain() {
             assert!(!change.clear);
             assert_eq!(caveat, Some(ComparisonCaveat::MissingAnswers));
         }
-        assert!(found.note.contains(doubt), "{}", found.note);
-        assert!(!found.note.contains("larger than chance"));
+        assert_eq!(found.note, format!("{UNCLEAR}{doubt}"));
     }
 
     // Whatever else the note has to say.
@@ -2377,14 +2508,22 @@ fn a_comparison_names_every_difference_the_missing_people_could_explain() {
     far.config.question = "Something else?".into();
     let note =
         |a: (&crate::Simulation, &Results), b: (&crate::Simulation, &Results)| compare(a, b).note;
-    for text in [
+    assert_eq!(
         note((&setup, &unsure), (&setup, &sure)),
+        format!(
+            "The setups are the same, so any difference shows how much results vary between runs.{doubt}"
+        )
+    );
+    assert_eq!(
         note((&setup, &unsure), (&far, &sure)),
-    ] {
-        assert!(text.contains(doubt), "{text}");
-    }
-    let text = note((&setup, &sure), (&other, &sure));
-    assert!(!text.contains("could explain"), "{text}");
+        format!(
+            "More than the factors differ, so the factors alone do not explain the difference.{doubt}"
+        )
+    );
+    assert_eq!(
+        note((&setup, &sure), (&other, &sure)),
+        "One factor differs, and the difference in support is small enough to be chance."
+    );
 
     // Only what is in doubt is named, and nothing where there is no difference to explain.
     let mut positions = split(20, 20, 0, 0);
@@ -2396,10 +2535,9 @@ fn a_comparison_names_every_difference_the_missing_people_could_explain() {
         s.stance = None;
     }
     let nobody = run(&positions);
-    let text = note((&setup, &nobody), (&other, &unsure));
-    assert!(
-        text.contains("could explain the difference in the answers to “Buy?”"),
-        "{text}"
+    assert_eq!(
+        note((&setup, &nobody), (&other, &unsure)),
+        "One factor differs, but no one took a clear position on one side, so support cannot be compared. People without a clear answer could explain the difference in the answers to “Buy?”"
     );
     let mut answers = split(20, 20, 0, 0);
     for s in answers
@@ -2417,10 +2555,9 @@ fn a_comparison_names_every_difference_the_missing_people_could_explain() {
     {
         s.stance = None;
     }
-    let text = note((&setup, &run(&few)), (&other, &certain));
-    assert!(
-        text.contains("could explain the difference in support."),
-        "{text}"
+    assert_eq!(
+        note((&setup, &run(&few)), (&other, &certain)),
+        format!("{UNCLEAR} People without a clear answer could explain the difference in support.")
     );
 }
 

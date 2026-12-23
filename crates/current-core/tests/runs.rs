@@ -518,4 +518,8 @@ async fn the_same_seed_draws_the_same_people_and_links() {
     );
     assert_eq!(compared["otherDifferences"], json!([]));
     assert_eq!(compared["support"]["delta"], 0.0);
+    assert_eq!(
+        compared["note"],
+        "One factor differs, and the difference in support is small enough to be chance."
+    );
 }

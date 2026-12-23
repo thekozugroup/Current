@@ -84,11 +84,9 @@ async fn compare_never_calls_different_setups_the_same() {
     let same = lab
         .call("simulations/compare", json!({"a": a, "b": b}))
         .await;
-    assert!(
-        same["note"]
-            .as_str()
-            .unwrap()
-            .contains("The setups and seeds are the same")
+    assert_eq!(
+        same["note"],
+        "The setups and seeds are the same, so any difference shows how much results vary with the same mix of people. With another seed they can vary more."
     );
     assert_eq!(same["seeds"], json!({"a": 7, "b": 7}));
 
@@ -110,7 +108,11 @@ async fn compare_never_calls_different_setups_the_same() {
         json!(["Outcomes", "First answers asked twice"])
     );
     assert_eq!(other["seeds"], json!({"a": 7, "b": 8}));
-    assert!(!other["note"].as_str().unwrap().contains("the same"));
+    // The endpoint goes on answering "Go elsewhere", which this run does not offer.
+    assert_eq!(
+        other["note"],
+        "More than the factors differ, so the factors alone do not explain the difference. People without a clear answer could explain the difference in the answers to “What will you do?”"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

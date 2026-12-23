@@ -892,12 +892,10 @@ async fn a_comparison_says_when_the_missing_people_could_explain_it() {
     assert_eq!(choice["caveat"], "missingAnswers");
     assert_eq!(choice["options"][0]["change"]["delta"], -0.5);
     assert_eq!(choice["options"][0]["change"]["clear"], false);
-    let note = found["note"].as_str().unwrap();
-    assert!(
-        note.contains("People without a clear answer could explain the difference in support and in the answers to “What will you do?”"),
-        "{note}"
+    assert_eq!(
+        found["note"],
+        "One factor differs, but the difference in support cannot be called clear. Both runs’ numbers come from the first answers. People without a clear answer could explain the difference in support and in the answers to “What will you do?”"
     );
-    assert!(!note.contains("larger than chance"), "{note}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
