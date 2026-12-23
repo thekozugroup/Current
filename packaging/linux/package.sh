@@ -31,6 +31,7 @@ echo "::endgroup::"
 
 echo "::group::Complete and archive Current"
 cp "$mcp" LICENSE "$out/Current/"
+packaging/linux/complete.py "$out/Current" "$id"
 packaging/licenses/build.sh app "$out/Current/THIRD-PARTY-LICENSES.txt" "$arch-unknown-linux-gnu"
 # The Flatpak manifest reads this archive.
 tar -czf "$out/Current.tar.gz" --owner=0 --group=0 --numeric-owner -C "$out" Current
@@ -39,13 +40,21 @@ echo "::endgroup::"
 
 echo "::group::Build the Flatpak"
 manifest=$out/flatpak/$id.yml
+add_after() { # a command of the manifest, the command to put after it
+  sed -i "s|^\( *\)- $1\$|&\n\1- $2|" "$manifest"
+  grep -qF -e "- $2" "$manifest" || { echo "The Flatpak manifest has a new form: $manifest" >&2; exit 1; }
+}
 # Puts current-mcp on the sandbox's PATH: `flatpak run --command=current-mcp <id>`.
-if ! grep -q 'bin/current-mcp' "$manifest"; then
-  sed -i "s|^\( *\)- ln -s \.\./lib/$id/Current /app/bin/Current\$|&\n\1- ln -s ../lib/$id/current-mcp /app/bin/current-mcp|" "$manifest"
-  grep -q 'bin/current-mcp' "$manifest" || { echo "The Flatpak manifest has a new form: $manifest" >&2; exit 1; }
-fi
+add_after "ln -s \.\./lib/$id/Current /app/bin/Current" "ln -s ../lib/$id/current-mcp /app/bin/current-mcp"
+# Native Shell installs the icon in one size. These are the drawings for all of them.
+icon=share/icons/hicolor/256x256/apps/$id.png
+add_after "install -Dm644 .* /app/$icon" "rm -r /app/lib/$id/icons"
+add_after "install -Dm644 .* /app/$icon" "cp -r /app/lib/$id/icons/hicolor /app/share/icons/"
 cat "$manifest"
 flatpak-builder --force-clean --disable-rofiles-fuse --state-dir="$work/state" --repo="$work/repo" "$work/build" "$manifest"
+for file in assets/icon/hicolor/*.png; do
+  cmp "$file" "$work/build/files/share/icons/hicolor/$(basename "$file" .png)/apps/$id.png"
+done
 flatpak build-bundle --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo \
   "$work/repo" "$dist/Current-$version-linux-$arch.flatpak" "$id"
 echo "::endgroup::"
