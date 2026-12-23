@@ -8,7 +8,7 @@ Each model endpoint has a type, a base URL, a key if it needs one and the models
 2. Pick a preset, or pick **Custom endpoint** and choose the type.
 3. Check the base URL.
 4. Enter an API key, or the name of an environment variable that holds it.
-5. Choose a model. Current can ask the endpoint for its list, or you can type the model name.
+5. Choose a model. Current can ask the endpoint for its list, or you can type the model name. The list has the newest models first if the endpoint gives dates, and by name if not. It leaves out models that are clearly not for conversation, such as those for embeddings, speech, images and moderation. You can still type the name of one.
 6. Test the connection. Current sends one small request and shows how long it took or what the endpoint said.
 
 Presets contain no model names, because those change often.

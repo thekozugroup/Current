@@ -13,7 +13,7 @@ use super::*;
 use crate::{
     engine::{Live, Run, RunGate, estimate},
     model::{Population, SimulationConfig, SimulationStatus},
-    providers::{ChatReply, ChatRequest, Gate, ModelClient, Role},
+    providers::{ChatReply, ChatRequest, Gate, KeyCheck, ModelClient, Role},
     statement::Origin,
     storage::{RunStart, Store},
 };
@@ -83,6 +83,10 @@ impl ModelClient for Limited {
 
     fn models(&self) -> BoxFuture<'_, Result<Vec<String>, ProviderError>> {
         Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn check(&self) -> BoxFuture<'_, Result<KeyCheck, ProviderError>> {
+        Box::pin(async { Ok(KeyCheck::NoKey) })
     }
 }
 

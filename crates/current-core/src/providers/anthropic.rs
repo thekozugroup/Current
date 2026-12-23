@@ -8,9 +8,13 @@ use reqwest::{
 use serde_json::{Value, json};
 
 use super::{
-    ChatReply, ChatRequest, Endpoint, ModelClient, ProviderError, http, http::Http,
-    openai::model_ids,
+    ChatReply, ChatRequest, Endpoint, KeyCheck, ModelClient, ProviderError, catalog, http,
+    http::Http,
 };
+
+const MODELS: &str = "/v1/models?limit=1000";
+
+const KEY: &str = "x-api-key";
 
 /// Client for `POST /v1/messages`.
 pub(crate) struct AnthropicClient(Http);
@@ -21,10 +25,7 @@ impl AnthropicClient {
         let mut headers = HeaderMap::new();
         headers.insert("anthropic-version", HeaderValue::from_static("2023-06-01"));
         if let Some(key) = &endpoint.api_key {
-            headers.insert(
-                "x-api-key",
-                http::secret_value("the API key", key.expose())?,
-            );
+            headers.insert(KEY, http::secret_value("the API key", key.expose())?);
         }
         Http::new(endpoint, headers).map(Self)
     }
@@ -68,12 +69,13 @@ impl ModelClient for AnthropicClient {
 
     fn models(&self) -> BoxFuture<'_, Result<Vec<String>, ProviderError>> {
         Box::pin(async move {
-            let reply = self
-                .0
-                .send(Method::GET, "/v1/models?limit=1000", None)
-                .await?;
-            Ok(model_ids(&reply))
+            let reply = self.0.send(Method::GET, MODELS, None).await?;
+            Ok(catalog::for_conversation(&reply))
         })
+    }
+
+    fn check(&self) -> BoxFuture<'_, Result<KeyCheck, ProviderError>> {
+        Box::pin(self.0.check(MODELS, KEY))
     }
 }
 

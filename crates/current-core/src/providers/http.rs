@@ -12,7 +12,7 @@ use reqwest::{
 };
 use serde_json::Value;
 
-use super::{Endpoint, ProviderError, is_secret_header};
+use super::{Endpoint, KeyCheck, ProviderError, catalog, is_secret_header};
 use crate::{
     model::ProviderKind,
     secrets::Secret,
@@ -44,6 +44,8 @@ pub(super) struct Http {
     endpoint: Endpoint,
     headers: HeaderMap,
     quirks: Mutex<Quirks>,
+    /// Route that answers only to a valid key, where the list of models is open to anyone.
+    key_route: Option<&'static str>,
 }
 
 /// How requests are sent to this address.
@@ -86,6 +88,7 @@ impl Http {
             endpoint,
             headers,
             quirks: Mutex::new(Quirks::default()),
+            key_route: (url.host_str() == Some("openrouter.ai")).then_some("/key"),
         })
     }
 
@@ -137,6 +140,43 @@ impl Http {
             tokio::time::sleep(wait.min(policy.max_delay)).await;
             attempt += 1;
         }
+    }
+
+    /// Checks the address and the key by asking for the list of models.
+    pub(super) async fn check(
+        &self,
+        models: &str,
+        key_header: &str,
+    ) -> Result<KeyCheck, ProviderError> {
+        let has_key = self.endpoint.api_key.is_some();
+        if let Some(route) = self.key_route.filter(|_| has_key) {
+            self.send(Method::GET, route, None).await?;
+            return Ok(KeyCheck::Accepted);
+        }
+        let reply = self.send(Method::GET, models, None).await?;
+        if !catalog::is_list(&reply) {
+            return Err(ProviderError::BadReply {
+                detail: "It was not a list of models. Check the base URL.".to_owned(),
+            });
+        }
+        if !has_key {
+            return Ok(KeyCheck::NoKey);
+        }
+        // Many servers show the list to anyone. Only a refusal without the key says that the
+        // key was looked at.
+        let mut headers = self.headers.clone();
+        headers.remove(key_header);
+        let nobody = Self {
+            client: self.client.clone(),
+            endpoint: self.endpoint.clone(),
+            headers,
+            quirks: Mutex::new(Quirks::default()),
+            key_route: None,
+        };
+        Ok(match nobody.send(Method::GET, models, None).await {
+            Err(ProviderError::Auth { .. } | ProviderError::Rejected { .. }) => KeyCheck::Accepted,
+            _ => KeyCheck::NotChecked,
+        })
     }
 
     async fn send_once(
@@ -676,6 +716,11 @@ mod tests {
         },
     };
 
+    use reqwest::header::AUTHORIZATION;
+    use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate, matchers::any};
+
+    use crate::providers::{RetryPolicy, connect};
+
     /// Speaks just enough HTTP/2 to refuse every request, and counts them.
     fn refuse_streams(mut stream: TcpStream, requests: &AtomicU32) -> std::io::Result<()> {
         const HEADERS: u8 = 1;
@@ -720,6 +765,120 @@ mod tests {
         let sent = client.post(url).json(&json!({"a": 1})).send().await;
         assert!(sent.is_err());
         assert_eq!(requests.load(Ordering::SeqCst), 1);
+    }
+
+    const GOOD: &str = "good-key";
+
+    /// Lists its models to anyone if `open`, and answers a wrong key with 401 otherwise.
+    struct Lister {
+        open: bool,
+        list: Value,
+    }
+
+    impl Respond for Lister {
+        fn respond(&self, request: &Request) -> ResponseTemplate {
+            let given = ["authorization", "x-api-key"]
+                .iter()
+                .find_map(|name| request.headers.get(*name)?.to_str().ok());
+            let known = given.is_some_and(|key| key.trim_start_matches("Bearer ") == GOOD);
+            let path = request.url.path();
+            if path.ends_with("/models") && (self.open || known) {
+                ResponseTemplate::new(200).set_body_json(&self.list)
+            } else if path.ends_with("/key") && known {
+                ResponseTemplate::new(200).set_body_json(json!({"data": {}}))
+            } else {
+                ResponseTemplate::new(401)
+            }
+        }
+    }
+
+    async fn lister(open: bool, list: Value) -> MockServer {
+        let server = MockServer::start().await;
+        Mock::given(any())
+            .respond_with(Lister { open, list })
+            .mount(&server)
+            .await;
+        server
+    }
+
+    fn quick(kind: ProviderKind, base_url: String, key: Option<&str>) -> Endpoint {
+        Endpoint {
+            kind,
+            base_url,
+            api_key: key.map(Secret::new),
+            headers: [("X-Team".to_owned(), Secret::new("cafe"))].into(),
+            timeout: Duration::from_secs(20),
+            retry: RetryPolicy {
+                attempts: 1,
+                ..RetryPolicy::default()
+            },
+            gate: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_check_looks_at_the_key_and_asks_no_model() {
+        for kind in [ProviderKind::Openai, ProviderKind::Anthropic] {
+            for (open, key, expected) in [
+                (false, Some(GOOD), Some(KeyCheck::Accepted)),
+                (false, Some("wrong"), None),
+                (false, None, None),
+                (true, Some(GOOD), Some(KeyCheck::NotChecked)),
+                (true, Some("wrong"), Some(KeyCheck::NotChecked)),
+                (true, None, Some(KeyCheck::NoKey)),
+            ] {
+                let server = lister(open, json!({"data": []})).await;
+                let found = connect(quick(kind, server.uri(), key))
+                    .unwrap()
+                    .check()
+                    .await;
+                match (expected, found) {
+                    (Some(expected), Ok(found)) => assert_eq!(found, expected, "{open} {key:?}"),
+                    (None, Err(ProviderError::Auth { .. })) => {}
+                    (_, found) => panic!("{kind:?} {open} {key:?}: {found:?}"),
+                }
+                let requests = server.received_requests().await.unwrap();
+                for request in requests {
+                    assert_eq!(request.method.as_str(), "GET");
+                    assert_eq!(request.headers["x-team"], "cafe");
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_is_no_list_is_not_the_right_address() {
+        let server = lister(true, json!({"status": "running"})).await;
+        let client = connect(quick(ProviderKind::Openai, server.uri(), None)).unwrap();
+        assert_eq!(
+            client.check().await.unwrap_err().to_string(),
+            "The endpoint sent a reply Current could not read. It was not a list of models. Check the base URL."
+        );
+    }
+
+    /// OpenRouter lists its models to anyone, also with a wrong key.
+    #[tokio::test]
+    async fn an_open_list_with_a_route_for_the_key_is_asked_there() {
+        let http = |url: &str, key: &str| {
+            let endpoint = quick(ProviderKind::Openai, url.to_owned(), Some(key));
+            let bearer = secret_value("the API key", &format!("Bearer {key}")).unwrap();
+            Http::new(endpoint, [(AUTHORIZATION, bearer)].into_iter().collect()).unwrap()
+        };
+        assert_eq!(
+            http("https://openrouter.ai/api/v1", GOOD).key_route,
+            Some("/key")
+        );
+        assert_eq!(http("https://api.example.com/v1", GOOD).key_route, None);
+        let server = lister(true, json!({"data": []})).await;
+        for (key, accepted) in [(GOOD, true), ("wrong", false)] {
+            let mut http = http(&server.uri(), key);
+            http.key_route = Some("/key");
+            match http.check("/models", AUTHORIZATION.as_str()).await {
+                Ok(KeyCheck::Accepted) if accepted => {}
+                Err(ProviderError::Auth { .. }) if !accepted => {}
+                found => panic!("{key}: {found:?}"),
+            }
+        }
     }
 
     #[test]

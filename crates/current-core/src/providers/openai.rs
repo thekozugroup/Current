@@ -7,7 +7,12 @@ use reqwest::{
 };
 use serde_json::{Value, json};
 
-use super::{ChatReply, ChatRequest, Endpoint, ModelClient, ProviderError, http, http::Http};
+use super::{
+    ChatReply, ChatRequest, Endpoint, KeyCheck, ModelClient, ProviderError, catalog, http,
+    http::Http,
+};
+
+const MODELS: &str = "/models";
 
 /// Client for any endpoint with `/chat/completions` and, ideally, `/models`.
 pub(crate) struct OpenAiClient(Http);
@@ -65,32 +70,15 @@ impl ModelClient for OpenAiClient {
     }
 
     fn models(&self) -> BoxFuture<'_, Result<Vec<String>, ProviderError>> {
-        Box::pin(async move { Ok(model_ids(&self.0.send(Method::GET, "/models", None).await?)) })
-    }
-}
-
-/// Reads ids from `{data: [...]}`, `{models: [...]}` or a bare array.
-pub(super) fn model_ids(reply: &Value) -> Vec<String> {
-    let list = reply
-        .get("data")
-        .or_else(|| reply.get("models"))
-        .unwrap_or(reply);
-    let mut ids: Vec<String> = list
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|item| {
-            item.as_str().or_else(|| {
-                ["id", "name", "model"]
-                    .iter()
-                    .find_map(|key| item[*key].as_str())
-            })
+        Box::pin(async move {
+            let reply = self.0.send(Method::GET, MODELS, None).await?;
+            Ok(catalog::for_conversation(&reply))
         })
-        .map(str::to_owned)
-        .collect();
-    ids.sort_unstable();
-    ids.dedup();
-    ids
+    }
+
+    fn check(&self) -> BoxFuture<'_, Result<KeyCheck, ProviderError>> {
+        Box::pin(self.0.check(MODELS, AUTHORIZATION.as_str()))
+    }
 }
 
 fn parse_reply(reply: &Value) -> Result<ChatReply, ProviderError> {
@@ -185,16 +173,5 @@ mod tests {
             parse_reply(&json!({"choices": [{"message": {"refusal": "No."}}]})),
             Err(ProviderError::Refused { .. })
         ));
-    }
-
-    #[test]
-    fn model_lists_come_in_three_shapes() {
-        assert_eq!(
-            model_ids(&json!({"data": [{"id": "b"}, {"id": "a"}]})),
-            ["a", "b"]
-        );
-        assert_eq!(model_ids(&json!({"models": [{"name": "x"}]})), ["x"]);
-        assert_eq!(model_ids(&json!(["y"])), ["y"]);
-        assert!(model_ids(&json!({"object": "list"})).is_empty());
     }
 }

@@ -6,6 +6,7 @@
 //! fallback live in the shared HTTP layer so both behave the same way.
 
 mod anthropic;
+mod catalog;
 mod http;
 pub(crate) mod json;
 mod lenient;
@@ -303,6 +304,18 @@ impl ChatReply {
     }
 }
 
+/// What a check without a model found out about the key.
+#[allow(dead_code)] // As `ModelClient::check`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KeyCheck {
+    /// There is no key to check.
+    NoKey,
+    /// The endpoint accepts this key and turns away a request without one.
+    Accepted,
+    /// The endpoint answers whether or not there is a key, so a wrong one goes unnoticed.
+    NotChecked,
+}
+
 /// A model endpoint.
 pub(crate) trait ModelClient: Send + Sync {
     /// Sends one request, retrying as the policy allows.
@@ -311,8 +324,14 @@ pub(crate) trait ModelClient: Send + Sync {
         request: &'a ChatRequest,
     ) -> BoxFuture<'a, Result<ChatReply, ProviderError>>;
 
-    /// Lists model ids. Fails with `NotFound` when the endpoint has no such route.
+    /// Lists the models that can hold a conversation, the newest first where the endpoint
+    /// gives dates. Fails with `NotFound` when the endpoint has no such route.
     fn models(&self) -> BoxFuture<'_, Result<Vec<String>, ProviderError>>;
+
+    /// Checks the address and the key without a request to a model. Fails with `NotFound`
+    /// when the endpoint does not list its models.
+    #[allow(dead_code)] // The connection test is its only caller, see `Core::test_provider`.
+    fn check(&self) -> BoxFuture<'_, Result<KeyCheck, ProviderError>>;
 }
 
 /// Builds the client for an endpoint.
