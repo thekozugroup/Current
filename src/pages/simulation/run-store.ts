@@ -98,12 +98,12 @@ export function createRunStore(id: string): RunStore {
         graphNeeded ? request("simulations/graph", { id }) : null,
       ]);
       if (closed || read !== current) return;
-      const { status, progress, usage, headline, remoteText } = nextSimulation;
+      const { status, progress, usage, headline, remoteText, revision } = nextSimulation;
       batch(() => {
         simulation.set(nextSimulation);
         results.set(nextResults);
         if (nextGraph) graph.set(nextGraph);
-        openRun.set({ id, status, progress, usage, headline, error: nextSimulation.error, remoteText });
+        openRun.set({ id, status, progress, usage, headline, error: nextSimulation.error, remoteText, revision });
         error.set(null);
       });
       if (status === "running") follow(read);

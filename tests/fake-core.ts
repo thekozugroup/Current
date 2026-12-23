@@ -287,8 +287,9 @@ export function fakeCore({ endpoints = 0, library = false }: Scenario = {}): Tra
     const saved = id ? found(providers, id, "provider") : undefined;
     return draft ? provider(draft, saved) : saved!;
   };
-  const runState = ({ id, status, progress: at, usage, headline, error, remoteText }: Simulation): RunState => ({
+  const runState = ({ id, status, progress: at, usage, headline, error, remoteText, revision }: Simulation): RunState => ({
     id,
+    revision,
     status,
     progress: at,
     usage,
