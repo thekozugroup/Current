@@ -870,7 +870,7 @@ export type PostView = {
 export type PostsRequest = {
   /** Simulation id. */
   id: string;
-  /** Only this round. 0 is the first reactions. */
+  /** Only this round. 0 is the first answers. */
   round?: number | null;
   /** Only this author. */
   agentId?: string | null;

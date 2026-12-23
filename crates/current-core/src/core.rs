@@ -1348,7 +1348,7 @@ fn apply(
         check.require(
             keys::find_in_url(&provider.base_url) != Some(Look::Known),
             "baseUrl",
-            "There is a key in this URL. Take it out and enter it in the API key field, where it is kept out of the database.",
+            "There is a key in this URL. Take it out and enter it in the API key field.",
         );
     }
     if let Some(model) = draft.default_model {

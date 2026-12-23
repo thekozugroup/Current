@@ -362,7 +362,7 @@ pub(crate) struct GetResults {
 pub(crate) struct Transcript {
     /// Simulation id.
     pub id: String,
-    /// Only this round. 0 is the first reactions.
+    /// Only this round. 0 is the first answers.
     #[schemars(range(max = limits::ROUNDS))]
     pub round: Option<u32>,
     /// Only posts by this person, by exact name.

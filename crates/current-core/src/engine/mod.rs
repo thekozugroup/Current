@@ -634,8 +634,8 @@ impl Run {
         ask_open: bool,
     ) -> Step<()> {
         let (phase, message) = match stage {
-            Stage::Baseline => (Phase::Baseline, "Collecting first reactions"),
-            Stage::Stability => (Phase::Stability, "Asking again to check stability"),
+            Stage::Baseline => (Phase::Baseline, "Collecting first answers"),
+            Stage::Stability => (Phase::Stability, "Asking everyone again"),
             Stage::Round | Stage::Final => (Phase::Final, "Taking the final poll"),
         };
         self.begin(phase, society.agents.len(), message)?;

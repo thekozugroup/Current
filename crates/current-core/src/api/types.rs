@@ -453,7 +453,7 @@ pub struct Graph {
 pub struct PostsRequest {
     /// Simulation id.
     pub id: String,
-    /// Only this round. 0 is the first reactions.
+    /// Only this round. 0 is the first answers.
     pub round: Option<u32>,
     /// Only this author.
     pub agent_id: Option<String>,
