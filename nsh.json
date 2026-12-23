@@ -65,7 +65,7 @@
       "en-US": {
         "subtitle": "Run simulations of people and opinion",
         "description": "Current asks a population of simulated people your question, lets them react to each other over several rounds, and measures what they decide and why.\n\nIt works with any OpenAI-compatible or Anthropic endpoint, including models on your own machine.",
-        "keywords": "simulation,agents,opinion,survey"
+        "keywords": "simulation,opinion,survey"
       }
     },
     "linux": {

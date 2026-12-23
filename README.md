@@ -70,31 +70,7 @@ The formulas are in [docs/metrics.md](docs/metrics.md).
 
 ## Install
 
-Download the file for your system, and `SHA256SUMS`, from the [Releases page](https://github.com/thekozugroup/Current/releases).
-
-### Check the download
-
-The builds have no Apple or Windows certificate, so check the file against `SHA256SUMS` before you open it. Run the command in the folder that holds both files.
-
-| System | Command |
-| --- | --- |
-| macOS | `shasum -a 256 --check --ignore-missing SHA256SUMS` |
-| Linux | `sha256sum --check --ignore-missing SHA256SUMS` |
-
-Your file should be listed with `OK`. On Windows, run these in PowerShell with the name of your file, and check that the two long values match (capital letters do not matter):
-
-```powershell
-Get-FileHash .\Current-<version>-windows-x64-setup.exe
-Select-String "windows-x64-setup.exe" .\SHA256SUMS
-```
-
-A match means the file is the one in the release. It does not show who built it.
-
-A release also carries a signed statement of where its files were built. To check it, run this with the [GitHub CLI](https://cli.github.com):
-
-```sh
-gh attestation verify <file> --repo thekozugroup/Current
-```
+Download the file for your system, and `SHA256SUMS`, from the [Releases page](https://github.com/thekozugroup/Current/releases). Before you open the file, [check the download](#check-the-download).
 
 ### macOS
 
@@ -121,6 +97,8 @@ Current needs Windows 10 (version 1809 or later) or Windows 11.
 2. Run it. If Windows shows “Windows protected your PC”, click **More info**, then **Run anyway**.
 3. After installing, start Current from the Start menu.
 
+The Windows downloads are for x64 processors. No Arm version is built or tested.
+
 ### Linux
 
 The Flatpak is for 64-bit Intel and AMD processors and works on any distribution with Flatpak.
@@ -141,6 +119,50 @@ Without Flatpak, use `Current-<version>-linux-x86_64.tar.gz`. It needs GTK 4.14,
 ```sh
 tar -xzf Current-<version>-linux-x86_64.tar.gz
 ./Current/Current
+```
+
+## Add an endpoint
+
+Current needs a model to run a simulation. To look around first, choose **Load sample space** on the first screen. The sample is written by hand and needs no key.
+
+1. Choose **Add endpoint…** on the first screen, or in **Settings**.
+2. Under **Service**, choose a service (OpenAI, Anthropic, OpenRouter, Ollama, LM Studio and others) or a custom endpoint with your own base URL.
+3. Enter an API key if the endpoint needs one and choose a default model. Choose **Test connection**, then **Add endpoint**.
+
+A run makes many model calls, and a paid endpoint charges for them. [docs/providers.md](docs/providers.md) covers each endpoint and where keys are stored.
+
+## Run your first simulation
+
+1. Choose **New simulation**, on the first screen or in the sidebar.
+2. Under **What do you want to find out?**, write your question, for example “How will members react if the co-op raises its annual fee from $40 to $55?” **Background (optional)** and **Factors (optional)** can stay empty.
+3. Check **Model**. A simulation starts with 24 people and 6 rounds, which you can change under **People** and **Discussion**.
+4. Read the estimate of model calls at the bottom, then choose **Run**. **Overview** shows the progress, and **Stop** ends the run after you confirm.
+5. When the run finishes, read the results on **Overview**: start with **Report** and **Support**, then check **Checks** for anything that limits them. Open **Simulation** and select a person to read what they said.
+
+To keep a copy, use **Export** for a Markdown report or the data as JSON. To compare two finished simulations, open their space.
+
+## Check the download
+
+The builds have no Apple or Windows certificate, so check the file against `SHA256SUMS` before you open it. Run the command in the folder that holds both files.
+
+| System | Command |
+| --- | --- |
+| macOS | `shasum -a 256 --check --ignore-missing SHA256SUMS` |
+| Linux | `sha256sum --check --ignore-missing SHA256SUMS` |
+
+Your file should be listed with `OK`. On Windows, run these in PowerShell with the name of your file, and check that the two long values match (capital letters do not matter):
+
+```powershell
+Get-FileHash .\Current-<version>-windows-x64-setup.exe
+Select-String "windows-x64-setup.exe" .\SHA256SUMS
+```
+
+A match means the file is the one in the release. It does not show who built it.
+
+A release also carries a signed statement of where its files were built. To check it, run this with the [GitHub CLI](https://cli.github.com):
+
+```sh
+gh attestation verify <file> --repo thekozugroup/Current
 ```
 
 ## Update
@@ -183,26 +205,6 @@ The first folder in each row holds the database, its backups and `secrets.json` 
 - If you set `CURRENT_DATA_DIR` or `--data-dir`, delete that data folder too.
 - Delete any separate copy of `current-mcp` and its entry in your MCP client’s settings.
 - To make sure a key can no longer be used, revoke it with the service that issued it.
-
-## Add an endpoint
-
-Current needs a model to run a simulation. To look around first, choose **Load sample space** on the first screen. The sample is written by hand and needs no key.
-
-1. Choose **Add endpoint…** on the first screen, or in **Settings**.
-2. Under **Start from**, choose a service (OpenAI, Anthropic, OpenRouter, Ollama, LM Studio and others) or a custom endpoint with your own base URL.
-3. Enter an API key if the endpoint needs one and choose a default model. Choose **Test connection**, then **Add endpoint**.
-
-A run makes many model calls, and a paid endpoint charges for them. [docs/providers.md](docs/providers.md) covers each endpoint and where keys are stored.
-
-## Run your first simulation
-
-1. Choose **New simulation**, on the first screen or in the sidebar.
-2. Under **What do you want to find out?**, write your question, for example “How will members react if the co-op raises its annual fee from $40 to $55?” **Background** and factors are optional.
-3. Check **Model**. A simulation starts with 24 people and 6 rounds, which you can change under **People** and **Discussion**.
-4. Read the estimate of model calls at the bottom, then choose **Run**. **Overview** shows the progress, and **Stop** ends the run.
-5. When the run finishes, read the results on **Overview**: start with **Support**, then check **Checks** for anything that limits them. Open **Simulation** and select a person to read what they said.
-
-To keep a copy, use **Export** for a Markdown report or the data as JSON. To compare two finished simulations, open their space.
 
 ## Use it from an agent
 

@@ -18,5 +18,14 @@ All notable changes to this project are documented here. The format is based on 
 - An estimate of model calls before a run.
 - A sample space that works without an API key.
 - `current-mcp`, an MCP server that shares data with the app, with limits on runs and on requests to your endpoint.
+- Text that follows the system’s text size, and a **Text size** setting on macOS.
+- A question before quitting while a run started in the app is still going.
+- A question before stopping a run.
+- A question before a saved key or header goes to a new host.
+- A connection test that works without a model.
+- Comparison of two runs with intervals and plain words.
+- The report at the top of the **Overview** tab.
+- A notice above the numbers when a result must not be used.
+- Marks in `list_simulations` on results that must not be used.
 
 [Unreleased]: https://github.com/thekozugroup/Current/commits/main

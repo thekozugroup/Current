@@ -4,16 +4,18 @@ Each model endpoint has a type, a base URL, a key if it needs one and the models
 
 ## Add an endpoint
 
-1. Open **Settings** and add an endpoint.
-2. Pick a preset, or pick **Custom endpoint** and choose the type.
-3. Check the base URL.
-4. Enter an API key, or the name of an environment variable that holds it.
-5. Choose a model. Current can ask the endpoint for its list, or you can type the model name. The list has the newest models first if the endpoint gives dates, and by name if not. It leaves out models that are clearly not for conversation, such as those for embeddings, speech, images and moderation. You can still type the name of one.
-6. Test the connection. Current asks the model for one word and shows how long it took or what the endpoint said. Without a model it checks only the address and the key. Some endpoints list their models to anyone; Current then says that the key was not checked.
+1. Open **Settings** and, under **Endpoints**, choose **Add endpoint…**.
+2. Under **Service**, choose a service or **Custom endpoint**.
+3. For a custom endpoint, choose the **API format** and enter the **Base URL**. A known service fills these in. You can change them, and its **Name**, under **Advanced**.
+4. Enter the **API key** if the endpoint needs one. For a service that needs none, the field is under **Advanced**. To use an environment variable instead, fill in **Read the key from an environment variable**, also under **Advanced**.
+5. Choose a **Default model**. Current can ask the endpoint for its list, with **Fetch models**, or you can type the model name. The list has the newest models first if the endpoint gives dates, and by name if not. It leaves out models that are clearly not for conversation, such as those for embeddings, speech, images and moderation. You can still type the name of one.
+6. For a custom endpoint, enter a **Name**.
+7. Choose **Test connection**. Current asks the model for one word and shows how long it took or what the endpoint said. Without a model it checks only the address and the key. Some endpoints list their models to anyone; Current then says that the key was not checked.
+8. Choose **Add endpoint**.
 
 You can save an endpoint without a test or a model. Current shows what is missing until you add it.
 
-Presets contain no model names, because those change often.
+The list of services names no models, because those change often.
 
 ## Endpoint types
 
@@ -24,9 +26,9 @@ Presets contain no model names, because those change often.
 
 Without a key, Current sends no key header. If you paste a full route such as `.../chat/completions` or `.../v1/messages` as the base URL, Current removes the route. Keys and query parameters are not accepted inside the URL.
 
-## Presets
+## Services
 
-| Preset | Type | Base URL | Environment variable often used | Keys or download |
+| Service | Type | Base URL | Environment variable often used | Keys or download |
 | --- | --- | --- | --- | --- |
 | OpenAI | OpenAI-compatible | `https://api.openai.com/v1` | `OPENAI_API_KEY` | [API keys](https://platform.openai.com/api-keys) |
 | Anthropic | Anthropic | `https://api.anthropic.com` | `ANTHROPIC_API_KEY` | [API keys](https://platform.claude.com/settings/keys) |
@@ -44,31 +46,31 @@ Without a key, Current sends no key header. If you paste a full route such as `.
 
 ### OpenAI
 
-Pick the **OpenAI** preset, paste a key and choose a model from the list. If a model wants `max_completion_tokens` in place of `max_tokens`, or does not accept a temperature, Current notices from the error and sends the request again without the problem.
+Under **Service**, choose **OpenAI**. Paste a key and choose a model from the list. If a model wants `max_completion_tokens` in place of `max_tokens`, or does not accept a temperature, Current notices from the error and sends the request again without the problem.
 
 ### Anthropic
 
-Pick the **Anthropic** preset. The base URL has no `/v1` at the end. Current sends the header `anthropic-version: 2023-06-01`, asks for low effort and limits temperature to 1, and drops either setting if the model rejects it.
+Under **Service**, choose **Anthropic**. The base URL has no `/v1` at the end. Current sends the header `anthropic-version: 2023-06-01`, asks for low effort and limits temperature to 1, and drops either setting if the model rejects it.
 
 ### OpenRouter and Groq
 
-Pick the preset, paste the key and choose a model. Use the model names exactly as the service lists them.
+Under **Service**, choose the one you use. Paste the key and choose a model. Use the model names exactly as the service lists them.
 
 ### Ollama
 
 1. Install Ollama and download a model with `ollama pull <model>`.
-2. Pick the **Ollama** preset. No key is needed.
+2. Under **Service**, choose **Ollama (on this computer)**. No key is needed.
 3. Choose the model from the list.
 
 ### LM Studio
 
 1. In LM Studio, download and load a model, then start its local server.
-2. Pick the **LM Studio** preset. No key is needed.
+2. Under **Service**, choose **LM Studio (on this computer)**. No key is needed.
 3. Choose the model from the list.
 
 ### vLLM
 
-vLLM has no preset. Pick **Custom endpoint**, type OpenAI-compatible, and enter `http://localhost:8000/v1`, which uses vLLM's default port. Change the host and port to match your server. If you started it with `--api-key`, enter that key. See the [vLLM quickstart](https://docs.vllm.ai/en/latest/getting_started/quickstart/).
+vLLM is not in the list. Choose **Custom endpoint** with the **API format** OpenAI-compatible, and enter `http://localhost:8000/v1`, which uses vLLM's default port. Change the host and port to match your server. If you started it with `--api-key`, enter that key. See the [vLLM quickstart](https://docs.vllm.ai/en/latest/getting_started/quickstart/).
 
 ### Any other OpenAI-compatible server
 
@@ -130,7 +132,7 @@ Saving a key takes the lock file `current.lock` in the data folder for a moment,
 | `current.lock` | Empty. Held while keys are saved or the database is upgraded |
 | `current.log` | Technical details of problems, for finding out later what went wrong |
 
-To go back to a backup, close Current, move `current.db` and the two files beside it to another folder, and rename the backup to `current.db`. Use the version of Current that made it, or a newer one. Current does not delete backups. You can, once you no longer need them.
+To go back to a backup, close Current, move `current.db` and the two files beside it to another folder, and rename the backup to `current.db`. Then install the older version of Current. A newer one would change the format of the file again. Current does not delete backups. You can, once you no longer need them.
 
 `current.log` holds times, Current's own messages and what the system reported, such as “connection refused”. It never has what an endpoint said, and text that looks like a key is replaced by `[hidden]`. It stays below about 64 KB. Nothing sends it anywhere. Have a look at it before you share it, as a message can name your data folder.
 
@@ -165,5 +167,5 @@ Current says what went wrong in its own words and shows what the endpoint said a
 | Did not find the URL or the model | The base URL and the model name |
 | Could not reach the endpoint | That the server is running and the address is right |
 | Did not reply in time | Raise the timeout or pick a faster model |
-| Limiting requests | Lower **Requests at once** under Advanced, or try later |
+| Limiting requests | Lower **Requests at once**, under **Advanced** in the new-simulation form, or try later |
 | No credit left | Add credit to the account behind the key |
