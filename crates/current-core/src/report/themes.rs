@@ -9,7 +9,8 @@ use crate::{
         CallError, Run, STEADY, Stop,
         prompts::{Prompt, QUOTED},
     },
-    model::{OpenAnswer, OutcomeKind, Phase, Post, Theme},
+    error::Failure,
+    model::{OpenAnswer, Outcome, OutcomeKind, Phase, Post, Theme},
     util::{Rng, clip, new_id, one_line, quoted},
 };
 
@@ -21,70 +22,91 @@ const SAMPLE: usize = 60;
 const SYSTEM: &str =
     "You sort what people wrote into topics. Reply with one JSON object and nothing else.";
 
-/// Finds 4 to 7 themes, sorts every post into at most one, then groups open answers.
-/// Failures here are noted and do not end the run.
+/// Finds 4 to 7 themes, sorts every post into at most one, then groups open answers, all
+/// questions at the same time. Failures here are noted and do not end the run.
 pub(crate) async fn run(run: &Run, proposition: &str) -> Result<(), Stop> {
     let data = run.store.run_data(&run.id)?;
-    let open: Vec<(&str, &str, Vec<&OpenAnswer>)> = run
-        .config
-        .outcomes
-        .iter()
+    let open: Vec<(&Outcome, Vec<&OpenAnswer>)> = (run.config.outcomes.iter())
         .filter(|outcome| outcome.kind == OutcomeKind::Open)
         .map(|outcome| {
-            let answers = data
-                .open_answers
-                .iter()
+            let answers = (data.open_answers.iter())
                 .filter(|answer| answer.outcome_id == outcome.id)
                 .collect();
-            (outcome.id.as_str(), outcome.prompt.as_str(), answers)
+            (outcome, answers)
         })
+        .filter(|(_, answers): &(_, Vec<_>)| !answers.is_empty())
         .collect();
-    let steps = 1
-        + data.posts.len().div_ceil(CHUNK)
-        + open
-            .iter()
-            .map(|o| o.2.len().div_ceil(CHUNK))
-            .sum::<usize>();
+    let steps = 1 + data.posts.len().div_ceil(CHUNK) + open.len();
     run.begin(Phase::Themes, steps, "Finding themes")?;
 
     if !data.posts.is_empty() {
         match find(run, proposition, &data.posts).await {
-            Ok((themes, assigned)) => run.writer().themes(&themes, &assigned)?,
-            Err(error) => note(run, Phase::Themes, "Themes could not be found.", error)?,
+            Ok((themes, sorted)) => {
+                run.save(|writer| writer.themes(&themes, &sorted.assigned, &sorted.left_out))
+                    .await?;
+                if let Some(failure) = sorted.failure {
+                    let what = "Some posts could not be sorted into themes.";
+                    run.note(Phase::Themes, failure.after(what)).await?;
+                }
+            }
+            Err(error) => note(run, Phase::Themes, "Themes could not be found.", error).await?,
         }
     }
-    for (outcome_id, prompt, answers) in open {
-        if answers.is_empty() {
-            continue;
-        }
-        match group(run, prompt, &answers).await {
-            Ok(groups) => run.writer().answer_groups(outcome_id, &groups)?,
-            Err(error) => note(
-                run,
-                Phase::Themes,
-                "Open answers could not be grouped.",
-                error,
-            )?,
+    let grouped: Vec<Result<Sorted, Stop>> = run
+        .each(open, |(outcome, answers)| async move {
+            let sorted = group(run, &outcome.prompt, &answers).await?;
+            // Stored at once, so that what is done is kept when the run is stopped.
+            run.save(|writer| {
+                writer.answer_groups(&outcome.id, &sorted.assigned, &sorted.left_out)
+            })
+            .await?;
+            Ok(sorted)
+        })
+        .await;
+    for sorted in grouped {
+        let sorted = sorted?;
+        if let Some(failure) = sorted.failure {
+            let what = if sorted.assigned.is_empty() {
+                "Open answers could not be grouped."
+            } else {
+                "Some open answers could not be grouped."
+            };
+            run.note(Phase::Themes, failure.after(what)).await?;
         }
     }
     Ok(())
 }
 
 /// Records a failed analysis step, or passes on that the run is stopping.
-pub(super) fn note(run: &Run, phase: Phase, what: &str, error: CallError) -> Result<(), Stop> {
+pub(super) async fn note(
+    run: &Run,
+    phase: Phase,
+    what: &str,
+    error: CallError,
+) -> Result<(), Stop> {
     match error {
         CallError::Stopped => Err(Stop::Cancelled),
-        CallError::Failed(failure) => run.note(phase, failure.after(what)).map_err(Stop::from),
+        CallError::Failed(failure) => Ok(run.note(phase, failure.after(what)).await?),
     }
 }
 
-type Assigned = Vec<(String, String)>;
+/// What became of the posts or answers of one question.
+#[derive(Debug, Default)]
+struct Sorted {
+    /// The post with its theme, or the agent with the group of the answer.
+    assigned: Vec<(String, String)>,
+    /// Posts, or agents with their answers, that got no usable reply. Those that the model
+    /// looked at and that fit nothing are in neither list.
+    left_out: Vec<String>,
+    /// Why, for the last of them.
+    failure: Option<Failure>,
+}
 
 async fn find(
     run: &Run,
     proposition: &str,
     posts: &[Post],
-) -> Result<(Vec<Theme>, Assigned), CallError> {
+) -> Result<(Vec<Theme>, Sorted), CallError> {
     let themes = run
         .call(
             discover_prompt(proposition, &sample(posts, run.seed), posts.len()),
@@ -92,7 +114,9 @@ async fn find(
             2048,
             read_themes,
         )
-        .await?;
+        .await;
+    run.tick();
+    let themes = themes?;
     let chunks: Vec<&[Post]> = posts.chunks(CHUNK).collect();
     let themes_ref = &themes;
     let results = run
@@ -106,21 +130,28 @@ async fn find(
             (chunk, result)
         })
         .await;
-    let mut assigned = Vec::new();
-    let mut failure = None;
+    let mut sorted = Sorted::default();
     for (chunk, result) in results {
         match result {
-            Ok(topics) => assigned.extend(chunk.iter().zip(topics).filter_map(|(post, topic)| {
-                Some((post.id.clone(), themes_ref.get(topic?)?.id.clone()))
-            })),
+            Ok(topics) => {
+                let found = chunk.iter().zip(topics).filter_map(|(post, topic)| {
+                    Some((post.id.clone(), themes_ref.get(topic?)?.id.clone()))
+                });
+                sorted.assigned.extend(found);
+            }
             Err(CallError::Stopped) => return Err(CallError::Stopped),
-            Err(error) => failure = Some(error),
+            Err(CallError::Failed(failure)) => {
+                sorted
+                    .left_out
+                    .extend(chunk.iter().map(|post| post.id.clone()));
+                sorted.failure = Some(failure);
+            }
         }
     }
     // Themes without a single post would only mislead.
-    match failure {
-        Some(error) if assigned.is_empty() => Err(error),
-        _ => Ok((themes, assigned)),
+    match sorted.failure {
+        Some(failure) if sorted.assigned.is_empty() => Err(CallError::Failed(failure)),
+        _ => Ok((themes, sorted)),
     }
 }
 
@@ -267,10 +298,10 @@ fn read_assignment(
     Ok(topics)
 }
 
-/// Sorts answers to one open question into groups, as `(agent id, group)`.
-async fn group(run: &Run, question: &str, answers: &[&OpenAnswer]) -> Result<Assigned, CallError> {
+/// Sorts answers to one open question into groups. Fails only when the run is stopping.
+async fn group(run: &Run, question: &str, answers: &[&OpenAnswer]) -> Result<Sorted, Stop> {
     let mut labels: Vec<String> = Vec::new();
-    let mut assigned = Vec::new();
+    let mut sorted = Sorted::default();
     // One after the other, so later chunks reuse the labels of earlier ones.
     for chunk in answers.chunks(CHUNK) {
         let groups = run
@@ -280,7 +311,17 @@ async fn group(run: &Run, question: &str, answers: &[&OpenAnswer]) -> Result<Ass
                 2048,
                 |value| read_groups(value, chunk.len()),
             )
-            .await?;
+            .await;
+        let groups = match groups {
+            Ok(groups) => groups,
+            Err(CallError::Stopped) => return Err(Stop::Cancelled),
+            Err(CallError::Failed(failure)) => {
+                let agents = chunk.iter().map(|answer| answer.agent_id.clone());
+                sorted.left_out.extend(agents);
+                sorted.failure = Some(failure);
+                continue;
+            }
+        };
         for (label, members) in groups {
             let label = match labels.iter().find(|l| l.eq_ignore_ascii_case(&label)) {
                 Some(known) => known.clone(),
@@ -289,14 +330,14 @@ async fn group(run: &Run, question: &str, answers: &[&OpenAnswer]) -> Result<Ass
                     label
                 }
             };
-            assigned.extend(
+            sorted.assigned.extend(
                 members
                     .into_iter()
                     .filter_map(|index| Some((chunk.get(index)?.agent_id.clone(), label.clone()))),
             );
         }
     }
-    Ok(assigned)
+    Ok(sorted)
 }
 
 fn group_prompt(question: &str, answers: &[&OpenAnswer], labels: &[String]) -> Prompt {

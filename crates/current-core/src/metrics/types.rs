@@ -236,7 +236,7 @@ pub struct Quote {
 pub struct AnswerGroup {
     /// What they have in common.
     pub label: String,
-    /// Share of the answers.
+    /// Share of the answers that could be sorted.
     pub share: Share,
     /// Up to three examples.
     pub quotes: Vec<Quote>,
@@ -326,8 +326,11 @@ pub enum Decision {
         answered: u32,
         /// Similar answers together, largest first.
         groups: Vec<AnswerGroup>,
-        /// Answers that fit no group. All of them when grouping did not run.
+        /// Answers that are in no group. All of them when grouping did not run.
         ungrouped: Vec<Quote>,
+        /// How many of `ungrouped` could not be sorted, because the model gave no usable
+        /// reply for them. The others fit no group. The shares of the groups leave them out.
+        unsorted: u32,
         /// How many of the people asked are behind the final numbers. Null when there was no
         /// poll that asked this and gives the result.
         responses: Option<Responses>,
@@ -469,7 +472,8 @@ pub struct ThemeResult {
     pub title: String,
     /// One sentence on what was said.
     pub summary: String,
-    /// People who wrote about it, among everyone who wrote. People can be in several.
+    /// People who wrote about it, among everyone with a post that could be sorted. People
+    /// can be in several.
     pub authors: Share,
     /// Number of posts.
     pub posts: u32,
@@ -495,6 +499,9 @@ pub struct Themes {
     pub items: Vec<ThemeResult>,
     /// Posts that fit no theme, shown as "Other". Null when posts were not sorted.
     pub other_posts: Option<u32>,
+    /// Posts that could not be sorted, because the model gave no usable reply for them. Not
+    /// part of `otherPosts`. 0 when no post was sorted, see there.
+    pub unsorted_posts: u32,
 }
 
 /// A segment's most chosen option.
@@ -698,6 +705,9 @@ pub enum WarningKind {
     CopiedExample,
     /// A step of the write-up is missing.
     MissingAnalysis,
+    /// Some posts or answers could not be sorted, so the shares of themes or groups leave
+    /// them out.
+    UnsortedText,
 }
 
 /// A reason to be careful with the results.

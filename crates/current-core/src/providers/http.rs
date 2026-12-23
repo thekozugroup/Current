@@ -94,6 +94,7 @@ impl Http {
     }
 
     /// Sends a request, retrying rate limits, server errors, timeouts and lost connections.
+    /// With a shared pace, waiting out a rate limit is not one of the attempts.
     pub(super) async fn send(
         &self,
         method: Method,
@@ -101,20 +102,26 @@ impl Http {
         body: Option<&Value>,
     ) -> Result<Value, ProviderError> {
         let policy = self.endpoint.retry;
+        let pace = self.endpoint.gate.as_ref().and_then(|gate| gate.pace());
         let mut attempt = 1;
         loop {
-            let (error, retry_after) = match self.send_once(method.clone(), path, body).await {
+            let once = || self.send_once(method.clone(), path, body);
+            let result = match pace {
+                Some(pace) => pace.send(policy, once).await,
+                None => once().await,
+            };
+            let (error, retry_after) = match result {
                 Ok(value) => return Ok(value),
                 Err(failure) => failure,
             };
-            let retryable = matches!(
-                error,
-                ProviderError::RateLimited { .. }
-                    | ProviderError::Server { .. }
-                    | ProviderError::Reported { .. }
-                    | ProviderError::Timeout { .. }
-                    | ProviderError::Unreachable { .. }
-            );
+            let retryable = match error {
+                ProviderError::RateLimited { .. } => pace.is_none(),
+                ProviderError::Server { .. }
+                | ProviderError::Reported { .. }
+                | ProviderError::Timeout { .. }
+                | ProviderError::Unreachable { .. } => true,
+                _ => false,
+            };
             if !retryable || attempt >= policy.attempts {
                 return Err(error);
             }

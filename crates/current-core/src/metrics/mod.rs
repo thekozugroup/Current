@@ -812,12 +812,14 @@ fn decision(
             };
             let mut groups: Vec<(&str, Vec<Quote>)> = Vec::new();
             let mut ungrouped = Vec::new();
-            let mut answered = 0;
+            let (mut answered, mut unsorted) = (0, 0);
             for answer in &index.data.open_answers {
                 if answer.outcome_id != outcome.id {
                     continue;
                 }
                 answered += 1;
+                let key = (answer.outcome_id.clone(), answer.agent_id.clone());
+                unsorted += usize::from(index.data.unsorted_answers.contains(&key));
                 let quote = Quote {
                     agent_id: answer.agent_id.clone(),
                     agent_name: index.name(&answer.agent_id),
@@ -850,7 +852,7 @@ fn decision(
                 groups: groups
                     .into_iter()
                     .map(|(label, mut quotes)| {
-                        let share = share(quotes.len(), answered);
+                        let share = share(quotes.len(), answered - unsorted);
                         quotes.truncate(3);
                         AnswerGroup {
                             label: label.to_owned(),
@@ -860,6 +862,7 @@ fn decision(
                     })
                     .collect(),
                 ungrouped,
+                unsorted: count(unsorted),
                 responses,
                 baseline_responses: responses.filter(|_| first),
             }
@@ -1140,7 +1143,8 @@ fn themes(index: &Index<'_>, views: &[View<'_>]) -> Themes {
     if data.themes.is_empty() {
         return Themes::default();
     }
-    let writers: HashSet<&str> = data.posts.iter().map(|p| p.agent_id.as_str()).collect();
+    let sorted = || (data.posts.iter()).filter(|post| !data.unsorted_posts.contains(&post.id));
+    let writers: HashSet<&str> = sorted().map(|post| post.agent_id.as_str()).collect();
     let engagement = received(data);
     let stances: HashMap<&str, f64> = views
         .iter()
@@ -1205,8 +1209,9 @@ fn themes(index: &Index<'_>, views: &[View<'_>]) -> Themes {
     Themes {
         items,
         other_posts: Some(count(
-            data.posts.iter().filter(|p| p.theme_id.is_none()).count(),
+            sorted().filter(|post| post.theme_id.is_none()).count(),
         )),
+        unsorted_posts: count(data.unsorted_posts.len()),
     }
 }
 
@@ -1676,8 +1681,51 @@ fn missing_moods(results: &Results) -> Option<Warning> {
     })
 }
 
+/// Warnings for posts and answers that the shares of themes and groups leave out.
+fn unsorted_text(results: &Results) -> Vec<Warning> {
+    let warning = |message: String, id: Option<&String>| Warning {
+        kind: WarningKind::UnsortedText,
+        message,
+        outcome_id: id.cloned(),
+        unusable: false,
+    };
+    let mut found = Vec::new();
+    let unsorted = results.themes.unsorted_posts;
+    if unsorted > 0 {
+        let total = results.engagement.posts + results.engagement.replies;
+        found.push(warning(
+            format!(
+                "{unsorted} of {total} posts could not be sorted into themes. The shares of the themes leave them out."
+            ),
+            None,
+        ));
+    }
+    for decision in &results.decisions {
+        if let Decision::Open {
+            outcome_id,
+            prompt,
+            answered,
+            unsorted: unsorted @ 1..,
+            ..
+        } = decision
+        {
+            let prompt = quoted_last(&clip(prompt, 80));
+            let message = if unsorted == answered {
+                format!("The answers to this question could not be sorted into groups: {prompt}")
+            } else {
+                format!(
+                    "{unsorted} of {answered} answers could not be sorted into groups. The shares of the groups leave them out. The question is {prompt}"
+                )
+            };
+            found.push(warning(message, Some(outcome_id)));
+        }
+    }
+    found
+}
+
 fn finish_reliability(results: &mut Results, asked: &Asked) {
     let missing = missing_answers(results);
+    let unsorted = unsorted_text(results);
     let first_in_doubt = results.support.baseline_responses.in_doubt;
     let mut warnings = Vec::new();
     let mut warn = |kind, message: String| {
@@ -1847,6 +1895,7 @@ fn finish_reliability(results: &mut Results, asked: &Asked) {
         .take_while(|warning| warning.kind == WarningKind::Incomplete || warning.unusable)
         .count();
     warnings.splice(at..at, missing);
+    warnings.extend(unsorted);
     results.reliability.warnings = warnings;
 }
 

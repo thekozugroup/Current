@@ -119,7 +119,7 @@ export type Answer = number | string;
 export type AnswerGroup = {
   /** What they have in common. */
   label: string;
-  /** Share of the answers. */
+  /** Share of the answers that could be sorted. */
   share: Share;
   /** Up to three examples. */
   quotes: Array<Quote>;
@@ -342,8 +342,13 @@ export type Decision = { kind: "choice";
   answered: number;
   /** Similar answers together, largest first. */
   groups: Array<AnswerGroup>;
-  /** Answers that fit no group. All of them when grouping did not run. */
+  /** Answers that are in no group. All of them when grouping did not run. */
   ungrouped: Array<Quote>;
+  /**
+   * How many of `ungrouped` could not be sorted, because the model gave no usable
+   * reply for them. The others fit no group. The shares of the groups leave them out.
+   */
+  unsorted: number;
   /**
    * How many of the people asked are behind the final numbers. Null when there was no
    * poll that asked this and gives the result.
@@ -428,7 +433,8 @@ export type Estimate = {
   /**
    * Most calls that second questions can add. Someone whose answer is missing something
    * or is unclear is asked once more, so this is one for each person in each poll, one
-   * for each person online in a round and one for the brief. 0 in the best case.
+   * for each person online in a round, one for the brief and one for the report. 0 in the
+   * best case.
    */
   secondQuestionCalls: number;
   /**
@@ -1237,6 +1243,11 @@ export type Report = {
   recommendations: Array<string>;
   /** How sure the reader can be, and why. */
   confidenceNote: string;
+  /**
+   * Sentences that are not in this report, because the model stated a number in them that
+   * it was not given. 0 for reports from before this was checked.
+   */
+  leftOut: number;
 };
 
 /**
@@ -1371,9 +1382,15 @@ export type RunState = {
   progress: Progress;
   /** Cost so far. */
   usage: Usage;
-  /** Key numbers so far. */
+  /**
+   * Key numbers of a run that is over. Null before that, and when it ended without
+   * answers.
+   */
   headline: Headline | null;
-  /** Why it failed. Null otherwise. */
+  /**
+   * Why it failed. While it is `running`: why its end could not be saved yet. Null
+   * otherwise.
+   */
   error: string | null;
   /** What the endpoint said about it, in its own words. Null when it said nothing. */
   remoteText: string | null;
@@ -1629,13 +1646,19 @@ export type Simulation = {
   config: SimulationConfig;
   /** How far the run has come. */
   progress: Progress;
-  /** Why it failed. Null otherwise. */
+  /**
+   * Why it failed. While it is `running`: why its end could not be saved yet. Null
+   * otherwise.
+   */
   error: string | null;
   /** What the endpoint said about it, in its own words. Null when it said nothing. */
   remoteText: string | null;
   /** What the run cost so far. */
   usage: Usage;
-  /** Key numbers so far. Null until the first answers are in. */
+  /**
+   * Key numbers of a run that is over. Null before that, and when it ended without
+   * answers.
+   */
   headline: Headline | null;
   /** The statement stance is measured against. Empty until the run has prepared it. */
   proposition: string;
@@ -1758,11 +1781,17 @@ export type SimulationSummary = {
   rounds: number;
   /** Agents it has. */
   populationSize: number;
-  /** Why it failed. Null otherwise. */
+  /**
+   * Why it failed. While it is `running`: why its end could not be saved yet. Null
+   * otherwise.
+   */
   error: string | null;
   /** What the endpoint said about it, in its own words. Null when it said nothing. */
   remoteText: string | null;
-  /** Key numbers so far. */
+  /**
+   * Key numbers of a run that is over. Null before that, and when it ended without
+   * answers.
+   */
   headline: Headline | null;
   /** Whether this is the bundled example. */
   sample: boolean;
@@ -1875,7 +1904,10 @@ export type ThemeResult = {
   title: string;
   /** One sentence on what was said. */
   summary: string;
-  /** People who wrote about it, among everyone who wrote. People can be in several. */
+  /**
+   * People who wrote about it, among everyone with a post that could be sorted. People
+   * can be in several.
+   */
   authors: Share;
   /** Number of posts. */
   posts: number;
@@ -1903,6 +1935,11 @@ export type Themes = {
   items: Array<ThemeResult>;
   /** Posts that fit no theme, shown as "Other". Null when posts were not sorted. */
   otherPosts: number | null;
+  /**
+   * Posts that could not be sorted, because the model gave no usable reply for them. Not
+   * part of `otherPosts`. 0 when no post was sorted, see there.
+   */
+  unsortedPosts: number;
 };
 
 /** A segment's most chosen option. */
@@ -1999,7 +2036,7 @@ export type Warning = {
 };
 
 /** What a warning is about. */
-export type WarningKind = "lowSpread" | "nearUnanimous" | "repetitivePosts" | "withinNoise" | "lowCoverage" | "failedCalls" | "missingAnswers" | "missingMood" | "incomplete" | "unclearAnswers" | "copiedExample" | "missingAnalysis";
+export type WarningKind = "lowSpread" | "nearUnanimous" | "repetitivePosts" | "withinNoise" | "lowCoverage" | "failedCalls" | "missingAnswers" | "missingMood" | "incomplete" | "unclearAnswers" | "copiedExample" | "missingAnalysis" | "unsortedText";
 
 /** Every route with its request and response body. */
 export interface Routes {

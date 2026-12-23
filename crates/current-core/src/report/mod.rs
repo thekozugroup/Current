@@ -1,6 +1,8 @@
 //! The parts of the results a model writes: themes, answer groups and the report.
 
+mod escape;
 pub(crate) mod export;
+mod numbers;
 pub(crate) mod themes;
 pub(crate) mod written;
 
@@ -37,4 +39,22 @@ pub struct Report {
     pub recommendations: Vec<String>,
     /// How sure the reader can be, and why.
     pub confidence_note: String,
+    /// Sentences that are not in this report, because the model stated a number in them that
+    /// it was not given. 0 for reports from before this was checked.
+    #[serde(default)]
+    pub left_out: u32,
+}
+
+impl Report {
+    /// Says that sentences are missing, if there are any.
+    pub(crate) fn left_out_note(&self) -> Option<String> {
+        let sentences = match self.left_out {
+            0 => return None,
+            1 => "1 sentence was left out of the report".to_owned(),
+            several => format!("{several} sentences were left out of the report"),
+        };
+        Some(format!(
+            "{sentences}, because the model stated numbers that the results do not have."
+        ))
+    }
 }

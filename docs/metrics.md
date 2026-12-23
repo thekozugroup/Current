@@ -13,8 +13,15 @@ The model writes everything that is said, and some of what the numbers are built
 - the groups for answers to open questions, and which group each answer belongs to;
 - the written report.
 
-It never writes a number. The shares of themes and groups do depend on how it sorted the
-posts and answers.
+Current computes every share, mean and change from that. The shares of themes and groups do
+depend on how the model sorted the posts and answers. What it could not sort is left out of
+these shares, and a warning says how much that is.
+
+The written report may repeat numbers it was given. Current checks each number in digits
+against the results: shares, percentages, changes and plain numbers. When one is not there, the
+model is asked once more. Sentences that are still wrong are left out, and the report says how
+many. The check shows that a number exists, not that it is used for the right thing. It does not
+cover words such as “half” or “most”.
 
 This page defines each metric, gives its formula and says why it is there.
 
@@ -131,7 +138,7 @@ how many calls they can add.
 | Polarization | 2 · p₊ · p₋ · (μ₊ − μ₋), where p₊ and p₋ are the support and oppose shares and μ₊ and μ₋ their mean stances. 0 when either side is empty, and no value when no one took a clear position. Low below 0.1, some below 0.3, high below 0.6, two camps from 0.6 | Tells "everyone is lukewarm" apart from "two camps" |
 | Minds changed | People whose band in the final poll differs from their baseline band, divided by people with a clear stance both times. Not reported without any | How far discussion moved people |
 | Answer noise | People whose band differs between the baseline and the same questions asked again | The change you get with no discussion at all. Minds changed means little unless it clearly exceeds this, see [Change and noise](#change-and-noise) |
-| Core themes | One to three themes for fewer than 8 posts, three to five for fewer than 20, otherwise four to seven. That is what the model is asked for, and it can find fewer. Share is the number of distinct people who wrote about the theme divided by the number who wrote anything. Lean is the mean stance of those people | The reasons behind the numbers |
+| Core themes | One to three themes for fewer than 8 posts, three to five for fewer than 20, otherwise four to seven. That is what the model is asked for, and it can find fewer. Share is the number of distinct people who wrote about the theme divided by the number who wrote anything that could be sorted. Lean is the mean stance of those people | The reasons behind the numbers |
 | Segments | Size, support, sentiment and most chosen option for each segment. Segments under 10 people show counts, not percentages | Who differs |
 | Leading voices | Up to eight people ranked by 2 × replies received + agreements + 0.5 × disagreements, without what they did to their own posts. A person's share is that score divided by the scores of all people, listed or not | Who the conversation formed around. It measures attention, not persuasion |
 | Notable posts | Up to five posts, see [Notable posts](#notable-posts) | What to read first |
@@ -292,6 +299,11 @@ people will do.
   than ones built from long interviews, and that both fall short of how consistently
   real people repeat their own answers (Park et al., "Generative Agent Simulations of 1,000
   People", arXiv:2411.10109).
+- The mix of people is set by Current and is no picture of a real population. In each segment,
+  as many people are open to change as are not, give or take one. About a third each are
+  barely, somewhat and directly affected. Six age ranges from 18 to 82, three levels of
+  talkativeness and five ways of writing appear about equally often. Describe segments to say
+  who your people are.
 - Language models tend to produce less varied answers than real populations, to agree
   with each other more readily than people do, and to be more polite. Current reduces
   this (private polls, shuffled feeds with posts from outside a person's network, no

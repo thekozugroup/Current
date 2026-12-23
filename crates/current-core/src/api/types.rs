@@ -212,11 +212,13 @@ pub struct SimulationSummary {
     pub rounds: u32,
     /// Agents it has.
     pub population_size: u32,
-    /// Why it failed. Null otherwise.
+    /// Why it failed. While it is `running`: why its end could not be saved yet. Null
+    /// otherwise.
     pub error: Option<String>,
     /// What the endpoint said about it, in its own words. Null when it said nothing.
     pub remote_text: Option<String>,
-    /// Key numbers so far.
+    /// Key numbers of a run that is over. Null before that, and when it ended without
+    /// answers.
     pub headline: Option<Headline>,
     /// Whether this is the bundled example.
     pub sample: bool,
@@ -332,9 +334,11 @@ pub struct RunState {
     pub progress: Progress,
     /// Cost so far.
     pub usage: Usage,
-    /// Key numbers so far.
+    /// Key numbers of a run that is over. Null before that, and when it ended without
+    /// answers.
     pub headline: Option<Headline>,
-    /// Why it failed. Null otherwise.
+    /// Why it failed. While it is `running`: why its end could not be saved yet. Null
+    /// otherwise.
     pub error: Option<String>,
     /// What the endpoint said about it, in its own words. Null when it said nothing.
     pub remote_text: Option<String>,

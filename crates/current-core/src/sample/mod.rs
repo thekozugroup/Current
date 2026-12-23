@@ -450,6 +450,7 @@ fn build(script: Script) -> Result<RunData, ApiError> {
         risks: script.report.risks,
         recommendations: script.report.recommendations,
         confidence_note: script.report.confidence,
+        left_out: 0,
     };
     Ok(RunData {
         follows: follow_network(&agents, u64::from(SEED)),
@@ -461,8 +462,8 @@ fn build(script: Script) -> Result<RunData, ApiError> {
         reactions,
         themes: themes.into_values().collect(),
         open_answers,
-        issues: Vec::new(),
         report: Some(report),
+        ..RunData::default()
     })
 }
 

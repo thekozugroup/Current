@@ -15,11 +15,11 @@ pub(super) const BATCH: usize = 8;
 
 const AGES: [(u32, u32); 6] = [(18, 24), (25, 34), (35, 44), (45, 54), (55, 64), (65, 82)];
 const AFFECTED: [&str; 3] = ["Barely affected", "Somewhat affected", "Directly affected"];
-const ATTITUDE: [&str; 4] = [
-    "Likes trying new things",
-    "Wants proof that something works",
-    "Slow to accept change",
-    "Prefers things as they are",
+/// Opposites: whoever is open to something new stands against somebody who is not. Most
+/// questions are about a change, so a deck that leans one way would answer for the people.
+const ATTITUDE: [[&str; 2]; 2] = [
+    ["Likes trying new things", "Prefers things as they are"],
+    ["Adapts to change easily", "Slow to accept change"],
 ];
 const TALK: [(&str, f64); 3] = [
     ("Quiet", 0.3),
@@ -92,12 +92,32 @@ fn dealt<T: Clone>(levels: &[T], count: usize, rng: &mut Rng) -> Vec<T> {
     deck
 }
 
+/// Attitudes dealt in opposite pairs, so as many people are open to change as are not. With
+/// an odd count, `open` says which side has the one more.
+fn attitudes(count: usize, open: bool, rng: &mut Rng) -> Vec<&'static str> {
+    let mut deck: Vec<&str> = dealt(&ATTITUDE, count.div_ceil(2), rng)
+        .into_iter()
+        .flat_map(|[for_it, against]| {
+            if open {
+                [for_it, against]
+            } else {
+                [against, for_it]
+            }
+        })
+        .take(count)
+        .collect();
+    rng.shuffle(&mut deck);
+    deck
+}
+
 /// Draws every skeleton, segment by segment.
 pub(super) fn skeletons(config: &SimulationConfig, seed: u64) -> Vec<Skeleton> {
     let segments = &config.population.segments;
     let mut all = Vec::new();
     let mut initials = Rng::new(seed, &[1, 0]);
     let mut letters = dealt(&INITIALS, config.population.size as usize, &mut initials).into_iter();
+    // Segments with an odd size take turns, so that the whole group does not lean either.
+    let mut open = initials.unit() < 0.5;
     for (index, size) in segment_sizes(config.population.size, segments)
         .into_iter()
         .enumerate()
@@ -106,7 +126,8 @@ pub(super) fn skeletons(config: &SimulationConfig, seed: u64) -> Vec<Skeleton> {
         let mut rng = Rng::new(seed, &[1, 1 + index as u64]);
         let ages = dealt(&AGES, size, &mut rng);
         let affected = dealt(&AFFECTED, size, &mut rng);
-        let attitude = dealt(&ATTITUDE, size, &mut rng);
+        let attitude = attitudes(size, open, &mut rng);
+        open ^= size % 2 == 1;
         let talk = dealt(&TALK, size, &mut rng);
         let style = dealt(&STYLE, size, &mut rng);
         for i in 0..size {
@@ -286,11 +307,44 @@ mod tests {
                 .filter(|s| s.segment == Some(half))
                 .flat_map(|s| &s.traits)
                 .collect();
-            for level in AFFECTED.iter().chain(&ATTITUDE).chain(&STYLE) {
+            for level in AFFECTED.iter().chain(ATTITUDE.as_flattened()).chain(&STYLE) {
                 assert!(traits.iter().any(|t| t == level), "{level}");
             }
         }
         assert!(drawn.iter().all(|s| (0.0..=1.0).contains(&s.activity)));
+    }
+
+    #[test]
+    fn as_many_are_open_to_change_as_are_not() {
+        let lean = |people: &[&Skeleton]| -> i32 {
+            (people.iter())
+                .flat_map(|person| &person.traits)
+                .map(|word| {
+                    let side = |side: usize| ATTITUDE.iter().any(|pair| pair[side] == word);
+                    i32::from(side(0)) - i32::from(side(1))
+                })
+                .sum()
+        };
+        for seed in 0..20 {
+            for (size, shares) in [(24, vec![]), (31, vec![50.0, 50.0]), (50, vec![1.0; 6])] {
+                let segments: Vec<Segment> = shares.into_iter().map(segment).collect();
+                let count = segments.len();
+                let config = SimulationConfig {
+                    population: Population { size, segments },
+                    ..SimulationConfig::default()
+                };
+                let drawn = skeletons(&config, seed);
+                let all: Vec<&Skeleton> = drawn.iter().collect();
+                assert_eq!(lean(&all).unsigned_abs(), size % 2, "{size} {seed}");
+                for index in 0..count {
+                    let members: Vec<&Skeleton> = (all.iter().copied())
+                        .filter(|person| person.segment == Some(index))
+                        .collect();
+                    let odd = members.len() as u32 % 2;
+                    assert_eq!(lean(&members).unsigned_abs(), odd, "{size} {seed} {index}");
+                }
+            }
+        }
     }
 
     #[test]

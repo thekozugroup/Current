@@ -377,13 +377,15 @@ pub struct Simulation {
     pub config: SimulationConfig,
     /// How far the run has come.
     pub progress: Progress,
-    /// Why it failed. Null otherwise.
+    /// Why it failed. While it is `running`: why its end could not be saved yet. Null
+    /// otherwise.
     pub error: Option<String>,
     /// What the endpoint said about it, in its own words. Null when it said nothing.
     pub remote_text: Option<String>,
     /// What the run cost so far.
     pub usage: Usage,
-    /// Key numbers so far. Null until the first answers are in.
+    /// Key numbers of a run that is over. Null before that, and when it ended without
+    /// answers.
     pub headline: Option<Headline>,
     /// The statement stance is measured against. Empty until the run has prepared it.
     pub proposition: String,

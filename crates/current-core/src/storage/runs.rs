@@ -1,11 +1,13 @@
 //! Reading and writing what a run produces.
 
+use std::collections::HashSet;
+
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use super::{STALE_AFTER_SECS, Store, found, from_json, from_word, json, word};
 use crate::{
     error::{ApiError, ErrorCode, Failure},
-    metrics::Headline,
+    metrics::{self, Headline},
     model::{
         Action, Agent, AgentState, Emotion, Follow, Issue, OpenAnswer, Phase, Post, Progress,
         Reaction, Simulation, SimulationConfig, SimulationStatus, Stage, Theme, Usage,
@@ -30,6 +32,10 @@ pub(crate) struct RunData {
     pub reactions: Vec<Reaction>,
     pub themes: Vec<Theme>,
     pub open_answers: Vec<OpenAnswer>,
+    /// Posts that could not be sorted into themes, by id. Those that fit none are not here.
+    pub unsorted_posts: HashSet<String>,
+    /// The same for answers and groups, as `(outcome id, agent id)`.
+    pub unsorted_answers: HashSet<(String, String)>,
     pub issues: Vec<Issue>,
     pub report: Option<Report>,
 }
@@ -204,6 +210,8 @@ impl Store {
                  WHERE id = ?1 AND status = 'running' AND coalesce(heartbeat_at, 0) < ?3",
                 params![id, now(), limit, INTERRUPTED],
             )?;
+            // The run itself does this only when it is over. A list can do without it.
+            let _ = keep_headline(&connection, id);
         }
         Ok(())
     }
@@ -388,11 +396,13 @@ impl Writer<'_> {
         })
     }
 
-    /// Stores themes with the posts sorted into them, as `(post id, theme id)`.
+    /// Stores themes with the posts sorted into them, as `(post id, theme id)`, and marks
+    /// the posts that could not be sorted.
     pub(crate) fn themes(
         &self,
         themes: &[Theme],
         assigned: &[(String, String)],
+        unsorted: &[String],
     ) -> Result<(), ApiError> {
         self.write(|t| {
             insert_themes(t, self.id, themes)?;
@@ -400,15 +410,21 @@ impl Writer<'_> {
             for (post, theme) in assigned {
                 statement.execute([post, theme])?;
             }
+            let mut statement = t.prepare_cached("UPDATE posts SET unsorted = 1 WHERE id = ?1")?;
+            for post in unsorted {
+                statement.execute([post])?;
+            }
             Ok(())
         })
     }
 
-    /// Stores which group each open answer belongs to, as `(agent id, group)`.
+    /// Stores which group each open answer belongs to, as `(agent id, group)`, and marks the
+    /// answers of the agents in `unsorted`, which could not be grouped.
     pub(crate) fn answer_groups(
         &self,
         outcome_id: &str,
         groups: &[(String, String)],
+        unsorted: &[String],
     ) -> Result<(), ApiError> {
         self.write(|t| {
             let mut statement = t.prepare_cached(
@@ -416,6 +432,12 @@ impl Writer<'_> {
             )?;
             for (agent, group) in groups {
                 statement.execute([agent, outcome_id, group])?;
+            }
+            let mut statement = t.prepare_cached(
+                "UPDATE open_answers SET unsorted = 1 WHERE agent_id = ?1 AND outcome_id = ?2",
+            )?;
+            for agent in unsorted {
+                statement.execute([agent, outcome_id])?;
             }
             Ok(())
         })
@@ -581,6 +603,17 @@ fn insert_step(t: &Transaction<'_>, id: &str, record: &StepRecord) -> Result<(),
     Ok(())
 }
 
+/// Stores the key numbers of a run that was interrupted.
+fn keep_headline(c: &Connection, id: &str) -> Result<(), ApiError> {
+    if let Some(results) = metrics::compute(id, SimulationStatus::Failed, &load(c, id)?) {
+        c.execute(
+            "UPDATE simulations SET headline = ?2 WHERE id = ?1",
+            params![id, json(&metrics::headline(&results))?],
+        )?;
+    }
+    Ok(())
+}
+
 fn load(c: &Connection, id: &str) -> Result<RunData, ApiError> {
     let (config, usage, report) = c
         .query_row(
@@ -707,6 +740,17 @@ fn load(c: &Connection, id: &str) -> Result<RunData, ApiError> {
             })
         })?
         .collect::<Result<_, _>>()?;
+    let unsorted_posts = c
+        .prepare_cached("SELECT id FROM posts WHERE simulation_id = ?1 AND unsorted")?
+        .query_map([id], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    let unsorted_answers = c
+        .prepare_cached(
+            "SELECT o.outcome_id, o.agent_id FROM open_answers o JOIN agents a ON a.id = o.agent_id
+             WHERE a.simulation_id = ?1 AND o.unsorted",
+        )?
+        .query_map([id], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
     let issues = c
         .prepare_cached("SELECT * FROM issues WHERE simulation_id = ?1 ORDER BY id")?
         .query_map([id], |row| {
@@ -729,6 +773,8 @@ fn load(c: &Connection, id: &str) -> Result<RunData, ApiError> {
         reactions,
         themes,
         open_answers,
+        unsorted_posts,
+        unsorted_answers,
         issues,
         report: report.and_then(|text| serde_json::from_str(&text).ok()),
     })

@@ -47,7 +47,8 @@ pub struct Ask<'a> {
     pub again: bool,
 }
 
-/// Changes the usual reply. A string is sent as it is, and `{"status": 500}` is an error.
+/// Changes the usual reply. A string is sent as it is, and `{"status": 500}` is an error,
+/// with `"retryAfter"` for the header of that name.
 pub type Script = Arc<dyn Fn(&Ask<'_>, Value) -> Value + Send + Sync>;
 
 #[derive(Clone)]
@@ -263,7 +264,11 @@ impl Respond for Model {
             };
             reply = script(&ask, reply);
             if let Some(status) = reply["status"].as_u64() {
-                return Self::error(status as u16, "Scripted failure");
+                let error = Self::error(status as u16, "Scripted failure");
+                return match reply["retryAfter"].as_str() {
+                    Some(wait) => error.insert_header("retry-after", wait),
+                    None => error,
+                };
             }
         }
         let mut text = match reply {
@@ -357,7 +362,15 @@ impl Lab {
     pub async fn scripted(
         script: impl Fn(&Ask<'_>, Value) -> Value + Send + Sync + 'static,
     ) -> Self {
-        Self::build("openai", Fault::None, 0, Some(Arc::new(script))).await
+        Self::slow(0, script).await
+    }
+
+    /// The same, and every reply takes so long.
+    pub async fn slow(
+        delay_ms: u64,
+        script: impl Fn(&Ask<'_>, Value) -> Value + Send + Sync + 'static,
+    ) -> Self {
+        Self::build("openai", Fault::None, delay_ms, Some(Arc::new(script))).await
     }
 
     /// Runs a setup to the end and returns the id, the last state and the results.

@@ -4,8 +4,9 @@ use std::sync::{Arc, OnceLock};
 
 use tokio_util::sync::CancellationToken;
 
+use super::pace::Pace;
 use crate::{
-    error::Failure,
+    error::{ApiError, ErrorCode, Failure},
     providers::Gate,
     storage::{Admission, Store, Writer},
 };
@@ -22,6 +23,17 @@ pub(crate) struct RunGate {
     pub stop: CancellationToken,
     /// Why the run cannot go on, once a request was held back.
     pub failure: OnceLock<Failure>,
+    /// How fast the endpoint lets the run go.
+    pub pace: Pace,
+}
+
+/// Times a write is tried while another program keeps the database busy. Each try waits up
+/// to 10 seconds for its turn, so a lock has to last a minute to end a run.
+pub(super) const TRIES: u32 = 6;
+
+/// Whether trying a write again can help.
+pub(super) fn is_busy(error: &ApiError) -> bool {
+    error.code == ErrorCode::Busy
 }
 
 impl RunGate {
@@ -29,6 +41,27 @@ impl RunGate {
         self.failure.get_or_init(|| message.clone().into());
         self.stop.cancel();
         message
+    }
+
+    /// Counts a request. A busy database is waited for, unless the run is stopping.
+    fn count(&self) -> Result<Admission, ApiError> {
+        let writer = Writer {
+            store: &self.store,
+            id: &self.id,
+            token: &self.token,
+        };
+        let mut tries = 1;
+        loop {
+            match writer.count_request(self.limit) {
+                Err(error) if is_busy(&error) && tries < TRIES => {
+                    if self.stop.is_cancelled() {
+                        return Ok(Admission::Stopped);
+                    }
+                    tries += 1;
+                }
+                done => return done,
+            }
+        }
     }
 }
 
@@ -38,23 +71,22 @@ impl Gate for RunGate {
         if self.stop.is_cancelled() {
             return stopped();
         }
-        let writer = Writer {
-            store: &self.store,
-            id: &self.id,
-            token: &self.token,
-        };
-        match writer.count_request(self.limit) {
+        match self.count() {
             Ok(Admission::Counted) => Ok(()),
             Ok(Admission::Stopped) => {
                 self.stop.cancel();
                 stopped()
             }
             Ok(Admission::AtLimit(limit)) => Err(self.refuse(format!(
-                "The run reached its limit of {limit} requests to the endpoint. Requests that had to be repeated count too, so an endpoint that fails often uses it up. Check the endpoint, then run the simulation again."
+                "The run reached its limit of {limit} requests to the endpoint. Check the endpoint, then run the simulation again."
             ))),
             // What cannot be counted is not sent.
             Err(error) => Err(self.refuse(error.message)),
         }
+    }
+
+    fn pace(&self) -> Option<&Pace> {
+        Some(&self.pace)
     }
 }
 
@@ -94,6 +126,7 @@ mod tests {
             limit: None,
             stop: CancellationToken::new(),
             failure: OnceLock::new(),
+            pace: Pace::default(),
         };
         let calls = || store.simulation("a").unwrap().usage.calls;
         assert_eq!(gate.admit(), Ok(()));

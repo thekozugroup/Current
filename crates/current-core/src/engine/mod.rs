@@ -10,6 +10,7 @@ mod estimate;
 mod feed;
 mod gate;
 mod network;
+mod pace;
 mod parse;
 mod population;
 pub(crate) mod prompts;
@@ -23,15 +24,17 @@ use std::{
 
 use futures_util::{StreamExt, stream};
 use serde_json::Value;
+use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
 use self::{
     estimate::active_in_round,
+    gate::{TRIES, is_busy},
     population::{BATCH, Skeleton},
     prompts::{Asked, Example, FeedItem, Memory, Prompt, Scene, Turn},
 };
 use crate::{
-    error::{ApiError, Failure},
+    error::{ApiError, ErrorCode, Failure},
     matching, metrics,
     model::{
         Action, Agent, AgentState, Answer, Emotion, Event, Issue, OpenAnswer, Phase, Post,
@@ -51,13 +54,19 @@ pub(crate) use estimate::estimate;
 pub use estimate::{CallBreakdown, Estimate, SegmentSize};
 pub(crate) use gate::RunGate;
 pub(crate) use network::follow_network;
+pub use pace::Pace;
 
 /// Temperature for preparation, themes and the report.
 pub(crate) const STEADY: f64 = 0.3;
+/// Reply limit for an answer of one person, with room for reasoning.
+const ANSWER: u32 = 2048;
 /// How often a run shows that it is alive and checks whether to stop.
 const HEARTBEAT: Duration = Duration::from_secs(2);
 /// Least time between two progress writes.
 const PROGRESS_EVERY: Duration = Duration::from_millis(250);
+/// Wait before the end of a run is stored again. Doubles up to the longest one.
+const END_AGAIN: Duration = Duration::from_millis(200);
+const END_LONGEST: Duration = Duration::from_secs(30);
 
 /// Everything a run needs. Lives until the run ends.
 pub(crate) struct Run {
@@ -150,7 +159,7 @@ impl Run {
         self.live.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(crate) fn writer(&self) -> Writer<'_> {
+    fn writer(&self) -> Writer<'_> {
         Writer {
             store: &self.store,
             id: &self.id,
@@ -160,7 +169,10 @@ impl Run {
 
     /// Runs the pipeline to its end and records how it ended.
     pub(crate) async fn execute(self: Arc<Self>) {
-        let heart = tokio::spawn(Arc::clone(&self).beat());
+        // Stops with this function, however that ends. Without a heartbeat another process
+        // takes the run for interrupted, so it goes on until the end is stored.
+        let mut heart = JoinSet::new();
+        heart.spawn(Arc::clone(&self).beat());
         let pipeline = tokio::spawn({
             let run = Arc::clone(&self);
             async move { run.pipeline().await }
@@ -169,7 +181,6 @@ impl Run {
             let message = "Something went wrong inside Current. Run the simulation again.";
             Err(Stop::Failed(message.to_owned().into()))
         });
-        heart.abort();
 
         let (status, error) = {
             let live = self.live();
@@ -183,8 +194,14 @@ impl Run {
                 (Err(Stop::Failed(failure)), None) => (SimulationStatus::Failed, Some(failure)),
             }
         };
-        // When even this fails, the missing heartbeat marks the run as interrupted.
-        let _ = self.refresh_headline(status);
+        // The list can do without it, and the results are computed anew.
+        let _ = self.store_headline(status).await;
+        self.store_end(status, error.as_ref()).await;
+    }
+
+    /// Records how the run ended, and keeps trying for as long as it takes: all its answers
+    /// are stored and paid for. Until it works, the state of the run says what is wrong.
+    async fn store_end(&self, status: SimulationStatus, error: Option<&Failure>) {
         let (progress, usage) = {
             let mut live = self.live();
             live.usage.duration_ms = elapsed_ms(live.started);
@@ -195,9 +212,33 @@ impl Run {
             }
             (live.progress.clone(), live.usage.clone())
         };
-        let _ = self
-            .writer()
-            .finish(status, error.as_ref(), &progress, &usage);
+        let mut pause = END_AGAIN;
+        loop {
+            match self.writer().finish(status, error, &progress, &usage) {
+                // Deleted or ended by another process, so there is no end left to store.
+                Err(error) if error.code == ErrorCode::Conflict => break,
+                Err(error) => self.store.end_missing(&self.id, Some(&error)),
+                Ok(()) => break,
+            }
+            tokio::time::sleep(pause).await;
+            pause = (pause * 2).min(END_LONGEST);
+        }
+        self.store.end_missing(&self.id, None);
+    }
+
+    /// Stores something of the run. Waits while another program keeps the database busy.
+    pub(crate) async fn save(
+        &self,
+        write: impl Fn(Writer<'_>) -> Result<(), ApiError>,
+    ) -> Result<(), ApiError> {
+        let mut tries = 1;
+        loop {
+            match write(self.writer()) {
+                Err(error) if is_busy(&error) && tries < TRIES => tries += 1,
+                done => return done,
+            }
+            tokio::task::yield_now().await;
+        }
     }
 
     /// Shows that the run is alive, and notices a cancel request from another process.
@@ -235,13 +276,14 @@ impl Run {
     }
 
     /// Like [`Run::call`], and asks once more when a reply leaves something unclear.
-    async fn call_until_clear<T: Reading>(
+    pub(crate) async fn call_until_clear<T: Reading>(
         &self,
         (system, user): Prompt,
         temperature: f64,
+        max_tokens: u32,
         read: impl Fn(&Value, Wanted) -> Result<T, String>,
     ) -> Result<T, CallError> {
-        let request = self.request(system, user, temperature, 2048);
+        let request = self.request(system, user, temperature, max_tokens);
         let mut usage = Usage::default();
         let work = ask_until_clear(self.client.as_ref(), request, &mut usage, read);
         let result = self.unless_stopped(work).await?;
@@ -310,7 +352,10 @@ impl Run {
         live.done += 1;
         let hopeless = matches!(&error, AskError::Provider(error) if error.is_fatal());
         // One odd reply is no reason to stop, but nothing except failures is.
-        let patience = if hopeless {
+        let patience = if self.gate.pace.is_closed() {
+            // It was asked often enough already, see [`Pace`].
+            1
+        } else if hopeless {
             3
         } else {
             (self.config.concurrency * 2).max(8)
@@ -359,7 +404,7 @@ impl Run {
         Ok(())
     }
 
-    fn tick(&self) {
+    pub(crate) fn tick(&self) {
         let mut live = self.live();
         live.progress.step_done = (live.progress.step_done + 1).min(live.progress.step_total);
         drop(live);
@@ -385,17 +430,19 @@ impl Run {
         let _ = self.writer().progress(&progress, &usage);
     }
 
-    fn refresh_headline(&self, status: SimulationStatus) -> Result<(), ApiError> {
+    /// Computes the key numbers for the list of simulations. Loads the whole run, so this is
+    /// done once, when the run is over.
+    async fn store_headline(&self, status: SimulationStatus) -> Result<(), ApiError> {
         let data = self.store.run_data(&self.id)?;
-        if let Some(results) = metrics::compute(&self.id, status, &data) {
-            self.writer().headline(&metrics::headline(&results))?;
-        }
-        Ok(())
+        let Some(results) = metrics::compute(&self.id, status, &data) else {
+            return Ok(());
+        };
+        let headline = metrics::headline(&results);
+        self.save(|writer| writer.headline(&headline)).await
     }
 
     /// Ends the step when the run is stopping. Called after its output is stored.
     fn checkpoint(&self) -> Step<()> {
-        let _ = self.refresh_headline(SimulationStatus::Running);
         if self.stop.is_cancelled() {
             Err(Stop::Cancelled)
         } else {
@@ -403,8 +450,8 @@ impl Run {
         }
     }
 
-    pub(crate) fn note(&self, phase: Phase, failure: Failure) -> Result<(), ApiError> {
-        self.writer().step(&StepRecord {
+    pub(crate) async fn note(&self, phase: Phase, failure: Failure) -> Result<(), ApiError> {
+        let record = StepRecord {
             issues: vec![Issue {
                 phase,
                 round: None,
@@ -413,7 +460,8 @@ impl Run {
                 remote_text: failure.remote,
             }],
             ..StepRecord::default()
-        })
+        };
+        self.save(|writer| writer.step(&record)).await
     }
 
     async fn pipeline(&self) -> Step<()> {
@@ -425,7 +473,7 @@ impl Run {
         };
         let (agents, issues) = self.populate(&scene).await?;
         let mut society = Society::new(agents, &self.config);
-        society.follows = self.connect(&society.agents, issues)?;
+        society.follows = self.connect(&society.agents, issues).await?;
 
         let discussed = self.config.rounds > 0;
         self.poll(&scene, &mut society, Stage::Baseline, !discussed)
@@ -479,7 +527,7 @@ impl Run {
             })
         };
         let prompt = prompts::prepare(&self.config);
-        let written = self.call_until_clear(prompt, STEADY, read).await;
+        let written = self.call_until_clear(prompt, STEADY, ANSWER, read).await;
         self.tick();
         let Scenario {
             proposition,
@@ -494,7 +542,8 @@ impl Run {
                     failure.after(
                         "The summary could not be written, so everyone read your own text instead.",
                     ),
-                )?;
+                )
+                .await?;
                 let background = [&self.config.context, &self.config.question]
                     .into_iter()
                     .find(|text| !text.trim().is_empty())
@@ -511,9 +560,11 @@ impl Run {
             self.note(
                 Phase::Preparing,
                 format!("The statement contains the value of a factor: {} Write your own statement before you compare runs with other values.", quoted_last(&clip(&value, 80))).into(),
-            )?;
+            )
+            .await?;
         }
-        self.writer().brief(&proposition, &brief)?;
+        self.save(|writer| writer.brief(&proposition, &brief))
+            .await?;
         Ok((proposition, brief))
     }
 
@@ -603,7 +654,7 @@ impl Run {
 
     /// Stores the people together with who follows whom, so the graph never shows one
     /// without the other.
-    fn connect(
+    async fn connect(
         &self,
         agents: &[Agent],
         issues: Vec<Issue>,
@@ -616,12 +667,13 @@ impl Run {
                 .or_default()
                 .insert(link.followee_id.clone());
         }
-        self.writer().step(&StepRecord {
+        let record = StepRecord {
             agents: agents.to_vec(),
             follows,
             issues,
             ..StepRecord::default()
-        })?;
+        };
+        self.save(|writer| writer.step(&record)).await?;
         Ok(by_follower)
     }
 
@@ -665,7 +717,7 @@ impl Run {
                 );
                 let read =
                     |value: &Value, wanted| read_private(value, wanted, &self.config, &allowed);
-                self.call_until_clear(prompt, self.config.temperature, read)
+                self.call_until_clear(prompt, self.config.temperature, ANSWER, read)
                     .await
                     .map(|answer| {
                         let copied = answer.repeats(&example);
@@ -737,7 +789,7 @@ impl Run {
                 copied_example,
             });
         }
-        self.writer().step(&record)?;
+        self.save(|writer| writer.step(&record)).await?;
         let opened: HashSet<&str> = (record.open_answers.iter())
             .map(|open| open.agent_id.as_str())
             .collect();
@@ -842,7 +894,7 @@ impl Run {
                 } = prompts::round(scene, (index, agent), self.segment(agent), self.seed, &turn);
                 let read = |value: &Value, wanted| read_turn(value, wanted, &marked, &allowed);
                 let result = self
-                    .call_until_clear(prompt, self.config.temperature, read)
+                    .call_until_clear(prompt, self.config.temperature, ANSWER, read)
                     .await
                     .map(|turn| {
                         let copied = turn.repeats(&example);
@@ -928,7 +980,7 @@ impl Run {
                 }
             }
         }
-        self.writer().step(&record)?;
+        self.save(|writer| writer.step(&record)).await?;
         society.absorb(&record);
         for (index, feed) in heard {
             society.read(index, feed, round, &self.config);

@@ -60,7 +60,8 @@ pub struct Estimate {
     pub calls: u32,
     /// Most calls that second questions can add. Someone whose answer is missing something
     /// or is unclear is asked once more, so this is one for each person in each poll, one
-    /// for each person online in a round and one for the brief. 0 in the best case.
+    /// for each person online in a round, one for the brief and one for the report. 0 in the
+    /// best case.
     pub second_question_calls: u32,
     /// Requests the run cannot pass without retries, whatever the model replies: every step
     /// asked twice, all people created twice and everyone online posting in every round.
@@ -127,7 +128,8 @@ pub(crate) fn estimate(config: &SimulationConfig, problems: Vec<FieldError>) -> 
         + b.final_poll
         + b.themes
         + b.report;
-    let second_question_calls = b.prepare + b.baseline + b.stability + b.rounds + b.final_poll;
+    let second_question_calls =
+        b.prepare + b.baseline + b.stability + b.rounds + b.final_poll + b.report;
     // People the first pass left out are written in a second one, themes are made from every
     // post, and each of these steps can ask twice.
     let most_steps =
@@ -246,6 +248,46 @@ mod tests {
     }
 
     #[test]
+    fn everyone_is_online_in_the_round_with_the_news() {
+        let config = SimulationConfig {
+            events: [2, 6]
+                .map(|round| Event {
+                    round,
+                    ..Event::default()
+                })
+                .to_vec(),
+            ..SimulationConfig::default()
+        };
+        let online = [1, 2, 3, 4, 5, 6].map(|round| active_in_round(&config, round, 24));
+        assert_eq!(online, [14, 24, 14, 14, 14, 24]);
+    }
+
+    /// Each part is its calls times the typical size of one, so a part that is left out or
+    /// counted twice changes the sum.
+    #[test]
+    fn tokens_add_up_over_every_part() {
+        let mut config = SimulationConfig::default();
+        let first = estimate(&config);
+        // 1 x 350 + 3 x 650 + (24 + 24) x 650 + 84 x 1,150 + 24 x 1,100 + 3 x 2,300 + 2,500
+        assert_eq!(first.prompt_tokens, 165_900);
+        // 1 x 200 + 3 x 900 + (24 + 24) x 130 + 84 x 140 + 24 x 150 + 3 x 350 + 900
+        assert_eq!(first.completion_tokens, 26_450);
+
+        // 4,000 characters of background are read once, 400 of a question by everyone.
+        config.context = "a".repeat(4_000);
+        config.outcomes = vec![Outcome {
+            prompt: "b".repeat(400),
+            ..Outcome::default()
+        }];
+        let second = estimate(&config);
+        assert_eq!(
+            second.prompt_tokens - first.prompt_tokens,
+            1_000 + 100 * (24 + 24 + 84 + 24)
+        );
+        assert_eq!(second.completion_tokens, first.completion_tokens);
+    }
+
+    #[test]
     fn no_rounds_means_no_final_poll() {
         let config = SimulationConfig {
             rounds: 0,
@@ -317,8 +359,8 @@ mod tests {
             ..SimulationConfig::default()
         };
         let estimate = estimate(&config);
-        // 1 + 24 + 24 + 84 + 24
-        assert_eq!(estimate.second_question_calls, 157);
+        // 1 + 24 + 24 + 84 + 24 + 1
+        assert_eq!(estimate.second_question_calls, 158);
         // 2 x (1 + 2 x 3 + 24 + 24 + 84 + 24 + (1 + 3) + 1)
         assert_eq!(estimate.max_calls, 336);
     }

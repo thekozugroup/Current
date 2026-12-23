@@ -17,6 +17,7 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use futures_util::future::BoxFuture;
 
 use crate::{
+    engine::Pace,
     model::{ProviderKind, Usage},
     secrets::Secret,
     util::clip,
@@ -199,6 +200,12 @@ pub trait Gate: Send + Sync + std::fmt::Debug {
     /// Called once for each HTTP request, right before it is sent. An error holds it back:
     /// nothing is sent, nothing is tried again, and the text says why.
     fn admit(&self) -> Result<(), String>;
+
+    /// The pace that all requests through this gate share, so that one refusal for the rate
+    /// slows all of them down. With `None` each call backs off by itself.
+    fn pace(&self) -> Option<&Pace> {
+        None
+    }
 }
 
 /// When and how long to wait between attempts.

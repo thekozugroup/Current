@@ -725,6 +725,7 @@ impl Core {
             limit: request.max_calls,
             stop: stop.clone(),
             failure: OnceLock::new(),
+            pace: engine::Pace::default(),
         });
         let Prepared {
             client,

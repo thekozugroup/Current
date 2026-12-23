@@ -89,6 +89,7 @@ fn data(baseline: &[f64], last: &[f64]) -> RunData {
         open_answers: Vec::new(),
         issues: Vec::<Issue>::new(),
         report: None,
+        ..RunData::default()
     }
 }
 

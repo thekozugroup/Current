@@ -10,14 +10,20 @@
 
 use std::{collections::BTreeMap, fmt::Write as _};
 
-use super::{parse::stance_label, population::Skeleton};
+use serde_json::json;
+
+use super::{
+    parse::{self, stance_label},
+    population::Skeleton,
+};
 use crate::{
     matching::{CONFIDENCES, SENTIMENTS, STANCES},
+    metrics::decimals,
     model::{
         Agent, AgentState, Answer, Emotion, Event, Outcome, OutcomeKind, Post, Segment,
         SimulationConfig,
     },
-    util::{Rng, clip, one_line, quoted},
+    util::{Rng, clip, one_line, quoted, round_to},
 };
 
 /// Longest background passed to the model that writes the brief.
@@ -417,14 +423,16 @@ fn question(outcome: &Outcome, asking: &mut Asking) -> Question {
                 _ => value.to_string(),
             };
             let (low, high) = (end(min, &outcome.min_label), end(max, &outcome.max_label));
-            let sample = (min + asking.rng.unit() * (max - min))
-                .round()
-                .clamp(min, max);
+            // A whole number on a narrow scale would always be one of its ends.
+            let decimals = if decimals(min, max) > 1 { 2 } else { 0 };
+            let sample = round_to(min + asking.rng.unit() * (max - min), decimals).clamp(min, max);
             Question {
                 line: format!("{prompt} A number from {low} to {high}"),
                 allowed: format!("a number from {low} to {high}"),
                 sample: sample.to_string(),
-                answer: Some(Answer::Scale(sample)),
+                // As it is read when it comes back, so that a copy is recognised.
+                answer: parse::answers(&json!({"q1": sample}), std::slice::from_ref(outcome))
+                    .remove(&outcome.id),
             }
         }
         OutcomeKind::Open => Question {
@@ -692,6 +700,31 @@ mod tests {
                 .prompt
                 .1
         );
+    }
+
+    #[test]
+    fn the_example_on_a_narrow_scale_lies_between_its_ends() {
+        let scale = |min, max| Outcome {
+            id: "o".into(),
+            kind: OutcomeKind::Scale,
+            scale_min: Some(min),
+            scale_max: Some(max),
+            ..Outcome::default()
+        };
+        for (min, max, narrow) in [(0.0, 1.0, true), (-1.0, 1.0, true), (0.0, 10.0, false)] {
+            let outcome = scale(min, max);
+            let mut between = 0;
+            for index in 0..40 {
+                let asked = question(&outcome, &mut Asking::new(3, index));
+                let shown: f64 = asked.sample.parse().unwrap();
+                assert!((min..=max).contains(&shown), "{shown}");
+                between += u32::from(shown.fract() != 0.0);
+                // A model that sends it back is found out.
+                let copied = parse::answers(&json!({"q1": shown}), std::slice::from_ref(&outcome));
+                assert_eq!(copied.get("o"), asked.answer.as_ref());
+            }
+            assert_eq!(between > 30, narrow, "{between} from {min} to {max}");
+        }
     }
 
     #[test]

@@ -2,11 +2,11 @@
 
 use std::fmt::Write as _;
 
+use super::escape::{paragraphs, text};
 use crate::{
     metrics::{Decision, FinalSource, NotableReason, Quote, Responses, Results, Share},
     model::{Simulation, Stage},
     storage::RunData,
-    util::one_line,
 };
 
 /// `0.417` as `42%`.
@@ -104,11 +104,6 @@ fn mean(value: Option<f64>) -> String {
     value.map_or_else(|| "no data".to_owned(), |value| format!("{value:.2}"))
 }
 
-/// Text that is safe inside a table cell.
-fn cell(text: &str) -> String {
-    one_line(text).replace('|', "\\|")
-}
-
 fn quote(out: &mut String, quote: &Quote) {
     let round = quote
         .round
@@ -123,16 +118,19 @@ fn quote(out: &mut String, quote: &Quote) {
     let _ = writeln!(
         out,
         "> {}\n> ({}{round})\n",
-        one_line(&quote.text),
-        quote.agent_name
+        text(&quote.text),
+        text(&quote.agent_name)
     );
 }
+
+/// Who wrote what, under the parts a model wrote.
+const WRITTEN: &str = "The model wrote this summary, the findings and the names of themes and groups. Current computed the numbers in the tables.";
 
 fn bullets(out: &mut String, title: &str, items: &[String]) {
     if !items.is_empty() {
         let _ = writeln!(out, "### {title}\n");
         for item in items {
-            let _ = writeln!(out, "- {}", one_line(item));
+            let _ = writeln!(out, "- {}", text(item));
         }
         out.push('\n');
     }
@@ -140,15 +138,24 @@ fn bullets(out: &mut String, title: &str, items: &[String]) {
 
 /// The whole result as a Markdown document.
 pub(crate) fn markdown(simulation: &Simulation, results: &Results) -> String {
-    let mut out = format!("# {}\n\n", one_line(&simulation.name));
+    let mut out = format!("# {}\n\n", text(&simulation.name));
+    // Above every number, the ones in the summary included.
+    for warning in results.reliability.warnings.iter().filter(|w| w.unusable) {
+        let _ = writeln!(out, "**{}**\n", text(&warning.message));
+    }
     if let Some(report) = &results.report {
-        let _ = writeln!(out, "**{}**\n\n{}\n", report.headline, report.summary);
+        let _ = writeln!(
+            out,
+            "**{}**\n\n{}\n\n{WRITTEN}\n",
+            text(&report.headline),
+            text(&report.summary)
+        );
     }
     inputs(&mut out, simulation);
 
     let _ = writeln!(out, "## Results\n");
     if !simulation.proposition.is_empty() {
-        let _ = writeln!(out, "Statement: “{}”\n", simulation.proposition);
+        let _ = writeln!(out, "Statement: “{}”\n", text(&simulation.proposition));
     }
     let _ = writeln!(out, "| Measure | Result | 95% interval |\n|---|---|---|");
     let bands = &results.support.latest;
@@ -238,13 +245,13 @@ pub(crate) fn markdown(simulation: &Simulation, results: &Results) -> String {
             let _ = writeln!(
                 out,
                 "| {} | {} | {} | {} | {} | {} |",
-                point.label,
+                text(&point.label),
                 share(&point.bands.support),
                 share(&point.bands.neutral),
                 share(&point.bands.oppose),
                 (point.consensus.score)
                     .map_or_else(|| "no answers".to_owned(), |score| format!("{score:.2}")),
-                cell(&point.events.join(" "))
+                text(&point.events.join(" "))
             );
         }
         out.push('\n');
@@ -258,8 +265,8 @@ pub(crate) fn markdown(simulation: &Simulation, results: &Results) -> String {
             let _ = writeln!(
                 out,
                 "### {}\n\n{} Raised by {} writers.{}\n",
-                theme.title,
-                theme.summary,
+                text(&theme.title),
+                text(&theme.summary),
                 of(&theme.authors),
                 theme
                     .lean
@@ -284,7 +291,7 @@ pub(crate) fn markdown(simulation: &Simulation, results: &Results) -> String {
             let _ = writeln!(
                 out,
                 "| {} | {} | {} | {} | {} |",
-                cell(&segment.name),
+                text(&segment.name),
                 segment.size,
                 if segment.counts_only && support.total > 0 {
                     format!("{} of {}", support.count, support.total)
@@ -295,7 +302,7 @@ pub(crate) fn markdown(simulation: &Simulation, results: &Results) -> String {
                 segment
                     .top_decision
                     .as_ref()
-                    .map_or_else(|| "No clear winner".to_owned(), |top| cell(&top.option))
+                    .map_or_else(|| "No clear winner".to_owned(), |top| text(&top.option))
             );
         }
         out.push('\n');
@@ -304,13 +311,21 @@ pub(crate) fn markdown(simulation: &Simulation, results: &Results) -> String {
     if let Some(report) = &results.report {
         let _ = writeln!(out, "## Findings\n");
         for finding in &report.findings {
-            let _ = writeln!(out, "### {}\n\n{}\n", finding.title, finding.detail);
+            let _ = writeln!(
+                out,
+                "### {}\n\n{}\n",
+                text(&finding.title),
+                text(&finding.detail)
+            );
             for item in &finding.evidence {
                 quote(&mut out, item);
             }
         }
         bullets(&mut out, "Risks", &report.risks);
         bullets(&mut out, "Recommendations", &report.recommendations);
+        if let Some(note) = report.left_out_note() {
+            let _ = writeln!(out, "{note}\n");
+        }
     }
 
     let reliability = &results.reliability;
@@ -331,12 +346,12 @@ pub(crate) fn markdown(simulation: &Simulation, results: &Results) -> String {
             .map_or_else(|| mean(None), percent)
     );
     for warning in &reliability.warnings {
-        let _ = writeln!(out, "- {}", warning.message);
+        let _ = writeln!(out, "- {}", text(&warning.message));
     }
     if let Some(report) = &results.report
         && !report.confidence_note.is_empty()
     {
-        let _ = writeln!(out, "\n{}", report.confidence_note);
+        let _ = writeln!(out, "\n{}", text(&report.confidence_note));
     }
     let _ = writeln!(out, "\n{}", reliability.caveat);
     out
@@ -353,8 +368,8 @@ fn voices(out: &mut String, results: &Results) {
             let _ = writeln!(
                 out,
                 "| {}, {} | {} | {} | {} | {} | {} |",
-                cell(&voice.name),
-                cell(&voice.occupation),
+                text(&voice.name),
+                text(&voice.occupation),
                 percent(voice.share),
                 voice.replies,
                 voice.agrees,
@@ -382,7 +397,7 @@ fn voices(out: &mut String, results: &Results) {
                 out,
                 &Quote {
                     agent_id: post.agent_id.clone(),
-                    agent_name: format!("{}, {}", post.agent_name, one_line(&post.occupation)),
+                    agent_name: format!("{}, {}", post.agent_name, post.occupation),
                     text: post.text.clone(),
                     post_id: None,
                     round: Some(post.round),
@@ -395,18 +410,9 @@ fn voices(out: &mut String, results: &Results) {
 
 fn inputs(out: &mut String, simulation: &Simulation) {
     let config = &simulation.config;
-    let _ = writeln!(
-        out,
-        "## Setup\n\n- Question: {}",
-        one_line(&config.question)
-    );
+    let _ = writeln!(out, "## Setup\n\n- Question: {}", text(&config.question));
     for factor in &config.factors {
-        let _ = writeln!(
-            out,
-            "- {}: {}",
-            one_line(&factor.name),
-            one_line(&factor.value)
-        );
+        let _ = writeln!(out, "- {}: {}", text(&factor.name), text(&factor.value));
     }
     let _ = writeln!(
         out,
@@ -417,9 +423,9 @@ fn inputs(out: &mut String, simulation: &Simulation) {
         let _ = writeln!(
             out,
             "- Segment: {} ({}%). {}",
-            one_line(&segment.name),
+            text(&segment.name),
             segment.share,
-            one_line(&segment.description)
+            text(&segment.description)
         );
     }
     for event in &config.events {
@@ -427,18 +433,18 @@ fn inputs(out: &mut String, simulation: &Simulation) {
             out,
             "- News in round {}: {}",
             event.round,
-            one_line(&event.content)
+            text(&event.content)
         );
     }
     if let Some(model) = &simulation.model {
-        let _ = writeln!(out, "- Model: {model}");
+        let _ = writeln!(out, "- Model: {}", text(model));
     }
     if let Some(seed) = config.seed {
         let _ = writeln!(out, "- Seed: {seed}");
     }
     out.push('\n');
     if !config.context.trim().is_empty() {
-        let _ = writeln!(out, "### Background\n\n{}\n", config.context.trim());
+        let _ = writeln!(out, "### Background\n\n{}\n", paragraphs(&config.context));
     }
 }
 
@@ -454,13 +460,13 @@ fn decision(out: &mut String, decision: &Decision, source: FinalSource) {
             let _ = writeln!(
                 out,
                 "### {}\n\n| Option | Result | 95% interval | Change |\n|---|---|---|---|",
-                one_line(prompt)
+                text(prompt)
             );
             for option in options {
                 let _ = writeln!(
                     out,
                     "| {} | {} | {} | {} |",
-                    cell(&option.option),
+                    text(&option.option),
                     option
                         .latest
                         .as_ref()
@@ -501,14 +507,14 @@ fn decision(out: &mut String, decision: &Decision, source: FinalSource) {
                 let _ = writeln!(
                     out,
                     "### {}\n\nOn a scale from {min} to {max}: no final result, first mean {}.",
-                    one_line(prompt),
+                    text(prompt),
                     show(baseline_mean)
                 );
             } else {
                 let _ = writeln!(
                     out,
                     "### {}\n\nOn a scale from {min} to {max}: mean {}, median {}, first mean {}.{noise}",
-                    one_line(prompt),
+                    text(prompt),
                     show(mean),
                     show(median),
                     show(baseline_mean)
@@ -523,13 +529,18 @@ fn decision(out: &mut String, decision: &Decision, source: FinalSource) {
             responses,
             ..
         } => {
-            let _ = writeln!(out, "### {}\n", one_line(prompt));
+            let _ = writeln!(out, "### {}\n", text(prompt));
             for group in groups {
-                let _ = writeln!(out, "- {}: {}", group.label, of(&group.share));
+                let _ = writeln!(out, "- {}: {}", text(&group.label), of(&group.share));
             }
             if groups.is_empty() {
                 for answer in ungrouped {
-                    let _ = writeln!(out, "- {}: {}", answer.agent_name, one_line(&answer.text));
+                    let _ = writeln!(
+                        out,
+                        "- {}: {}",
+                        text(&answer.agent_name),
+                        text(&answer.text)
+                    );
                 }
             }
             answers(out, FinalSource::Baseline, responses.as_ref(), None);

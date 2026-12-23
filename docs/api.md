@@ -113,11 +113,13 @@ somebody saves another one in that moment, `simulations/run` answers `conflict`.
 **Limiting a run.** A call is one request sent to the endpoint. `calls` in an estimate is
 the plan: one call for each step.
 `secondQuestionCalls` is the most that asking unclear answers again can add, one for each
-person in each poll, one for each person online in a round and one for the brief.
+person in each poll, one for each person online in a round, one for the brief and one for the
+report.
 `maxCalls` in an estimate is the upper bound without retries, whatever the model replies:
 every step asked twice, all people written twice and everyone online posting in every
-round. A request that the endpoint refuses or never answers is sent again up to three times,
-and every one of these counts as a call too.
+round. A request that fails or gets no answer is sent again up to three times. When the
+endpoint limits how many requests it takes, the whole run slows down, and a request that was
+refused for that is sent again up to nine times. Every one of these counts as a call too.
 
 Send a limit as `maxCalls` with `simulations/run`. It works twice. The run starts only if the
 estimate's `maxCalls` for the setup that would run is not above it. Otherwise the reply is
@@ -201,7 +203,7 @@ side, for `delta`, `low` and `high` in a comparison, for `score` of consensus an
 polarization, `baselineSpread`, `mindsChanged`, `voices.gap` and the `participation` of a
 round no one was online in. `mindsChanged.overNoise` is `null` without answers asked twice. `stance` is `null` for someone who never took a clear position,
 also on a post, a quote and in the graph. `themes.otherPosts` is `null` when posts were not
-sorted. A share of no one has `total` 0: show it as "no answers", not as 0%.
+sorted. `headline` is `null` until the run is over. A share of no one has `total` 0: show it as "no answers", not as 0%.
 
 **Who is behind a number.** `support.responses` and `responses` of every decision say, for
 the poll that gives the result, how many people were `asked`, how many gave a `clear` answer
@@ -226,6 +228,17 @@ The same counts are in `sentiment.responses`, `sentiment.baselineResponses`,
 `segments` of a decision. One `missingMood` warning covers mood, emotion and confidence.
 Numbers made from the stance only carry the verdict: `inDoubt` in `consensus`, `polarization`,
 `mindsChanged` and `voices.gap`, and `leanInDoubt` and `sentimentInDoubt` in a theme.
+
+**What could not be sorted.** When the model gives no usable reply for some posts or answers,
+they are left out of the shares. `themes.unsortedPosts` counts the posts. `unsorted` of an open
+question counts the answers, whose texts are in `ungrouped`. Each comes with an
+`unsortedText` warning. Posts and answers that fit no theme or group are not counted there.
+
+**The report.** `report.leftOut` is the number of sentences left out because the model stated
+numbers that the results do not have.
+
+**A run that cannot be saved.** When a run is over and its end cannot be stored yet, `status` is
+still `running` and `error` says why. Current keeps trying until it works.
 
 **A result that must not be used.** Every warning has `unusable`. It is true for
 `copiedExample` and `lowCoverage` (fewer than 80% of the people). Say these above the numbers.

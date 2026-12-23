@@ -84,7 +84,7 @@
    "segment": "older",
    "traits": [
     "Somewhat affected",
-    "Wants proof that something works",
+    "Adapts to change easily",
     "Speaks up now and then",
     "Writes short, blunt sentences"
    ],
@@ -213,7 +213,7 @@
    "segment": "older",
    "traits": [
     "Somewhat affected",
-    "Wants proof that something works",
+    "Adapts to change easily",
     "Speaks up now and then",
     "Writes carefully and politely"
    ],
@@ -471,7 +471,7 @@
    "segment": "parents",
    "traits": [
     "Somewhat affected",
-    "Wants proof that something works",
+    "Adapts to change easily",
     "Talkative",
     "Writes carefully and politely"
    ],
@@ -514,7 +514,7 @@
    "segment": "parents",
    "traits": [
     "Somewhat affected",
-    "Wants proof that something works",
+    "Slow to accept change",
     "Quiet",
     "Writes short, blunt sentences"
    ],
@@ -686,7 +686,7 @@
    "segment": "parents",
    "traits": [
     "Directly affected",
-    "Wants proof that something works",
+    "Prefers things as they are",
     "Quiet",
     "Writes casually"
    ],
@@ -772,7 +772,7 @@
    "segment": "young",
    "traits": [
     "Somewhat affected",
-    "Wants proof that something works",
+    "Adapts to change easily",
     "Speaks up now and then",
     "Writes carefully and politely"
    ],
@@ -815,7 +815,7 @@
    "segment": "young",
    "traits": [
     "Somewhat affected",
-    "Wants proof that something works",
+    "Slow to accept change",
     "Speaks up now and then",
     "Writes short, blunt sentences"
    ],
@@ -944,7 +944,7 @@
    "segment": "young",
    "traits": [
     "Somewhat affected",
-    "Wants proof that something works",
+    "Prefers things as they are",
     "Speaks up now and then",
     "Tells small stories from daily life"
    ],
@@ -1030,7 +1030,7 @@
    "segment": "staff",
    "traits": [
     "Somewhat affected",
-    "Wants proof that something works",
+    "Prefers things as they are",
     "Speaks up now and then",
     "Writes short, blunt sentences"
    ],
@@ -1073,7 +1073,7 @@
    "segment": "staff",
    "traits": [
     "Directly affected",
-    "Wants proof that something works",
+    "Adapts to change easily",
     "Speaks up now and then",
     "Tells small stories from daily life"
    ],
@@ -1202,7 +1202,7 @@
    "segment": "staff",
    "traits": [
     "Directly affected",
-    "Wants proof that something works",
+    "Adapts to change easily",
     "Speaks up now and then",
     "Writes carefully and politely"
    ],

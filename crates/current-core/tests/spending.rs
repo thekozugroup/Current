@@ -5,15 +5,20 @@
 mod common;
 
 use std::{
+    collections::VecDeque,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU32, AtomicUsize, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use common::{Fault, Lab, options, send};
-use current_core::{Core, ProviderDraft, ProviderKind, ProviderProbe, providers::Gate};
+use current_core::{
+    Core, CoreOptions, ProviderDraft, ProviderKind, ProviderProbe, SimulationStatus,
+    SimulationSummary,
+    providers::{Gate, RetryPolicy},
+};
 use serde_json::{Value, json};
 
 async fn received(lab: &Lab) -> u64 {
@@ -68,8 +73,11 @@ async fn a_run_never_sends_more_requests_than_it_may() {
         let state = lab.wait(&id).await;
         assert_eq!(state["status"], "failed", "{state}");
         let error = state["error"].as_str().unwrap();
-        let reason = format!("The run reached its limit of {most} requests to the endpoint.");
-        assert!(error.starts_with(&reason), "{error}");
+        // What happened and what to do. How requests are counted is for the guide.
+        let reason = format!(
+            "The run reached its limit of {most} requests to the endpoint. Check the endpoint, then run the simulation again."
+        );
+        assert_eq!(error, reason);
         assert_eq!(state["usage"]["calls"], most, "{state}");
         tokio::time::sleep(Duration::from_millis(100)).await;
         // Those on their way at the limit may have been cut off before they arrived.
@@ -139,13 +147,16 @@ async fn a_run_at_its_limit_takes_no_further_step() {
 #[tokio::test(flavor = "multi_thread")]
 async fn no_request_is_lost_when_a_run_ends_early() {
     let lab = Lab::new("openai", Fault::None, 60).await;
+    // Far longer than any pause below, also when this test has to wait for its turn.
+    let mut config = lab.config();
+    config["rounds"] = json!(20);
     let other = Core::open(lab.dir.path(), options()).unwrap();
     let db = rusqlite::Connection::open(lab.dir.path().join("current.db")).unwrap();
     db.busy_timeout(Duration::from_secs(10)).unwrap();
     for ending in ["cancel", "cancel elsewhere", "interrupted"] {
         for pause in [0, 20, 90, 200] {
             let before = received(&lab).await;
-            let id = lab.create(lab.config()).await;
+            let id = lab.create(config.clone()).await;
             lab.call("simulations/run", json!({"id": id})).await;
             tokio::time::sleep(Duration::from_millis(pause)).await;
             let status = match ending {
@@ -159,21 +170,38 @@ async fn no_request_is_lost_when_a_run_ends_early() {
                     "cancelled"
                 }
                 _ => {
-                    // As after a long sleep: another process takes the run for dead.
-                    db.execute(
-                        "UPDATE simulations SET heartbeat_at = 1 WHERE id = ?1",
-                        [&id],
-                    )
-                    .unwrap();
-                    other.simulations(None).unwrap();
+                    // As after a long sleep: another process takes the run for dead. A
+                    // heartbeat in between brings it back, so this may take a few tries.
+                    loop {
+                        db.execute(
+                            "UPDATE simulations SET heartbeat_at = 1 WHERE id = ?1 AND status = 'running'",
+                            [&id],
+                        )
+                        .unwrap();
+                        let found = other.simulations(None).unwrap();
+                        let ended = |one: &SimulationSummary| {
+                            one.id == id && one.status != SimulationStatus::Running
+                        };
+                        if found.iter().any(ended) {
+                            break;
+                        }
+                    }
                     "failed"
                 }
             };
             let state = lab.wait(&id).await;
             assert_eq!(state["status"], status, "{ending}: {state}");
-            // Long enough for a request that should not have been sent.
-            tokio::time::sleep(Duration::from_millis(300)).await;
-            let (arrived, count) = (received(&lab).await - before, counted(&lab, &id).await);
+            // Until nothing arrives any more, long enough for a request that should not have
+            // been sent. A busy machine can take a while to deliver those on their way.
+            let mut arrived = 0;
+            loop {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                let now = received(&lab).await - before;
+                if now == std::mem::replace(&mut arrived, now) {
+                    break;
+                }
+            }
+            let count = counted(&lab, &id).await;
             assert!(
                 arrived <= count && count <= arrived + 6,
                 "{ending} after {pause} ms: {arrived} arrived, {count} counted"
@@ -321,4 +349,84 @@ async fn nothing_is_sent_that_cannot_be_counted() {
     assert_eq!(state["status"], "failed", "{state}");
     assert_eq!(state["usage"]["calls"], 4);
     assert!((1..=4).contains(&received(&lab).await));
+}
+
+/// Over real connections, with delays a tenth of the usual ones. An endpoint that lets 10
+/// requests through in 300 ms gets a run with 32 at once, within the estimate.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rate_limit_slows_the_whole_run_and_costs_no_answers() {
+    let passed: Mutex<VecDeque<Instant>> = Mutex::default();
+    let lab = Lab::scripted(move |_, reply| {
+        let now = Instant::now();
+        let mut passed = passed.lock().unwrap();
+        while (passed.front()).is_some_and(|at| at.elapsed() >= Duration::from_millis(300)) {
+            passed.pop_front();
+        }
+        if passed.len() >= 10 {
+            return json!({"status": 429});
+        }
+        passed.push_back(now);
+        reply
+    })
+    .await;
+    let retry = RetryPolicy {
+        base_delay: Duration::from_millis(60),
+        max_delay: Duration::from_millis(4500),
+        ..RetryPolicy::default()
+    };
+    let core = Core::open(lab.dir.path(), CoreOptions { retry }).unwrap();
+    let mut config = lab.config();
+    config["population"]["size"] = json!(50);
+    config["rounds"] = json!(6);
+    config["concurrency"] = json!(32);
+    let id = lab.create(config).await;
+    let estimate = lab.call("simulations/estimate", json!({"id": id})).await;
+    let most = &estimate["maxCalls"];
+    let request = json!({"id": id, "maxCalls": most});
+    send(&core, "simulations/run", request).await.unwrap();
+    let state = lab.wait(&id).await;
+    assert_eq!(state["status"], "completed", "{state}");
+    assert!(state["usage"]["calls"].as_u64() <= most.as_u64(), "{state}");
+    let results = lab.call("simulations/results", json!({"id": id})).await;
+    let support = &results["support"];
+    for poll in ["baselineResponses", "responses"] {
+        assert_eq!(support[poll]["clear"], 50, "{support}");
+    }
+    assert_eq!(results["reliability"]["issues"], json!([]));
+}
+
+/// The header is obeyed and not only read, by the calls of a run and by single ones. With
+/// the delays used here a call that ignores it is back after 5 ms.
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_comes_back_before_the_endpoint_asked_them_to() {
+    let arrivals: Arc<Mutex<Vec<Instant>>> = Arc::default();
+    let seen = Arc::clone(&arrivals);
+    let lab = Lab::scripted(move |_, reply| {
+        let mut seen = seen.lock().unwrap();
+        seen.push(Instant::now());
+        if seen.len() == 1 {
+            return json!({"status": 429, "retryAfter": "1"});
+        }
+        reply
+    })
+    .await;
+    let retry = RetryPolicy {
+        max_delay: Duration::from_secs(5),
+        ..options().retry
+    };
+    let core = Core::open(lab.dir.path(), CoreOptions { retry }).unwrap();
+    let id = lab.create(lab.config()).await;
+    let run = ("simulations/run", json!({"id": id}));
+    let single = (
+        "population/suggest",
+        json!({"question": "Who comes here?", "providerId": lab.provider}),
+    );
+    for (route, body) in [run, single] {
+        arrivals.lock().unwrap().clear();
+        send(&core, route, body).await.unwrap();
+        lab.wait(&id).await;
+        let arrivals = arrivals.lock().unwrap();
+        let waited = arrivals[1] - arrivals[0];
+        assert!(waited >= Duration::from_secs(1), "{route}: {waited:?}");
+    }
 }

@@ -654,6 +654,7 @@ class Run {
           ]
         : [],
       ungrouped: grouped ? answers.slice(third * 3) : answers,
+      unsorted: 0,
     };
   }
 
@@ -774,6 +775,7 @@ class Run {
       themes: {
         items: analysis ? themes : [],
         otherPosts: analysis ? posts.filter((post) => post.themeId === "theme-4").length : posts.length,
+        unsortedPosts: 0,
       },
       segments: segments.map(({ id, name }) => {
         const members = (states: AgentState[]) => states.filter((state) => this.segmentOf(state.agentId) === id);
@@ -824,6 +826,7 @@ class Run {
             risks: ["Traffic could move to the side streets."],
             recommendations: ["Name the loading bays before the plan is announced."],
             confidenceNote: "Differences between small segments are not reliable.",
+            leftOut: 0,
           }
         : null,
     };

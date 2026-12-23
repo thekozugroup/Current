@@ -217,6 +217,11 @@ pub(super) const MIGRATIONS: &[&str] = &[
     r"
     ALTER TABLE simulations ADD COLUMN handed_out INTEGER NOT NULL DEFAULT 0;
     ",
+    // 7: what the model gave no usable reply for, apart from what fits no theme or group.
+    r"
+    ALTER TABLE posts ADD COLUMN unsorted INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE open_answers ADD COLUMN unsorted INTEGER NOT NULL DEFAULT 0;
+    ",
 ];
 
 /// The error for a file that this version is too old for.

@@ -316,7 +316,7 @@ async fn cancelling_keeps_what_was_collected() {
         let state = lab.call("simulations/progress", json!({"id": id})).await;
         assert_eq!(state["status"], "running", "{state}");
         if state["progress"]["round"].as_u64() >= Some(2) {
-            assert!(state["headline"]["support"]["total"].as_u64() == Some(12));
+            assert_eq!(state["headline"], Value::Null, "{state}");
             break;
         }
         tokio::time::sleep(Duration::from_millis(30)).await;
@@ -324,6 +324,9 @@ async fn cancelling_keeps_what_was_collected() {
     lab.call("simulations/cancel", json!({"id": id})).await;
     let state = lab.wait(&id).await;
     assert_eq!(state["status"], "cancelled");
+    assert_eq!(state["headline"]["support"]["total"], 12, "{state}");
+    // Only a poll asks this, and there was no final one.
+    assert_eq!(state["headline"]["topDecision"], Value::Null, "{state}");
     let results = lab.call("simulations/results", json!({"id": id})).await;
     assert_eq!(results["finalSource"], "lastRound");
     assert_eq!(results["reliability"]["warnings"][0]["kind"], "incomplete");

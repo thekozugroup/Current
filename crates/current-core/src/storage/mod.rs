@@ -35,6 +35,9 @@ pub(crate) const STALE_AFTER_SECS: i64 = 90;
 #[derive(Debug)]
 pub(crate) struct Store {
     connection: Mutex<Connection>,
+    /// Runs of this process that are over although the database does not know it yet, with
+    /// what keeps their end from being stored.
+    missing_ends: Mutex<BTreeMap<String, String>>,
 }
 
 /// Provider row as stored: key source and warning are not known here, and secret header
@@ -69,7 +72,35 @@ impl Store {
         migrations::migrate(&mut connection, Some(&path))?;
         Ok(Self {
             connection: Mutex::new(connection),
+            missing_ends: Mutex::default(),
         })
+    }
+
+    /// Keeps in mind why the end of a run is not stored yet, or that it now is.
+    pub(crate) fn end_missing(&self, id: &str, error: Option<&ApiError>) {
+        let mut ends = (self.missing_ends.lock()).unwrap_or_else(PoisonError::into_inner);
+        match error {
+            None => ends.remove(id),
+            Some(error) => {
+                let reason = format!(
+                    "The run is over, but its end could not be saved yet. Current keeps trying. Reason: {}",
+                    error.message
+                );
+                ends.insert(id.to_owned(), reason)
+            }
+        };
+    }
+
+    /// A simulation as read, with what only this process knows about its end.
+    fn with_end(&self, mut simulation: Simulation) -> Simulation {
+        let ends = (self.missing_ends.lock()).unwrap_or_else(PoisonError::into_inner);
+        if simulation.status == SimulationStatus::Running
+            && let Some(reason) = ends.get(&simulation.id)
+        {
+            simulation.progress.message.clone_from(reason);
+            simulation.error = Some(reason.clone());
+        }
+        simulation
     }
 
     /// Moves header values that count as credentials out of the database. `keep` gets
@@ -261,11 +292,13 @@ impl Store {
             "SELECT * FROM simulations WHERE ?1 IS NULL OR space_id = ?1 ORDER BY created_at DESC, rowid DESC",
         )?;
         let rows = statement.query_map([space_id], simulation_row)?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        Ok(rows
+            .map(|row| row.map(|simulation| self.with_end(simulation)))
+            .collect::<Result<_, _>>()?)
     }
 
     pub(crate) fn simulation(&self, id: &str) -> Result<Simulation, ApiError> {
-        read_simulation(&self.lock(), id)
+        read_simulation(&self.lock(), id).map(|simulation| self.with_end(simulation))
     }
 
     /// The simulation loaded as sample data, if it is still there.
