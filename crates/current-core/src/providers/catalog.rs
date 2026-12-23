@@ -2,9 +2,9 @@
 //! the newest.
 //!
 //! Endpoints describe their models in different ways. The date is in `created` (seconds) for
-//! OpenAI, OpenRouter, Groq, Mistral, Together AI and vLLM, and in `created_at` (RFC 3339)
-//! for Anthropic. For Ollama, `created` is when the model was last changed on that machine.
-//! DeepSeek documents no date, and neither Google Gemini nor LM Studio documents one.
+//! OpenAI, OpenRouter, Groq and Mistral, and in `created_at` (RFC 3339) for Anthropic. For
+//! Ollama, `created` is when the model was last changed on that machine. DeepSeek gives no
+//! date. The documents of Together AI, Google Gemini and LM Studio do not say.
 
 use std::{cmp::Reverse, collections::HashSet};
 
