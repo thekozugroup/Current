@@ -68,6 +68,10 @@ async fn a_failed_batch_is_left_out_of_the_shares_and_said() {
         if first("People were asked") && first("Question 2?") && !first("a11:") {
             return json!("I would rather not.");
         }
+        // Here it is the first batch, and the second one still counts.
+        if first("People were asked") && first("Question 3?") && first("a11:") {
+            return json!("I would rather not.");
+        }
         if first("For every post") && !first("p11 ") && !first("p11:") {
             return json!("I would rather not.");
         }
@@ -91,6 +95,9 @@ async fn a_failed_batch_is_left_out_of_the_shares_and_said() {
     assert_eq!(decision["groups"][0]["share"]["total"], 50 - out);
     assert_eq!(decision["groups"][0]["share"]["share"], 1.0);
     assert_eq!(results["decisions"][0]["groups"][0]["share"]["total"], 50);
+    let third = &results["decisions"][2];
+    assert_eq!(third["unsorted"], 40, "{third}");
+    assert_eq!(third["groups"][0]["share"]["total"], 10, "{third}");
 
     assert_eq!(
         warnings(&results, "unsortedText"),
@@ -101,6 +108,7 @@ async fn a_failed_batch_is_left_out_of_the_shares_and_said() {
             format!(
                 "{out} of 50 answers could not be sorted into groups. The shares of the groups leave them out. The question is “Question 2?”"
             ),
+            "40 of 50 answers could not be sorted into groups. The shares of the groups leave them out. The question is “Question 3?”".to_owned(),
         ]
     );
     let issues = results["reliability"]["issues"].to_string();

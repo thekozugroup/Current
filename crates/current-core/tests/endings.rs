@@ -124,12 +124,16 @@ async fn key_numbers_are_computed_once_when_a_run_is_over() {
 async fn an_interrupted_run_gets_its_key_numbers_too() {
     let lab = Lab::new("openai", Fault::None, 0).await;
     let db = database(&lab);
-    for polled in [true, false] {
+    // With its final poll, stopped before that, and stopped before anyone spoke in a round.
+    for lost in ["", "'final'", "'final', 'round'"] {
         let (id, ..) = lab.run(lab.config()).await;
+        let polled = lost.is_empty();
         if !polled {
-            let gone = "DELETE FROM agent_states WHERE stage = 'final' AND agent_id IN
-                (SELECT id FROM agents WHERE simulation_id = ?1)";
-            assert_eq!(db.execute(gone, [&id]).unwrap(), 12);
+            let gone = format!(
+                "DELETE FROM agent_states WHERE stage IN ({lost}) AND agent_id IN
+                 (SELECT id FROM agents WHERE simulation_id = ?1)"
+            );
+            assert!(db.execute(&gone, [&id]).unwrap() >= 12);
         }
         db.execute(
             "UPDATE simulations SET status = 'running', run_token = 'gone', heartbeat_at = 0, headline = NULL WHERE id = ?1",
