@@ -1,5 +1,6 @@
 //! The parts of the results a model writes: themes, answer groups and the report.
 
+mod digest;
 mod escape;
 pub(crate) mod export;
 mod numbers;
