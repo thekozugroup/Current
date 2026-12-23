@@ -455,16 +455,14 @@ async fn undoing_leaves_alone_what_somebody_uses() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn runs_stop_at_once_even_while_the_database_is_locked() {
+async fn closing_stops_runs_even_while_the_database_is_locked() {
     let lab = Lab::new("openai", Fault::None, 200).await;
     let id = lab.create(lab.config()).await;
     lab.core.run_simulation(&id).unwrap();
     tokio::time::sleep(Duration::from_millis(500)).await;
     let lock = rusqlite::Connection::open(lab.dir.path().join("current.db")).unwrap();
     lock.execute_batch("BEGIN IMMEDIATE").unwrap();
-    let asked = std::time::Instant::now();
-    assert_eq!(lab.core.stop_runs(), 1);
-    assert!(asked.elapsed() < Duration::from_millis(100));
+    lab.core.close();
     let calls = async || lab.server.received_requests().await.unwrap().len();
     tokio::time::sleep(Duration::from_millis(100)).await;
     let before = calls().await;
@@ -473,10 +471,15 @@ async fn runs_stop_at_once_even_while_the_database_is_locked() {
     lock.execute_batch("ROLLBACK").unwrap();
     assert_eq!(lab.wait(&id).await["status"], "cancelled");
     let gone = std::time::Instant::now();
-    while lab.core.stop_runs() > 0 {
+    while !lab.core.is_idle() {
         assert!(gone.elapsed() < Duration::from_secs(5));
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+    // Nothing starts any more, so nothing can slip in while a program ends.
+    let before = calls().await;
+    lab.core.run_simulation(&id).unwrap();
+    assert_eq!(lab.wait(&id).await["status"], "cancelled");
+    assert_eq!(calls().await, before);
 }
 
 /// Another program holds the lock of the data folder and does not let go.

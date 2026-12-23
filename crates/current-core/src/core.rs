@@ -3,7 +3,7 @@
 use std::{
     collections::{BTreeMap, HashMap},
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError},
     time::{Duration, Instant},
 };
 
@@ -70,6 +70,8 @@ pub struct Core {
     store: Arc<Store>,
     secrets: SecretStore,
     runs: Arc<Mutex<HashMap<String, ActiveRun>>>,
+    /// Parent of what stops each run.
+    closing: CancellationToken,
     options: CoreOptions,
     /// Graph positions of the runs looked at last, by simulation id.
     layouts: Mutex<Vec<(String, Layout)>>,
@@ -161,6 +163,7 @@ impl Core {
             data_dir,
             store,
             runs: Arc::default(),
+            closing: CancellationToken::new(),
             options,
             layouts: Mutex::default(),
         }))
@@ -564,8 +567,7 @@ impl Core {
             request.space_id.as_deref(),
             config,
             request.expected_revision,
-        )?;
-        self.store.simulation(&request.id)
+        )
     }
 
     /// Copies a setup into a new draft. The copy keeps the statement and the seed, so a
@@ -711,7 +713,7 @@ impl Core {
         let runtime = runtime()?;
 
         let token = new_id();
-        let stop = CancellationToken::new();
+        let stop = self.closing.child_token();
         {
             let mut runs = self.runs();
             self.store.start_run(&RunStart {
@@ -769,13 +771,20 @@ impl Core {
         self.run_state(id)
     }
 
-    /// Stops every run of this process at once. Does not wait for the database, so the runs
-    /// end even while it is busy. Each records by itself that it was cancelled. Returns how
-    /// many are still going.
-    pub fn stop_runs(&self) -> usize {
-        let runs = self.runs();
-        runs.values().for_each(|run| run.stop.cancel());
-        runs.len()
+    /// Stops every run of this process at once and for good: one that starts later ends
+    /// before its first request. Waits for nothing, so the runs end even while the database
+    /// is busy. Each records by itself that it was cancelled, see [`Core::is_idle`].
+    pub fn close(&self) {
+        self.closing.cancel();
+    }
+
+    /// Whether this process has no run going on or starting. Does not wait either.
+    pub fn is_idle(&self) -> bool {
+        match self.runs.try_lock() {
+            Ok(runs) => runs.is_empty(),
+            Err(TryLockError::Poisoned(runs)) => runs.into_inner().is_empty(),
+            Err(TryLockError::WouldBlock) => false,
+        }
     }
 
     /// Status, progress and cost of a run.

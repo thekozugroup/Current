@@ -262,14 +262,7 @@ impl Store {
     }
 
     pub(crate) fn simulation(&self, id: &str) -> Result<Simulation, ApiError> {
-        self.lock()
-            .query_row(
-                "SELECT * FROM simulations WHERE id = ?1",
-                [id],
-                simulation_row,
-            )
-            .optional()?
-            .ok_or_else(|| ApiError::not_found("simulation"))
+        read_simulation(&self.lock(), id)
     }
 
     /// The simulation loaded as sample data, if it is still there.
@@ -333,6 +326,8 @@ impl Store {
     /// When it differs from the one of a failed or cancelled run, everything that run
     /// collected goes, because it answers another question now. With `expected`, nothing is
     /// written unless the simulation still has that revision.
+    /// Changes a simulation and returns it as this change left it, not as another one that
+    /// came right after did.
     pub(crate) fn update_simulation(
         &self,
         id: &str,
@@ -340,7 +335,7 @@ impl Store {
         space_id: Option<&str>,
         config: Option<SimulationConfig>,
         expected: Option<u32>,
-    ) -> Result<(), ApiError> {
+    ) -> Result<Simulation, ApiError> {
         if let Some(space_id) = space_id {
             self.space(space_id)?;
         }
@@ -361,7 +356,7 @@ impl Store {
                 params![id, name, space_id, now(), renamed],
             )?;
             let Some(mut config) = config else {
-                return Ok(());
+                return read_simulation(t, id);
             };
             match simulation.status {
                 SimulationStatus::Running => {
@@ -380,7 +375,7 @@ impl Store {
             }
             let origin = statement::carry_over(&simulation.config, &origin, &mut config);
             if config == simulation.config {
-                return Ok(());
+                return read_simulation(t, id);
             }
             if simulation.status != SimulationStatus::Draft {
                 clear_run(t, id)?;
@@ -405,7 +400,7 @@ impl Store {
                     simulation.revision + 1
                 ],
             )?;
-            Ok(())
+            read_simulation(t, id)
         })
     }
 
@@ -423,6 +418,17 @@ impl Store {
         )?;
         Ok(changed > 0)
     }
+}
+
+fn read_simulation(connection: &Connection, id: &str) -> Result<Simulation, ApiError> {
+    connection
+        .query_row(
+            "SELECT * FROM simulations WHERE id = ?1",
+            [id],
+            simulation_row,
+        )
+        .optional()?
+        .ok_or_else(|| ApiError::not_found("simulation"))
 }
 
 /// How long to wait for another process that is writing.
