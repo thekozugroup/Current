@@ -1,5 +1,6 @@
-import { Canvas, computed, PanResponder, signal, Text, View, type CanvasRenderingContext2D } from "nsh";
+import { announce, Canvas, computed, PanResponder, signal, Text, View, type CanvasRenderingContext2D } from "nsh";
 import type { Graph, GraphFrame } from "../api/types";
+import { createResting, grown } from "../ui";
 import { focusRingInside } from "../ui/styles";
 import { type Position, positionNames, positionOf } from "./format";
 import {
@@ -11,11 +12,13 @@ import {
   drawPeople,
   drawRing,
   findNamePlaces,
+  showsFollows,
   type PlacedNames,
   type Places,
 } from "./graph-drawing";
 import {
   arrange,
+  bringIntoView,
   fitted,
   frameOf,
   type Mark,
@@ -31,7 +34,6 @@ import {
   type Point,
   type Size,
 } from "./graph-geometry";
-import { createResting } from "./resting";
 
 /** The names key events have for the arrows. `captureKeys` has names of its own. */
 const arrows: Record<string, Direction> = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
@@ -58,10 +60,11 @@ export function AgentGraph(props: {
   const resting = createResting(computed(() => ({ size: size(), view: view() })));
   const restingSize = computed(() => resting().size, { equals: sameSize });
   const points = computed(() => props.graph.layout, { equals: sameLayout });
-  const radii = computed(() => radiusScale(points()));
-  const layout = computed(() => arrange(points(), restingSize(), radii()));
-  const nodes = computed(() => new Map(layout().map((node) => [node.agentId, node])));
   const agents = computed(() => new Map(props.graph.agents.map((agent) => [agent.id, agent])));
+  const segmentOf = (agentId: string): string | null => agents().get(agentId)?.segmentId ?? null;
+  const radii = computed(() => radiusScale(points()));
+  const layout = computed(() => arrange(points(), restingSize(), radii(), segmentOf));
+  const nodes = computed(() => new Map(layout().map((node) => [node.agentId, node])));
   const stances = computed(() => new Map((props.frame?.states ?? []).map((state) => [state.agentId, state.stance])));
   const place = () => frameOf(size(), view());
 
@@ -71,13 +74,35 @@ export function AgentGraph(props: {
   };
   const places = (): Places => ({ nodes: nodes(), frame: place() });
 
+  /** What there is to say about someone: their name, and what they do, where they belong and what they think. */
+  const about = (agentId: string | null): { name: string; detail: string } | null => {
+    const agent = agents().get(agentId ?? "");
+    if (!agent) return null;
+    const view = bandFor(agent.id);
+    const segment = props.graph.segments.find((one) => one.id === agent.segmentId)?.name;
+    return { name: agent.name, detail: [agent.occupation, segment, view === null ? "No view yet" : positionNames[view]].filter(Boolean).join(" · ") };
+  };
+  /** Who is selected, for screen readers, which see nothing of the canvas. */
+  const spoken = (): string => {
+    const person = about(props.selected);
+    return person ? `${person.name}, ${person.detail.replaceAll(" · ", ", ")}` : "Nobody selected";
+  };
+  const say = () => setTimeout(() => announce(spoken()), 0);
+  const placeOf = (agentId: string | null): Point | undefined => {
+    const node = nodes().get(agentId ?? "");
+    return node && onCanvas(node, place());
+  };
+
   const move = (direction: Direction): void => {
     const from = props.selected === null ? undefined : nodes().get(props.selected);
     const next = from ? neighbour(layout(), from, direction, place().width / place().height) : layout()[0];
-    if (next) props.onSelect(next.agentId);
+    if (!next) return;
+    view.set(bringIntoView(view(), size(), onCanvas(next, place())));
+    props.onSelect(next.agentId);
+    say();
   };
   const zoom = (factor: number, at?: Point): void =>
-    view.set(zoomAround(view(), size(), at ?? { x: size().width / 2, y: size().height / 2 }, factor));
+    view.set(zoomAround(view(), size(), at ?? placeOf(props.selected) ?? { x: size().width / 2, y: size().height / 2 }, factor));
 
   let dragFrom: Point = fitted;
   let dragged = false;
@@ -104,7 +129,7 @@ export function AgentGraph(props: {
     const marks = layout().map((node): Mark => ({
       ...onCanvas(node, frame),
       radius: radii()(node.followers) * MARK_REACH,
-      group: agents().get(node.agentId)?.segmentId ?? null,
+      group: segmentOf(node.agentId),
     }));
     return { marks, frame, size: restingSize() };
   });
@@ -121,20 +146,16 @@ export function AgentGraph(props: {
   };
 
   const hint = () => {
-    const agent = agents().get(hovered() ?? "");
-    const node = nodes().get(hovered() ?? "");
-    if (!agent || !node) return null;
-    const band = bandFor(agent.id);
-    const at = onCanvas(node, place());
-    const segment = props.graph.segments.find((one) => one.id === agent.segmentId)?.name;
-    const detail = [agent.occupation, segment, band === null ? "No view yet" : positionNames[band]].filter(Boolean).join(" · ");
-    return { name: agent.name, detail, at };
+    const person = about(hovered());
+    const at = placeOf(hovered());
+    return person && at ? { ...person, at } : null;
   };
 
   return (
     <View
       role="group"
-      accessibilityLabel={`Graph of ${props.graph.agents.length} people. Arrow keys move between them. The People list holds the same.`}
+      accessibilityLabel={`Graph of ${props.graph.agents.length} people. Arrow keys move between them, Escape selects nobody. Plus and minus zoom, zero shows everyone. The People list holds the same.`}
+      accessibilityValue={{ text: spoken() }}
       testID="agent-graph"
       focusable
       captureKeys={["left", "right", "up", "down", "escape", "=", "-", "0"]}
@@ -142,7 +163,10 @@ export function AgentGraph(props: {
       onLayout={({ bounds }) => size.set({ width: bounds.size.width, height: bounds.size.height })}
       onKeyDown={({ key }) => {
         if (key in arrows) move(arrows[key]);
-        if (key === "Escape") props.onSelect(null);
+        if (key === "Escape") {
+          props.onSelect(null);
+          say();
+        }
         if (key === "=" || key === "+") zoom(1.25);
         if (key === "-") zoom(0.8);
         if (key === "0") view.set(fitted);
@@ -163,7 +187,11 @@ export function AgentGraph(props: {
       {...drag.panHandlers}
     >
       {/* One canvas for each layer, so that only what changed is drawn again. */}
-      <Layer draw={(cx) => drawFollows(cx, props.graph, places(), props.selected)} />
+      <Layer
+        draw={(cx) => {
+          if (showsFollows(props.graph, props.frame)) drawFollows(cx, props.graph, places(), props.selected);
+        }}
+      />
       <Layer
         draw={(cx) => {
           if (props.selected !== null) drawOwnFollows(cx, props.graph, places(), props.selected);
@@ -188,7 +216,7 @@ export function AgentGraph(props: {
             class="absolute max-w-[240px] gap-0.5 rounded-(--radius-control) bg-tooltip px-2 py-1.5"
             style={{
               pointerEvents: "none",
-              top: Math.max(8, Math.min(person().at.y - 20, size().height - 52)),
+              top: Math.max(8, Math.min(person().at.y - 20, size().height - grown(52))),
               ...(person().at.x > size().width / 2
                 ? { right: size().width - person().at.x + 16 }
                 : { left: person().at.x + 16 }),

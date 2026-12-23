@@ -1,23 +1,24 @@
 import { cleanup, effect, signal, Text, View } from "nsh";
 import { Pause, Play } from "nsh-icon-lucide";
 import type { GraphFrame } from "../../../api/types";
-import { IconButton } from "../../../ui";
+import { Cut, grown, IconButton } from "../../../ui";
 import { focusRing, washTransition } from "../../../ui/styles";
 import { bandOrder, pointName, type Position, positionNames } from "../../../viz/format";
-import { BandMark } from "../../../viz/marks";
-import { Cut } from "../../../viz/Cut";
+import { BandMark, NewsDot } from "../../../viz/marks";
 
 /** How long the player stays at each point, in milliseconds. */
 const STEP_TIME = 1_200;
 
 /** How wide the place of a point is to the pointer. Only with more points than the bar has room for is it less. */
-const MARK = 20;
+const MARK = 24;
 
 /** Moves through the run: play, or go to one of its points. */
 export function Scrubber(props: { frames: GraphFrame[]; frame: number; onSelect: (index: number) => void }) {
   const playing = signal(false);
   const last = () => props.frames.length - 1;
   const now = () => props.frames[props.frame];
+  const news = () => now().events.join(" ");
+  const spoken = () => (news() === "" ? pointName(now()) : `${pointName(now())}, news: ${news()}`);
   /** How many people have each view. Those without a clear one are in no band. */
   const counts = (): { position: Position; count: number }[] => {
     const { bands, states } = now();
@@ -46,7 +47,7 @@ export function Scrubber(props: { frames: GraphFrame[]; frame: number; onSelect:
     props.onSelect(Math.max(0, Math.min(last(), index)));
   };
   return (
-    <View class="h-11 flex-row items-center gap-3 border-t border-border pl-3 pr-4">
+    <View class="flex-row items-center gap-3 border-t border-border pl-4 pr-6" style={{ height: grown(44) }}>
       <IconButton
         icon={playing() ? Pause : Play}
         label={playing() ? "Pause" : "Play the run"}
@@ -56,7 +57,7 @@ export function Scrubber(props: { frames: GraphFrame[]; frame: number; onSelect:
       <View
         role="adjustable"
         accessibilityLabel="Point of the run"
-        accessibilityValue={{ min: 0, max: last(), now: props.frame, text: pointName(now()) }}
+        accessibilityValue={{ min: 0, max: last(), now: props.frame, text: spoken() }}
         accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
         onAccessibilityAction={({ actionName }) => go(props.frame + (actionName === "increment" ? 1 : -1))}
         testID="scrubber"
@@ -80,7 +81,7 @@ export function Scrubber(props: { frames: GraphFrame[]; frame: number; onSelect:
               class="group h-7 min-w-0 flex-1 items-center justify-center"
             >
               <View
-                class={`w-[3px] rounded-full ${washTransition} group-hover:h-4 ${index() === props.frame ? "h-4.5" : "h-3"} ${index() <= props.frame ? "bg-primary" : "bg-tick"}`}
+                class={`w-[3px] rounded-full ${washTransition} group-hover:h-4 ${index() === props.frame ? "h-4.5" : "h-3"} ${index() <= props.frame ? "bg-control" : "bg-mark"}`}
               />
               <If when={frame().events.length > 0}>
                 <View class="absolute bottom-0 size-1 rounded-full bg-foreground" />
@@ -89,7 +90,7 @@ export function Scrubber(props: { frames: GraphFrame[]; frame: number; onSelect:
           )}
         </Each>
       </View>
-      <Text class="w-[84px] shrink-0 text-sm font-medium tabular-nums text-foreground" testID="frame-name">
+      <Text style={{ width: grown(84) }} class="shrink-0 text-sm font-medium tabular-nums text-foreground" testID="frame-name">
         {pointName(now())}
       </Text>
       <View class="shrink-0 flex-row items-center gap-3">
@@ -107,7 +108,12 @@ export function Scrubber(props: { frames: GraphFrame[]; frame: number; onSelect:
           )}
         </Each>
       </View>
-      <Cut class="min-w-0 flex-1 text-sm text-muted-foreground">{now().events.join(" ")}</Cut>
+      <View class="min-w-0 flex-1 flex-row items-center gap-1.5">
+        <If when={news() !== ""}>
+          <NewsDot />
+          <Cut stop class="min-w-0 flex-1 text-sm text-muted-foreground">{`News: ${news()}`}</Cut>
+        </If>
+      </View>
     </View>
   );
 }

@@ -24,7 +24,7 @@ test("the graph shows the newest point, and the scrubber goes to any other", asy
   await atPoint(app, "Final poll");
   await app.press("id:frame-3");
   await atPoint(app, "Round 3");
-  await app.waitFor("text:The council publishes traffic counts from a trial week.");
+  await app.waitFor("text:News: The council publishes traffic counts from a trial week.");
   await app.waitFor("text:/posts?, round 3$/");
   await app.press("id:frame-0");
   await app.waitFor("text:28 posts, first answers");
@@ -109,8 +109,10 @@ test("an export saves the file the core wrote", async () => {
   await app.press("id:export-menu");
   await choose(app, "role:menuitem[Data as JSON…]");
   await app.waitUntil(() => "test.saved" in app.storage());
-  const saved = JSON.parse(app.storage()["test.saved"]) as { fileName: string; kind: string };
+  const saved = JSON.parse(app.storage()["test.saved"]) as { fileName: string; text: string };
   expect(saved.fileName).toBe("close-the-street-all-week.json");
+  // What is in the file is what the core wrote, whole.
+  expect(saved.text).toBe("# Close the street all week\n");
 }, 120_000);
 
 test("a run on screen goes on by itself until it is finished", async () => {
@@ -149,6 +151,7 @@ test("a run can be stopped, and what it collected stays", async () => {
   const app = await openResults({ runs: [{ name: "Standing", status: "running", reached: 3 }] });
   await openRun(app, "Standing");
   await app.press("role:button[Stop]");
+  await app.press("id:stop-run-action");
   await app.waitFor("text:Stopped after round 3 of 6 >> nth=0");
   expect(app.shows("id:opinion-chart")).toBe(true);
 }, 120_000);
@@ -163,7 +166,7 @@ test("a failed run says why, and running it again asks first", async () => {
   await app.waitFor("text:Preparing the scenario");
   await app.waitFor("role:button[Stop]");
   expect(app.shows("id:opinion-chart")).toBe(false);
-  await app.waitFor("id:open-support >> text:After the first answers");
+  await app.waitFor("text:Numbers appear after the first answers.");
 }, 120_000);
 
 test("the comparison says whether a difference is clear", async () => {
@@ -179,7 +182,7 @@ test("the comparison says whether a difference is clear", async () => {
   await app.waitFor("role:option[Week]", { state: "gone" });
   await app.press("id:compare-b");
   await choose(app, "role:option[Weekends]");
-  await app.waitFor("text:Larger than chance alone would usually give");
+  await app.waitFor("text:Larger than chance among these people would explain");
 }, 120_000);
 
 test("a space with one finished run has nothing to compare", async () => {
@@ -271,7 +274,7 @@ async function editedAndRun(elsewhere: "running" | "completed" | "cancelled"): P
   await app.waitFor("id:setup-question");
   await app.type("id:setup-question", " And at night?");
   // The lists are read again every ten seconds.
-  await app.wait(10_000);
+  await app.clock!.runFor(10_000);
   await app.waitFor("id:ran-elsewhere");
   expect(app.value("id:setup-question")).toContain("And at night?");
   return app;
@@ -280,10 +283,9 @@ async function editedAndRun(elsewhere: "running" | "completed" | "cancelled"): P
 test("a run started somewhere else leaves unsaved changes in the form, which saves them as a copy", async () => {
   for (const elsewhere of ["running", "completed"] as const) {
     const app = await editedAndRun(elsewhere);
-    await app.waitFor("text:This was run somewhere else. “Save draft” keeps yours as a copy.");
-    await app.press("role:button[Save draft]");
-    await app.press("role:alertdialog >> role:button[Save as copy]");
-    await app.waitFor("role:treeitem[Shared draft copy]");
+    await app.waitFor("id:ran-elsewhere >> text:/^This was run somewhere else/");
+    await app.press("id:setup-footer >> role:button[Save as copy]");
+    await app.waitFor("role:treeitem[Copy of Shared draft]");
     await app.waitFor("id:ran-elsewhere", { state: "gone" });
     await app.waitFor("id:setup-question");
     expect(app.value("id:setup-question")).toContain("And at night?");
@@ -306,9 +308,10 @@ test("from a form whose draft was run somewhere else, the results are one questi
 }, 60_000);
 
 test("loading what was run somewhere else, in place of the own changes, shows its results", async () => {
-  const app = await editedAndRun("completed");
-  await app.press("role:button[Save draft]");
-  await app.press("role:alertdialog >> role:button[Load theirs]");
+  // Of a run that ended early, whose setup can still change. A finished one only takes a copy.
+  const app = await editedAndRun("cancelled");
+  await app.press("id:setup-footer >> role:button[Save draft]");
+  await app.press("id:setup-conflict-alternative");
   await app.waitFor("id:widget-grid");
   expect(app.count("id:ran-elsewhere")).toBe(0);
 }, 60_000);
@@ -317,7 +320,7 @@ test("a form without unsaved changes gives way to a run that was started somewhe
   const app = await openResults({ runs: [{ name: "Shared draft", status: "draft", elsewhere: "running" }] });
   await app.press("role:treeitem[Shared draft]");
   await app.waitFor("id:setup-question");
-  await app.wait(10_000);
+  await app.clock!.runFor(10_000);
   await app.waitFor("id:widget-grid");
   expect(app.count("id:ran-elsewhere")).toBe(0);
 }, 60_000);

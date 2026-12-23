@@ -1,11 +1,10 @@
-import { Text, View } from "nsh";
+import { Text, View, type ViewRef } from "nsh";
 import { Button as BaseButton } from "nsh/base";
-import { captionText, counted } from "../../../ui";
+import { captionText, counted, createCuts, Cut, Tooltip } from "../../../ui";
 import type { PostView } from "../../../api/types";
 import { focusRing } from "../../../ui/styles";
 import { roundName } from "../../../viz/format";
 import { StanceMark } from "../../../viz/marks";
-import { Cut } from "../../../viz/Cut";
 
 const received = ({ replies, agrees, disagrees }: PostView): string =>
   [
@@ -23,9 +22,11 @@ export function PostRow(props: {
   post: PostView;
   /** Says when it was written, in a list over several rounds. */
   dated: boolean;
-  /** Names its author, in a list of several people. */
-  onSelectAuthor?: (agentId: string) => void;
+  /** Names its author, in a list of several people. `back` returns the focus to that name. */
+  onSelectAuthor?: (agentId: string, back: () => void) => void;
 }) {
+  let author: ViewRef | undefined;
+  const cuts = createCuts();
   const footer = () =>
     [props.dated ? sentenceCase(roundName(props.post.round)) : "", received(props.post)].filter(Boolean).join(" · ");
   return (
@@ -38,16 +39,20 @@ export function PostRow(props: {
         >
           <BaseButton
             accessibilityLabel={`Show ${props.post.agentName}`}
-            onPress={() => props.onSelectAuthor?.(props.post.agentId)}
+            ref={(view: ViewRef) => (author = view)}
+            tooltip={cuts.texts() ? <Tooltip label={cuts.texts()} /> : undefined}
+            onPress={() => props.onSelectAuthor?.(props.post.agentId, () => author?.focus())}
             class={`group min-h-6 min-w-0 shrink justify-center rounded-(--radius-tick) ${focusRing}`}
           >
-            <Cut class="text-sm font-medium text-foreground group-hover:underline">{props.post.agentName}</Cut>
+            <cuts.Provider value={cuts.report}>
+              <Cut class="text-sm font-medium text-foreground group-hover:underline">{props.post.agentName}</Cut>
+            </cuts.Provider>
           </BaseButton>
-          <Cut class="min-w-0 flex-1 text-xs text-subtle-foreground">{props.post.occupation}</Cut>
+          <Cut stop class="min-w-0 flex-1 text-xs text-subtle-foreground">{props.post.occupation}</Cut>
         </If>
       </View>
       <If when={props.post.parent}>
-        {(parent) => <Cut class={`${captionText} text-subtle-foreground`}>{`To ${parent().agentName}: ${parent().excerpt}`}</Cut>}
+        {(parent) => <Cut stop class={`${captionText} text-subtle-foreground`}>{`To ${parent().agentName}: ${parent().excerpt}`}</Cut>}
       </If>
       <Text class="select-text text-sm leading-5 text-foreground">{props.post.content}</Text>
       <If when={footer() !== "" && (!!props.onSelectAuthor || received(props.post) !== "")}>

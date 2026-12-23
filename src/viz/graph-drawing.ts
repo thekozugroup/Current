@@ -2,22 +2,36 @@
 import { token, type CanvasRenderingContext2D } from "nsh";
 import type { Graph, GraphFrame, GraphNode, Interaction, InteractionKind } from "../api/types";
 import type { Position } from "./format";
+import { grown } from "../ui/text-size";
 import { follow, MARK_REACH, onCanvas, placeNames, shortName, type Frame, type Mark, type Point, type Size } from "./graph-geometry";
 import { canvasFont, drawView } from "./marks";
 
 /** Above this many people all follow lines at once say nothing, so they wait for a selected person. */
 const FOLLOWS_LIMIT = 120;
 export const isCrowded = (graph: Graph): boolean => graph.agents.length > FOLLOWS_LIMIT;
+/**
+ * Whether everybody's follow lines are on screen: where people did something to each other those lines are what there
+ * is to see, and the follow lines wait for a selected person too.
+ */
+export const showsFollows = (graph: Graph, frame: GraphFrame | null): boolean =>
+  !isCrowded(graph) && (frame?.interactions.length ?? 0) === 0;
+
+/** Above this many lines in a round they are thin, or they would cover the people. */
+const LINES_LIMIT = 60;
+const THIN = 1;
 
 /** The kinds of line between people: who follows whom, and what they did in a round. */
 export type LineKind = "follow" | InteractionKind;
-type LineColor = "track" | "subtle-foreground" | "data-support" | "data-oppose";
-/** Every kind differs from the others in more than its colour, and only what was done in a round has an arrow. */
-const lineStyles: Record<LineKind, { name: string; color: LineColor; width: number; dash: number[] }> = {
-  follow: { name: "Follows", color: "track", width: 1, dash: [] },
-  reply: { name: "Replies to", color: "subtle-foreground", width: 2, dash: [] },
-  agree: { name: "Agrees with", color: "data-support", width: 2, dash: [2, 3] },
-  disagree: { name: "Disagrees with", color: "data-oppose", width: 2, dash: [7, 4] },
+/**
+ * Who follows whom is the ground the people stand on: light, until it is about a selected person.
+ * What was done in a round differs by its line and has an arrow. The colours stay with the views, so a line has none:
+ * who agrees with a post against the proposition does not support it.
+ */
+const lineStyles: Record<LineKind, { name: string; color: "tick" | "subtle-foreground"; width: number; dash: number[] }> = {
+  follow: { name: "Follows", color: "tick", width: 0.75, dash: [] },
+  reply: { name: "Replies to", color: "subtle-foreground", width: 1.75, dash: [1.75, 3] },
+  agree: { name: "Agrees with", color: "subtle-foreground", width: 1.75, dash: [] },
+  disagree: { name: "Disagrees with", color: "subtle-foreground", width: 1.75, dash: [7, 4] },
 };
 const lineOrder: LineKind[] = ["follow", "reply", "agree", "disagree"];
 export const lineName = (kind: LineKind): string => lineStyles[kind].name;
@@ -36,7 +50,7 @@ function useLine(cx: CanvasRenderingContext2D, kind: LineKind): void {
 export function emphasis(kind: LineKind, own: boolean | null): { width: number; opacity: number } {
   const { width } = lineStyles[kind];
   if (own === null) return { width, opacity: 1 };
-  if (own) return { width: width + 0.5, opacity: 1 };
+  if (own) return { width: width + 0.75, opacity: 1 };
   return { width: 1, opacity: 0.4 };
 }
 
@@ -55,9 +69,8 @@ function drawHead(cx: CanvasRenderingContext2D, kind: LineKind, a: Point, b: Poi
 
 /** The kinds of line on screen: a frame without replies has none to explain. */
 export function linesShown(graph: Graph, frame: GraphFrame | null, selected: string | null): LineKind[] {
-  const follows = isCrowded(graph)
-    ? selected !== null && graph.follows.some(({ followerId, followeeId }) => followerId === selected || followeeId === selected)
-    : graph.follows.length > 0;
+  const isOwn = ({ followerId, followeeId }: Graph["follows"][number]) => followerId === selected || followeeId === selected;
+  const follows = showsFollows(graph, frame) ? graph.follows.length > 0 : graph.follows.some(isOwn);
   return lineOrder.filter((kind) =>
     kind === "follow" ? follows : (frame?.interactions ?? []).some((action) => action.kind === kind),
   );
@@ -79,22 +92,34 @@ function lineBetween(cx: CanvasRenderingContext2D, { nodes, frame }: Places, fro
   cx.lineTo(end.x, end.y);
 }
 
-/** Draws who follows whom, fainter while a person is selected. A crowd has none. */
+/** Every pair of people of whom one follows the other, once: two who follow each other have one line. */
+export function followPairs(follows: Graph["follows"]): Graph["follows"] {
+  const seen = new Set<string>();
+  return follows.filter(({ followerId, followeeId }) => {
+    const pair = followerId < followeeId ? `${followerId} ${followeeId}` : `${followeeId} ${followerId}`;
+    return !seen.has(pair) && !!seen.add(pair);
+  });
+}
+
+/** Draws who follows whom, fainter while a person is selected. */
 export function drawFollows(cx: CanvasRenderingContext2D, graph: Graph, places: Places, selected: string | null): void {
-  if (isCrowded(graph)) return;
   useLine(cx, "follow");
-  // Many lines over each other would turn into a surface, and those of a selected person stand out.
-  const opacity = Math.min(0.7, Math.max(0.3, 60 / graph.follows.length));
-  cx.globalAlpha = opacity * emphasis("follow", selected === null ? null : false).opacity;
+  cx.globalAlpha = emphasis("follow", selected === null ? null : false).opacity;
   cx.beginPath();
-  for (const { followerId, followeeId } of graph.follows) lineBetween(cx, places, followerId, followeeId);
+  for (const { followerId, followeeId } of followPairs(graph.follows)) lineBetween(cx, places, followerId, followeeId);
   cx.stroke();
+}
+
+/** The line of a selected person's follows, in full strength. */
+function useOwnFollow(cx: CanvasRenderingContext2D): void {
+  useLine(cx, "follow");
+  cx.strokeStyle = token("subtle-foreground");
+  cx.lineWidth = emphasis("follow", true).width;
 }
 
 /** Draws who the selected person follows and who follows them. */
 export function drawOwnFollows(cx: CanvasRenderingContext2D, graph: Graph, places: Places, selected: string): void {
-  useLine(cx, "follow");
-  cx.lineWidth = emphasis("follow", true).width;
+  useOwnFollow(cx);
   cx.beginPath();
   for (const { followerId, followeeId } of graph.follows) {
     if (followerId === selected || followeeId === selected) lineBetween(cx, places, followerId, followeeId);
@@ -111,7 +136,7 @@ export function drawInteractions(cx: CanvasRenderingContext2D, interactions: rea
     for (const kind of ["reply", "agree", "disagree"] as const) {
       const { width, opacity } = emphasis(kind, own);
       useLine(cx, kind);
-      cx.lineWidth = width;
+      cx.lineWidth = interactions.length > LINES_LIMIT && !own ? THIN : width;
       cx.globalAlpha = opacity;
       cx.beginPath();
       for (const action of drawn) {
@@ -136,18 +161,27 @@ export interface DrawnPerson {
   view: Position | null;
 }
 
-/** Draws a person's view, or a dot while they have none. */
-function drawPerson(cx: CanvasRenderingContext2D, view: Position | null, at: Point, radius: number): void {
-  if (view !== null) return drawView(cx, view, at, radius, token("background"));
-  cx.fillStyle = token("tick");
+/** How large that dot is: smaller than any view. */
+const DOT = 4;
+
+/** Draws the dot of someone who has no view yet. */
+export function drawNoView(cx: CanvasRenderingContext2D, at: Point): void {
   cx.beginPath();
-  cx.arc(at.x, at.y, 2.5, 0, Math.PI * 2);
+  cx.arc(at.x, at.y, DOT, 0, Math.PI * 2);
+  cx.strokeStyle = token("background");
+  cx.lineWidth = 3;
+  cx.stroke();
+  cx.fillStyle = token("mark");
   cx.fill();
 }
 
-/** Draws everybody's view. */
+/** Draws everybody's view, or a dot while they have none. */
 export function drawPeople(cx: CanvasRenderingContext2D, people: readonly DrawnPerson[], frame: Frame): void {
-  for (const { node, view, radius } of people) drawPerson(cx, view, onCanvas(node, frame), radius);
+  for (const { node, view, radius } of people) {
+    const at = onCanvas(node, frame);
+    if (view === null) drawNoView(cx, at);
+    else drawView(cx, view, at, radius, token("background"));
+  }
 }
 
 /** The names of the segments, each at its place on a canvas whose people are in `frame`. */
@@ -157,7 +191,7 @@ export interface PlacedNames {
 }
 
 function useNameFont(cx: CanvasRenderingContext2D): void {
-  cx.font = canvasFont(11, 500);
+  cx.font = canvasFont(grown(11), 500);
   cx.textAlign = "center";
   cx.textBaseline = "alphabetic";
 }
@@ -177,10 +211,12 @@ export function drawNames(cx: CanvasRenderingContext2D, { names, frame }: Placed
   useNameFont(cx);
   for (const { text, ...place } of names) {
     const { x, y } = follow(place, frame, now);
-    cx.strokeStyle = token("background");
-    cx.lineWidth = 4;
-    cx.lineJoin = "round";
-    cx.strokeText(text, x, y);
+    const width = cx.measureText(text).width + 10;
+    // On a plate, so that no line runs through it.
+    cx.fillStyle = token("background");
+    cx.beginPath();
+    cx.roundRect(x - width / 2, y - grown(11) - 2, width, grown(11) + 7, 4);
+    cx.fill();
     cx.fillStyle = token("muted-foreground");
     cx.fillText(text, x, y);
   }
@@ -195,9 +231,10 @@ export function drawRing(cx: CanvasRenderingContext2D, at: Point, radius: number
   cx.stroke();
 }
 
-/** Draws a line of a kind as the legend shows it. */
-export function drawSample(cx: CanvasRenderingContext2D, kind: LineKind, a: Point, b: Point): void {
-  useLine(cx, kind);
+/** Draws a line of a kind as the legend shows it: those of follows as `own` ones while a person is selected. */
+export function drawSample(cx: CanvasRenderingContext2D, kind: LineKind, a: Point, b: Point, own: boolean): void {
+  if (own && kind === "follow") useOwnFollow(cx);
+  else useLine(cx, kind);
   cx.beginPath();
   cx.moveTo(a.x, a.y);
   cx.lineTo(b.x, b.y);

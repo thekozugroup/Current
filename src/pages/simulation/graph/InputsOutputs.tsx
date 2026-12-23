@@ -2,10 +2,9 @@ import { Text, View } from "nsh";
 import { ChevronDown, ChevronUp } from "nsh-icon-lucide";
 import type { Results, Simulation } from "../../../api/types";
 import { openSetup, setTab } from "../../../state/router";
-import { Button, captionText, IconButton, counted, people } from "../../../ui";
+import { Button, captionText, counted, Cut, grown, IconButton, people } from "../../../ui";
 import { inList, leftOut } from "../../../viz/format";
-import { Cut } from "../../../viz/Cut";
-import { hasLeftOut, LeftOutLine } from "../../../viz/LeftOut";
+import { Caution, hasLeftOut, LeftOutLine } from "../../../viz/LeftOut";
 import { readDecision } from "../words/decisions";
 import { isMissing, type Missing, type Reading } from "../words/reading";
 import { readingOf } from "../words/readings";
@@ -32,14 +31,14 @@ function eventsLine({ config }: Simulation): string {
   return `${config.events.length}, in ${rounds.length === 1 ? "round" : "rounds"} ${inList(rounds)}`;
 }
 
-/** The kinds of input a simulation has. The question and the statement are read in full, so they may take a second line. */
+/** The kinds of input a simulation has. What the person wrote to be asked and to be varied is read in full, so it may take a second line. */
 export function inputLines(simulation: Simulation): { label: string; text: string; lines: number }[] {
   const { config, proposition } = simulation;
   return [
     { label: "Question", text: config.question, lines: 2 },
     { label: "Statement", text: proposition, lines: 2 },
     { label: "Background", text: config.context.replace(/\s+/g, " ").trim(), lines: 1 },
-    { label: "Factors", text: config.factors.length === 0 ? "" : `${config.factors.length}: ${config.factors.map(({ name }) => name).join(", ")}`, lines: 1 },
+    { label: "Factors", text: config.factors.map(({ name, value }) => `${name}: ${value}`).join(" · "), lines: 2 },
     { label: "People", text: peopleLine(simulation), lines: 1 },
     { label: "Events", text: config.events.length === 0 ? "" : eventsLine(simulation), lines: 1 },
     { label: "Model", text: `${modelLine(simulation)}, ${counted(config.rounds, "round", "rounds")}`, lines: 1 },
@@ -52,8 +51,8 @@ function Inputs(props: { simulation: Simulation }) {
       <Each of={inputLines(props.simulation)} key={({ label }) => label}>
         {(line) => (
           <View class="flex-row items-baseline gap-3">
-            <Text class={`${captionText} w-20 shrink-0 text-muted-foreground`}>{line().label}</Text>
-            <Cut class="min-w-0 flex-1 text-sm text-foreground" lines={line().lines}>{line().text}</Cut>
+            <Text class={`${captionText} shrink-0 text-muted-foreground`} style={{ width: grown(80) }}>{line().label}</Text>
+            <Cut stop class="min-w-0 flex-1 text-sm text-foreground" lines={line().lines}>{line().text}</Cut>
           </View>
         )}
       </Each>
@@ -74,7 +73,7 @@ function outcomeReading(simulation: Simulation, results: Results | null, outcome
 }
 
 /** One result: its question over it, or beside it when there are many. */
-function Output(props: { prompt: string; reading: Reading | Missing; stacked: boolean }) {
+function Output(props: { prompt: string; reading: Reading | Missing; stacked: boolean; unusable: boolean }) {
   const shown = () => {
     const { reading } = props;
     return isMissing(reading) ? null : reading;
@@ -87,14 +86,17 @@ function Output(props: { prompt: string; reading: Reading | Missing; stacked: bo
   const words = ({ firstOnly, unit, meaning }: Reading) => [firstOnly ? "first answers" : "", unit, meaning].filter(Boolean).join(" · ");
   const answer = () => (
     <View class="min-w-0 gap-0.5" style={props.stacked ? {} : { flexGrow: 3, flexBasis: 0 }}>
-      <If when={shown()} else={<Cut class="text-sm text-muted-foreground">{missing()}</Cut>}>
+      <If when={shown()} else={<Cut stop class="text-sm text-muted-foreground">{missing()}</Cut>}>
         {(reading) => (
           <>
             <View class="flex-row items-baseline gap-1.5">
               <Text class="shrink-0 text-sm font-semibold tabular-nums text-foreground">{reading().figure}</Text>
-              <Cut class="min-w-0 flex-1 text-sm tabular-nums text-foreground">{words(reading())}</Cut>
+              <Cut stop class="min-w-0 flex-1 text-sm tabular-nums text-foreground">{words(reading())}</Cut>
             </View>
-            <LeftOutLine responses={reading().responses} form="parts" />
+            {/* Over a result that must not be used it is said once, for all of them. */}
+            <If when={!props.unusable}>
+              <LeftOutLine responses={reading().responses} form="parts" />
+            </If>
           </>
         )}
       </If>
@@ -105,13 +107,13 @@ function Output(props: { prompt: string; reading: Reading | Missing; stacked: bo
       when={props.stacked}
       else={
         <View class="flex-row items-baseline gap-3">
-          <Cut class={`${captionText} min-w-0 text-muted-foreground`} grow={2}>{props.prompt}</Cut>
+          <Cut stop class={`${captionText} min-w-0 text-muted-foreground`} grow={2}>{props.prompt}</Cut>
           {answer()}
         </View>
       }
     >
       <View class="gap-px">
-        <Cut class={`${captionText} text-muted-foreground`}>{props.prompt}</Cut>
+        <Cut stop class={`${captionText} text-muted-foreground`}>{props.prompt}</Cut>
         {answer()}
       </View>
     </If>
@@ -123,15 +125,15 @@ const SHOWN_OUTCOMES = 5;
 /** With no more than this, each question has a line of its own and the band is still no higher than its inputs. */
 const STACKED_OUTCOMES = 3;
 
-function Outputs(props: { simulation: Simulation; results: Results | null }) {
+function Outputs(props: { simulation: Simulation; results: Results | null; unusable: boolean }) {
   const outcomes = () => props.simulation.config.outcomes;
   const rest = () => outcomes().length - SHOWN_OUTCOMES;
   const stacked = () => outcomes().length <= STACKED_OUTCOMES;
   return (
     <View class="gap-1.5" testID="outputs">
-      <Output prompt="Support for the statement" reading={supportReading(props.simulation, props.results)} stacked={stacked()} />
+      <Output prompt="Support for the statement" reading={supportReading(props.simulation, props.results)} stacked={stacked()} unusable={props.unusable} />
       <Each of={outcomes().slice(0, SHOWN_OUTCOMES)} key={(outcome) => outcome.id}>
-        {(outcome) => <Output prompt={outcome().prompt} reading={outcomeReading(props.simulation, props.results, outcome().id)} stacked={stacked()} />}
+        {(outcome) => <Output prompt={outcome().prompt} reading={outcomeReading(props.simulation, props.results, outcome().id)} stacked={stacked()} unusable={props.unusable} />}
       </Each>
       <If when={rest() > 0}>
         <View class="items-start">
@@ -167,56 +169,60 @@ export function InputsOutputs(props: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  /** Why the result must not be used, over it. */
+  const unusable = () => props.results?.reliability.warnings.find((warning) => warning.unusable)?.message ?? null;
   const shortOutput = () => {
     const support = supportReading(props.simulation, props.results);
     if (isMissing(support)) return support.missing;
     const missing = hasLeftOut(support.responses) ? `, ${leftOut(support.responses)} left out` : "";
     return `Support ${support.figure}, ${support.meaning}${missing}`;
   };
-  const toggle = () => (
-    <IconButton
-      icon={props.open ? ChevronUp : ChevronDown}
-      label={props.open ? "Collapse inputs and outputs" : "Expand inputs and outputs"}
-      testID="toggle-inputs"
-      onPress={() => props.onOpenChange(!props.open)}
-    />
-  );
   const column = (grow: number): { flexGrow: number; flexBasis: number } => ({ flexGrow: grow, flexBasis: 0 });
   return (
     <View role="region" accessibilityLabel="Inputs and outputs" class="border-b border-border">
       <If
         when={props.open}
         else={
-          <View class="flex-row items-center">
+          <View class="flex-row items-center" style={{ minHeight: grown(40) }}>
             <View class="min-w-0 flex-1 flex-row items-baseline gap-3 py-2 pl-6 pr-4">
               <Title>Inputs</Title>
-              <Cut class="min-w-0 flex-1 text-sm text-muted-foreground">{props.simulation.config.question}</Cut>
+              <Cut stop class="min-w-0 flex-1 text-sm text-muted-foreground">{props.simulation.config.question}</Cut>
             </View>
-            <View class="min-w-0 flex-1 flex-row items-center gap-3 border-l border-border py-1.5 pl-6 pr-4">
+            <View class="min-w-0 flex-1 flex-row items-center gap-3 border-l border-border py-1.5 pl-6 pr-14">
               <Title>Outputs</Title>
-              <Cut class="min-w-0 flex-1 text-sm tabular-nums text-muted-foreground">{shortOutput()}</Cut>
-              {toggle()}
+              <If when={unusable()} else={<Cut stop class="min-w-0 flex-1 text-sm tabular-nums text-muted-foreground">{shortOutput()}</Cut>}>
+                {(why) => <View class="min-w-0 flex-1"><Caution>{why()}</Caution></View>}
+              </If>
             </View>
           </View>
         }
       >
         <View class="flex-row" testID="inputs-outputs">
           <View class="min-w-0 gap-2 pb-3 pl-6 pr-6 pt-2.5" style={column(50)}>
-            <View class="h-7 flex-row items-center justify-between">
+            <View class="flex-row items-center justify-between" style={{ minHeight: grown(28) }}>
               <Title>Inputs</Title>
               <Button label="Show all" look="quiet" flush="end" testID="show-setup" onPress={() => openSetup(props.simulation.id)} />
             </View>
             <Inputs simulation={props.simulation} />
           </View>
           <View class="min-w-0 gap-2 border-l border-border pb-3 pl-6 pr-4 pt-2.5" style={column(50)}>
-            <View class="h-7 flex-row items-center justify-between">
+            <View class="flex-row items-center pr-10" style={{ minHeight: grown(28) }}>
               <Title note={asOf(props.simulation, props.results)}>Outputs</Title>
-              {toggle()}
             </View>
-            <Outputs simulation={props.simulation} results={props.results} />
+            <If when={unusable()}>{(why) => <Caution lines={3}>{why()}</Caution>}</If>
+            <Outputs simulation={props.simulation} results={props.results} unusable={unusable() !== null} />
           </View>
         </View>
       </If>
+      {/* One button for both, which keeps the focus as it opens and closes them. */}
+      <View class={`absolute right-4 ${props.open ? "top-2.5" : "top-1.5"}`}>
+        <IconButton
+          icon={props.open ? ChevronUp : ChevronDown}
+          label={props.open ? "Collapse inputs and outputs" : "Expand inputs and outputs"}
+          testID="toggle-inputs"
+          onPress={() => props.onOpenChange(!props.open)}
+        />
+      </View>
     </View>
   );
 }
