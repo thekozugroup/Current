@@ -114,8 +114,8 @@ impl Server {
 
     /// Stops the runs that would be lost with this process, so that they are stored as
     /// cancelled with what they collected, not left looking alive. Returns when that is
-    /// done or [`SHUTDOWN_GRACE`] is over. Takes no lock and no thread that a tool call
-    /// could hold.
+    /// done or [`SHUTDOWN_GRACE`] is over. Takes no thread and no lock that a tool call
+    /// could hold for long.
     pub(crate) async fn shutdown(&self) {
         self.core.close();
         let recorded = async {

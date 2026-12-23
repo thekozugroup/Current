@@ -44,7 +44,10 @@ impl Default for Limits {
 const ONLY_THE_USER: &str = "in the MCP client’s configuration. You cannot raise it yourself.";
 
 /// A run this server started and has not counted yet.
+#[derive(Clone)]
 struct Going {
+    /// Tells it from every other run this server started.
+    turn: u64,
     /// When it started, to tell it from a later run of the same simulation. `None` when
     /// that is not known.
     at: Option<String>,
@@ -58,6 +61,8 @@ struct Going {
 struct Book {
     /// Requests that were sent and counted.
     used: u32,
+    /// Runs started so far.
+    turns: u64,
     going: HashMap<String, Going>,
 }
 
@@ -74,6 +79,25 @@ impl Book {
             .saturating_sub(self.reserved())
     }
 
+    fn page(&self, total: u32) -> Page {
+        Page {
+            used: self.used,
+            reserved: self.reserved(),
+            left: self.left(total),
+            going: self.going.clone(),
+        }
+    }
+}
+
+/// The numbers of one moment, to work with after the lock is given back.
+struct Page {
+    used: u32,
+    reserved: u32,
+    left: u32,
+    going: HashMap<String, Going>,
+}
+
+impl Page {
     /// The runs that are going on, by name and id, and how many requests they give back at
     /// most: what is set aside for them and not sent yet.
     fn going_on(&self, core: &Core) -> (String, u32) {
@@ -92,39 +116,31 @@ impl Book {
         }
         (names.join(", "), back)
     }
+}
 
-    /// Replaces what was set aside for runs that are over by what they sent.
-    fn settle(&mut self, core: &Core) {
-        let mut used = 0_u32;
-        self.going.retain(|id, run| {
-            if run.starting {
-                return true;
+/// What a run counts for, once it is over.
+fn spent(core: &Core, id: &str, run: &Going) -> Option<u32> {
+    match core.simulation(id) {
+        Ok(now) if run.at.is_none() || now.started_at == run.at => {
+            if now.status == SimulationStatus::Running {
+                None
+            } else if now.error.as_deref() == Some(INTERRUPTED) {
+                // Another program took it for dead, or it is.
+                Some(run.reserved)
+            } else {
+                Some(now.usage.calls)
             }
-            let calls = match core.simulation(id) {
-                Ok(now) if run.at.is_none() || now.started_at == run.at => {
-                    if now.status == SimulationStatus::Running {
-                        return true;
-                    }
-                    if now.error.as_deref() == Some(INTERRUPTED) {
-                        // Another program took it for dead, or it is.
-                        run.reserved
-                    } else {
-                        now.usage.calls
-                    }
-                }
-                // Changed, deleted or run again by another program, and the number with
-                // it. All that was set aside counts, so that nothing is forgotten.
-                Ok(_) => run.reserved,
-                Err(error) if error.code == ErrorCode::NotFound => run.reserved,
-                Err(_) => return true,
-            };
-            used = used.saturating_add(calls);
-            false
-        });
-        self.used = self.used.saturating_add(used);
+        }
+        // Changed, deleted or run again by another program, and the number with it. All
+        // that was set aside counts, so that nothing is forgotten.
+        Ok(_) => Some(run.reserved),
+        Err(error) if error.code == ErrorCode::NotFound => Some(run.reserved),
+        Err(_) => None,
     }
 }
 
+/// The lock on the book is held for arithmetic only, never while the database is read: a
+/// test asks it before each request, on a thread that other calls need.
 pub(crate) struct Ledger {
     pub(crate) limits: Limits,
     book: Arc<Mutex<Book>>,
@@ -182,75 +198,75 @@ impl Ledger {
         self.book().going.contains_key(id)
     }
 
-    /// Counts runs that are over. Needed before anything deletes what they used.
+    /// Counts runs that are over: what they sent takes the place of what was set aside.
+    /// Needed before anything deletes what they used.
     pub(crate) fn settle(&self, core: &Core) {
-        self.book().settle(core);
+        self.page(core);
+    }
+
+    /// Asks what each run counts for, then writes it down. Returns the numbers after that.
+    fn settled(&self, spent: impl Fn(&str, &Going) -> Option<u32>) -> Page {
+        let going = self.book().going.clone();
+        let over: Vec<_> = going
+            .iter()
+            .filter(|(_, run)| !run.starting)
+            .filter_map(|(id, run)| Some((id, run.turn, spent(id, run)?)))
+            .collect();
+        let mut book = self.book();
+        for (id, turn, calls) in over {
+            // Another call may have counted it meanwhile.
+            if book.going.get(id).is_some_and(|run| run.turn == turn) {
+                book.going.remove(id);
+                book.used = book.used.saturating_add(calls);
+            }
+        }
+        book.page(self.limits.total)
+    }
+
+    fn page(&self, core: &Core) -> Page {
+        self.settled(|id, run| spent(core, id, run))
     }
 
     /// Requests the server may still send, and those set aside for runs that are going on.
     pub(crate) fn left(&self, core: &Core) -> (u32, u32) {
-        let mut book = self.book();
-        book.settle(core);
-        (book.left(self.limits.total), book.reserved())
+        let page = self.page(core);
+        (page.left, page.reserved)
     }
 
     /// Why this server would refuse a run now because of the total, and what to do.
     pub(crate) fn shortage(&self, core: &Core, most: u32) -> Option<String> {
-        let mut book = self.book();
-        book.settle(core);
-        let left = book.left(self.limits.total);
-        (most > left).then(|| {
+        let page = self.page(core);
+        (most > page.left).then(|| {
             format!(
-                "This run can send up to {most} requests to the endpoint and {left} of the {} this server may send in total are left{}, so it will refuse this one now. {}",
+                "This run can send up to {most} requests to the endpoint and {} of the {} this server may send in total are left{}, so it will refuse this one now. {}",
+                page.left,
                 self.limits.total,
-                set_aside(book.reserved()),
-                self.advice(core, &book, most)
+                set_aside(page.reserved),
+                advice(core, &page, most)
             )
         })
     }
 
-    /// What to do when so many requests are not left: wait, if that can be enough.
-    fn advice(&self, core: &Core, book: &Book, needed: u32) -> String {
-        let raise = format!(
-            "the user to raise the limit with --max-total-calls or CURRENT_MCP_MAX_TOTAL_CALLS {ONLY_THE_USER}"
-        );
-        let (names, back) = book.going_on(core);
-        if needed > book.left(self.limits.total).saturating_add(back) {
-            return format!("Ask {raise}");
-        }
-        format!(
-            "Wait with get_simulation until these are over, then try again: {names}. At most {back} requests come back. The other way is to ask {raise}"
-        )
-    }
-
     /// What to do after a test that stopped because nothing was left.
     pub(crate) fn after_stopped_test(&self, core: &Core) -> String {
-        let mut book = self.book();
-        book.settle(core);
-        if book.left(self.limits.total) > 0 {
+        let page = self.page(core);
+        if page.left > 0 {
             return "A run has given requests back since. Call test_provider again.".to_owned();
         }
-        self.advice(core, &book, 1)
+        advice(core, &page, 1)
     }
 
-    /// Whether a run is being started right now. Does not wait.
+    /// Whether a run is being started right now.
     pub(crate) fn is_starting(&self) -> bool {
-        self.book
-            .try_lock()
-            .map_or(true, |book| book.going.values().any(|run| run.starting))
+        self.book().going.values().any(|run| run.starting)
     }
 
     /// What an endpoint test asks before each of its requests. An error when nothing is left.
     pub(crate) fn gate(&self, core: &Core) -> Result<Arc<TestGate>, ToolError> {
-        let mut book = self.book();
-        book.settle(core);
-        if book.left(self.limits.total) == 0 {
-            return Err(self.used_up(
-                core,
-                &book,
-                "No request was sent: a test needs at least 1",
-                1,
-            ));
+        let page = self.page(core);
+        if page.left == 0 {
+            let what = "No request was sent: a test needs at least 1";
+            return Err(self.used_up(core, &page, what, 1));
         }
         Ok(Arc::new(TestGate {
             book: Arc::clone(&self.book),
@@ -259,15 +275,12 @@ impl Ledger {
         }))
     }
 
-    fn used_up(&self, core: &Core, book: &Book, what: &str, needed: u32) -> ToolError {
+    fn used_up(&self, core: &Core, page: &Page, what: &str, needed: u32) -> ToolError {
         ToolError::new(format!(
             "{what}, and {} of the {} requests this server may send to endpoints in total are left. {} were sent and {} are set aside for runs that are going on.",
-            book.left(self.limits.total),
-            self.limits.total,
-            book.used,
-            book.reserved()
+            page.left, self.limits.total, page.used, page.reserved
         ))
-        .next(self.advice(core, book, needed))
+        .next(advice(core, page, needed))
     }
 
     /// Starts a run of the setup in `simulation`, and of no other one. Sets aside the most
@@ -276,38 +289,35 @@ impl Ledger {
     /// cannot pass it either.
     pub(crate) fn start(
         &self,
-        core: &std::sync::Arc<Core>,
+        core: &Arc<Core>,
         simulation: &Simulation,
     ) -> Result<RunState, ToolError> {
         let id = &simulation.id;
         let estimate = core.estimate(simulation.config.clone())?;
-        let (shortage, most) = {
+        self.settle(core);
+        // The numbers of this moment, before this run is one of them.
+        let (page, most) = {
             let mut book = self.book();
-            book.settle(core);
-            if book.going.contains_key(id) {
-                return Err(already_running());
+            let page = book.page(self.limits.total);
+            let most = estimate.max_calls.min(self.limits.calls).min(page.left);
+            if !page.going.contains_key(id) && page.going.len() < self.limits.runs as usize {
+                book.turns += 1;
+                let run = Going {
+                    turn: book.turns,
+                    at: None,
+                    reserved: most,
+                    starting: true,
+                };
+                book.going.insert(id.clone(), run);
             }
-            if book.going.len() >= self.limits.runs as usize {
-                return Err(self.too_many(core, &book));
-            }
-            let left = book.left(self.limits.total);
-            // Said with the numbers of this moment. The engine refuses the run.
-            let shortage = (estimate.max_calls > left).then(|| {
-                let what = format!(
-                    "Nothing was started: this run can send up to {} requests to the endpoint ({} planned)",
-                    estimate.max_calls, estimate.calls
-                );
-                self.used_up(core, &book, &what, estimate.max_calls)
-            });
-            let most = estimate.max_calls.min(self.limits.calls).min(left);
-            let run = Going {
-                at: None,
-                reserved: most,
-                starting: true,
-            };
-            book.going.insert(id.clone(), run);
-            (shortage, most)
+            (page, most)
         };
+        if page.going.contains_key(id) {
+            return Err(already_running());
+        }
+        if page.going.len() >= self.limits.runs as usize {
+            return Err(self.too_many(core, &page));
+        }
         let started = core.start_run(&RunRequest {
             id: id.clone(),
             expected_revision: Some(simulation.revision),
@@ -324,41 +334,64 @@ impl Ledger {
             }
             Err(error) => error,
         };
-        let mut book = self.book();
-        book.going.remove(id);
+        self.book().going.remove(id);
         Err(match error.code {
             ErrorCode::OverLimit if estimate.max_calls > self.limits.calls => {
                 ToolError::new(format!(
                     "Nothing was started: this run can send up to {} requests to the endpoint ({} planned, the rest for second questions after unclear answers), and the limit is {} for one run.",
                     estimate.max_calls, estimate.calls, self.limits.calls
                 ))
-                .next(format!("Either use fewer people or rounds, or ask the user to raise the limit with --max-calls-per-run or CURRENT_MCP_MAX_CALLS {ONLY_THE_USER}"))
+                .next(smaller_run())
             }
-            ErrorCode::OverLimit => shortage.unwrap_or_else(|| error.into()),
-            ErrorCode::Conflict => {
-                drop(book);
-                match core.simulation(id).map(|now| now.status) {
-                    Ok(SimulationStatus::Running) => already_running(),
-                    Ok(SimulationStatus::Completed) => already_completed(),
-                    _ => ToolError::new(
-                        "The simulation changed while its run was starting, so nothing was started.",
-                    )
-                    .next("Check the setup with get_simulation, then call run_simulation again."),
-                }
+            ErrorCode::OverLimit if estimate.max_calls > page.left => {
+                let what = format!(
+                    "Nothing was started: this run can send up to {} requests to the endpoint ({} planned)",
+                    estimate.max_calls, estimate.calls
+                );
+                self.used_up(core, &page, &what, estimate.max_calls)
             }
+            ErrorCode::Conflict => match core.simulation(id).map(|now| now.status) {
+                Ok(SimulationStatus::Running) => already_running(),
+                Ok(SimulationStatus::Completed) => already_completed(),
+                _ => ToolError::new(
+                    "The simulation changed while its run was starting, so nothing was started.",
+                )
+                .next("Check the setup with get_simulation, then call run_simulation again."),
+            },
             _ => error.into(),
         })
     }
 
-    fn too_many(&self, core: &Core, book: &Book) -> ToolError {
+    fn too_many(&self, core: &Core, page: &Page) -> ToolError {
         ToolError::new(format!(
             "Nothing was started: {} of {} allowed runs are going on: {}.",
-            book.going.len(),
+            page.going.len(),
             self.limits.runs,
-            book.going_on(core).0
+            page.going_on(core).0
         ))
         .next(format!("Wait for one with get_simulation, or stop one with cancel_simulation. Only the user can raise the limit, with --max-concurrent-runs or CURRENT_MCP_MAX_RUNS {ONLY_THE_USER}"))
     }
+}
+
+/// What to do when so many requests are not left: wait, if that can be enough.
+fn advice(core: &Core, page: &Page, needed: u32) -> String {
+    let raise = format!(
+        "the user to raise the limit with --max-total-calls or CURRENT_MCP_MAX_TOTAL_CALLS {ONLY_THE_USER}"
+    );
+    let (names, back) = page.going_on(core);
+    if needed > page.left.saturating_add(back) {
+        return format!("Ask {raise}");
+    }
+    format!(
+        "Wait with get_simulation until these are over, then try again: {names}. At most {back} requests come back. The other way is to ask {raise}"
+    )
+}
+
+/// What to do about a run above the limit for one.
+pub(crate) fn smaller_run() -> String {
+    format!(
+        "Either use fewer people or rounds, or ask the user to raise the limit with --max-calls-per-run or CURRENT_MCP_MAX_CALLS {ONLY_THE_USER}"
+    )
 }
 
 /// What to add to the number of requests that are left.
@@ -375,13 +408,46 @@ pub(crate) fn already_running() -> ToolError {
 }
 
 pub(crate) fn already_completed() -> ToolError {
-    ToolError::new("This simulation is completed and cannot run again.")
-        .next("Duplicate it with duplicate_simulation and run the copy.")
+    ToolError::new("Nothing was started: this simulation is completed.")
+        .next("Read its results with get_results. Only if you want another run, copy it with duplicate_simulation and run the copy.")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn run(turn: u64, reserved: u32) -> Going {
+        Going {
+            turn,
+            at: None,
+            reserved,
+            starting: false,
+        }
+    }
+
+    /// Reading the database can take seconds. Nobody waits for the lock meanwhile, and a run
+    /// that two calls find over is counted once.
+    #[test]
+    fn the_lock_is_free_while_the_database_is_read() {
+        let ledger = Ledger::new(Limits {
+            total: 100,
+            ..Limits::default()
+        });
+        ledger.book().going.insert("a".to_owned(), run(1, 40));
+        let page = ledger.settled(|_, _| {
+            assert!(ledger.book.try_lock().is_ok());
+            assert_eq!(ledger.settled(|_, _| Some(10)).left, 90);
+            Some(10)
+        });
+        assert_eq!((page.used, page.left, page.reserved), (10, 90, 0));
+        // The same simulation, started again meanwhile, is another run.
+        ledger.book().going.insert("a".to_owned(), run(2, 40));
+        let page = ledger.settled(|_, _| {
+            ledger.book().going.insert("a".to_owned(), run(3, 50));
+            Some(10)
+        });
+        assert_eq!((page.used, page.reserved), (10, 50));
+    }
 
     #[test]
     fn what_is_set_aside_counts_against_the_total() {
@@ -389,12 +455,7 @@ mod tests {
         assert_eq!(book.left(100), 100);
         book.used = 30;
         for (id, reserved) in [("a", 20), ("b", 40)] {
-            let run = Going {
-                at: None,
-                reserved,
-                starting: true,
-            };
-            book.going.insert(id.to_owned(), run);
+            book.going.insert(id.to_owned(), run(0, reserved));
         }
         assert_eq!((book.reserved(), book.left(100)), (60, 10));
         assert_eq!(book.left(50), 0);
