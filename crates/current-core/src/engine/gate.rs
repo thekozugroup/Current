@@ -58,6 +58,7 @@ impl RunGate {
                     if self.stop.is_cancelled() {
                         return Ok(Admission::Stopped);
                     }
+                    self.store.trace.dropped("counting a request", &error);
                     tries += 1;
                 }
                 done => return done,

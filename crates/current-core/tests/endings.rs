@@ -3,9 +3,12 @@
 
 mod common;
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
-use common::{Fault, Lab, options, send};
+use common::{Fault, KEY, Lab, options, send};
 use current_core::Core;
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -150,5 +153,211 @@ async fn an_interrupted_run_gets_its_key_numbers_too() {
         assert_eq!(headline["topDecision"].is_object(), polled, "{state}");
         let results = lab.call("simulations/results", json!({"id": id})).await;
         assert_eq!(headline["support"], results["support"]["latest"]["support"]);
+    }
+}
+
+fn record(lab: &Lab) -> String {
+    std::fs::read_to_string(lab.dir.path().join("current.log")).unwrap_or_default()
+}
+
+/// Neither a key nor what the people said gets into the record.
+fn assert_discreet(lab: &Lab, record: &str) {
+    assert!(!record.contains(KEY), "{record}");
+    let db = database(lab);
+    let mut texts = db
+        .prepare(
+            "SELECT content FROM posts UNION SELECT text FROM open_answers
+             UNION SELECT name FROM agents UNION SELECT context FROM (SELECT 'A cafe in a small town' AS context)",
+        )
+        .unwrap();
+    let texts: Vec<String> = texts
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(texts.len() > 5);
+    for text in texts {
+        assert!(!record.contains(&text), "{text} is in {record}");
+    }
+}
+
+/// A run gets over writes that fail beside its answers, and each leaves a line behind.
+#[tokio::test(flavor = "multi_thread")]
+async fn writes_that_a_run_can_do_without_are_on_record() {
+    for (doing, column, only) in [
+        (
+            "keeping the key numbers of a run",
+            "headline",
+            "NEW.headline IS NOT NULL",
+        ),
+        (
+            "showing that a run is alive",
+            "heartbeat_at",
+            "OLD.status = 'running'",
+        ),
+        (
+            "saving the progress of a run",
+            "progress",
+            "OLD.status = 'running' AND NEW.status = 'running'",
+        ),
+    ] {
+        // Built here, so that no scanner takes this file for a leak.
+        let key = format!("sk-{}", "a1B2c3D4e5F6".repeat(4));
+        let lab = Lab::new("openai", Fault::None, 0).await;
+        database(&lab)
+            .execute_batch(&format!(
+                "CREATE TRIGGER trouble BEFORE UPDATE OF {column} ON simulations
+                 WHEN {only} BEGIN SELECT RAISE(ABORT, 'disk trouble with {key}'); END"
+            ))
+            .unwrap();
+        let (_, state, _) = lab.run(lab.config()).await;
+        assert_eq!(state["status"], "completed", "{doing}: {state}");
+        let record = record(&lab);
+        let lines: Vec<&str> = (record.lines())
+            .filter(|line| line.contains(&format!(" {doing}: ")))
+            .collect();
+        assert_eq!(lines.len(), 1, "{doing}: {record}");
+        // The database says for all its writes what the system reported.
+        assert!(record.contains("(disk trouble with [hidden]"), "{record}");
+        assert!(!record.contains("a1B2"), "{record}");
+        assert_discreet(&lab, &record);
+    }
+}
+
+/// The run says why the last batch failed. The reasons of the others are on record.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_reason_for_a_failed_batch_is_on_record() {
+    for (batch, issue) in [
+        (
+            "For every post",
+            "Some posts could not be sorted into themes.",
+        ),
+        (
+            "People were asked",
+            "Some open answers could not be grouped.",
+        ),
+    ] {
+        let count = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let lab = Lab::scripted(move |ask, reply| {
+            if !ask.user.contains(batch) || ask.again {
+                return reply;
+            }
+            match count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                // Refused for good, so that it is not sent again.
+                0 => json!({"status": 404}),
+                1 => json!({"status": 401}),
+                _ => reply,
+            }
+        })
+        .await;
+        let mut config = lab.config();
+        config["population"]["size"] = json!(120);
+        config["rounds"] = json!(0);
+        config["events"] = json!([]);
+        config["concurrency"] = json!(1);
+        let (_, state, results) = lab.run(config).await;
+        assert_eq!(state["status"], "completed", "{state}");
+        let issues = results["reliability"]["issues"].to_string();
+        assert!(issues.contains(issue), "{issues}");
+        let record = record(&lab);
+        let lines: Vec<&str> = (record.lines())
+            .filter(|line| line.contains(" asking the model, in the phase Themes: "))
+            .collect();
+        assert_eq!(lines.len(), 2, "{batch}: {record}");
+        assert!(
+            lines[0].contains("did not find") && lines[1].contains("(401)"),
+            "{record}"
+        );
+        assert_discreet(&lab, &record);
+    }
+}
+
+/// Tells the run to stop and measures how long it takes until its end is stored.
+async fn stop(core: &Arc<Core>) -> Duration {
+    let started = Instant::now();
+    core.close();
+    while !core.is_idle() {
+        assert!(started.elapsed() < Duration::from_secs(5), "still going");
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    started.elapsed()
+}
+
+/// A program that quits waits a few seconds for its runs. Whatever a run is waiting for, it
+/// gives that up at once and ends as stopped, with what it has.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_run_waits_for_nothing() {
+    const LONG: u64 = 60_000;
+    let limited = json!({"status": 429, "retryAfter": "40"});
+    let down = json!({"status": 500, "retryAfter": "40"});
+    let report = "research reports";
+    for (what, moment, fault, phase, round) in [
+        (
+            "a pause for the rate",
+            "Refills become free",
+            limited.clone(),
+            "rounds",
+            1,
+        ),
+        (
+            "a pause before a retry",
+            "Refills become free",
+            down,
+            "rounds",
+            1,
+        ),
+        (
+            "replies on their way",
+            "Refills become free",
+            json!({"heldMs": LONG}),
+            "rounds",
+            1,
+        ),
+        (
+            "the final poll",
+            "Now answer in private",
+            json!({"heldMs": LONG}),
+            "final",
+            3,
+        ),
+        (
+            "themes",
+            "main topics",
+            json!({"heldMs": LONG}),
+            "themes",
+            3,
+        ),
+        ("the report", report, json!({"heldMs": LONG}), "report", 3),
+        ("a pause in the report", report, limited, "report", 3),
+    ] {
+        let lab = Lab::scripted(move |ask, reply| {
+            if ask.user.contains(moment) || ask.system.contains(moment) {
+                return fault.clone();
+            }
+            reply
+        })
+        .await;
+        // Pauses as long as in the app, not the short ones of the other tests.
+        let core = Core::open(lab.dir.path(), current_core::CoreOptions::default()).unwrap();
+        let id = lab.create(lab.config()).await;
+        send(&core, "simulations/run", json!({"id": id}))
+            .await
+            .unwrap();
+        asked_for(&lab, moment).await;
+        // Long enough for the answer to be a pause.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let took = stop(&core).await;
+        println!("{what}: {took:?}");
+        let state = lab.call("simulations/progress", json!({"id": id})).await;
+        assert_eq!(state["status"], "cancelled", "{what}: {state}");
+        assert_eq!(state["error"], Value::Null, "{what}: {state}");
+        assert_eq!(state["progress"]["phase"], phase, "{what}: {state}");
+        assert_eq!(state["progress"]["round"], round, "{what}: {state}");
+        let stored = lab.call("simulations/get", json!({"id": id})).await;
+        assert!(stored["finishedAt"].is_string(), "{what}: {stored}");
+        assert_eq!(state["headline"]["support"]["total"], 12, "{what}: {state}");
+        let results = lab.call("simulations/results", json!({"id": id})).await;
+        assert_eq!(results["report"], Value::Null);
+        assert!(took < Duration::from_secs(2), "{what}: {took:?}");
     }
 }

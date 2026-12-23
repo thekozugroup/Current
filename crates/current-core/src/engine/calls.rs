@@ -137,11 +137,11 @@ impl Run {
                 self.stop.cancel();
             }
         }
+        let doing = format!("asking the model, in the phase {:?}", live.progress.phase);
         drop(live);
-        if let Some(detail) = error.detail() {
-            let trace = &self.store.trace;
-            trace.write("asking the model", &failure.message, Some(detail));
-        }
+        // Always, because of several failed calls the run may tell only one reason.
+        let trace = &self.store.trace;
+        trace.write(&doing, &failure.message, error.detail());
         Err(CallError::Failed(failure))
     }
 

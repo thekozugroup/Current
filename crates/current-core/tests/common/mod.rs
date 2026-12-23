@@ -271,6 +271,11 @@ impl Respond for Model {
                 };
             }
         }
+        // A script can hold back the reply it gives as `text`.
+        let held = reply["heldMs"].as_u64().map(Duration::from_millis);
+        if held.is_some() {
+            reply = reply["text"].take();
+        }
         let mut text = match reply {
             Value::String(text) => text,
             other => other.to_string(),
@@ -304,7 +309,7 @@ impl Respond for Model {
         };
         ResponseTemplate::new(200)
             .set_body_json(reply)
-            .set_delay(self.delay)
+            .set_delay(held.unwrap_or(self.delay))
     }
 }
 

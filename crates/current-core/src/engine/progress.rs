@@ -47,7 +47,9 @@ impl Run {
             (live.progress.clone(), live.usage.clone())
         };
         // Progress is a courtesy. Losing one update must not end a run.
-        let _ = self.writer().progress(&progress, &usage);
+        if let Err(error) = self.writer().progress(&progress, &usage) {
+            self.dropped("saving the progress of a run", &error);
+        }
     }
 }
 

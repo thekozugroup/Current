@@ -1,5 +1,5 @@
-//! The run pipeline: prepare, population, first answers, discussion, final poll,
-//! themes and report.
+//! A run from its start to its stored end: prepare, population, first answers,
+//! discussion, final poll, themes and report. The steps have files of their own.
 //!
 //! Each step reads a snapshot, calls the model for many agents at once and stores its
 //! output in one transaction, so the result does not depend on the order in which
@@ -28,7 +28,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use tokio::task::JoinSet;
+use tokio::task::{JoinError, JoinSet};
 use tokio_util::sync::CancellationToken;
 
 use self::{
@@ -62,9 +62,10 @@ pub(crate) const STEADY: f64 = 0.3;
 const ANSWER: u32 = 2048;
 /// How often a run shows that it is alive and checks whether to stop.
 const HEARTBEAT: Duration = Duration::from_secs(2);
-/// Wait before the end of a run is stored again. Doubles up to the longest one.
+/// Wait before the end of a run is stored again. Doubles up to the longest one, which is
+/// short: a program that is about to quit waits only a few seconds.
 const END_AGAIN: Duration = Duration::from_millis(200);
-const END_LONGEST: Duration = Duration::from_secs(30);
+const END_LONGEST: Duration = HEARTBEAT;
 
 /// Everything a run needs. Lives until the run ends.
 pub(crate) struct Run {
@@ -154,7 +155,9 @@ impl Run {
         }
     }
 
-    /// Runs the pipeline to its end and records how it ended.
+    /// Runs the pipeline to its end and records how it ended. Returns when the end is
+    /// stored, or when the run is no longer ours. Once [`Run::stop`] is cancelled, that takes
+    /// no longer than storing what there is: nothing waits for a reply or for a pause.
     pub(crate) async fn execute(self: Arc<Self>) {
         // Stops with this function, however that ends. Without a heartbeat another process
         // takes the run for interrupted, so it goes on until the end is stored.
@@ -164,25 +167,37 @@ impl Run {
             let run = Arc::clone(&self);
             async move { run.pipeline().await }
         });
-        let ended = pipeline.await.unwrap_or_else(|_| {
+        let ended = pipeline.await.unwrap_or_else(|error| {
+            self.trace_panic(error);
             let message = "Something went wrong inside Current. Run the simulation again.";
             Err(Stop::Failed(message.to_owned().into()))
         });
 
-        let (status, error) = {
+        let fatal = {
             let live = self.live();
             if live.lost {
                 return;
             }
-            match (ended, self.gate.failure.get().or(live.fatal.as_ref())) {
-                (Ok(()), _) => (SimulationStatus::Completed, None),
-                (Err(_), Some(fatal)) => (SimulationStatus::Failed, Some(fatal.clone())),
-                (Err(Stop::Cancelled), None) => (SimulationStatus::Cancelled, None),
-                (Err(Stop::Failed(failure)), None) => (SimulationStatus::Failed, Some(failure)),
+            self.gate.failure.get().or(live.fatal.as_ref()).cloned()
+        };
+        let (status, error) = match (ended, fatal) {
+            (Ok(()), _) => (SimulationStatus::Completed, None),
+            (Err(ended), Some(fatal)) => {
+                if let Stop::Failed(other) = ended
+                    && other.message != fatal.message
+                {
+                    let trace = &self.store.trace;
+                    trace.write("a run that had failed before", &other.message, None);
+                }
+                (SimulationStatus::Failed, Some(fatal))
             }
+            (Err(Stop::Cancelled), None) => (SimulationStatus::Cancelled, None),
+            (Err(Stop::Failed(failure)), None) => (SimulationStatus::Failed, Some(failure)),
         };
         // The list can do without it, and the results are computed anew.
-        let _ = self.store_headline(status).await;
+        if let Err(error) = self.store_headline(status).await {
+            self.dropped("keeping the key numbers of a run", &error);
+        }
         self.store_end(status, error.as_ref()).await;
     }
 
@@ -221,11 +236,36 @@ impl Run {
         let mut tries = 1;
         loop {
             match write(self.writer()) {
-                Err(error) if is_busy(&error) && tries < TRIES => tries += 1,
+                Err(error) if is_busy(&error) && tries < TRIES => {
+                    self.dropped("storing a step of a run", &error);
+                    tries += 1;
+                }
                 done => return done,
             }
             tokio::task::yield_now().await;
         }
+    }
+
+    /// Records an error that does not stop the run. One is no error: the run was deleted,
+    /// or ended by another process, so it has nothing to store any more.
+    fn dropped(&self, doing: &str, error: &ApiError) {
+        if error.code != ErrorCode::Conflict {
+            self.store.trace.dropped(doing, error);
+        }
+    }
+
+    /// Records why the pipeline broke off, and in which phase.
+    fn trace_panic(&self, error: JoinError) {
+        let cause = match error.try_into_panic() {
+            Ok(cause) => cause,
+            Err(error) => Box::new(error.to_string()),
+        };
+        let cause = (cause.downcast_ref::<String>().map(String::as_str))
+            .or_else(|| cause.downcast_ref::<&str>().copied())
+            .unwrap_or("no message");
+        let doing = format!("a run, in the phase {:?}", self.live().progress.phase);
+        let trace = &self.store.trace;
+        trace.write(&doing, "It broke off.", Some(before_quote(cause)));
     }
 
     /// Shows that the run is alive, and notices a cancel request from another process.
@@ -240,7 +280,7 @@ impl Run {
                     return;
                 }
                 // A busy disk is not a reason to stop. The next beat tries again.
-                Err(_) => {}
+                Err(error) => self.dropped("showing that a run is alive", &error),
             }
             tokio::time::sleep(HEARTBEAT).await;
         }
@@ -320,3 +360,13 @@ impl Run {
         self.config.population.segments.iter().find(|s| s.id == id)
     }
 }
+
+/// The start of a panic's message. Those of the standard library quote the text they stumbled
+/// over, which can be a person's.
+fn before_quote(message: &str) -> &str {
+    let end = message.find(['`', '"', '\'', '“', '\n']);
+    message[..end.unwrap_or(message.len())].trim_end()
+}
+
+#[cfg(test)]
+mod tests;
