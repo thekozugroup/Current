@@ -2,7 +2,7 @@
 import { expect, test, type App } from "nsh/test";
 import { shoot } from "../shoot";
 import type { FakeRun } from "./fake-results";
-import { atPoint, openResults, openRun } from "./open-results";
+import { atPoint, openResults, openRun, windowOf } from "./open-results";
 import { choose } from "../open-fake";
 
 const schemes = ["light", "dark"] as const;
@@ -176,8 +176,18 @@ for (const colorScheme of schemes) {
       await app.wait(300);
       // The large window holds the whole default, down to the button under it.
       if (size.width > 1000) {
-        const { y, height } = app.layout("id:edit-widgets")!;
-        expect(y + height <= size.height).toBe(true);
+        const real = windowOf(app, "id:overview");
+        // Some desktops draw a border of a point inside the window.
+        const whole = size.width - real.width <= 2 && size.height - real.height <= 2;
+        // Only a Mac holds a window to its screen, and has its buttons before the sidebar's. Elsewhere a smaller one is a mistake.
+        const isMac = app.layout("role:button[Hide sidebar]")!.x > 40;
+        if (!isMac) expect(whole).toBe(true);
+        if (whole) {
+          const { y, height } = app.layout("id:edit-widgets")!;
+          expect(y + height <= real.height).toBe(true);
+        } else {
+          console.warn(`The screen holds a window of ${real.width} by ${real.height}, so whether the default fits ${size.width} by ${size.height} was not checked.`);
+        }
       }
       await shootOverview(app, `dash-${shot}`, size.width < 1000 ? 3 : 1, size.height - 140);
       await app.press("role:tab[Simulation]");

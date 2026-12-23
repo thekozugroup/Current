@@ -9,7 +9,7 @@ import { Doubt } from "./Responses";
 /** What was found, as a number of warnings and never as a verdict. */
 function finding({ status }: Simulation, { reliability }: Results): string {
   const { length } = reliability.warnings;
-  const found = length === 0 ? "No warnings" : counted(length, "warning", "warnings");
+  const found = counted(length, "warning", "warnings");
   return status === "running" ? `${found} so far. The rest is checked when the run finishes.` : `${found}.`;
 }
 

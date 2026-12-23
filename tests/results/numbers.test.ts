@@ -1,13 +1,14 @@
 import { expect, test } from "nsh/test";
-import type { Bands, GraphNode, OpinionPoint, Responses, Share, SimulationSummary } from "../../src/api/types";
+import type { Bands, GraphNode, OpinionPoint, Phase, Progress, Responses, Share, SimulationSummary } from "../../src/api/types";
 import { inputLines } from "../../src/pages/simulation/graph/InputsOutputs";
 import { latestPair, verdict } from "../../src/pages/space/Compare";
-import { phaseParts } from "../../src/shell/ContentPane";
 import { axisLabels, bandCenters, nearest, spreadLabels, stretches } from "../../src/viz/chart-geometry";
-import { bandOf, dayText, duration, intervalText, scaleRange, shareText } from "../../src/viz/format";
+import { bandOf, dayText, duration, intervalText, phaseParts, phaseText, scaleRange, shareText } from "../../src/viz/format";
 import { changeText, counted, percent, plain, signed, signedPoints } from "../../src/ui/numbers";
 import { arrange, fitted, frameOf, neighbour, nodeAt, onCanvas, placeNames, shortName, zoomAround } from "../../src/viz/graph-geometry";
-import { divide, planRows } from "../../src/viz/share-rows";
+import { emphasis } from "../../src/viz/AgentGraph";
+import { cardWidth } from "../../src/viz/OpinionChart";
+import { divide, figureWidth, planRows } from "../../src/viz/share-rows";
 import { fakeSimulation } from "./fake-results";
 
 const share = (count: number, total: number, low = 0, high = 1): Share => ({ count, total, share: count / total, low, high });
@@ -60,10 +61,34 @@ test("a comparison says whether chance could have made the difference, and when 
   expect(verdict({ clear: false }, { a: counted, b: some }, "missingAnswers")).toBe("Too many answers are missing to call this a clear difference");
 });
 
-test("a phase is parted before its last count, which a narrow toolbar never cuts", () => {
-  expect(phaseParts("Collecting first answers, 9 of 28")).toEqual({ words: "Collecting first answers", count: ", 9 of 28" });
-  expect(phaseParts("Round 2 of 6, reading posts, 14 of 1,200")).toEqual({ words: "Round 2 of 6, reading posts", count: ", 14 of 1,200" });
-  expect(phaseParts("Preparing the scenario")).toEqual({ words: "Preparing the scenario", count: "" });
+test("a run says what it is doing in the app's own words, with a count of the people a step asks", () => {
+  const progress = (phase: Phase, message: string, stepDone = 0, stepTotal = 28): Progress => ({ phase, message, stepDone, stepTotal, round: 0, totalRounds: 6, fraction: 0 });
+  const asking = progress("baseline", "Collecting first reactions", 9);
+  expect(phaseText(asking)).toBe("Collecting first answers, 9 of 28");
+  // The comma goes with the words when those are cut, and never the count.
+  expect(phaseParts(asking)).toEqual({ words: "First answers,", count: "9 of 28" });
+  expect(phaseParts(progress("final", "Taking the final poll", 1200, 1500))).toEqual({ words: "Final poll,", count: "1,200 of 1,500" });
+  expect(phaseParts(progress("rounds", "Round 4 of 6", 3, 17))).toEqual({ words: "Round 4 of 6", count: "" });
+  // The steps of this one are requests, not people.
+  expect(phaseText(progress("population", "Writing personas", 1, 3))).toBe("Creating the people");
+});
+
+test("the card of a point holds each share on one line", () => {
+  const bands = (count: number, total: number): Bands => ({ support: share(count, total), neutral: share(0, total), oppose: share(0, total), meanStance: 0 });
+  // The mark and the longest name take 67 points, the edges 22.
+  for (const [count, total, text] of [[13, 28, "46% \u00b7 13 of 28"], [1200, 1200, "100% \u00b7 1200 of 1200"]] as const) {
+    expect(cardWidth(bands(count, total)) >= 89 + figureWidth(text, 11)).toBe(true);
+  }
+});
+
+test("with a person selected, their own lines are the heaviest and the others step back", () => {
+  for (const kind of ["follow", "reply", "agree", "disagree"] as const) {
+    const [plain, own, other] = [emphasis(kind, null), emphasis(kind, true), emphasis(kind, false)];
+    expect(plain.opacity).toBe(1);
+    expect(own.width > plain.width).toBe(true);
+    expect(other.opacity < 0.5).toBe(true);
+    for (const mine of ["follow", "reply", "agree", "disagree"] as const) expect(emphasis(mine, true).width > other.width).toBe(true);
+  }
 });
 
 test("the comparison starts with the two newest runs, the newest as what the change led to", () => {
@@ -157,14 +182,19 @@ test("rows of shares give a name the room it needs before a bar", () => {
   const short = { name: "Yes", value: "57% \u00b7 16" };
   expect(planRows([short, short], 300, 100).forms).toEqual(["tall", "tall"]);
   expect(planRows([long, short], 300, 100).forms).toEqual(["stacked", "stacked"]);
-  const tight = planRows([long, short, short, short, short], 300, 84);
-  expect(tight.forms[0]).toBe("stacked");
-  expect(tight.forms.length + tight.rest).toBe(5);
-  // After the first, a name too long for its line takes a second one instead of being cut.
-  const cramped = planRows([short, { ...long, value: "39% \u00b7 11" }, short], 210, 92);
-  expect(cramped.forms).toEqual(["tall", "wrapped", "bare"]);
-  // With a little less height the bar goes before a name does.
-  expect(planRows([short, { ...long, value: "39% \u00b7 11" }, short], 210, 87)).toEqual({ ...cramped, forms: ["bare", "wrapped", "bare"] });
+  // The bar is under or beside the name, and every row has one.
+  expect(planRows([long, short, short], 300, 104).forms).toEqual(["stacked", "tall", "tall"]);
+  // With less height the bars go from all rows, never from some, and a long name takes a second line.
+  const wide = { ...long, value: "39% \u00b7 11" };
+  expect(planRows([short, wide, short], 210, 92).forms).toEqual(["bare", "wrapped", "bare"]);
+  const barred = ["tall", "stacked", "low"];
+  for (let height = 20; height <= 200; height += 4) {
+    for (const items of [[long, short, short, short, short], [short, wide, short], [wide, wide]]) {
+      const { forms, rest } = planRows(items, 260, height);
+      expect(forms.length + rest).toBe(items.length);
+      expect(new Set(forms.map((form) => barred.includes(form))).size).toBe(1);
+    }
+  }
   expect(divide([20, 200, 60], 180)).toEqual([20, 100, 60]);
 });
 

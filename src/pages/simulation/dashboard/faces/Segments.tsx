@@ -41,11 +41,11 @@ export function SegmentsFace(props: FaceProps) {
       >
         <View class="flex-1 justify-between">
           <View class="gap-1.5">
-            <View class="flex-row gap-2">
+            <View class="flex-row items-end gap-2">
               <View class="flex-1" />
               <Text class={`${captionText} w-[62px] text-right text-muted-foreground`}>Support</Text>
               <Text class={`${captionText} w-[60px] text-right text-muted-foreground`}>Sentiment</Text>
-              <Text class={`${captionText} w-[48px] text-right text-muted-foreground`}>Change</Text>
+              <Text class={`${captionText} w-[52px] text-right text-muted-foreground`}>{"Change\nin points"}</Text>
             </View>
             <Each of={segments().slice(0, 8)} key={(segment) => segment.id}>
               {(segment) => (
@@ -53,7 +53,7 @@ export function SegmentsFace(props: FaceProps) {
                   <Cut class="min-w-0 flex-1 text-sm text-foreground">{segment().name}</Cut>
                   <Text class="w-[62px] text-right text-sm tabular-nums text-foreground">{supportText(segment())}</Text>
                   <Text class="w-[60px] text-right text-sm tabular-nums text-foreground">{feeling(segment().sentiment)}</Text>
-                  <Text class="w-[48px] text-right text-sm tabular-nums text-foreground">
+                  <Text class="w-[52px] text-right text-sm tabular-nums text-foreground">
                     {segment().countsOnly || segment().supportChange === null ? "–" : signedPoints(segment().supportChange!)}
                   </Text>
                 </View>
@@ -61,7 +61,7 @@ export function SegmentsFace(props: FaceProps) {
             </Each>
           </View>
           <Foot>
-            {segments().length > 8 ? `and ${segments().length - 8} more` : silent() ? "None: nobody there gave a clear answer" : small() ? "Under 10 people: counts, no change" : "Change in points since the first answers"}
+            {segments().length > 8 ? `and ${segments().length - 8} more` : silent() ? "None: nobody there gave a clear answer" : small() ? "Under 10 people: counts, no change" : "Change since the first answers"}
           </Foot>
         </View>
       </If>

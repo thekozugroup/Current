@@ -3,7 +3,7 @@ import type { Responses, SimulationSummary } from "../../api/types";
 import { openSimulation } from "../../state/router";
 import { RoundTicks, StatusDot, statusNames, changeText } from "../../ui";
 import { Cell, DataTable, HeadCell, TableLine, TableLink, WideCell } from "../../viz/DataTable";
-import { dayText, isEmpty, shareText } from "../../viz/format";
+import { dayText, phaseText, isEmpty, shareText } from "../../viz/format";
 import { Bar } from "../../viz/marks";
 import { Cut } from "../../viz/Cut";
 import { LeftOutLine } from "../../viz/LeftOut";
@@ -22,7 +22,7 @@ const finished = "w-[68px] pl-2";
 function State(props: { simulation: SimulationSummary }) {
   const text = () => {
     const { status, progress, error } = props.simulation;
-    if (status === "running") return progress.message;
+    if (status === "running") return phaseText(progress);
     return error ?? statusNames[status];
   };
   return (

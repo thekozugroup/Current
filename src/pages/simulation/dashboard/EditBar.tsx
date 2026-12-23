@@ -15,6 +15,7 @@ function EditKeys(props: { enabled: () => boolean }) {
 
 /** What ends or takes back an arrangement. It lies over the page's scrolling part, so that it is in view from anywhere. */
 export function EditBar() {
+  // Undo ends with edit mode, so a reset cannot always be taken back, and Return does not do it.
   const resetting = signal(false);
   return (
     <If when={editing()}>
@@ -31,8 +32,9 @@ export function EditBar() {
           open={resetting()}
           onClose={() => resetting.set(false)}
           title="Reset the widgets?"
-          message="The current arrangement will be replaced by the default one, in every simulation."
+          message="The current arrangement will be replaced by the default one, in every simulation. Undo brings it back until you are done editing."
           action="Reset"
+          cautious
           onAction={() => {
             resetting.set(false);
             resetLayout();

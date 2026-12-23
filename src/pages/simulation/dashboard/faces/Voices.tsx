@@ -12,7 +12,6 @@ const responsesTo = ({ replies, agrees, disagrees }: Voice): number => replies +
 export function VoicesFace(props: FaceProps) {
   const top = () => props.results.voices.top;
   const large = () => props.widget.size === "large";
-  const together = () => top().reduce((sum, { share }) => sum + share, 0);
   return (
     <If when={top().length > 0} else={<Nothing>{reasonFor("voices", props.simulation, props.results)}</Nothing>}>
       <View class="flex-1 justify-between">
@@ -35,11 +34,7 @@ export function VoicesFace(props: FaceProps) {
             )}
           </Each>
         </View>
-        <Foot>
-          {large()
-            ? `Together ${percent(together())}. ${weightedShare}, and number`
-            : (asOf(props.simulation, props.results) ?? `${weightedShare}, and their number`)}
-        </Foot>
+        <Foot>{asOf(props.simulation, props.results) ?? `${weightedShare}, and their number`}</Foot>
       </View>
     </If>
   );

@@ -28,6 +28,12 @@ export async function openRun(app: App, name: string, tab: "Overview" | "Simulat
   if (tab === "Simulation") await app.press("role:tab[Simulation]");
 }
 
+/** The size of the window on a page that scrolls, by the scrolling part, which reaches its corner. A small screen makes it smaller than was asked for. */
+export function windowOf(app: App, page: string): { width: number; height: number } {
+  const { x, y, width, height } = app.layout(page)!;
+  return { width: Math.round(x + width), height: Math.round(y + height) };
+}
+
 /** How often each route was asked for since the app opened. */
 export const requestsOf = (app: App): Partial<Record<RouteName, number>> =>
   JSON.parse(app.storage()["test.requests"] ?? "{}") as Partial<Record<RouteName, number>>;

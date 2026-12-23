@@ -15,8 +15,10 @@ type Open = Extract<Decision, { kind: "open" }>;
 const quotesPerGroup = 2;
 
 /** Why an outcome has no final result. */
-const pending = (running: boolean, { responses }: Decision): string => {
+const pending = (running: boolean, decision: Decision): string => {
+  const { responses, baselineResponses } = decision;
   if (running) return "Appears when the run finishes.";
+  if (responses === null && baselineResponses?.clear === 0) return "Nobody gave a clear first answer, and no final poll asked this again.";
   if (responses && responses.asked > 0) return `${nobodyAnswered}, so there is no final result.`;
   return "Nobody answered this in a final poll, so there is no final result.";
 };

@@ -4,7 +4,7 @@ import { Ellipsis, Minus } from "nsh-icon-lucide";
 import type { Results, Simulation } from "../../../api/types";
 import { captionText, ContextMenu, Icon, Menu, type MenuEntry, Tooltip } from "../../../ui";
 import { focusRing } from "../../../ui/styles";
-import { Cut } from "../../../viz/Cut";
+import { Cut, textWidth } from "../../../viz/Cut";
 import { leftOutSentence } from "../../../viz/format";
 import type { RunStore } from "../run-store";
 import { Face } from "./faces";
@@ -69,9 +69,12 @@ export function WidgetCard(props: {
     const now = reading();
     return props.widget.size === "small" && !isMissing(now) ? now.tooltip : undefined;
   };
+  const width = () => props.frame.width - PADDING * 2 - 2;
+  /** A question gives its answers their meaning, so it may take a second line. */
+  const titleLines = () => (textWidth(title(), 12) * 1.1 > width() ? 2 : 1);
   const room = () => ({
-    width: props.frame.width - PADDING * 2 - 2,
-    height: props.frame.height - PADDING * 2 - TITLE_HEIGHT - TITLE_GAP - 2,
+    width: width(),
+    height: props.frame.height - PADDING * 2 - TITLE_HEIGHT * titleLines() - TITLE_GAP - 2,
   });
   const side = (x: number, width: number) => (x > width / 2 ? "after" : "before") as "before" | "after";
   return (
@@ -120,7 +123,7 @@ export function WidgetCard(props: {
             class={`flex-1 ${widgetCorner} border border-border bg-card hover:border-tick ${editing() ? "border-tick" : ""} ${focusRing}`}
             style={{ padding: PADDING, gap: TITLE_GAP }}
           >
-            <Cut class={`${captionText} font-semibold text-muted-foreground`}>{title()}</Cut>
+            <Cut class={`${captionText} font-semibold text-muted-foreground`} lines={titleLines()}>{title()}</Cut>
             <If
               when={absent()}
               else={

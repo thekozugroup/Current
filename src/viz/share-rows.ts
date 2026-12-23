@@ -57,12 +57,11 @@ export function planRows(items: readonly RowText[], width: number, height: numbe
     const forms = items.map(() => form);
     if (items.every((item) => fits(item, form)) && used(forms) <= height) return { forms, rest: 0, valueWidth };
   }
-  // Not everything fits. The first name is the answer, so it is readable, and the others take a line each, or two where a name needs them.
-  const forms: RowForm[] = items.map((item, index) => (index > 0 ? (fits(item, "bare") ? "bare" : "wrapped") : fits(item, "tall") ? "tall" : "stacked"));
+  const barred = items.map((item): RowForm => (fits(item, "tall") ? "tall" : "stacked"));
+  if (used(barred) <= height) return { forms: barred, rest: 0, valueWidth };
+  // To name them all says more than bars. A list has them on every row or on none: a bar on some makes equal shares look different.
+  const forms = items.map((item): RowForm => (fits(item, "bare") ? "bare" : "wrapped"));
   if (used(forms) <= height) return { forms, rest: 0, valueWidth };
-  // To name them all says more than one bar.
-  const names = items.map((item): RowForm => (fits(item, "bare") ? "bare" : "wrapped"));
-  if (used(names) <= height) return { forms: names, rest: 0, valueWidth };
   if (forms.length > 0 && rowHeights[forms[0]] > height) forms[0] = "bare";
   while (forms.length > 1 && used(forms) + ROW_GAP + REST_LINE > height) forms.pop();
   return { forms, rest: items.length - forms.length, valueWidth };

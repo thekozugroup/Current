@@ -5,6 +5,7 @@ import { axisLabels, bandCenters, nearest, opinionSummary, pointSummary, spreadL
 import { bandNames, bandOrder, inList, isEmpty, nobodyAnswered, pointName, shareText } from "./format";
 import { BandMark, bandColor, canvasFont } from "./marks";
 import { Cut } from "./Cut";
+import { figureWidth } from "./share-rows";
 
 const PLOT_HEIGHT = 200;
 const AXIS_HEIGHT = 30;
@@ -102,21 +103,28 @@ function EndLabels(props: { bands: Bands }) {
   );
 }
 
+/** What stands beside the shares of a point: its edges, a mark with its space, the longest name and a gap. */
+const CARD_REST = 22 + 15 + 52 + 12;
+/** How wide the card of a point is, so that each share stays on one line. */
+export const cardWidth = (bands: Bands): number =>
+  CARD_REST + Math.ceil(Math.max(...bandOrder.map((band) => figureWidth(shareText(bands[band]), 11))));
+
 /** The three shares at the point under the pointer. */
 function PointCard(props: { point: OpinionPoint; x: number; width: number }) {
   const onLeft = () => props.x > props.width / 2;
+  const width = () => cardWidth(props.point.bands);
   return (
     <View
-      class="absolute top-2 w-[164px] gap-1 rounded-(--radius-control) border border-border bg-popover px-2.5 py-2"
-      style={{ left: Math.max(0, onLeft() ? props.x - 164 - 10 : props.x + 10), pointerEvents: "none" }}
+      class="absolute top-2 gap-1 rounded-(--radius-control) border border-border bg-popover px-2.5 py-2"
+      style={{ width: width(), left: Math.max(0, onLeft() ? props.x - width() - 10 : Math.min(props.x + 10, props.width - width())), pointerEvents: "none" }}
     >
       <Text class="text-xs font-semibold text-popover-foreground">{pointName(props.point)}</Text>
       <Each of={[...bandOrder]} key={(band) => band}>
         {(band) => (
           <View class="flex-row items-center gap-1.5">
             <BandMark band={band()} />
-            <Text class="flex-1 text-xs text-muted-foreground">{bandNames[band()]}</Text>
-            <Text class="text-xs tabular-nums text-popover-foreground">
+            <Text class="shrink-0 text-xs text-muted-foreground">{bandNames[band()]}</Text>
+            <Text class="flex-1 text-right text-xs tabular-nums text-popover-foreground">
               {shareText(props.point.bands[band()])}
             </Text>
           </View>

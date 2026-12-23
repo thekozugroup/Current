@@ -57,6 +57,17 @@ function useLine(cx: CanvasRenderingContext2D, kind: LineKind): void {
   cx.setLineDash(dash);
 }
 
+/**
+ * How a line is drawn while a person is selected: their own lines are the heaviest on screen, and those between
+ * others step back. `own` is null while nobody is selected.
+ */
+export function emphasis(kind: LineKind, own: boolean | null): { width: number; opacity: number } {
+  const { width } = lineStyles[kind];
+  if (own === null) return { width, opacity: 1 };
+  if (own) return { width: width + 0.5, opacity: 1 };
+  return { width: 1, opacity: 0.4 };
+}
+
 /** Draws the arrow of a line from `a` to `b`, a little past its middle and clear of both ends. */
 function drawHead(cx: CanvasRenderingContext2D, kind: LineKind, a: Point, b: Point): void {
   const angle = Math.atan2(b.y - a.y, b.x - a.x);
@@ -186,7 +197,7 @@ export function AgentGraph(props: {
           const frame = place();
           useLine(cx, "follow");
           // Many lines over each other would turn into a surface, and those of a selected person stand out.
-          cx.globalAlpha = Math.min(0.7, Math.max(0.3, 60 / props.graph.follows.length)) * (props.selected === null ? 1 : 0.4);
+          cx.globalAlpha = Math.min(0.7, Math.max(0.3, 60 / props.graph.follows.length)) * emphasis("follow", props.selected === null ? null : false).opacity;
           cx.beginPath();
           for (const { followerId, followeeId } of props.graph.follows) lineBetween(cx, followerId, followeeId, frame);
           cx.stroke();
@@ -200,7 +211,7 @@ export function AgentGraph(props: {
           if (chosen === null) return;
           const frame = place();
           useLine(cx, "follow");
-          cx.lineWidth = 1.5;
+          cx.lineWidth = emphasis("follow", true).width;
           cx.beginPath();
           for (const { followerId, followeeId } of props.graph.follows) {
             if (followerId === chosen || followeeId === chosen) lineBetween(cx, followerId, followeeId, frame);
@@ -214,21 +225,31 @@ export function AgentGraph(props: {
         draw={(cx) => {
           const frame = place();
           const interactions: Interaction[] = props.frame?.interactions ?? [];
-          for (const kind of ["reply", "agree", "disagree"] as const) {
-            useLine(cx, kind);
-            cx.beginPath();
-            for (const action of interactions) {
-              if (action.kind === kind) lineBetween(cx, action.fromId, action.toId, frame);
+          const chosen = props.selected;
+          const isOwn = ({ fromId, toId }: Interaction) => (chosen === null ? null : fromId === chosen || toId === chosen);
+          // A selected person's own lines go over those of the others.
+          for (const own of chosen === null ? [null] : [false, true]) {
+            const drawn = interactions.filter((action) => isOwn(action) === own);
+            for (const kind of ["reply", "agree", "disagree"] as const) {
+              const { width, opacity } = emphasis(kind, own);
+              useLine(cx, kind);
+              cx.lineWidth = width;
+              cx.globalAlpha = opacity;
+              cx.beginPath();
+              for (const action of drawn) {
+                if (action.kind === kind) lineBetween(cx, action.fromId, action.toId, frame);
+              }
+              cx.stroke();
             }
-            cx.stroke();
+            cx.setLineDash([]);
+            // The arrow points to the author.
+            for (const action of drawn) {
+              const from = nodes().get(action.fromId);
+              const to = nodes().get(action.toId);
+              if (from && to) drawHead(cx, action.kind, onCanvas(from, frame), onCanvas(to, frame));
+            }
           }
-          cx.setLineDash([]);
-          // The arrow points to the author.
-          for (const action of interactions) {
-            const from = nodes().get(action.fromId);
-            const to = nodes().get(action.toId);
-            if (from && to) drawHead(cx, action.kind, onCanvas(from, frame), onCanvas(to, frame));
-          }
+          cx.globalAlpha = 1;
         }}
       />
       <Canvas

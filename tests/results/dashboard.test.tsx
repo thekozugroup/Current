@@ -93,6 +93,38 @@ test("edit mode removes, adds, takes back and starts over", async () => {
   await app.waitFor("id:widget-gallery", { state: "gone" });
 }, 120_000);
 
+test("a reset can be taken back only until editing is done, so Return leaves the widgets as they are", async () => {
+  const app = await openDashboard();
+  await app.press("id:edit-widgets");
+  await app.waitFor("id:remove-tone");
+  await app.press("id:remove-tone");
+  await app.waitFor("id:add-tone");
+  const own = kept(app);
+  const ask = async () => {
+    await app.press("role:button[Reset to default]");
+    await app.waitFor("role:button[Reset]");
+    await app.waitFor("text:/Undo brings it back until you are done editing\\.$/");
+  };
+  await ask();
+  await app.keyboard.press("enter");
+  await app.waitFor("role:button[Reset]", { state: "gone" });
+  expect(kept(app)).toEqual(own);
+  await ask();
+  await app.press("role:button[Reset]");
+  await app.waitFor("id:widget-tone");
+  await app.waitFor("role:button[Reset]", { state: "gone" });
+  await app.press("role:button[Undo]");
+  await app.waitFor("id:widget-tone", { state: "gone" });
+  expect(kept(app)).toEqual(own);
+  await app.press("role:button[Redo]");
+  await app.waitFor("id:widget-tone");
+  await app.press("role:button[Done]");
+  await app.waitFor("id:edit-bar", { state: "gone" });
+  await app.press("id:edit-widgets");
+  await app.waitFor("id:edit-bar");
+  expect(app.enabled("role:button[Undo]")).toBe(false);
+}, 120_000);
+
 test("dragging puts a widget before or after another", async () => {
   const row = ["support", "sentiment", "agreement", "changed"].map((kind) => ({ kind, size: "small", outcome: null }));
   const app = await openDashboardOf(JSON.stringify({ version: 1, widgets: row }));

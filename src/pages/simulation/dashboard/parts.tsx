@@ -92,6 +92,12 @@ export function FigureFace(props: Pick<FaceProps, "widget" | "simulation" | "run
     const first = meaning === "" ? 0 : Math.min(long ? 2 : 1, free - (note === "" ? 0 : 1));
     return { meaning: first, note: note === "" ? 0 : free - first };
   };
+  const note = () => {
+    const { note: whole, shortNote } = shown()!;
+    // Two lines break between words, so they hold less than twice as much.
+    const room = lines().note > 1 ? props.width * 1.7 : props.width;
+    return shortNote && textWidth(whole, 12) * 1.08 > room ? shortNote : whole;
+  };
   return (
     <If when={shown() !== null} else={<Nothing caution={doubt() ? "No result" : undefined}>{missing()}</Nothing>}>
       <View class="flex-1 justify-between">
@@ -106,7 +112,7 @@ export function FigureFace(props: Pick<FaceProps, "widget" | "simulation" | "run
             <Cut class="text-sm font-medium tabular-nums text-foreground" lines={lines().meaning}>{shown()!.meaning}</Cut>
           </If>
           <If when={lines().note > 0}>
-            <Cut class={`${captionText} tabular-nums text-muted-foreground`} lines={lines().note}>{shown()!.note}</Cut>
+            <Cut class={`${captionText} tabular-nums text-muted-foreground`} lines={lines().note}>{note()}</Cut>
           </If>
           <LeftOutLine responses={shown()!.responses} form={props.widget.size === "small" ? "count" : "parts"} />
         </View>
@@ -164,7 +170,7 @@ function ShareRow(props: { item: ShareItem; form: RowForm; valueWidth: number })
   const oneLine = () => props.form === "low" || props.form === "bare" || wrapped();
   return (
     <View class={own() ? "gap-0.5" : "gap-1.5"}>
-      <View class={`${wrapped() ? "h-8 items-start" : "h-4 items-center"} flex-row gap-2.5`}>
+      <View class={`${wrapped() ? "min-h-4 items-start" : "h-4 items-center"} flex-row gap-2.5`}>
         {name()}
         <If when={props.form === "low"}>
           <View style={{ width: BAR_WIDTH }}>
@@ -183,7 +189,7 @@ function ShareRow(props: { item: ShareItem; form: RowForm; valueWidth: number })
   );
 }
 
-/** Shares as rows, with a bar wherever a name leaves the room for one. Says how many did not fit. */
+/** Shares as rows, all of them with a bar or none, as a bar on some would make equal shares look different. Says how many did not fit. */
 export function ShareList(props: { items: ShareItem[]; width: number; height: number }) {
   const plan = () =>
     planRows(props.items.map(({ name, value, mark }) => ({ name, value, marked: !!mark })), props.width, props.height);

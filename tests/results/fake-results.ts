@@ -69,7 +69,7 @@ export interface FakeRun {
   silent?: boolean;
   /** People of a run who answered, but not in a form the engine could read, and who did not reply at all. */
   unclear?: Unclear;
-  /** Set for a run stored before the core counted who is missing: those counts are `null`. */
+  /** Set for a run stored before the core counted who is missing: the summary behind the table lacks the counts. The results are worked out anew. */
   uncounted?: boolean;
   /** Whether it is the example that was written by hand. */
   sample?: boolean;
@@ -189,21 +189,32 @@ function leadOf(counts: number[]): number {
   const [first, second] = [...counts].sort((a, b) => b - a);
   return second === undefined ? Infinity : first - second;
 }
+/** A quoted text as the core ends a sentence with it: with one mark, the text's own or a full stop. */
+const quotedLast = (text: string): string => `\u201c${text}\u201d${/[?!.]$/.test(text) ? "" : "."}`;
+
 /** The core's words for every question of the last poll whose missing people could change its reading. */
 function missingAnswers({ support, decisions }: Pick<Results, "support" | "decisions">): Warning[] {
-  const warning = ({ asked, clear }: Responses, about: string, outcomeId: string | null, kept = "shares, so the real split may differ"): Warning => ({
-    kind: "missingAnswers",
-    message: `${asked - clear} of ${asked} people gave no clear answer ${about}. They are left out of the ${kept}.`,
-    outcomeId,
-  });
-  return [
-    ...(support.responses.inDoubt ? [warning(support.responses, "on whether they support the statement", null)] : []),
-    ...decisions.flatMap(({ kind, prompt, outcomeId, responses }) =>
-      responses?.inDoubt
-        ? [warning(responses, `to \u201c${prompt}\u201d`, outcomeId, kind === "scale" ? "mean, so the real one may differ" : undefined)]
-        : [],
-    ),
-  ];
+  const warning = (message: string, outcomeId: string | null): Warning => ({ kind: "missingAnswers", message, outcomeId });
+  const some = ({ asked, clear }: Responses, about: string, kept: string): string =>
+    `${asked - clear} of ${asked} people gave no clear answer ${about} They are left out of the ${kept}.`;
+  const shares = "shares, so the real split may differ";
+  const found: Warning[] = [];
+  if (support.responses.inDoubt) {
+    const message =
+      support.responses.clear === 0
+        ? "Nobody gave a clear answer on whether they support the statement, so there is no result for it."
+        : some(support.responses, "on whether they support the statement.", shares);
+    found.push(warning(message, null));
+  }
+  for (const { kind, prompt, outcomeId, responses } of decisions) {
+    if (!responses?.inDoubt) continue;
+    const message =
+      responses.clear === 0
+        ? `Nobody gave a clear answer to this question, so it has no result: ${quotedLast(prompt)}`
+        : some(responses, `to ${quotedLast(prompt)}`, kind === "scale" ? "mean, so the real one may differ" : shares);
+    found.push(warning(message, outcomeId));
+  }
+  return found;
 }
 
 /** People by how they feel, with the limits of the core's label. */
@@ -413,14 +424,16 @@ function withoutAnswers(results: Results): Results {
   const nobody = shareOf(0, 0);
   const { planned } = results.reliability;
   const allMissing = responsesOf(planned, 0, planned);
-  const missing = { responses: allMissing, baselineResponses: allMissing };
   const support = { latest: none, baseline: none, change: null, responses: allMissing, baselineResponses: allMissing };
   const decisions = results.decisions.map((decision): Decision => {
+    // A poll that did not take place has nobody missing.
+    const polled = decision.responses !== null;
+    const missing = { responses: polled ? allMissing : null, baselineResponses: allMissing };
     if (decision.kind === "choice") {
-      const options = decision.options.map(({ option }) => ({ option, baseline: nobody, latest: nobody, change: null }));
+      const options = decision.options.map(({ option }) => ({ option, baseline: nobody, latest: polled ? nobody : null, change: null }));
       return { ...decision, ...missing, options, top: null, segments: [] };
     }
-    if (decision.kind === "open") return { ...decision, responses: allMissing, answered: 0, groups: [], ungrouped: [] };
+    if (decision.kind === "open") return { ...decision, responses: missing.responses, answered: 0, groups: [], ungrouped: [] };
     const distribution = decision.distribution.map((bin) => ({ ...bin, count: 0 }));
     return { ...decision, ...missing, answered: 0, mean: null, median: null, baselineMean: null, change: null, distribution, segments: [] };
   });
@@ -445,9 +458,11 @@ function withoutAnswers(results: Results): Results {
       meanConfidence: null,
       baselineSpread: null,
       warnings: [
-        ...results.reliability.warnings,
-        { kind: "lowCoverage", message: `Only 0 of ${planned} people gave a clear answer, so these numbers say very little.`, outcomeId: null },
+        ...results.reliability.warnings.filter(({ kind }) => kind === "incomplete"),
         ...missingAnswers({ support, decisions }),
+        { kind: "lowCoverage", message: `None of the ${planned} people gave a clear answer, so there are no final numbers.`, outcomeId: null },
+        { kind: "failedCalls", message: "60% of steps got no usable reply from the model, and 100% in the final poll. A larger model or lower concurrency may help.", outcomeId: null },
+        ...results.reliability.warnings.filter(({ kind }) => kind !== "incomplete"),
       ],
     },
   };
@@ -528,22 +543,24 @@ class Run {
 
   private progress(): Progress {
     const { rounds, people } = this.run;
+    // The engine's own words. They hold no counts of people, which are in the steps.
     const messages: Partial<Record<Phase, string>> = {
       preparing: "Preparing the scenario",
-      population: `Creating people, 16 of ${people}`,
-      baseline: `Collecting first answers, ${this.points > 0 ? people : 9} of ${people}`,
+      population: "Writing personas",
+      baseline: "Collecting first reactions",
       rounds: `Round ${Math.min(rounds, this.round + 1)} of ${rounds}`,
-      final: `Final poll, ${people} of ${people}`,
+      final: "Taking the final poll",
       report: "Writing the report",
       done: "Done",
     };
+    const stepDone = this.phase === "baseline" && this.points === 0 ? 9 : this.phase === "baseline" || this.phase === "final" ? people : 0;
     const part = 0.08 + (0.85 * this.points) / (this.world.points.length + 1);
     return {
       phase: this.phase,
       // The rounds behind it. The message names the one under way.
       round: this.round,
       totalRounds: rounds,
-      stepDone: 0,
+      stepDone,
       stepTotal: people,
       fraction: this.status === "completed" ? 1 : this.phase === "preparing" ? 0.02 : part,
       message: messages[this.phase] ?? "",
@@ -643,7 +660,7 @@ class Run {
     const known = (states: AgentState[]) => states.filter((state) => state.answers[outcomeId] !== undefined).length;
     const lead = (states: AgentState[]) =>
       outcome.kind === "choice" ? leadOf(outcome.options.map((option) => answersOf(states).filter((one) => one === option).length)) : Infinity;
-    const behind = (states: AgentState[] | null) => (states && !this.run.uncounted ? responsesOf(states.length, known(states), 0, lead(states)) : null);
+    const behind = (states: AgentState[] | null) => (states ? responsesOf(states.length, known(states), 0, lead(states)) : null);
     const responses = behind(last);
     const baselineResponses = behind(first);
     const bySegment = (answer: (states: AgentState[]) => { counts: number[]; mean: number | null }) =>
@@ -704,7 +721,7 @@ class Run {
       outcomeId,
       prompt,
       // Only the last poll asks open questions, and in this fake everyone has something to say.
-      responses: last && !this.run.uncounted ? responsesOf(last.length, last.length) : null,
+      responses: last ? responsesOf(last.length, last.length) : null,
       baselineResponses: null,
       answered: answers.length,
       groups: grouped
@@ -804,15 +821,16 @@ class Run {
       return { id, title, summary, authors, posts: own.length, lean, sentiment: lean && lean * 0.7, quotes: quotesOf(own, 3) };
     }).sort((a, b) => b.authors.count - a.authors.count);
     const warnings: Results["reliability"]["warnings"] = [];
-    if (completed && !analysis) {
-      warnings.push({ kind: "missingAnalysis", message: "The model did not return usable themes or a report. The numbers do not depend on them.", outcomeId: null });
-    }
     if (this.status === "failed" || this.status === "cancelled") {
-      warnings.push({ kind: "incomplete", message: "The run did not finish, so these numbers are partial.", outcomeId: null });
+      const message = "The run ended without a final poll, so these are the last views collected. Questions that only the final poll asks have no final result.";
+      warnings.push({ kind: "incomplete", message, outcomeId: null });
     }
     const decisions = this.world.outcomes.map((outcome) => this.decision(outcome, first, final));
     const support = { latest, baseline, change, responses: behind(last.states), baselineResponses: behind(first) };
     if (!this.run.silent) warnings.push(...missingAnswers({ support, decisions }));
+    if (completed && !analysis) {
+      warnings.push({ kind: "missingAnalysis", message: "The model could not produce themes or the written report. The numbers are not affected.", outcomeId: null });
+    }
     return {
       simulationId: this.id,
       status: this.status,
@@ -1005,9 +1023,56 @@ function difference(a: Share, b: Share, behind: ResponsesPair): ShareDelta {
   return { a, b, delta, low, high, clear: !inDoubt(behind) && (low > 0 || high < 0) };
 }
 
+const measured: Record<Results["finalSource"], string> = {
+  poll: "its final poll",
+  lastRound: "the last round of discussion",
+  baseline: "the first answers",
+};
+
+/** The core's words about a comparison of two setups with one factor that differs. */
+function noteOf(
+  first: Results,
+  second: Results,
+  { support, supportResponses, decisions, otherDifferences }: Pick<Comparison, "support" | "supportResponses" | "decisions" | "otherDifferences">,
+): string {
+  const sameSource = first.finalSource === second.finalSource;
+  const opening = (): string => {
+    if (otherDifferences.length > 0) return "The setups differ in more than their factors, so the difference cannot be put down to the factors alone.";
+    if (!sameSource) return "One factor differs, but the two sides were measured at different points, so the difference cannot be put down to it.";
+    if (support.delta === null) {
+      const where = support.a.total === 0 && support.b.total === 0 ? "either side" : "one side";
+      return `One factor differs, but no one took a clear position on ${where}, so support cannot be compared.`;
+    }
+    if (inDoubt(supportResponses)) return "One factor differs, but the difference in support cannot be called clear.";
+    return support.clear
+      ? "One factor differs, and the difference in support is larger than chance alone would explain."
+      : "One factor differs, and the difference in support is small enough to be chance.";
+  };
+  const note = [opening()];
+  if (!sameSource) {
+    note.push(`The first run\u2019s numbers come from ${measured[first.finalSource]}, the second run\u2019s from ${measured[second.finalSource]}.`);
+  } else if (first.finalSource !== "poll") {
+    note.push(`Both runs\u2019 numbers come from ${measured[first.finalSource]}.`);
+  }
+  const doubted = decisions
+    .filter(({ options, responses }) => inDoubt(responses) && options.some(({ change }) => change.delta !== null))
+    .map(({ prompt }) => prompt);
+  const places = [
+    ...(support.delta !== null && inDoubt(supportResponses) ? ["in support"] : []),
+    ...(doubted.length > 0
+      ? [`in the answers to ${[...doubted.slice(0, -1).map((prompt) => `\u201c${prompt}\u201d`), quotedLast(doubted.at(-1)!)].join(" and ")}`]
+      : []),
+  ];
+  if (places.length > 0) note.push(`People without a clear answer could explain the difference ${places.join(" and ")}${doubted.length > 0 ? "" : "."}`);
+  const finished = [first, second].map(({ status }) => status === "completed");
+  if (!finished[0] && !finished[1]) note.push("Neither run was completed.");
+  else if (!finished[0] || !finished[1]) note.push(`The ${finished[0] ? "second" : "first"} run was not completed.`);
+  return note.join(" ");
+}
+
 function compare(a: Run, b: Run): Comparison {
   const [first, second] = [a.results()!, b.results()!];
-  const supportResponses = { a: a.run.uncounted ? null : first.support.responses, b: b.run.uncounted ? null : second.support.responses };
+  const supportResponses = { a: first.support.responses, b: second.support.responses };
   const support = difference(first.support.latest.support, second.support.latest.support, supportResponses);
   const partial = a.status !== "completed" || b.status !== "completed";
   const caveatOf = (responses: ResponsesPair): ComparisonCaveat | null => (inDoubt(responses) ? "missingAnswers" : partial ? "partialRun" : null);
@@ -1021,28 +1086,18 @@ function compare(a: Run, b: Run): Comparison {
     }));
     return [{ prompt: decision.prompt, options, responses, caveat: caveatOf(responses) }];
   });
-  const doubted = [
-    ...(inDoubt(supportResponses) ? ["in support"] : []),
-    ...decisions.filter((decision) => inDoubt(decision.responses)).map((decision) => `in the answers to \u201c${decision.prompt}\u201d`),
-  ];
+  const otherDifferences = a.run.people === b.run.people ? [] : ["Number of people"];
   return {
     a: a.id,
     b: b.id,
     factors: [{ name: "Closure", a: "Every day from 10 to 22", b: "Weekends only" }],
-    otherDifferences: a.run.people === b.run.people ? [] : ["Number of people"],
+    otherDifferences,
     seeds: { a: 1, b: 2 },
     support,
     supportResponses,
     caveat: caveatOf(supportResponses),
     decisions,
-    note: [
-      inDoubt(supportResponses)
-        ? "One factor differs, but the difference in support cannot be called clear."
-        : support.clear
-          ? "One factor differs, and the difference in support is larger than chance alone would explain."
-          : "One factor differs, and the difference in support is small enough to be chance.",
-      ...(doubted.length > 0 ? [`People without a clear answer could explain the difference ${doubted.join(" and ")}.`] : []),
-    ].join(" "),
+    note: noteOf(first, second, { support, supportResponses, decisions, otherDifferences }),
   };
 }
 

@@ -80,7 +80,8 @@ function Output(props: { prompt: string; reading: Reading | Missing; stacked: bo
     const { reading } = props;
     return isMissing(reading) ? reading.missing : "";
   };
-  const words = () => [shown()!.unit, shown()!.meaning, shown()!.note.toLowerCase() === "first answers" ? "first answers" : ""].filter(Boolean).join(" \u00b7 ");
+  // That these are only the first answers comes first, as the end may be cut.
+  const words = () => [shown()!.note === "First answers" ? "first answers" : "", shown()!.unit, shown()!.meaning].filter(Boolean).join(" \u00b7 ");
   const answer = () => (
     <View class="min-w-0 gap-0.5" style={props.stacked ? {} : { flexGrow: 3, flexBasis: 0 }}>
       <If when={shown() !== null} else={<Cut class="text-sm text-muted-foreground">{missing()}</Cut>}>

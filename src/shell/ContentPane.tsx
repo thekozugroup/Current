@@ -24,6 +24,7 @@ import { askToRun } from "./dialogs";
 import { simulationMenu, spaceMenu } from "./entry-menus";
 import { TitleBarRow, WindowActions } from "./TitleBarRow";
 import { Cut } from "../viz/Cut";
+import { phaseParts } from "../viz/format";
 
 const simulationTabs: Option<SimulationTab>[] = [
   { value: "overview", label: "Overview" },
@@ -79,12 +80,6 @@ function BackButton(props: { simulation: SimulationSummary; tab: () => Simulatio
   return <IconButton icon={ChevronLeft} label="Back to results" testID="back-to-results" onPress={back} />;
 }
 
-/** A phase as the engine tells it, parted before its last count so that a narrow bar can shorten the words alone. */
-export function phaseParts(message: string): { words: string; count: string } {
-  const at = message.search(/, [\d.,\u202f\u00a0 ]+ of [\d.,\u202f\u00a0 ]+$/);
-  return at < 0 ? { words: message, count: "" } : { words: message.slice(0, at), count: message.slice(at) };
-}
-
 const exportMenu = (id: string): MenuEntry[] => [
   { label: "Report as Markdown…", onSelect: () => void exportSimulation(id, "markdown") },
   { label: "Data as JSON…", onSelect: () => void exportSimulation(id, "json") },
@@ -101,8 +96,10 @@ function SimulationActions(props: { simulation: SimulationSummary; tab: Simulati
           <View class="min-w-0 shrink flex-row items-center gap-2 pr-1">
             <RoundTicks progress={run().progress} />
             <View testID="toolbar-phase" class="hidden min-w-0 shrink flex-row @[760px]/toolbar:flex">
-              <Cut class={`${captionText} min-w-0 shrink text-muted-foreground`}>{phaseParts(run().progress.message).words}</Cut>
-              <Text class={`${captionText} shrink-0 tabular-nums text-muted-foreground`}>{phaseParts(run().progress.message).count}</Text>
+              <Cut class={`${captionText} min-w-0 shrink text-muted-foreground`}>{phaseParts(run().progress).words}</Cut>
+              <If when={phaseParts(run().progress).count !== ""}>
+                <Text class={`${captionText} shrink-0 pl-1 tabular-nums text-muted-foreground`}>{phaseParts(run().progress).count}</Text>
+              </If>
             </View>
           </View>
         </If>
@@ -134,9 +131,10 @@ function SimulationActions(props: { simulation: SimulationSummary; tab: Simulati
  * and what can be done here at the end. Everything but the controls drags the window.
  */
 function Toolbar() {
+  /** The view on screen. A simulation that has not run has no views yet, only its setup. */
   const tab = () => {
     const now = route();
-    return now.page === "simulation" ? now.tab : null;
+    return now.page === "simulation" && selectedSimulation()?.status !== "draft" ? now.tab : null;
   };
   /** The tab a simulation was last on, which its setup leads back to. */
   let lastTab: SimulationTab = "overview";

@@ -2,7 +2,7 @@
 import type { Band, Decision, MindsChanged, Responses, Results, SegmentResult, Share, Simulation, Warning } from "../../../api/types";
 import { bandNames, duration, emotionNames, finalSourceNotes, intervalText, isEmpty, leftOut, leftOutSentence, leftOutText, nobodyAnswered, nobodyFelt, ofTotal, pointName, scaleRange } from "../../../viz/format";
 import { counted, percent, plain, signed, whole, decimal } from "../../../ui/numbers";
-import type { Widget, WidgetKind, WidgetSize } from "./layout";
+import type { Widget, WidgetKind } from "./layout";
 
 /** Who is not in a widget's figure. `inDoubt` tells whether they could change what it says. */
 interface Behind {
@@ -18,6 +18,8 @@ export interface Reading extends Behind {
   meaning: string;
   /** What stands behind it, or how it changed. */
   note: string;
+  /** The same in fewer words, for where `note` has one line that is too short for it. */
+  shortNote?: string;
   /** What is told when the pointer rests on it. */
   tooltip?: string;
 }
@@ -76,7 +78,6 @@ const firstShown: Record<WidgetKind, string> = {
 /** Why a widget is empty: when it will not be, or what kept it from having something. */
 export function reasonFor(kind: WidgetKind, simulation: Simulation, results: Results | null): string {
   if (simulation.status === "running") return firstShown[kind];
-  if (simulation.status === "draft") return "After the run";
   const missing = results?.reliability.warnings.find((warning) => warning.kind === "missingAnalysis");
   if (kind === "themes" && missing) return "The model did not return usable themes";
   if (kind === "report" && missing) return "The model did not return a usable report";
@@ -96,6 +97,13 @@ export function sinceFirst(change: number): string {
   if (points === 0) return "No change since the first answers";
   return `${points > 0 ? "Up" : "Down"} ${counted(Math.abs(points), "point", "points")} since the first answers`;
 }
+/** The same for the narrowest line: "Up 14 since first". It stands under the share, which has the unit. */
+function sinceFirstInShort(change: number): string {
+  const points = Math.round(change * 100);
+  return points === 0 ? "Same as at first" : `${points > 0 ? "Up" : "Down"} ${Math.abs(points)} since ${inShort}`;
+}
+/** What `sinceFirst` compares with where a line is short, as in "+1.1 since first". */
+export const inShort = "first";
 
 /** The changes of view that were made, the most common first. */
 export const movesOf = ({ flows }: MindsChanged): { name: string; count: number }[] =>
@@ -132,24 +140,26 @@ export function answersOf(decision: Decision): AnswerShare[] {
   return answers.sort((a, b) => b.share.count - a.share.count);
 }
 
-/** Whether a choice shows its first answers because there are no final ones. */
+/** Who was behind the poll a decision shows: the last one, or the first answers when no other poll asked it. */
+export const pollOf = ({ responses, baselineResponses }: Decision): Responses | null => responses ?? baselineResponses;
+
+/** Whether a decision shows its first answers because no later poll asked it. */
 export const isFirstOnly = (decision: Decision): boolean =>
   decision.kind === "choice"
     ? decision.options.every(({ latest }) => latest === null)
-    : decision.kind === "scale" && decision.mean === null && decision.baselineMean !== null;
+    : decision.kind === "scale" && decision.responses === null && decision.mean === null && decision.baselineMean !== null;
 
 export const meanOf = (decision: Extract<Decision, { kind: "scale" }>): number | null => decision.mean ?? decision.baselineMean;
 
 /** What came of one outcome. */
 export function readDecision(decision: Decision, running: boolean): Reading | Missing {
-  const responses = isFirstOnly(decision) ? decision.baselineResponses : decision.responses;
-  return behind(figureOf(decision, running), responses);
+  return behind(figureOf(decision, running), pollOf(decision));
 }
 
 /** Why an outcome has no figure. People who were asked and gave no clear answer did answer. */
 const noFigure = (decision: Decision, running: boolean): Missing => {
-  if (running) return { missing: "When the run finishes" };
-  return { missing: decision.responses && decision.responses.asked > 0 ? nobodyAnswered : "Nobody answered this in a final poll" };
+  if ((pollOf(decision)?.asked ?? 0) > 0) return { missing: decision.responses ? nobodyAnswered : "Nobody gave a clear first answer" };
+  return { missing: running ? "When the run finishes" : "Nobody answered this in a final poll" };
 };
 
 function figureOf(decision: Decision, running: boolean): Reading | Missing {
@@ -157,12 +167,13 @@ function figureOf(decision: Decision, running: boolean): Reading | Missing {
   if (decision.kind === "scale") {
     const mean = meanOf(decision);
     if (mean === null) return noFigure(decision, running);
-    const change = decision.change === null || Math.abs(decision.change) < 0.05 ? null : `${signed(decision.change, 1)} since the first answers`;
+    const change = decision.change === null || Math.abs(decision.change) < 0.05 ? null : signed(decision.change, 1);
     return {
       figure: plain(mean),
       unit: scaleRange(decision),
       meaning: first ? "Mean of the first answers" : `Mean of ${decision.answered} answers`,
-      note: first ? "" : (change ?? "As in the first answers"),
+      note: first ? "" : change ? `${change} since the first answers` : "As in the first answers",
+      ...(change && !first ? { shortNote: `${change} since ${inShort}` } : {}),
       tooltip: decision.prompt,
     };
   }
@@ -187,13 +198,13 @@ function figureOf(decision: Decision, running: boolean): Reading | Missing {
 
 /** What to know about the method itself, whatever was found. */
 export const limitOfMethod = "Simulated people, not a forecast";
-/** The same where a line has room for two words. */
+/** The same where a line has room for less. */
 const limitInShort = "Not a forecast";
 /** Said in place of any finding about the example, which no model wrote. */
 export const sampleUnchecked = "Example data. Nothing was checked.";
 
 /** What the checks found, in numbers. It is no verdict on the result: nothing here can tell whether real people would answer the same. */
-export function readChecks({ sample, status }: Simulation, results: Results, size: WidgetSize): Reading | Missing {
+export function readChecks({ sample, status }: Simulation, results: Results): Reading | Missing {
   if (sample) return { missing: sampleUnchecked };
   const { warnings, answered, planned } = results.reliability;
   const noise = results.mindsChanged?.noise;
@@ -204,10 +215,11 @@ export function readChecks({ sample, status }: Simulation, results: Results, siz
       ? `${ofTotal(noise)} changed when asked twice`
       : `${answered} of ${planned} answered${running ? " so far" : ""}`;
   return {
-    figure: warnings.length === 0 ? "No" : whole(warnings.length),
+    figure: whole(warnings.length),
     unit: warnings.length === 1 ? "warning" : "warnings",
     meaning: fact,
-    note: size === "small" ? limitInShort : limitOfMethod,
+    note: limitOfMethod,
+    shortNote: limitInShort,
     tooltip: running ? `${fact}. The other checks follow when the run finishes` : fact,
   };
 }
@@ -220,15 +232,31 @@ export interface Check {
   why: string;
 }
 
-/** How many clear answers are behind each question that somebody is missing from, the one that misses most first. */
-function clearAnswers({ support, decisions }: Results): Check[] {
+/** Whether nobody gave a clear answer to any question, so that there is nothing to be careful with. */
+export const nobodyClear = ({ support, decisions }: Results): boolean =>
+  support.responses.asked > 0 && support.responses.clear === 0 && decisions.every((decision) => (pollOf(decision)?.clear ?? 0) === 0);
+
+/**
+ * How many clear answers are behind each question that somebody is missing from, the one that misses most first. Counts
+ * the poll that the Decisions widget shows.
+ */
+function clearAnswers({ support, decisions, status }: Results): Check[] {
   const questions = [
     { name: "Clear views of the statement", short: "Statement", responses: support.responses },
-    ...decisions.map(({ prompt, responses }) => ({ name: `Clear answers to \u201c${prompt}\u201d`, short: prompt, responses })),
+    ...decisions.map((decision) => ({
+      name: `Clear ${decision.responses ? "" : "first "}answers to \u201c${decision.prompt}\u201d`,
+      short: decision.prompt,
+      responses: pollOf(decision),
+    })),
   ].flatMap(({ name, short, responses }) => (responses && responses.asked > 0 ? [{ name, short, responses }] : []));
   const missing = questions.filter(({ responses }) => leftOut(responses) > 0);
   if (questions.length > 0 && missing.length === 0) {
-    return [{ name: "Left out of a number", value: "Nobody", why: "Every question got a clear answer from everyone who was asked." }];
+    const unasked = decisions.length + 1 - questions.length;
+    const why =
+      unasked === 0
+        ? "Every question got a clear answer from everyone who was asked."
+        : `${counted(unasked, "question was", "questions were")} not asked${status === "running" ? " yet" : ""}. Everyone gave a clear answer to the others.`;
+    return [{ name: "Left out of a number", value: "Nobody", why }];
   }
   return missing
     .sort((a, b) => leftOut(b.responses) / b.responses.asked - leftOut(a.responses) / a.responses.asked)
@@ -286,6 +314,7 @@ function read(widget: Widget, simulation: Simulation, results: Results): Reading
         figure: percent(latest.support.share),
         meaning: ofTotal(latest.support),
         note: now ?? (change === null ? noChange(results) : sinceFirst(change)),
+        ...(now === null ? { shortNote: change === null ? "No clear first answers" : sinceFirstInShort(change) } : {}),
         tooltip: intervalText(latest.support),
       };
       return behind(reading, responses);
@@ -380,7 +409,7 @@ function read(widget: Widget, simulation: Simulation, results: Results): Reading
       };
     }
     case "trust": {
-      return readChecks(simulation, results, widget.size);
+      return readChecks(simulation, results);
     }
     case "posts":
     case "report":

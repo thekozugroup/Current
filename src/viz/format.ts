@@ -1,4 +1,4 @@
-import type { Band, Emotion, FinalSource, Phase, Responses, Share, Stage } from "../api/types";
+import type { Band, Emotion, FinalSource, Phase, Progress, Responses, Share, Stage } from "../api/types";
 import { decimal, people, percent, plain, whole } from "../ui/numbers";
 
 /** "3", "3 and 5", "3, 5 and 7". */
@@ -95,8 +95,8 @@ export function pointName(point: { stage: Stage; round: number }): string {
 /** When something was written: posts of round 0 are the first answers. */
 export const roundName = (round: number): string => (round === 0 ? "first answers" : `round ${round}`);
 
-/** What the engine is doing, while it reports no message of its own. */
-export const phaseNames: Record<Phase, string> = {
+/** What the engine is doing. */
+const phaseNames: Record<Phase, string> = {
   idle: "Waiting to start",
   preparing: "Preparing the scenario",
   population: "Creating the people",
@@ -108,6 +108,25 @@ export const phaseNames: Record<Phase, string> = {
   report: "Writing the report",
   done: "Done",
 };
+
+/** The steps that ask every person, in the words for a place with little room. Of these the count says something. */
+const pollNames: Partial<Record<Phase, string>> = { baseline: "First answers", stability: "Asking again", final: "Final poll" };
+
+/** How far a step is, of the steps that ask every person: "9 of 28". */
+const stepCount = ({ phase, stepDone, stepTotal }: Progress): string =>
+  pollNames[phase] && stepTotal > 0 ? `${whole(stepDone)} of ${whole(stepTotal)}` : "";
+
+/** What a run is doing: "Collecting first answers, 9 of 28". The engine's message counts the rounds. */
+export function phaseText(progress: Progress): string {
+  const words = progress.phase === "rounds" && progress.message ? progress.message : phaseNames[progress.phase];
+  return [words, stepCount(progress)].filter(Boolean).join(", ");
+}
+
+/** The same in few words, parted so that a narrow place can cut the words, their comma included, and never the count. */
+export function phaseParts(progress: Progress): { words: string; count: string } {
+  const count = stepCount(progress);
+  return count ? { words: `${pollNames[progress.phase]!},`, count } : { words: phaseText(progress), count };
+}
 
 export const emotionNames: Record<Emotion, string> = {
   enthusiastic: "Enthusiastic",

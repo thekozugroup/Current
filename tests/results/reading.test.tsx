@@ -1,6 +1,7 @@
 /** What a person can read and do without knowing how it was made, with pictures of the places that say it. */
 import { expect, test, type App } from "nsh/test";
 import { type Widget, writeLayout } from "../../src/pages/simulation/dashboard/layout";
+import { textWidth } from "../../src/viz/Cut";
 import { popupsGone } from "../open-fake";
 import { shoot } from "../shoot";
 import type { FakeRun } from "./fake-results";
@@ -21,9 +22,9 @@ test("the checks count what was found, grade nothing, and say that nobody real w
     );
     await openRun(app, full.name);
     await app.waitFor("id:open-trust >> text:Checks");
-    await app.waitFor("id:open-trust >> text:/^No warnings$/");
+    await app.waitFor("id:open-trust >> text:/^0 warnings$/");
     await app.waitFor("id:open-trust >> text:/changed when asked twice$/");
-    await app.waitFor(`id:open-trust >> text:${size === "small" ? "Not a forecast" : "Simulated people, not a forecast"}`);
+    await app.waitFor(`id:open-trust >> text:${size === "large" ? "Simulated people, not a forecast" : "Not a forecast"}`);
     await app.press("role:treeitem[Halfway]");
     await app.waitFor("id:open-trust >> text:28 of 28 answered so far");
     await app.press("id:open-trust");
@@ -87,7 +88,7 @@ test("both tabs say the same about an outcome, during a run and after it", async
     await app.waitFor(`id:outputs >> text:${figure} >> nth=0`);
     if (name === halfway.name) {
       await app.waitFor("text:After round 3 of 6");
-      await app.waitFor("id:outputs >> text:/ · first answers$/ >> nth=0");
+      await app.waitFor("id:outputs >> text:/^first answers · / >> nth=0");
     }
     expect(app.shows("id:outputs >> text:/Appears when/")).toBe(false);
     await app.press("role:tab[Overview]");
@@ -269,18 +270,65 @@ test("a point of the scrubber is wide enough to hit, and many points stay in the
   expect(bar.x + bar.width <= name.x).toBe(true);
 }, 120_000);
 
-test("the count of a phase stays readable in the toolbar", async () => {
-  const app = await openResults({ runs: [{ name: "Asking", status: "running", reached: -1, phase: "baseline" }] });
-  await openRun(app, "Asking", "Simulation");
-  await app.waitFor("id:toolbar-phase >> text:/^, \\d+ of \\d+$/");
-  const phase = app.layout("id:toolbar-phase")!;
-  const count = app.layout("id:toolbar-phase >> text:/^, \\d+ of \\d+$/")!;
-  expect(count.x + count.width <= phase.x + phase.width + 1).toBe(true);
+test("the toolbar says what a run is doing, whole, with a count of the people", async () => {
+  for (const width of [1040, 1180]) {
+    const app = await openResults({ runs: [{ name: "Asking", status: "running", reached: -1, phase: "baseline" }], size: { width, height: 780 } });
+    await openRun(app, "Asking", "Simulation");
+    const phase = app.layout("id:toolbar-phase");
+    // A narrow toolbar shows only the marks of the rounds. At the size the app opens with there is room.
+    if (width < 1180 && !phase?.width) continue;
+    const words = app.layout("id:toolbar-phase >> text:First answers,")!;
+    const count = app.layout("id:toolbar-phase >> text:9 of 28")!;
+    expect(count.x + count.width <= phase!.x + phase!.width + 1).toBe(true);
+    expect(words.width >= textWidth("First answers,", 12) * 0.85).toBe(true);
+    await app.press("role:tab[Overview]");
+    await app.waitFor("text:Collecting first answers, 9 of 28");
+  }
+}, 120_000);
+
+test("a simulation has no views before its first run, and gets them with it", async () => {
+  const app = await openResults({ runs: [full, { name: "Not yet", status: "draft" }] });
+  await app.press("role:treeitem[Not yet]");
+  await app.waitFor("role:button[Save draft]");
+  expect(app.count("role:tab[Overview]")).toBe(0);
+  expect(app.count("role:tab[Simulation]")).toBe(0);
+  await app.press("role:treeitem[Close the street all week]");
+  await app.waitFor("role:tab[Overview]");
+  await app.waitFor("role:tab[Simulation]");
+}, 120_000);
+
+test("a long question takes a second line, and first answers are called that before anything else", async () => {
+  const stopped: FakeRun = { name: "Stopped", status: "cancelled", reached: 4 };
+  const app = await openResults({ runs: [stopped, full] }, only("decisions", "large"));
+  await openRun(app, stopped.name);
+  const question = "id:open-decisions-all >> text:First answers: What would you do on the first Saturday?";
+  await app.waitFor(question);
+  expect(app.layout(question)!.height >= 28).toBe(true);
+  await app.press("role:tab[Simulation]");
+  await app.waitFor("id:outputs >> text:/^first answers · \\d+ of 28 · /");
+}, 120_000);
+
+test("a change says what it is compared with, and in which unit", async () => {
+  const large = await openResults({ runs: [full] }, only("decisions", "large"));
+  await openRun(large, full.name);
+  await large.waitFor("id:open-decisions-all >> text:/^[+\u2212]\\d\\.\\d since first$/");
+  const segments = await openResults({ runs: [full] }, only("segments", "large"));
+  await openRun(segments, full.name);
+  await segments.waitFor("id:open-segments >> text:/^Change\\s+in points$/");
+  // Beside someone who is missing there is one line, so the words are fewer and whole.
+  const missing: FakeRun = { ...full, unclear: { views: 1 } };
+  const support = await openResults({ runs: [missing] }, only("support", "small"));
+  await openRun(support, missing.name);
+  const short = "id:open-support >> text:/^(Up|Down) \\d+ since first$/";
+  await support.waitFor(short);
+  const words = support.texts().find((text) => /since first$/.test(text))!;
+  // The card's edges take 34 points.
+  expect(textWidth(words, 12) * 1.04 <= support.layout("id:open-support")!.width - 34).toBe(true);
 }, 120_000);
 
 for (const colorScheme of ["light", "dark"] as const) {
   test(`pictures of what the numbers mean, ${colorScheme}`, async () => {
-    const app = await openResults({ runs: [full, halfway] }, { colorScheme });
+    const app = await openResults({ runs: [full, halfway, { name: "Not yet", status: "draft" }] }, { colorScheme });
     await openRun(app, full.name);
     for (const id of ["agreement", "sentiment", "trust", "voices", "posts"]) {
       await app.press(`id:open-${id}`);
@@ -290,6 +338,14 @@ for (const colorScheme of ["light", "dark"] as const) {
       await app.press("role:button[Done]");
       await app.waitFor("id:widget-detail", { state: "gone" });
     }
+    await app.press("id:open-opinion");
+    await app.waitFor("id:widget-detail >> text:How this is measured");
+    await app.wait(300);
+    await app.hover("id:widget-detail >> id:opinion-chart");
+    await app.wait(300);
+    await shoot(app, `results-reading-opinion-point-${colorScheme}`);
+    await app.press("role:button[Done]");
+    await app.waitFor("id:widget-detail", { state: "gone" });
     await app.press("role:tab[Simulation]");
     await app.press("id:frame-3");
     await app.press("text:People");
@@ -301,5 +357,9 @@ for (const colorScheme of ["light", "dark"] as const) {
     await app.waitFor("role:button[Back to results]");
     await app.wait(300);
     await shoot(app, `results-reading-setup-${colorScheme}`);
+    await app.press("role:treeitem[Not yet]");
+    await app.waitFor("role:button[Save draft]");
+    await app.wait(300);
+    await shoot(app, `results-reading-draft-${colorScheme}`);
   }, 120_000);
 }

@@ -13,16 +13,16 @@ const tab = () => {
   return now.page === "simulation" ? now.tab : "overview";
 };
 
-/** One simulation on two tabs, which share what is selected. A draft's Overview is its setup. */
+/** One simulation on two tabs, which share what is selected, or its setup before its first run. */
 function OpenSimulation(props: { simulation: SimulationSummary }) {
   const run = createRunStore(props.simulation.id);
   const draft = () => props.simulation.status === "draft";
   const unreadable = () => run.simulation() === null && run.error() !== null;
   return (
-    <View role="tabpanel" class="flex-1">
-      <View role="header" accessibilityLabel={tab() === "overview" ? "Overview" : "Simulation"} class="h-px" />
+    <View role={draft() ? undefined : "tabpanel"} class="flex-1">
+      <View role="header" accessibilityLabel={draft() ? "Setup" : tab() === "overview" ? "Overview" : "Simulation"} class="h-px" />
       <If
-        when={tab() === "overview" && draft()}
+        when={draft()}
         else={
           <If
             when={unreadable()}

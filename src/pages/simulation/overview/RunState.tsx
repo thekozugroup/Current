@@ -2,7 +2,8 @@ import { Text, View } from "nsh";
 import { CircleAlert } from "nsh-icon-lucide";
 import type { Results, Simulation } from "../../../api/types";
 import { captionText, Icon, Notice, RoundTicks, counted, RemoteText } from "../../../ui";
-import { duration, phaseNames } from "../../../viz/format";
+import { nobodyClear } from "../dashboard/readings";
+import { duration, phaseText } from "../../../viz/format";
 
 /** How far a run is, over the numbers it has so far. */
 export function Running(props: { simulation: Simulation; plannedCalls: number | null; partial: boolean }) {
@@ -17,7 +18,7 @@ export function Running(props: { simulation: Simulation; plannedCalls: number | 
     <View class="gap-3 border-b border-border pb-6">
       <View class="flex-row flex-wrap items-center gap-x-4 gap-y-2">
         <Text accessibilityLiveRegion="polite" class="text-base font-semibold text-foreground">
-          {progress().message || phaseNames[progress().phase]}
+          {phaseText(progress())}
         </Text>
         <RoundTicks size="page" progress={progress()} />
         <View class="flex-1" />
@@ -49,8 +50,18 @@ const SHOWN_DOUBTS = 3;
 export function Doubts(props: { results: Results | null }) {
   const doubts = () => (props.results?.reliability.warnings ?? []).filter(({ kind }) => kind === "missingAnswers");
   const rest = () => doubts().length - SHOWN_DOUBTS;
+  const none = () => props.results !== null && nobodyClear(props.results);
   return (
-    <If when={doubts().length > 0}>
+    <If
+      when={doubts().length > 0 && !none()}
+      else={
+        <If when={none()}>
+          <View testID="doubts">
+            <Notice tone="warning" message="Nobody gave a clear answer to any question, so there are no results." />
+          </View>
+        </If>
+      }
+    >
       <View class="gap-2" testID="doubts">
         <Each of={doubts().slice(0, SHOWN_DOUBTS)} key={(warning) => warning.outcomeId ?? "statement"}>
           {(warning) => <Notice tone="warning" message={warning().message} />}
