@@ -216,7 +216,7 @@ fn run_reply(server: &Server, followed: &Followed) -> Result<Reply, ToolError> {
             Some(again())
         }
         SimulationStatus::Failed => Some(format!(
-            "Check the endpoint with test_provider. {}",
+            "Check the endpoint with test_provider and this simulation’s `model`. {}",
             again()
         )),
         SimulationStatus::Cancelled => Some(again()),

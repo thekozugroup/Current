@@ -52,7 +52,7 @@ discuss it for some rounds and are polled again. Use it to see how a price, mess
 policy might be received and to compare variants. Results are simulated reactions, not a \
 forecast of what real people will do.
 
-Order: list_providers; test_provider, if the endpoint is not tested; estimate_simulation; simulate (or create_simulation, then \
+Order: list_providers; test_provider, if the endpoint is not tested, with `model` if it has no default model; estimate_simulation; simulate (or create_simulation, then \
 run_simulation); get_results; get_transcript. To test one change, run a baseline, \
 duplicate_simulation with one factor changed, run the copy, compare_simulations.
 

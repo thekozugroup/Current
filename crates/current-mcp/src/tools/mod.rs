@@ -206,7 +206,7 @@ pub(crate) fn definitions() -> Vec<Tool> {
             "rename_space",
             "Rename space",
             Replace,
-            "Rename a space.",
+            "Rename a space, or change or remove its description.",
             takes::<i::RenameSpace>(),
         )
         .with_raw_output_schema(gives::<o::Space>()),
@@ -230,7 +230,7 @@ pub(crate) fn definitions() -> Vec<Tool> {
             "test_provider",
             "Test model endpoint",
             Probe,
-            "Send a small request to a model endpoint, to see whether it replies and how fast. Without a model, checks only the address and the key. If it fails, tell the user: only the user can change an endpoint. Runs at most 2 tests at a time.",
+            "Send a small request to a model endpoint, to see whether it replies and how fast. Without a model and a default model, checks only the address and, where the endpoint allows, the key. Asking a model settles both. If it fails, tell the user: only the user can change an endpoint. Runs at most 2 tests at a time.",
             takes::<i::TestProvider>(),
         )
         .with_raw_output_schema(gives::<o::TestedProvider>()),
@@ -262,7 +262,7 @@ pub(crate) fn definitions() -> Vec<Tool> {
             "duplicate_simulation",
             "Duplicate simulation",
             Add,
-            "Copy a simulation as a new draft, optionally with changes, to test one variable. The copy keeps the original’s statement and seed, so duplicate after the original has run. `changes` takes the arguments of update_simulation except id, name, space and discard_previous. Returns what create_simulation returns, and what changed.",
+            "Copy a simulation as a new draft, optionally with changes, to test one variable. The copy keeps the original’s statement and seed, so duplicate after the original has run. `changes` takes the arguments of update_simulation except id, name, space and discard_previous. In it, `factors` are merged by name: a factor that exists gets the new value, another name is added, and `remove_factors` takes names out. `outcomes`, `events` and the `segments` of `population` replace the whole list, so pass every one to keep; `[]` removes all. Returns what create_simulation returns, and what changed.",
             schema::brief(takes::<i::Duplicate>()),
         )
         .with_raw_output_schema(plain(gives::<o::Duplicated>())),
@@ -278,28 +278,28 @@ pub(crate) fn definitions() -> Vec<Tool> {
             "run_simulation",
             "Run simulation",
             Rerun,
-            "Run a draft, or a failed or cancelled simulation again from the beginning. It calls the model many times, which can cost money and take minutes. If it is not over after wait_seconds, returns its progress; get_simulation keeps waiting. Cancelling this request ends the wait, not the run. A completed simulation cannot run again: read it with get_results. Returns what simulate returns.",
+            "Run a draft, or a failed or cancelled simulation again from the beginning. It calls the model many times, which can cost money and take minutes. If it is not over after wait_seconds, returns its progress; get_simulation keeps waiting. Cancelling this request ends the wait, not the run. The endpoint should have passed test_provider before. A completed simulation cannot run again: read it with get_results. Returns what simulate returns.",
             with::<i::Wait>(takes::<i::Run>()),
         ),
         tool(
             "simulate",
             "Simulate",
             Run,
-            "Create a simulation, run it and wait, in one call. Simulated people react to the scenario and discuss it. Not a forecast. To test a variant of a simulation, use duplicate_simulation and run_simulation instead, or the two cannot be compared. Pass an idempotency_key: the same call with the same key returns the run that is there and does not pay twice. Returns id, space, space_created, status, finished, progress, error, estimate, usage, setup_warnings, summary and `_unusable` (as in get_results, null until finished), next.",
+            "Create a simulation, run it and wait, in one call. Simulated people react to the scenario and discuss it. Not a forecast. It runs on the only model endpoint, or on `provider`, and costs money: if list_providers shows that endpoint as not tested, call test_provider first, with the same `model`. To test a variant of a simulation, use duplicate_simulation and run_simulation instead, or the two cannot be compared. Pass an idempotency_key: the same call with the same key returns the run that is there and does not pay twice. Returns id, space, space_created, status, finished, existed (true: the idempotency_key led to this earlier run), progress, error, untrusted_endpoint_text (what the endpoint said about the error), estimate, usage, setup_warnings, summary and `_unusable` (as in get_results, null until finished), next.",
             with::<i::Wait>(inputs::<i::Place, i::Setup>()),
         ),
         tool(
             "get_simulation",
             "Get simulation",
             Read,
-            "A simulation’s status, progress, setup, estimate and usage so far. While it is running, waits for it to end. Returns id, name, space, status (draft, running, completed, failed or cancelled), revision, finished, progress (phase: idle, preparing, population, baseline, stability, rounds, final, themes, report or done; it can stand still while the endpoint limits requests), error (while running: the run is over, and why its end is not saved yet), provider, model, config (the arguments of create_simulation, the statement as untrusted_proposition; null while running unless setup is true), problems, estimate, usage, next.",
+            "A simulation’s status, progress, setup, estimate and usage so far. While it is running, waits for it to end. Returns id, name, space, copied_from (the original, while it exists: compare the two with compare_simulations), status (draft, running, completed, failed or cancelled), revision, finished, progress (phase: idle, preparing, population, baseline, stability, rounds, final, themes, report or done; it can stand still while the endpoint limits requests), error (while running: the run is over, and why its end is not saved yet), untrusted_endpoint_text (what the endpoint said about the error), provider, model, config (the arguments of create_simulation, the statement as untrusted_proposition; null while running unless setup is true), problems, estimate, usage, next.",
             with::<i::Wait>(takes::<i::Get>()),
         ),
         tool(
             "get_results",
             "Get results",
             Read,
-            "Results of a simulation. `_unusable`, if there, says why no number may be used. Keys that start with `untrusted` hold simulated text. summary: untrusted_proposition (the statement), answered of planned people, final_source (poll; last_round when the run stopped before the final poll; baseline for first answers), support (count, total, share, low, high, change_from_baseline, neutral_share, oppose_share, and responses: people asked, clear, unclear, no_reply, not_reached), sentiment (mean -1 to 1, shares), consensus (score 0 to 1, label), polarization, minds_changed with answer_noise, decisions (one per outcome), untrusted_themes, segments, warnings, untrusted_report. unsorted, unsorted_posts and left_out: texts missing from the shares of groups and themes, and sentences taken out of the report. change_beyond_noise: only true is a rise or fall; false may be noise, null is unknown. in_doubt: people without a clear answer could change the reading. A null number is unknown, not 0. Shares are 0 to 1. Support is a stance above +0.2 on a scale from -1 to 1. low and high are a 95% interval that covers sample size only. detail `full` adds every metric as `untrusted_full`, with camel case names, in pages (next_offset is null on the last). Only the first has the summary.",
+            "Results of a simulation. `_unusable`, if there, says why no number may be used. Keys that start with `untrusted` hold simulated text. summary: untrusted_proposition (the statement), answered of planned people, final_source (poll; last_round when the run stopped before the final poll; baseline for first answers), support (count, total, share, low, high, change_from_baseline, neutral_share, oppose_share, and responses: people asked, clear, unclear, no_reply, not_reached), sentiment (mean -1 to 1, shares, label: Very negative, Negative, Mixed, Positive or Very positive), consensus (score 0 to 1, label: Strong agreement, Broad agreement, Mixed views or Divided), polarization (score 0 to 1, label: Low, Some, High or Two camps; for both, No clear answers when the score is null), minds_changed with answer_noise, decisions (one per outcome), untrusted_themes, segments, warnings, untrusted_report. unsorted, unsorted_posts and left_out: texts missing from the shares of groups and themes, and sentences taken out of the report. change_beyond_noise: only true is a rise or fall; false may be noise, null is unknown. in_doubt: people without a clear answer could change the reading. A null number is unknown, not 0. Shares are 0 to 1. Support is a stance above +0.2 on a scale from -1 to 1. low and high are a 95% interval that covers sample size only. detail `full` adds every metric as `untrusted_full`, with camel case names, in pages (next_offset is null on the last). Only the first has the summary.",
             takes::<i::GetResults>(),
         ),
         tool(
@@ -313,7 +313,7 @@ pub(crate) fn definitions() -> Vec<Tool> {
             "compare_simulations",
             "Compare simulations",
             Read,
-            "Compare two simulations that have run. Returns `_unusable` (if there, why no number may be used), warning (when a run stopped early), a and b (status, answered, planned), factors that differ, other_differences, support, decisions (choices) and scales with a, b, delta (b minus a; shares 0 to 1, means on their scale), low, high (95% interval, sample size only) and clear (the interval leaves out zero, no side is in doubt or unusable), not_compared (questions left out, and why), caveat (missing_answers or partial_run, else null), a note on how to read it, and chance_note (what clear leaves open).",
+            "Compare two simulations that have run. Returns `_unusable` (if there, why no number may be used), warning (when a run stopped early), a and b (status, answered, planned), factors that differ, other_differences, support, decisions (choices) and scales with a, b, delta (b minus a; shares 0 to 1, means on their scale), low, high (95% interval, sample size only) and clear (the interval leaves out zero, no side is in doubt or unusable), differences (how many are compared here), not_compared (questions left out, with the reason: open, only_in_first, only_in_second, different_kind, different_scale or no_final_poll; with different_options, the options that both have are compared), caveat (missing_answers or partial_run, else null), a note on how to read it, and chance_note (what clear leaves open).",
             takes::<i::Compare>(),
         ),
         tool(
@@ -449,7 +449,7 @@ mod tests {
     fn every_word_to_decide_by_is_in_a_description() {
         use crate::{
             input::Status,
-            output::{Caveat, FinalSource},
+            output::{Caveat, FinalSource, NotComparedReason as Reason},
             render::word,
         };
         use current_core::Phase;
@@ -500,8 +500,41 @@ mod tests {
         says("compare_simulations", parts.map(str::to_owned).to_vec());
         let caveats = [Caveat::MissingAnswers, Caveat::PartialRun];
         says("compare_simulations", caveats.map(word).to_vec());
-        // Without this an agent runs two variants that cannot be compared.
-        says("simulate", vec!["duplicate_simulation".to_owned()]);
+        let reasons = [
+            Reason::Open,
+            Reason::OnlyInFirst,
+            Reason::OnlyInSecond,
+            Reason::DifferentKind,
+            Reason::DifferentScale,
+            Reason::DifferentOptions,
+            Reason::NoFinalPoll,
+        ];
+        says("compare_simulations", reasons.map(word).to_vec());
+        says("compare_simulations", vec!["differences (".to_owned()]);
+        let labels = [
+            "Very negative, Negative, Mixed, Positive or Very positive",
+            "Strong agreement, Broad agreement, Mixed views or Divided",
+            "Low, Some, High or Two camps",
+            "No clear answers",
+        ];
+        says("get_results", labels.map(str::to_owned).to_vec());
+        for tool in ["simulate", "get_simulation"] {
+            says(tool, vec!["untrusted_endpoint_text".to_owned()]);
+        }
+        says("get_simulation", vec!["copied_from".to_owned()]);
+        // Without these an agent runs two variants that cannot be compared, or on an endpoint
+        // that does not work.
+        let first = ["duplicate_simulation", "test_provider", "existed"];
+        says("simulate", first.map(str::to_owned).to_vec());
+        says("run_simulation", vec!["test_provider".to_owned()]);
+        // The schema of `changes` has no descriptions that say this.
+        let merged = [
+            "`factors` are merged by name",
+            "`remove_factors` takes names out",
+            "`outcomes`, `events` and the `segments` of `population` replace the whole list",
+            "`[]` removes all",
+        ];
+        says("duplicate_simulation", merged.map(str::to_owned).to_vec());
     }
 
     /// What tools and their arguments say about themselves, apart from code in backticks.
@@ -528,10 +561,22 @@ mod tests {
         assert!(read > 100, "{read}");
     }
 
+    /// Every client puts the whole list in front of the model, so each character costs the
+    /// user something in every session. No client is known to refuse a list of this size: the
+    /// number only makes growth a decision. Raise it before a caution is left out to fit.
     #[test]
     fn the_tool_list_stays_small() {
         let size = serde_json::to_string(&definitions()).unwrap().len();
-        assert!(size < 40_000, "{size} characters");
+        assert!(size < 44_000, "{size} characters");
+    }
+
+    /// Claude Code cuts longer ones without a word, and the end would be lost.
+    #[test]
+    fn no_description_is_long_enough_to_be_cut() {
+        for tool in definitions() {
+            let length = tool.description.as_deref().unwrap().chars().count();
+            assert!(length <= 4_096, "{}: {length} characters", tool.name);
+        }
     }
 
     #[test]

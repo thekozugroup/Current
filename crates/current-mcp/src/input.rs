@@ -32,7 +32,10 @@ pub(crate) struct RenameSpace {
     pub space: String,
     /// New name. Must not be in use.
     #[schemars(length(max = limits::SPACE_NAME))]
-    pub name: String,
+    pub name: Option<String>,
+    /// New description. An empty text removes it.
+    #[schemars(length(max = limits::DESCRIPTION))]
+    pub description: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

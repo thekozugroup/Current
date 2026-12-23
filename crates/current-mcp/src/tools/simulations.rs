@@ -685,7 +685,7 @@ pub(super) fn duplicate(server: &Server, args: input::Duplicate) -> Result<Reply
 /// What the time of a run depends on. How long one reply takes is up to the endpoint.
 fn time(calls: u32, concurrency: u32) -> String {
     format!(
-        "Time: about {} times as long as one reply of the endpoint takes, with {concurrency} requests at once.",
+        "Time: about {} times as long as one reply of the endpoint takes, with {concurrency} requests at once. A reply in a run takes longer than the one word that test_provider measures.",
         calls.div_ceil(concurrency.max(1))
     )
 }

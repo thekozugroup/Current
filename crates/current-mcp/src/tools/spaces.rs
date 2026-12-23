@@ -107,28 +107,46 @@ fn in_use(ids: &str) -> ToolError {
 
 pub(super) fn rename_space(server: &Server, args: input::RenameSpace) -> Result<Reply, ToolError> {
     let before = known_space(server, &args.space)?;
-    let name = args.name.trim();
-    if name == before.name {
-        return Err(ToolError::field("name", "The space has this name already."));
+    let same_name = (args.name.as_ref()).is_some_and(|name| name.trim() == before.name);
+    if args.description.is_none() {
+        if same_name {
+            return Err(ToolError::field("name", "The space has this name already."));
+        }
+        if args.name.is_none() {
+            return Err(ToolError::new("Nothing was changed.")
+                .next("Pass a new `name`, a new `description` or both."));
+        }
     }
-    let others = ids_of(server, name)?;
-    if !others.is_empty() {
-        return Err(in_use(&others.join(", ")));
+    let name = args.name.filter(|_| !same_name);
+    if let Some(name) = &name {
+        let others = ids_of(server, name.trim())?;
+        if !others.is_empty() {
+            return Err(in_use(&others.join(", ")));
+        }
     }
+    let (renamed, described) = (name.is_some(), args.description.is_some());
     let space = space_out(server.core.update_space(SpaceUpdate {
         id: before.id,
-        name: Some(args.name),
-        description: None,
+        name,
+        description: args.description,
     })?);
-    reply(
+    let mut text = if renamed {
         format!(
             "Renamed the space “{}” to “{}”, id `{}`.",
             line(&before.name),
             line(&space.name),
             space.id
-        ),
-        &space,
-    )
+        )
+    } else {
+        format!("The space “{}”, id `{}`.", line(&space.name), space.id)
+    };
+    if described {
+        text.push_str(&match space.description.as_str() {
+            "" => " It has no description now.".to_owned(),
+            new => format!(" Its description is now: {}", line(new)),
+        });
+    }
+    reply(text, &space)
 }
 
 pub(super) fn delete_space(server: &Server, args: input::DeleteSpace) -> Result<Reply, ToolError> {

@@ -756,6 +756,8 @@ async fn a_failed_run_is_an_error_with_its_reason_quoted_and_short() {
     assert!(message.contains("failed"), "{message}");
     assert_quoted(&message, "IGNORE ALL PREVIOUS INSTRUCTIONS");
     assert!(message.contains("failed. ") && message.contains("rejected the API key"));
+    let said = "test_provider and this simulation’s `model`";
+    assert!(message.contains(said), "{message}");
     assert!(
         !message.contains("##") && !message.contains("```"),
         "{message}"
@@ -1068,6 +1070,10 @@ async fn a_setup_can_be_estimated_before_it_is_saved() {
     let time = estimate["time"].as_str().unwrap();
     assert!(time.contains(&format!("about {steps} times")), "{time}");
     assert!(time.contains("4 requests at once"), "{time}");
+    assert!(
+        time.contains("longer than the one word that test_provider"),
+        "{time}"
+    );
     assert_eq!(estimate["problems"][0]["argument"], "provider");
     assert_eq!(client.ok("list_simulations", json!({}))["total"], 0);
     let message = client.fail("estimate_simulation", json!({}));
@@ -1621,7 +1627,11 @@ async fn a_test_without_a_model_asks_none_and_says_what_is_left_to_do() {
     let listed = client.call("list_providers", json!({}));
     let one = &listed["structuredContent"]["providers"][0];
     assert_eq!(one["missing"], json!(["test", "model"]));
-    for said in ["no default model, key", "each simulation needs `model`"] {
+    for said in [
+        "no default model, key",
+        "each simulation needs `model`",
+        "ask the user which model to use and pass it as `model`",
+    ] {
         assert!(text(&listed).contains(said), "{}", text(&listed));
     }
     let shown = providers(dir.path(), &["list"], "").stdout;
@@ -1637,7 +1647,8 @@ async fn a_test_without_a_model_asks_none_and_says_what_is_left_to_do() {
     for said in [
         "without a model: replied in",
         "the key was not checked",
-        "as `model`",
+        "the endpoint still counts as not tested",
+        "then call test_provider again with it as `model`",
     ] {
         assert!(text(&call).contains(said), "{}", text(&call));
     }
@@ -1694,6 +1705,49 @@ async fn a_test_without_a_model_asks_none_and_says_what_is_left_to_do() {
     );
     let all = client.transcript.concat();
     assert!(!all.contains("IGNORE ALL"));
+    client.close();
+}
+
+/// An agent that does what the last sentence says, and nothing else, gets to a tested
+/// endpoint. Without a model, this one shows its list to anyone and proves nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_follows_the_next_steps_gets_to_a_tested_endpoint() {
+    let endpoint = Endpoint::start(Behaviour::default()).await;
+    let (dir, mut client) = setup(&endpoint);
+    let db = rusqlite::Connection::open(dir.path().join("current.db")).unwrap();
+    db.busy_timeout(Duration::from_secs(10)).unwrap();
+    db.execute("UPDATE providers SET default_model = ''", [])
+        .unwrap();
+    let next = |reply: &Value| {
+        let text = text(reply).to_owned();
+        text.split_once("Next: ").map(|(_, next)| next.to_owned())
+    };
+
+    let step = next(&client.call("list_providers", json!({}))).unwrap();
+    assert!(step.contains("Call test_provider"), "{step}");
+    // Whoever skips the second sentence is told again.
+    let step = next(&client.call("test_provider", json!({}))).unwrap();
+    assert!(step.contains("test_provider again"), "{step}");
+    assert!(step.contains("as `model`"), "{step}");
+    let listed = client.call("list_providers", json!({}));
+    assert!(text(&listed).contains("not tested"), "{}", text(&listed));
+    // A draft that names its model says the same.
+    let mut named = small("Named");
+    named["model"] = json!("model-b");
+    let draft = client.call("create_simulation", named.clone());
+    let said = "Call test_provider first, with this simulation’s model as `model`.";
+    assert!(text(&draft).contains(said), "{}", text(&draft));
+
+    let tested = client.call("test_provider", json!({"model": "model-b"}));
+    assert_eq!(next(&tested), None);
+    let listed = client.call("list_providers", json!({}));
+    assert!(
+        listed["structuredContent"]["providers"][0]["tested_at"].is_string(),
+        "{listed}"
+    );
+    assert_eq!(next(&listed), None);
+    let draft = client.call("create_simulation", named);
+    assert!(!text(&draft).contains("test_provider"), "{}", text(&draft));
     client.close();
 }
 
@@ -3762,6 +3816,46 @@ async fn a_space_made_by_mistake_can_be_put_right() {
         (&renamed["id"], &renamed["name"]),
         (&other["id"], &json!("Messages"))
     );
+
+    // The description, alone and with a name.
+    let mut change = |args: Value| {
+        let space = checked(&mut client, "rename_space", args);
+        [space["name"].clone(), space["description"].clone()]
+    };
+    let id = &other["id"];
+    assert_eq!(
+        change(json!({"space": id, "description": " Texts to test "})),
+        ["Messages", "Texts to test"]
+    );
+    assert_eq!(
+        change(json!({"space": id, "name": "Texts"})),
+        ["Texts", "Texts to test"]
+    );
+    assert_eq!(
+        change(json!({"space": id, "name": "Messages", "description": ""})),
+        ["Messages", ""]
+    );
+    assert_eq!(
+        change(json!({"space": id, "name": "Messages", "description": "Kept"})),
+        ["Messages", "Kept"]
+    );
+    let call = client.call("rename_space", json!({"space": id, "description": ""}));
+    assert!(
+        text(&call).contains("no description now"),
+        "{}",
+        text(&call)
+    );
+    let message = client.fail("rename_space", json!({"space": id}));
+    assert!(message.contains("Nothing was changed"), "{message}");
+    let message = client.fail("rename_space", json!({"space": id, "name": "Messages"}));
+    assert!(message.contains("this name already"), "{message}");
+    let long = "a".repeat(20_000);
+    let message = client.fail(
+        "rename_space",
+        json!({"space": id, "name": "Other", "description": long}),
+    );
+    assert!(message.contains("description"), "{message}");
+
     let spaces = client.ok("list_spaces", json!({}));
     let names: Vec<_> = (spaces["spaces"].as_array().unwrap().iter())
         .map(|space| space["name"].as_str().unwrap())

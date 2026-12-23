@@ -73,8 +73,11 @@ pub(crate) struct TestedProvider {
     pub model: String,
     /// Whether the model replied, or without one, the endpoint.
     pub ok: bool,
-    /// Without a model: whether the key is accepted. false: not checked. Null: no key.
+    /// Without a model: whether the key is accepted. false: not checked, so the endpoint
+    /// still counts as not tested. Null: there is no key, a model was asked, or the test
+    /// failed.
     pub key_checked: Option<bool>,
+    /// For one word, or without a model for the list of models. Replies in a run take longer.
     pub latency_ms: u32,
     /// Null when it worked.
     pub error: Option<String>,
@@ -211,7 +214,8 @@ pub(crate) struct Estimate {
     pub segments: Vec<SegmentSize>,
     pub problems: Vec<Problem>,
     pub warnings: Vec<String>,
-    /// What the time of a run depends on.
+    /// What the time of a run depends on. Its replies take longer than the `latency_ms` of
+    /// test_provider.
     pub time: String,
 }
 

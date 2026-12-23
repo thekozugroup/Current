@@ -280,7 +280,8 @@ well, so the count can be higher than what the endpoint received by one for each
 
 A run makes many model calls and can take minutes. The time depends on how long the
 endpoint takes for one reply and on how many requests go at once (`concurrency`).
-`estimate_simulation` says about how many replies in a row that is.
+`estimate_simulation` says about how many replies in a row that is. A reply in a run takes
+longer than `latency_ms` in `test_provider`, which is the time for one word.
 
 - `run_simulation`, `simulate` and `get_simulation` wait 45 seconds by default and 600 at
   most (`wait_seconds`). If the run is not over by then they return its id and progress, and
@@ -327,10 +328,10 @@ says so: `space_created` is true.
 |---|---|---|
 | `list_spaces` | `offset?` | Lists spaces, which are projects that group simulations |
 | `create_space` | `name`, `description?` | Creates a space, or says which one has the name |
-| `rename_space` | `space`, `name` | Renames a space |
+| `rename_space` | `space`, `name?`, `description?` | Renames a space or changes its description. An empty description removes it |
 | `delete_space` | `space` | Deletes a space without simulations. One with simulations is left alone |
 | `list_providers` | none | Lists model endpoints. `missing` says what is still to do: a `test`, or a default `model`. `tested_at` is when a test last passed with the present settings. Never returns keys or header values |
-| `test_provider` | `provider?`, `model?` | Asks a model for one word and reports the reply time or the error. Without a `model` and a default model it asks for the list of models only, twice at most, and `model` is empty. `key_checked` then says whether the key is accepted (`true`), was not checked (`false`), or there is none (`null`) |
+| `test_provider` | `provider?`, `model?` | Asks a model for one word and reports the reply time or the error. Without a `model` and a default model it asks for the list of models only, twice at most, and `model` is empty. `key_checked` then says whether the key is accepted (`true`) or was not checked (`false`). With `false` the endpoint still counts as not tested, and a test with `model` settles it. `key_checked` is `null` when there is no key, a model was asked or the test failed. `latency_ms` is for one word, or for the list of models |
 | `list_simulations` | `space?`, `status?`, `limit?`, `offset?` | Lists simulations, newest first, 25 at a time. `support` comes with how many people are behind it, and without the warnings: those are in `get_results`. `support` is `null` while a run is going on. `copied_from` is the id of a copy's original |
 | `create_simulation` | `space`, `name`, `question`, `idempotency_key?`, `context?`, `factors?`, `population?`, `outcomes?`, `events?`, `rounds?`, `provider?`, `model?`, `proposition?`, `temperature?`, `concurrency?`, `active_share?`, `stability_check?`, `seed?` | Saves a draft. An unknown space name creates the space. An incomplete setup comes back with `ready: false` and what to fix |
 | `update_simulation` | `id`, `name?`, `space?`, `discard_previous?`, and any part of the setup | Changes a draft, or a failed or cancelled simulation. A completed one keeps its setup |
@@ -355,7 +356,8 @@ argument. These are the shapes of the nested ones:
 - `events`: up to 20 of `{ "round", "content" }`
 - `changes`: any part of the setup, as in `update_simulation`. `factors` are matched by
   name: an existing name gets the new value, a new name is added, and `remove_factors`
-  takes names out. `segments`, `outcomes` and `events` replace the whole list.
+  takes names out. `segments`, `outcomes` and `events` replace the whole list, and `[]`
+  removes all.
 
 An argument that is `null` counts as left out.
 
@@ -402,6 +404,10 @@ to go on. Answers without pages cut long texts of the setup instead.
   have no numbers to compare, `only_in_first`, `only_in_second`, `different_kind`,
   `different_scale` and `no_final_poll`. With `different_options`, the options that both runs
   have are compared.
+- **`label`** puts a number in words. Sentiment: `Very negative`, `Negative`, `Mixed`,
+  `Positive` or `Very positive`. Consensus: `Strong agreement`, `Broad agreement`,
+  `Mixed views` or `Divided`. Polarization: `Low`, `Some`, `High` or `Two camps`. The last
+  two say `No clear answers` when nobody took a clear position.
 
 ## Text you should not trust
 

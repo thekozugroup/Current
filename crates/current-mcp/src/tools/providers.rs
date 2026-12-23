@@ -33,8 +33,14 @@ pub(crate) fn provider_out(provider: current_core::Provider) -> output::Provider
 pub(super) fn untested(provider: &current_core::Provider) -> Option<String> {
     provider.missing.contains(&ProviderStep::Test).then(|| {
         format!(
-            "“{}” has not passed a connection test with its present settings. Call test_provider first.",
-            line(&provider.name)
+            "“{}” has not passed a connection test with its present settings. Call test_provider first{}.",
+            line(&provider.name),
+            // Without a model the test may leave open whether the key works.
+            if provider.missing.contains(&ProviderStep::Model) {
+                ", with this simulation’s model as `model`"
+            } else {
+                ""
+            }
         )
     })
 }
@@ -85,13 +91,18 @@ pub(super) fn list_providers(server: &Server) -> Result<Reply, ToolError> {
             );
         }
     }
-    if providers
-        .iter()
-        .any(|p| p.missing.contains(&ProviderStep::Test))
-    {
+    let mut untested = (providers.iter())
+        .filter(|p| p.missing.contains(&ProviderStep::Test))
+        .peekable();
+    if untested.peek().is_some() {
         text.push_str(
             "\n\nNext: Call test_provider for an endpoint that is not tested, before a run on it.",
         );
+        if untested.any(|p| p.missing.contains(&ProviderStep::Model)) {
+            text.push_str(
+                " If it has no default model, ask the user which model to use and pass it as `model`.",
+            );
+        }
     }
     let providers = providers.into_iter().map(provider_out).collect();
     reply(text, &output::Providers { providers })
@@ -146,8 +157,13 @@ pub(super) async fn test_provider(
     );
     match &tested.error {
         None if no_model => text.push_str(&format!(
-            "{}\n\nNext: To test a model as well, ask the user which one and pass it as `model`.",
-            without_model(&tested)
+            "{}\n\nNext: {}",
+            without_model(&tested),
+            if tested.key_checked == Some(false) {
+                "Ask the user which model to use, then call test_provider again with it as `model`."
+            } else {
+                "To test a model as well, ask the user which one and pass it as `model`."
+            }
         )),
         None => text.push_str(&format!("replied in {} ms.", tested.latency_ms)),
         Some(error) => {
@@ -193,7 +209,7 @@ pub(crate) fn without_model(tested: &ProviderTestResult) -> String {
     let found = match tested.key_checked {
         Some(true) => "The address is right and the key is accepted.",
         Some(false) => {
-            "The address is right, but the key was not checked. A wrong key shows only when a model is asked."
+            "The address is right, but the key was not checked. A wrong key shows only when a model is asked, so the endpoint still counts as not tested."
         }
         None => "The address is right. No key is set.",
     };
