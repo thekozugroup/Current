@@ -290,6 +290,11 @@ pub(super) const MIGRATIONS: &[&str] = &[
     END;
     CREATE INDEX running_simulations ON simulations(heartbeat_at) WHERE status = 'running';
     ",
+    // 12: what a round added is found without reading the run.
+    r"
+    CREATE INDEX posts_by_round ON posts(simulation_id, round);
+    CREATE INDEX reactions_by_round ON reactions(agent_id, round);
+    ",
 ];
 
 /// The error for a file that this version is too old for.

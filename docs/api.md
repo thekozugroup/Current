@@ -45,7 +45,7 @@ maps each route name to `{ request, response }`.
 | `simulations/cancel` | `IdRequest` | `RunState` | Asks a run to stop. What was collected is kept. The status changes within seconds. |
 | `simulations/progress` | `IdRequest` | `RunState` | Status, progress and cost of a run. Cheap to poll. |
 | `simulations/results` | `IdRequest` | `Results \| null` | Every metric and the written report. Null until the first answers are in. |
-| `simulations/graph` | `IdRequest` | `Graph` | People with their position, follow links and the state of everyone at each point of the run. |
+| `simulations/graph` | `GraphRequest` | `Graph` | People with their position, follow links and the state of everyone at each point of the run. With `run` and `after`, only the points that came since. |
 | `simulations/posts` | `PostsRequest` | `PostList` | Posts, filtered by round, author, theme or kind. |
 | `simulations/agent` | `AgentRequest` | `AgentDetail` | One person with their views over time, posts and connections. |
 | `simulations/estimate` | `EstimateRequest` | `Estimate` | Model calls and tokens a setup will need, head counts per segment, warnings, and what keeps it from running. |
@@ -217,6 +217,12 @@ and costs a single row, however long the list is. Keep the newest `version` eith
 `running` to `completed`, `failed` or `cancelled`. `simulations/results`,
 `simulations/graph` and `simulations/posts` work during a run too and show what is there
 so far. `simulations/results` is `null` until the first answers are in.
+
+**Following the graph.** Each round adds one frame to `simulations/graph`, and frames do not
+change. Send `run` of the graph you have and the number of its frames as `after`. The answer
+has the later `frames` to add at the end, and its lists of people, positions, segments and
+links are empty. When its `after` is 0 it is a whole graph to put in place of yours, because
+the simulation ran again.
 
 **When the final poll fails.** If fewer than half of the people answer it, the run ends as
 `failed` and `error` says how many did. The results stay readable: `finalSource` is

@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
 use super::{
     NewSimulation, NewSpace, STALE_AFTER_SECS, Store, found, from_json, from_word, json, parsed,
@@ -697,98 +697,38 @@ fn load(c: &Connection, id: &str) -> Result<RunData, ApiError> {
 
     let agents = c
         .prepare_cached("SELECT * FROM agents WHERE simulation_id = ?1 ORDER BY position")?
-        .query_map([id], |row| {
-            Ok(Agent {
-                id: row.get("id")?,
-                name: row.get("name")?,
-                age: row.get("age")?,
-                occupation: row.get("occupation")?,
-                location: row.get("location")?,
-                traits: from_json(row, "traits")?,
-                bio: row.get("bio")?,
-                influence: row.get("influence")?,
-                activity: row.get("activity")?,
-                segment_id: row.get("segment_id")?,
-            })
-        })?
+        .query_map([id], agent_row)?
         .collect::<Result<_, _>>()?;
     let follows = c
         .prepare_cached(
             "SELECT f.* FROM follows f JOIN agents a ON a.id = f.follower_id
              WHERE a.simulation_id = ?1 ORDER BY f.follower_id, f.followee_id",
         )?
-        .query_map([id], |row| {
-            Ok(Follow {
-                follower_id: row.get("follower_id")?,
-                followee_id: row.get("followee_id")?,
-            })
-        })?
+        .query_map([id], follow_row)?
         .collect::<Result<_, _>>()?;
     let mut states: Vec<AgentState> = c
         .prepare_cached(
             "SELECT s.* FROM agent_states s JOIN agents a ON a.id = s.agent_id
              WHERE a.simulation_id = ?1 ORDER BY s.round, a.position",
         )?
-        .query_map([id], |row| {
-            let emotion: Option<String> = row.get("emotion")?;
-            let emotion = emotion.map(|word| Emotion::parse(&word).ok_or(unreadable("emotion")));
-            Ok(AgentState {
-                agent_id: row.get("agent_id")?,
-                stage: parsed(row, "stage", Stage::parse)?,
-                round: row.get("round")?,
-                stance: row.get("stance")?,
-                sentiment: row.get("sentiment")?,
-                emotion: emotion.transpose()?,
-                confidence: row.get("confidence")?,
-                action: parsed(row, "action", Action::parse)?,
-                answers: from_json(row, "answers")?,
-                reason: row.get("reason")?,
-                kept_stance: row.get("kept_stance")?,
-                unclear: from_json(row, "unclear")?,
-                copied_example: row.get("copied_example")?,
-            })
-        })?
+        .query_map([id], state_row)?
         .collect::<Result<_, _>>()?;
     // Stable, so agents keep their order.
     states.sort_by_key(|state| (state.stage, state.round));
     let posts = c
         .prepare_cached("SELECT * FROM posts WHERE simulation_id = ?1 ORDER BY seq")?
-        .query_map([id], |row| {
-            Ok(Post {
-                id: row.get("id")?,
-                seq: row.get("seq")?,
-                round: row.get("round")?,
-                agent_id: row.get("agent_id")?,
-                kind: from_word(row, "kind")?,
-                parent_id: row.get("parent_id")?,
-                content: row.get("content")?,
-                theme_id: row.get("theme_id")?,
-            })
-        })?
+        .query_map([id], post_row)?
         .collect::<Result<_, _>>()?;
     let reactions = c
         .prepare_cached(
             "SELECT r.* FROM reactions r JOIN agents a ON a.id = r.agent_id
              WHERE a.simulation_id = ?1 ORDER BY r.round, a.position",
         )?
-        .query_map([id], |row| {
-            Ok(Reaction {
-                agent_id: row.get("agent_id")?,
-                post_id: row.get("post_id")?,
-                round: row.get("round")?,
-                kind: from_word(row, "kind")?,
-            })
-        })?
+        .query_map([id], reaction_row)?
         .collect::<Result<_, _>>()?;
     let themes = c
         .prepare_cached("SELECT * FROM themes WHERE simulation_id = ?1 ORDER BY position")?
-        .query_map([id], |row| {
-            Ok(Theme {
-                id: row.get("id")?,
-                title: row.get("title")?,
-                summary: row.get("summary")?,
-            })
-        })?
+        .query_map([id], theme_row)?
         .collect::<Result<_, _>>()?;
     let open_answers = c
         .prepare_cached(
@@ -855,5 +795,77 @@ fn load(c: &Connection, id: &str) -> Result<RunData, ApiError> {
         unsorted_answers,
         issues,
         report,
+    })
+}
+
+pub(super) fn agent_row(row: &Row<'_>) -> rusqlite::Result<Agent> {
+    Ok(Agent {
+        id: row.get("id")?,
+        name: row.get("name")?,
+        age: row.get("age")?,
+        occupation: row.get("occupation")?,
+        location: row.get("location")?,
+        traits: from_json(row, "traits")?,
+        bio: row.get("bio")?,
+        influence: row.get("influence")?,
+        activity: row.get("activity")?,
+        segment_id: row.get("segment_id")?,
+    })
+}
+
+pub(super) fn follow_row(row: &Row<'_>) -> rusqlite::Result<Follow> {
+    Ok(Follow {
+        follower_id: row.get("follower_id")?,
+        followee_id: row.get("followee_id")?,
+    })
+}
+
+pub(super) fn state_row(row: &Row<'_>) -> rusqlite::Result<AgentState> {
+    let emotion: Option<String> = row.get("emotion")?;
+    let emotion = emotion.map(|word| Emotion::parse(&word).ok_or(unreadable("emotion")));
+    Ok(AgentState {
+        agent_id: row.get("agent_id")?,
+        stage: parsed(row, "stage", Stage::parse)?,
+        round: row.get("round")?,
+        stance: row.get("stance")?,
+        sentiment: row.get("sentiment")?,
+        emotion: emotion.transpose()?,
+        confidence: row.get("confidence")?,
+        action: parsed(row, "action", Action::parse)?,
+        answers: from_json(row, "answers")?,
+        reason: row.get("reason")?,
+        kept_stance: row.get("kept_stance")?,
+        unclear: from_json(row, "unclear")?,
+        copied_example: row.get("copied_example")?,
+    })
+}
+
+pub(super) fn post_row(row: &Row<'_>) -> rusqlite::Result<Post> {
+    Ok(Post {
+        id: row.get("id")?,
+        seq: row.get("seq")?,
+        round: row.get("round")?,
+        agent_id: row.get("agent_id")?,
+        kind: from_word(row, "kind")?,
+        parent_id: row.get("parent_id")?,
+        content: row.get("content")?,
+        theme_id: row.get("theme_id")?,
+    })
+}
+
+pub(super) fn reaction_row(row: &Row<'_>) -> rusqlite::Result<Reaction> {
+    Ok(Reaction {
+        agent_id: row.get("agent_id")?,
+        post_id: row.get("post_id")?,
+        round: row.get("round")?,
+        kind: from_word(row, "kind")?,
+    })
+}
+
+pub(super) fn theme_row(row: &Row<'_>) -> rusqlite::Result<Theme> {
+    Ok(Theme {
+        id: row.get("id")?,
+        title: row.get("title")?,
+        summary: row.get("summary")?,
     })
 }

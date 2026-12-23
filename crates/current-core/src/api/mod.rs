@@ -118,8 +118,8 @@ routes! {
     "simulations/progress": IdRequest => RunState = |core, body| core.run_state(&body.id)?;
     /// Every metric and the written report. Null until the first answers are in.
     "simulations/results": IdRequest => Option<Results> = |core, body| core.results(&body.id)?;
-    /// People with their position, follow links and the state of everyone at each point of the run.
-    "simulations/graph": IdRequest => Graph = |core, body| core.graph(&body.id)?;
+    /// People with their position, follow links and the state of everyone at each point of the run. With `run` and `after`, only the points that came since.
+    "simulations/graph": GraphRequest => Graph = |core, body| core.graph_after(&body)?;
     /// Posts, filtered by round, author, theme or kind.
     "simulations/posts": PostsRequest => PostList = |core, body| core.posts(&body)?;
     /// One person with their views over time, posts and connections.

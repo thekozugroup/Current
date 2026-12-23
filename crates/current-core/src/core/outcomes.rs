@@ -6,7 +6,9 @@ use std::sync::{Arc, PoisonError};
 use super::Core;
 use crate::{
     api::{
-        types::{AgentDetail, ExportFormat, ExportedFile, Graph, PostList, PostsRequest},
+        types::{
+            AgentDetail, ExportFormat, ExportedFile, Graph, GraphRequest, PostList, PostsRequest,
+        },
         views,
     },
     error::ApiError,
@@ -45,6 +47,21 @@ impl Core {
         Ok(views::graph(&simulation, data, results.as_ref(), &layout))
     }
 
+    /// The graph, or only its newest frames when the request says which ones the caller has.
+    pub fn graph_after(&self, request: &GraphRequest) -> Result<Graph, ApiError> {
+        let held = request.after.unwrap_or(0);
+        if held > 0 {
+            let simulation = self.simulation(&request.id)?;
+            let data = self.store.newest_frames(&simulation.id, held)?;
+            let results = metrics::compute(&simulation.id, simulation.status, &data);
+            let graph = views::newer_frames(&simulation.id, &data, results.as_ref(), held);
+            if request.run.as_ref() == Some(&graph.run) && held <= graph.frame_count {
+                return Ok(graph);
+            }
+        }
+        self.graph(&request.id)
+    }
+
     /// Where the agents are drawn. Computed once for each run and process.
     fn layout(&self, simulation: &Simulation, data: &RunData) -> Arc<Vec<(f64, f64)>> {
         let first_agent = data.agents.first().map_or("", |agent| agent.id.as_str());
@@ -75,25 +92,23 @@ impl Core {
 
     /// Posts, filtered.
     pub fn posts(&self, request: &PostsRequest) -> Result<PostList, ApiError> {
-        Ok(views::posts(&self.store.run_data(&request.id)?, request))
+        self.store.posts(request)
     }
 
     /// Posts, filtered by what `find` makes of the people and themes of the run, for a caller
-    /// who knows them by name only. Loads the run once and computes no metrics. The run is the
-    /// one with `id`, whatever the request says. Returns the themes as well, to name them.
+    /// who knows them by name only. Computes no metrics. The run is the one with `id`, whatever
+    /// the request says. Returns the themes as well, to name them.
     pub fn read_posts<E: From<ApiError>>(
         &self,
         id: &str,
         find: impl FnOnce(&[Agent], &[Theme]) -> Result<PostsRequest, E>,
     ) -> Result<(PostList, Vec<Theme>), E> {
-        let data = self.store.run_data(id)?;
-        let request = find(&data.agents, &data.themes)?;
-        Ok((views::posts(&data, &request), data.themes))
+        self.store.posts_found(id, find)
     }
 
     /// One agent with their views over time, posts and connections.
     pub fn agent(&self, id: &str, agent_id: &str) -> Result<AgentDetail, ApiError> {
-        views::agent(&self.store.run_data(id)?, agent_id)
+        self.store.agent(id, agent_id)
     }
 
     /// Differences between two simulations, `b - a`.
@@ -155,7 +170,7 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     #[test]
-    fn posts_are_found_by_name_with_one_load() {
+    fn posts_are_found_by_name_without_loading_the_run() {
         let dir = tempfile::tempdir().unwrap();
         let core = Core::open(dir.path(), CoreOptions::default()).unwrap();
         let id = core.load_sample().unwrap().simulation_id;
@@ -173,7 +188,7 @@ mod tests {
                 })
             })
             .unwrap();
-        assert_eq!(core.store.loads.load(Ordering::Relaxed), before + 1);
+        assert_eq!(core.store.loads.load(Ordering::Relaxed), before);
         assert_eq!(themes, all.themes);
         assert!(!found.posts.is_empty() && found.posts.len() < all.posts.len());
         assert!(

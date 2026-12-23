@@ -514,6 +514,20 @@ pub struct GraphNode {
     pub followers: u32,
 }
 
+/// Which graph to return, and which part of it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
+pub struct GraphRequest {
+    /// Simulation id.
+    pub id: String,
+    /// The `run` of the graph the caller has.
+    pub run: Option<String>,
+    /// How many of its frames the caller has. Frames do not change, so only later ones come.
+    /// Without it, or when `run` is another one by now, the whole graph comes.
+    pub after: Option<u32>,
+}
+
 /// Agents, who follows whom, and every moment of the run.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -529,8 +543,22 @@ pub struct Graph {
     pub segments: Vec<Segment>,
     /// Follow links.
     pub follows: Vec<Follow>,
-    /// Baseline, each round, then the final poll.
+    /// Baseline, each round, then the final poll. Without the first `after` ones.
     pub frames: Vec<GraphFrame>,
+    /// Tells this run from an earlier or a later one of the same simulation. Send it back
+    /// with `after`.
+    #[serde(default)]
+    #[ts(optional, as = "Option<String>")]
+    pub run: String,
+    /// How many frames are left out because the caller has them. When it is above 0, `agents`,
+    /// `layout`, `segments` and `follows` are empty: they are as in the graph the caller has.
+    #[serde(default)]
+    #[ts(optional, as = "Option<u32>")]
+    pub after: u32,
+    /// How many frames the run has so far, those left out included.
+    #[serde(default)]
+    #[ts(optional, as = "Option<u32>")]
+    pub frame_count: u32,
 }
 
 /// Which posts to return.

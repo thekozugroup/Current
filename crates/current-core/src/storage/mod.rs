@@ -4,6 +4,7 @@
 
 mod changes;
 mod migrations;
+mod parts;
 mod runs;
 
 use std::{

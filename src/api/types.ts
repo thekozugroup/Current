@@ -614,8 +614,20 @@ export type Graph = {
   segments: Array<Segment>;
   /** Follow links. */
   follows: Array<Follow>;
-  /** Baseline, each round, then the final poll. */
+  /** Baseline, each round, then the final poll. Without the first `after` ones. */
   frames: Array<GraphFrame>;
+  /**
+   * Tells this run from an earlier or a later one of the same simulation. Send it back
+   * with `after`.
+   */
+  run?: string;
+  /**
+   * How many frames are left out because the caller has them. When it is above 0, `agents`,
+   * `layout`, `segments` and `follows` are empty: they are as in the graph the caller has.
+   */
+  after?: number;
+  /** How many frames the run has so far, those left out included. */
+  frameCount?: number;
 };
 
 /** The population at one moment. */
@@ -646,6 +658,19 @@ export type GraphNode = {
   y: number;
   /** Agents who follow this one. */
   followers: number;
+};
+
+/** Which graph to return, and which part of it. */
+export type GraphRequest = {
+  /** Simulation id. */
+  id: string;
+  /** The `run` of the graph the caller has. */
+  run?: string | null;
+  /**
+   * How many of its frames the caller has. Frames do not change, so only later ones come.
+   * Without it, or when `run` is another one by now, the whole graph comes.
+   */
+  after?: number | null;
 };
 
 /** An agent's view in a graph frame. */
@@ -2210,8 +2235,8 @@ export interface Routes {
   "simulations/progress": { request: IdRequest; response: RunState };
   /** Every metric and the written report. Null until the first answers are in. */
   "simulations/results": { request: IdRequest; response: Results | null };
-  /** People with their position, follow links and the state of everyone at each point of the run. */
-  "simulations/graph": { request: IdRequest; response: Graph };
+  /** People with their position, follow links and the state of everyone at each point of the run. With `run` and `after`, only the points that came since. */
+  "simulations/graph": { request: GraphRequest; response: Graph };
   /** Posts, filtered by round, author, theme or kind. */
   "simulations/posts": { request: PostsRequest; response: PostList };
   /** One person with their views over time, posts and connections. */
