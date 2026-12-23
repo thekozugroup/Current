@@ -3,6 +3,7 @@ import { test } from "nsh/test";
 import { sizesOf, type Widget, widgetKinds, type WidgetSize, writeLayout } from "../../src/pages/simulation/dashboard/layout";
 import { shoot } from "../shoot";
 import { openResults, openRun } from "./open-results";
+import { choose } from "../open-fake";
 
 const every = (size: WidgetSize): Widget[] =>
   widgetKinds
@@ -32,9 +33,9 @@ for (const colorScheme of ["light", "dark"] as const) {
     await app.waitFor("text:Move Later");
     await app.wait(250);
     await shoot(app, `results-dash-menu-${colorScheme}`);
-    await app.press("text:Medium");
+    await choose(app, "text:Medium");
     await app.press("id:more-support");
-    await app.press("text:Edit Widgets");
+    await choose(app, "text:Edit Widgets");
     await app.press("id:remove-opinion");
     await app.press("id:remove-sentiment");
     await app.waitFor("id:add-opinion");

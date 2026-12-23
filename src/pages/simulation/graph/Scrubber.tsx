@@ -3,7 +3,7 @@ import { Pause, Play } from "nsh-icon-lucide";
 import type { GraphFrame } from "../../../api/types";
 import { IconButton } from "../../../ui";
 import { focusRing } from "../../../ui/styles";
-import { bandNames, bandOrder, pointName } from "../../../viz/format";
+import { bandOrder, pointName, type Position, positionNames } from "../../../viz/format";
 import { BandMark } from "../../../viz/marks";
 import { Cut } from "../../../viz/Cut";
 
@@ -15,6 +15,15 @@ export function Scrubber(props: { frames: GraphFrame[]; frame: number; onSelect:
   const playing = signal(false);
   const last = () => props.frames.length - 1;
   const now = () => props.frames[props.frame];
+  /** How many people have each view. Those without a clear one are in no band. */
+  const counts = (): { position: Position; count: number }[] => {
+    const { bands, states } = now();
+    const unclear = states.filter(({ stance }) => stance === null).length;
+    return [
+      ...bandOrder.map((band) => ({ position: band, count: bands[band].count })),
+      ...(unclear > 0 ? [{ position: "unclear" as const, count: unclear }] : []),
+    ];
+  };
   effect(() => {
     if (!playing()) return;
     const next = props.frame + 1;
@@ -80,15 +89,15 @@ export function Scrubber(props: { frames: GraphFrame[]; frame: number; onSelect:
         {pointName(now())}
       </Text>
       <View class="shrink-0 flex-row items-center gap-3">
-        <Each of={[...bandOrder]} key={(band) => band}>
-          {(band) => (
+        <Each of={counts()} key={({ position }) => position}>
+          {(one) => (
             <View
-              accessibilityLabel={`${bandNames[band()]} ${now().bands[band()].count}`}
+              accessibilityLabel={`${positionNames[one().position]} ${one().count}`}
               class="flex-row items-center gap-1.5"
             >
-              <BandMark band={band()} />
+              <BandMark band={one().position} />
               <Text class="text-sm tabular-nums text-muted-foreground">
-                {`${now().bands[band()].count} ${bandNames[band()].toLowerCase()}`}
+                {`${one().count} ${positionNames[one().position].toLowerCase()}`}
               </Text>
             </View>
           )}

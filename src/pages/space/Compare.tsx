@@ -6,7 +6,11 @@ import { changeText, ofTotal, percent, shareText, signedPoints } from "../../viz
 import { Cell, DataTable, HeadCell, TableLine } from "../../viz/DataTable";
 
 const factorLine = ({ name, a, b }: FactorDifference): string => `${name}: ${a ?? "not set"} \u2192 ${b ?? "not set"}`;
-const interval = ({ low, high }: ShareDelta): string => `interval ${signedPoints(low)} to ${signedPoints(high)}`;
+/** Two shares can only be told apart when somebody is behind both. */
+const comparable = ({ delta, low, high }: ShareDelta): { delta: number; low: number; high: number } | null =>
+  delta === null || low === null || high === null ? null : { delta, low, high };
+const interval = ({ low, high }: { low: number; high: number }): string => `interval ${signedPoints(low)} to ${signedPoints(high)}`;
+const noDifference = "No clear answers to compare";
 const verdict = ({ clear }: ShareDelta): string =>
   clear ? "Larger than its interval" : "Too small to tell apart at this sample size";
 
@@ -98,10 +102,12 @@ export function Compare(props: { completed: SimulationSummary[] }) {
         <View class="max-w-[760px] gap-5" testID="comparison">
           <View class="gap-1">
             <Text class="text-[12px] leading-[15px] text-muted-foreground">Difference in support</Text>
-            <Text class="text-2xl font-semibold tabular-nums text-foreground">{changeText(support().delta)}</Text>
-            <Text class="text-sm font-medium text-foreground">{verdict(support())}</Text>
+            <Text class="text-2xl font-semibold tabular-nums text-foreground">{comparable(support()) ? changeText(comparable(support())!.delta) : noDifference}</Text>
+            <If when={comparable(support()) !== null}>
+              <Text class="text-sm font-medium text-foreground">{verdict(support())}</Text>
+            </If>
             <Text class="text-sm tabular-nums leading-5 text-muted-foreground">
-              {`${shareText(support().a)} in \u201c${nameOf(comparison()!.a)}\u201d, ${shareText(support().b)} in \u201c${nameOf(comparison()!.b)}\u201d, 95% ${interval(support())}`}
+              {`${shareText(support().a)} in \u201c${nameOf(comparison()!.a)}\u201d, ${shareText(support().b)} in \u201c${nameOf(comparison()!.b)}\u201d${comparable(support()) ? `, 95% ${interval(comparable(support())!)}` : ""}`}
             </Text>
           </View>
           <View class="gap-3">
@@ -139,7 +145,7 @@ export function Compare(props: { completed: SimulationSummary[] }) {
                         <Cell class="w-[104px]">{`${percent(option().change.a.share)} · ${ofTotal(option().change.a)}`}</Cell>
                         <Cell class="w-[104px]">{`${percent(option().change.b.share)} · ${ofTotal(option().change.b)}`}</Cell>
                         <Cell class="w-[196px]" muted={!option().change.clear}>
-                          {`${signedPoints(option().change.delta)}, ${interval(option().change)}`}
+                          {comparable(option().change) ? `${signedPoints(option().change.delta!)}, ${interval(comparable(option().change)!)}` : noDifference}
                         </Cell>
                       </TableLine>
                     )}

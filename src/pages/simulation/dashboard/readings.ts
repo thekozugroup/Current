@@ -169,7 +169,7 @@ export interface Check {
 }
 
 /** What was checked about a run, the most telling first. */
-export function checksOf({ reliability, mindsChanged, finalSource, support }: Results, sample: boolean): Check[] {
+export function checksOf({ reliability, mindsChanged, finalSource }: Results, sample: boolean): Check[] {
   const { answered, planned, meanConfidence, failedCallRate, failedPollRate, repeatedPosts, unclearAnswers, copiedExamples, keptStances, baselineSpread } =
     reliability;
   const checks: Check[] = [
@@ -186,8 +186,8 @@ export function checksOf({ reliability, mindsChanged, finalSource, support }: Re
       ? { name: "Mean confidence", value: "None", why: "Nobody said how sure they are." }
       : { name: "Mean confidence", value: percent(meanConfidence), why: "What people said about how sure they are." },
     { name: "Repeated posts", value: percent(repeatedPosts), why: "Copies make a view look more common than it is." },
-    isEmpty(support.baseline.support)
-      ? { name: "Spread of first views", value: "None", why: "Nobody gave a usable first answer." }
+    baselineSpread === null
+      ? { name: "Spread of first views", value: "None", why: "Nobody gave a clear first answer." }
       : { name: "Spread of first views", value: decimal(baselineSpread, 2), why: "Under 0.15, people began with almost the same view." },
     { name: "Answers not understood", value: String(unclearAnswers), why: "They count as missing." },
     { name: "Changes without a reason", value: String(keptStances), why: "The earlier view was kept." },
@@ -228,8 +228,8 @@ function read(widget: Widget, simulation: Simulation, results: Results): Reading
       };
     }
     case "agreement": {
-      if (isEmpty(results.support.latest.support)) return { missing: nobodyAnswered };
       const { score, label } = results.consensus;
+      if (score === null) return { missing: nobodyAnswered };
       return { figure: decimal(score, 2), meaning: label, note: now ?? "1 means one shared view", tooltip: "On a scale from 0 to 1" };
     }
     case "changed": {

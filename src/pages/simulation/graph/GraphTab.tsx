@@ -66,7 +66,10 @@ export function GraphTab(props: { run: RunStore }) {
                   onSelect={run().selectPerson}
                 />
                 <View class="absolute left-4 right-4 top-3" style={{ pointerEvents: "none" }}>
-                  <GraphLegend crowded={graph()!.agents.length > 120 && run().person() === null} />
+                  <GraphLegend
+                    crowded={graph()!.agents.length > 120 && run().person() === null}
+                    unclear={(frames()[run().frame()]?.states ?? []).some(({ stance }) => stance === null)}
+                  />
                 </View>
               </View>
             </ResizablePanel>

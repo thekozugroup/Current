@@ -1,5 +1,5 @@
 import { locale } from "nsh";
-import type { Band, Emotion, FinalSource, Phase, Share, Stage } from "../api/types";
+import type { Band, Emotion, FinalSource, Phase, Responses, Share, Stage } from "../api/types";
 
 const minus = "\u2212";
 
@@ -13,6 +13,12 @@ export function bandOf(stance: number): Band {
   if (stance > 0.2) return "support";
   return stance < -0.2 ? "oppose" : "neutral";
 }
+
+/** What a person thinks: one of the bands, or nothing that could be told from their answers. */
+export type Position = Band | "unclear";
+export const positionNames: Record<Position, string> = { ...bandNames, unclear: "No clear view" };
+/** What someone's stance says. Without one they answered, and never took a clear position. */
+export const positionOf = (stance: number | null): Position => (stance === null ? "unclear" : bandOf(stance));
 
 /** A whole number as the system writes it: "1,234". */
 export const whole = (value: number): string => new Intl.NumberFormat(locale()).format(value);
@@ -31,7 +37,7 @@ export const ofTotal = (share: Share): string => `${share.count} of ${share.tota
 /** Whether a share is one of nobody, which is no share at all. */
 export const isEmpty = (share: Share): boolean => share.total === 0;
 /** Why a number that needs people's answers is not there. */
-export const nobodyAnswered = "Nobody gave a usable answer";
+export const nobodyAnswered = "Nobody gave a clear answer";
 /** Why a number that needs people's feelings is not there. */
 export const nobodyFelt = "Nobody said how they feel";
 /** "54% · 15 of 28". */
@@ -40,6 +46,23 @@ export const shareText = (share: Share): string =>
 /** "95% interval 36–71%". */
 export const intervalText = (share: Share): string =>
   `95% interval ${Math.round(share.low * 100)}–${Math.round(share.high * 100)}%`;
+
+/* Who is not in a share */
+
+/** How many of the people asked are in no share. */
+export const leftOut = ({ unclear, noReply }: Responses): number => unclear + noReply;
+/** "11 unclear, 1 no reply". Only for a question that somebody is missing from. */
+export const leftOutText = ({ unclear, noReply }: Responses): string =>
+  [unclear > 0 ? `${whole(unclear)} unclear` : "", noReply > 0 ? `${whole(noReply)} no reply` : ""].filter(Boolean).join(", ");
+/** The same in a sentence of its own. */
+export function leftOutSentence(responses: Responses): string {
+  const { asked, unclear, noReply } = responses;
+  const why = [
+    unclear > 0 ? `${whole(unclear)} gave no clear answer` : "",
+    noReply > 0 ? `${whole(noReply)} did not reply` : "",
+  ].filter(Boolean).join(" and ");
+  return `Not counted: ${whole(leftOut(responses))} of the ${people(asked)} asked. ${why}.`;
+}
 
 const withSign = (value: number, text: string): string => (value === 0 ? text : `${value > 0 ? "+" : minus}${text}`);
 

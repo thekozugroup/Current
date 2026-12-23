@@ -3,6 +3,7 @@ import { test, type App } from "nsh/test";
 import { shoot } from "../shoot";
 import type { FakeRun } from "./fake-results";
 import { atPoint, openResults, openRun } from "./open-results";
+import { choose } from "../open-fake";
 
 const schemes = ["light", "dark"] as const;
 const full: FakeRun = { name: "Close the street all week" };
@@ -154,9 +155,9 @@ for (const colorScheme of schemes) {
     await app.waitFor("text:Too small to tell apart at this sample size");
     await shoot(app, `results-space-unclear-${colorScheme}`);
     await app.press("id:compare-a");
-    await app.press("role:option[Close the street all week]");
+    await choose(app, "role:option[Close the street all week]");
     await app.press("id:compare-b");
-    await app.press("role:option[Close the street at weekends]");
+    await choose(app, "role:option[Close the street at weekends]");
     await app.waitFor("text:Larger than its interval");
     await app.wait(300);
     await shoot(app, `results-space-clear-${colorScheme}`);

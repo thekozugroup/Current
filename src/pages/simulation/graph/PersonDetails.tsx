@@ -90,16 +90,7 @@ export function PersonDetails(props: {
             </View>
             <If when={views().length > 0}>
               <Part title="View over time">
-                <View class="flex-row gap-2">
-                  <View class="flex-1">
-                    <StanceLine states={views()} current={current()} />
-                  </View>
-                  <View accessibilityElementsHidden class="justify-between py-0.5">
-                    <Text class="text-xs text-subtle-foreground">Support</Text>
-                    <Text class="text-xs text-subtle-foreground">Neutral</Text>
-                    <Text class="text-xs text-subtle-foreground">Oppose</Text>
-                  </View>
-                </View>
+                <StanceLine states={views()} current={current()} />
               </Part>
             </If>
             <If when={detail()!.openAnswers.length > 0}>

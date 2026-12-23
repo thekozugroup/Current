@@ -97,19 +97,22 @@ export function Sentiment(props: { results: Results }) {
   );
 }
 
+const scoreLine = (name: string, { score, label }: Results["consensus"]): string =>
+  score === null ? `${name}: ${label.toLowerCase()}.` : `${name}: ${decimal(score, 2)}, ${label.toLowerCase()}.`;
+
 /** Whether people agree, and whether those who do not are two camps. */
 export function Agreement(props: { results: Results }) {
   const lines = () => {
     const { consensus, polarization } = props.results;
     return [
-      `Agreement: ${decimal(consensus.score, 2)}, ${consensus.label.toLowerCase()}.`,
+      scoreLine("Agreement", consensus),
       ...(consensus.note ? [consensus.note] : []),
-      `Polarization: ${decimal(polarization.score, 2)}, ${polarization.label.toLowerCase()}.`,
+      scoreLine("Polarization", polarization),
       ...(polarization.note ? [polarization.note] : []),
     ];
   };
   return (
-    <If when={!isEmpty(props.results.support.latest.support)} else={<Absent>{`${nobodyAnswered}.`}</Absent>}>
+    <If when={props.results.consensus.score !== null} else={<Absent>{`${nobodyAnswered}.`}</Absent>}>
       <Detail>
         <Lines lines={lines()} />
       </Detail>

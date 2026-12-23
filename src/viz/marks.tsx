@@ -1,11 +1,21 @@
 import { Canvas, Text, token, View, type CanvasRenderingContext2D } from "nsh";
 import type { Band } from "../api/types";
-import { bandNames, bandOf } from "./format";
+import { bandOf, type Position, positionNames, positionOf } from "./format";
 
 export const bandColor = (band: Band): string => token(`data-${band}`);
 
-/** Draws a band's mark for lists and legends: a triangle up, a dash or a triangle down. */
-function drawMark(cx: CanvasRenderingContext2D, band: Band, size: number): void {
+/** Draws the mark of someone without a clear view: a question mark, unlike any of the shapes of a view. */
+export function drawUnclear(cx: CanvasRenderingContext2D, x: number, y: number, size: number): void {
+  cx.fillStyle = token("muted-foreground");
+  cx.font = `700 ${size}px system-ui`;
+  cx.textAlign = "center";
+  cx.textBaseline = "middle";
+  cx.fillText("?", x, y);
+}
+
+/** Draws a view's mark for lists and legends: a triangle up, a dash, a triangle down or a question mark. */
+function drawMark(cx: CanvasRenderingContext2D, band: Position, size: number): void {
+  if (band === "unclear") return drawUnclear(cx, size / 2, size / 2 + 0.5, size + 3);
   cx.fillStyle = bandColor(band);
   cx.beginPath();
   if (band === "neutral") {
@@ -21,7 +31,7 @@ function drawMark(cx: CanvasRenderingContext2D, band: Band, size: number): void 
 }
 
 /** A view's mark. Give it `label` where no word beside it says which view it is. */
-export function BandMark(props: { band: Band; label?: string; size?: number }) {
+export function BandMark(props: { band: Position; label?: string; size?: number }) {
   const size = () => props.size ?? 9;
   return (
     <Canvas
@@ -36,8 +46,8 @@ export function BandMark(props: { band: Band; label?: string; size?: number }) {
 }
 
 /** The mark of a stance, named for screen readers. */
-export function StanceMark(props: { stance: number }) {
-  return <BandMark band={bandOf(props.stance)} label={bandNames[bandOf(props.stance)]} />;
+export function StanceMark(props: { stance: number | null }) {
+  return <BandMark band={positionOf(props.stance)} label={positionNames[positionOf(props.stance)]} />;
 }
 
 /** Which way a change went: a small triangle up or down, or nothing when it stayed. */

@@ -41,12 +41,12 @@ test("numbers of a scale, counts, times and days read as a person would write th
 test("an outcome in one line says ties, answers without groups, and nothing without a final result", () => {
   const option = (name: string, count: number | null) => ({ option: name, latest: count === null ? null : share(count, 10), baseline: share(1, 10), change: null });
   const choice = (...options: ReturnType<typeof option>[]) =>
-    outcomeLine({ kind: "choice", outcomeId: "o", prompt: "", options, top: null, segments: [] });
+    outcomeLine({ kind: "choice", outcomeId: "o", prompt: "", options, top: null, segments: [], responses: null, baselineResponses: null });
   expect(choice(option("Stay", 7), option("Leave", 3))).toBe("Stay, 70% · 7 of 10");
   expect(choice(option("Stay", 5), option("Leave", 5))).toBe("Tied: Stay and Leave, 50% · 5 of 10 each");
   expect(choice(option("Stay", null))).toBe(null);
   expect(outcomeLine(undefined)).toBe(null);
-  const open = (answered: number) => outcomeLine({ kind: "open", outcomeId: "o", prompt: "", answered, groups: [], ungrouped: [] });
+  const open = (answered: number) => outcomeLine({ kind: "open", outcomeId: "o", prompt: "", answered, groups: [], ungrouped: [], responses: null, baselineResponses: null });
   expect(open(1)).toBe("1 answer");
   expect(open(0)).toBe(null);
 });

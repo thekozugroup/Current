@@ -16,7 +16,8 @@ export function furthest(graph: Graph | null): Move[] {
   return last.states
     .flatMap(({ agentId, stance }) => {
       const from = start.get(agentId);
-      return from === undefined || from === stance ? [] : [{ id: agentId, name: names.get(agentId) ?? "", from, to: stance }];
+      // Without a clear view at both ends there is no distance between them.
+      return from == null || stance === null || from === stance ? [] : [{ id: agentId, name: names.get(agentId) ?? "", from, to: stance }];
     })
     .sort((a, b) => Math.abs(b.to - b.from) - Math.abs(a.to - a.from))
     .slice(0, 8);

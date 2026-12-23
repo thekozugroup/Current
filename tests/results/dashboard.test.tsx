@@ -3,6 +3,7 @@ import { expect, test, type App } from "nsh/test";
 import { readLayout, widgetId } from "../../src/pages/simulation/dashboard/layout";
 import type { FakeRun } from "./fake-results";
 import { openResults, openRun } from "./open-results";
+import { popupsGone } from "../open-fake";
 
 const full: FakeRun = { name: "Close the street all week" };
 const tall = { width: 1180, height: 2400 };
@@ -12,6 +13,7 @@ const kept = (app: App) => readLayout(app.storage()["dashboard.layout"] ?? null)
 async function choose(app: App, widget: string, item: string): Promise<void> {
   await app.press(`id:more-${widget}`);
   await app.press(`text:${item}`);
+  await popupsGone(app);
 }
 
 async function openDashboard(runs: FakeRun[] = [full], storage: Record<string, string> = {}): Promise<App> {

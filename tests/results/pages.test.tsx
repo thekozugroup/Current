@@ -3,6 +3,7 @@ import { expect, test, type App } from "nsh/test";
 import type { RouteName } from "../../src/api/types";
 import type { FakeRun } from "./fake-results";
 import { atPoint, openResults, openRun, requestsOf } from "./open-results";
+import { choose } from "../open-fake";
 
 const full: FakeRun = { name: "Close the street all week" };
 /** The app on a clock that only the test moves. */
@@ -71,7 +72,7 @@ test("the posts of a theme open from the Overview and can be left", async () => 
   await app.press("role:button[/^Show \\d+ posts$/] >> nth=0");
   await app.waitFor("text:/^\\d+ posts, all rounds$/");
   await app.press("id:theme-filter");
-  await app.press("role:option[All posts]");
+  await choose(app, "role:option[All posts]");
   await app.waitFor("text:/The final poll is private/");
 });
 
@@ -103,7 +104,7 @@ test("an export saves the file the core wrote", async () => {
   const app = await openResults({ runs: [full] });
   await openRun(app, full.name);
   await app.press("id:export-menu");
-  await app.press("role:menuitem[Data as JSON…]");
+  await choose(app, "role:menuitem[Data as JSON…]");
   await app.waitUntil(() => "test.saved" in app.storage());
   const saved = JSON.parse(app.storage()["test.saved"]) as { fileName: string; kind: string };
   expect(saved.fileName).toBe("close-the-street-all-week.json");
@@ -172,10 +173,10 @@ test("the comparison says whether a difference is clear", async () => {
   const app = await openResults({ runs });
   await app.waitFor("text:Too small to tell apart at this sample size");
   await app.press("id:compare-a");
-  await app.press("role:option[Week]");
+  await choose(app, "role:option[Week]");
   await app.waitFor("role:option[Week]", { state: "gone" });
   await app.press("id:compare-b");
-  await app.press("role:option[Weekends]");
+  await choose(app, "role:option[Weekends]");
   await app.waitFor("text:Larger than its interval");
 });
 

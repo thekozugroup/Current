@@ -12,6 +12,16 @@ export function openFake(entry: string, setting: Setting = {}, options: OpenOpti
   });
 }
 
+/** Waits until every menu and list of options is gone. One that fades out is on screen for longer on a slower computer. */
+export const popupsGone = (app: App): Promise<void> =>
+  app.waitUntil(() => app.count("role:menu") + app.count("role:listbox") === 0);
+
+/** Chooses an item of the open menu or list, and waits until that is gone. */
+export async function choose(app: App, item: string): Promise<void> {
+  await app.press(item);
+  await popupsGone(app);
+}
+
 /** Whether the test drives the headless app. On a platform's own, closing the last window ends the run, and nothing can ask it to quit. */
 export const headless = (app: App): boolean => {
   try {

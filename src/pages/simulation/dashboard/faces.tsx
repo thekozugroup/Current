@@ -4,7 +4,7 @@ import type { Band, Decision, PostView, SegmentResult } from "../../../api/types
 import { opinionSummary, spreadLabels, bandCenters } from "../../../viz/chart-geometry";
 import {
   bandNames, bandOf, bandOrder, counted, emotionNames, intervalText, ofTotal, percent, plain, pointName, roundName, scaleRange,
-  isEmpty, nobodyAnswered, shareText, signed, signedPoints,
+  isEmpty, nobodyAnswered, positionNames, positionOf, shareText, signed, signedPoints,
   whole, decimal,
 } from "../../../viz/format";
 import { Bar, BandMark, StanceMark } from "../../../viz/marks";
@@ -96,14 +96,16 @@ function SentimentFace(props: FaceProps) {
   );
 }
 
-function ScoreTrack(props: { name: string; score: number; label: string }) {
+function ScoreTrack(props: { name: string; score: number | null; label: string }) {
   return (
     <View class="gap-1.5">
       <View class="flex-row items-baseline gap-2">
         <Text class="text-sm text-foreground">{props.name}</Text>
-        <Cut class="min-w-0 flex-1 text-right text-[12px] leading-4 tabular-nums text-muted-foreground">{`${props.label}, ${decimal(props.score, 2)}`}</Cut>
+        <Cut class="min-w-0 flex-1 text-right text-[12px] leading-4 tabular-nums text-muted-foreground">{props.score === null ? props.label : `${props.label}, ${decimal(props.score, 2)}`}</Cut>
       </View>
-      <Bar share={props.score} class="self-stretch" />
+      <If when={props.score !== null}>
+        <Bar share={props.score!} class="self-stretch" />
+      </If>
     </View>
   );
 }
@@ -477,7 +479,7 @@ function ThemesFace(props: FaceProps) {
   );
 }
 
-function QuoteLines(props: { text: string; by: string; stance: number; detail: string; lines: number; grow?: boolean }) {
+function QuoteLines(props: { text: string; by: string; stance: number | null; detail: string; lines: number; grow?: boolean }) {
   return (
     <View class={`gap-1 ${props.grow ? "flex-1 justify-between" : ""}`}>
       <Cut class="text-sm leading-[18px] text-foreground" lines={props.lines}>{`\u201c${props.text}\u201d`}</Cut>
@@ -551,7 +553,7 @@ function SegmentsFace(props: FaceProps) {
             </Each>
           </View>
           <Foot>
-            {segments().length > 8 ? `and ${segments().length - 8} more` : silent() ? "None: nobody there gave a usable answer" : small() ? "Under 10 people: counts, no change" : "Change in points since the first answers"}
+            {segments().length > 8 ? `and ${segments().length - 8} more` : silent() ? "None: nobody there gave a clear answer" : small() ? "Under 10 people: counts, no change" : "Change in points since the first answers"}
           </Foot>
         </View>
       </If>
@@ -577,7 +579,7 @@ function VoicesFace(props: FaceProps) {
                     <Cut class="text-[12px] leading-[15px] text-muted-foreground">{voice().occupation}</Cut>
                   </If>
                 </View>
-                <Text class="text-[12px] leading-4 text-muted-foreground">{bandNames[bandOf(voice().stance)]}</Text>
+                <Text class="text-[12px] leading-4 text-muted-foreground">{positionNames[positionOf(voice().stance)]}</Text>
                 <Text class="w-[34px] text-right text-sm tabular-nums text-foreground">{percent(attentionShare(voice().score, props.results))}</Text>
               </View>
             )}

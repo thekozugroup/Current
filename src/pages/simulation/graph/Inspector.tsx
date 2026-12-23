@@ -2,7 +2,7 @@ import { computed, List, signal, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import type { Graph, GraphFrame, Results } from "../../../api/types";
 import { rowSurface, SegmentedControl, type Option } from "../../../ui";
-import { bandNames, bandOf, counted, pointName } from "../../../viz/format";
+import { counted, pointName, positionNames, positionOf } from "../../../viz/format";
 import { BandMark } from "../../../viz/marks";
 import type { RunStore } from "../run-store";
 import { PersonDetails } from "./PersonDetails";
@@ -22,14 +22,14 @@ function PeopleList(props: { graph: Graph; frame: GraphFrame; onSelect: (agentId
   const stances = computed(() => new Map(props.frame.states.map((state) => [state.agentId, state.stance])));
   const viewOf = (agentId: string) => {
     const stance = stances().get(agentId);
-    return stance === undefined ? null : bandOf(stance);
+    return stance === undefined ? null : positionOf(stance);
   };
   return (
     <List each={props.graph.agents} estimatedItemSize={44} style={{ flex: 1 }}>
       {(agent) => (
         <View class="px-2 pb-0.5">
           <BaseButton
-            accessibilityLabel={`${agent().name}, ${agent().occupation}, ${viewOf(agent().id) === null ? "no view yet" : bandNames[viewOf(agent().id)!].toLowerCase()}`}
+            accessibilityLabel={`${agent().name}, ${agent().occupation}, ${viewOf(agent().id) === null ? "no view yet" : positionNames[viewOf(agent().id)!].toLowerCase()}`}
             onPress={() => props.onSelect(agent().id)}
             class={`flex-row items-center gap-2 px-2 py-1.5 ${rowSurface}`}
           >

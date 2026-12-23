@@ -1,7 +1,7 @@
 import { Canvas, computed, PanResponder, signal, Text, token, View, type CanvasRenderingContext2D } from "nsh";
-import type { Band, Graph, GraphFrame, GraphNode, Interaction, InteractionKind } from "../api/types";
+import type { Graph, GraphFrame, GraphNode, Interaction, InteractionKind } from "../api/types";
 import { focusRingInside } from "../ui/styles";
-import { bandNames, bandOf } from "./format";
+import { type Position, positionNames, positionOf } from "./format";
 import {
   clustersOf,
   fitted,
@@ -18,7 +18,7 @@ import {
   type Point,
   type Size,
 } from "./graph-geometry";
-import { bandColor } from "./marks";
+import { bandColor, drawUnclear } from "./marks";
 
 /** Above this many people all follow lines at once say nothing, so they wait for a selected person. */
 const FOLLOWS_LIMIT = 120;
@@ -27,14 +27,21 @@ const arrows: Record<string, Direction> = { ArrowLeft: "left", ArrowRight: "righ
 /** How far from a node the pointer still means it. */
 const REACH = 14;
 
-/** Draws a person's view: a filled circle, a hollow ring or a filled diamond. */
-export function drawPerson(cx: CanvasRenderingContext2D, band: Band | null, { x, y }: Point, radius: number): void {
+/** Draws a person's view: a filled circle, a hollow ring, a filled diamond, or a question mark without a clear view. */
+export function drawPerson(cx: CanvasRenderingContext2D, band: Position | null, { x, y }: Point, radius: number): void {
   if (band === null) {
     cx.fillStyle = token("tick");
     cx.beginPath();
     cx.arc(x, y, 2.5, 0, Math.PI * 2);
     cx.fill();
     return;
+  }
+  if (band === "unclear") {
+    cx.fillStyle = token("background");
+    cx.beginPath();
+    cx.arc(x, y, radius + 1.5, 0, Math.PI * 2);
+    cx.fill();
+    return drawUnclear(cx, x, y + 0.5, Math.max(12, radius * 2.2));
   }
   // The background's colour around each node keeps it apart from lines and neighbours.
   cx.strokeStyle = token("background");
@@ -83,9 +90,9 @@ export function AgentGraph(props: {
   const place = () => frameOf(size(), view());
   const crowded = () => props.graph.agents.length > FOLLOWS_LIMIT;
 
-  const bandFor = (agentId: string): Band | null => {
+  const bandFor = (agentId: string): Position | null => {
     const stance = stances().get(agentId);
-    return stance === undefined ? null : bandOf(stance);
+    return stance === undefined ? null : positionOf(stance);
   };
   const lineBetween = (cx: CanvasRenderingContext2D, from: string, to: string, frame: Frame): void => {
     const a = nodes().get(from);
@@ -126,7 +133,7 @@ export function AgentGraph(props: {
     const band = bandFor(agent.id);
     const at = onCanvas(node, place());
     const segment = props.graph.segments.find((one) => one.id === agent.segmentId)?.name;
-    const detail = [agent.occupation, segment, band === null ? "No view yet" : bandNames[band]].filter(Boolean).join(" · ");
+    const detail = [agent.occupation, segment, band === null ? "No view yet" : positionNames[band]].filter(Boolean).join(" · ");
     return { name: agent.name, detail, at };
   };
 
@@ -298,15 +305,17 @@ export function AgentGraph(props: {
 }
 
 /** What the shapes and lines of the graph mean. */
-export function GraphLegend(props: { crowded: boolean }) {
+export function GraphLegend(props: { crowded: boolean; unclear: boolean }) {
   const lines: { kind: InteractionKind; name: string }[] = [
     { kind: "reply", name: "Replies to" },
     { kind: "agree", name: "Agrees with" },
     { kind: "disagree", name: "Disagrees with" },
   ];
+  // Most runs have nobody without a clear view, and a mark for nobody would only raise a question.
+  const positions = (): Position[] => ["support", "neutral", "oppose", ...(props.unclear ? ["unclear" as const] : [])];
   return (
     <View class="flex-row flex-wrap gap-x-3 gap-y-1" style={{ pointerEvents: "none" }}>
-      <Each of={["support", "neutral", "oppose"] as Band[]} key={(band) => band}>
+      <Each of={positions()} key={(band) => band}>
         {(band) => (
           <View class="flex-row items-center gap-1.5">
             <Canvas
@@ -314,7 +323,7 @@ export function GraphLegend(props: { crowded: boolean }) {
               style={{ width: 12, height: 12 }}
               draw={(cx) => drawPerson(cx, band(), { x: 6, y: 6 }, 4.5)}
             />
-            <Text class="text-xs text-muted-foreground">{bandNames[band()]}</Text>
+            <Text class="text-xs text-muted-foreground">{positionNames[band()]}</Text>
           </View>
         )}
       </Each>
