@@ -79,7 +79,7 @@ pub(super) async fn test_provider(
         .next("Wait for them to answer, then call the tool again."));
     };
     let (closing, cancelled) = (server.closing.clone(), context.ct.clone());
-    let test = blocking(server, move |server| {
+    let (provider, tested, named) = blocking(server, move |server| {
         let _permit = permit;
         let provider = find_provider(server, args.provider.as_deref())?;
         let probe = ProviderProbe {
@@ -103,11 +103,8 @@ pub(super) async fn test_provider(
             }
         })?;
         Ok((provider, tested, named))
-    });
-    let (provider, tested, named) = tokio::select! {
-        () = server.closing.cancelled() => return Err(is_closing()),
-        done = test => done?,
-    };
+    })
+    .await?;
     let (model, untrusted_model) = if named {
         (Some(tested.model), None)
     } else {

@@ -2215,9 +2215,7 @@ async fn a_client_that_stops_reading_ends_the_server_and_its_runs() {
     }
     assert!(line.contains("running"), "{line}");
     drop(stdout);
-    // The next reply finds nobody.
     let ping = json!({"jsonrpc": "2.0", "id": 3, "method": "ping"});
-    writeln!(stdin, "{ping}").unwrap();
     let started = Instant::now();
     while child.try_wait().unwrap().is_none() {
         if started.elapsed() > Duration::from_secs(8) {
@@ -2225,6 +2223,9 @@ async fn a_client_that_stops_reading_ends_the_server_and_its_runs() {
             child.wait().unwrap();
             panic!("the server went on without a reader");
         }
+        // The next reply finds nobody. More than one, because a process that another test
+        // starts right now holds a copy of the pipe for a moment.
+        let _ = writeln!(stdin, "{ping}");
         thread::sleep(Duration::from_millis(20));
     }
     let calls = endpoint.calls();

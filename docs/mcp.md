@@ -337,7 +337,8 @@ Both are cleaned in the same way:
   U+E0000 to U+E0FFF and fillers. This also holds for the text you and the agent wrote. A
   few emoji and scripts that need such characters look different afterwards.
 - Everything goes on one line, without `#` and `>` at the start of a line.
-- Code fences become `'''`, and `<` and `>` become `‹` and `›`.
+- Code fences become `'''`, and `<` and `>` become `‹` and `›`. An image in Markdown
+  becomes a plain link, because showing it would send a request.
 - A word such as "System", "Assistant", "User", "Next", "Warning" or "Error" loses the
   colon or the brackets that would make it look like a role or a label.
 
