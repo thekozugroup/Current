@@ -216,7 +216,10 @@ export type Comparison = {
    * empty, the difference cannot be put down to the factors alone.
    */
   otherDifferences: Array<string>;
-  /** Seeds. Two runs normally have different ones, so that is not a difference in setup. */
+  /**
+   * Seeds. A duplicate keeps the seed of its original, simulations made one by one have
+   * different ones. Neither is a difference in setup.
+   */
   seeds: SeedPair;
   /** Difference in support. */
   support: ShareDelta;
@@ -229,6 +232,22 @@ export type Comparison = {
   caveat: ComparisonCaveat | null;
   /** Difference in each shared `choice` that both final polls answered. */
   decisions: Array<DecisionDelta>;
+  /** Difference in each shared `scale` that both final polls asked. */
+  scales: Array<ScaleDelta>;
+  /** What is not in `decisions` or `scales`, and why. */
+  notCompared: Array<NotCompared>;
+  /**
+   * Which sides have a warning that makes their result unusable, see
+   * [`Warning::unusable`]. No difference is called clear then.
+   */
+  unusable: SidePair;
+  /** How many differences have an interval: support, every option and every scale. */
+  differences: number;
+  /**
+   * What `clear` leaves open: that whole runs vary too, and that some of many
+   * differences look clear by chance. Null when nothing is clear. `note` ends with it.
+   */
+  chanceNote: string | null;
   /** One sentence on how to read it. */
   note: string;
 };
@@ -270,6 +289,11 @@ export type Decision = { kind: "choice";
   min: number;
   /** Highest possible value. */
   max: number;
+  /**
+   * Decimals of every answer, mean and change on this scale: 2 when the range is 2 or
+   * less, otherwise 1. A change that rounds to 0 is none.
+   */
+  decimals: number;
   /** What the lowest value means. */
   minLabel: string | null;
   /** What the highest value means. */
@@ -280,10 +304,24 @@ export type Decision = { kind: "choice";
   mean: number | null;
   /** Final median. Null when no one answered or there was no final poll. */
   median: number | null;
+  /** Final mean with four decimals, for calculations. Null like `mean`. */
+  exactMean: number | null;
+  /** How far the final answers are apart: their standard deviation. Null like `mean`. */
+  spread: number | null;
   /** First mean. Null when no one answered. */
   baselineMean: number | null;
-  /** Difference between the means. Null without a discussion or a final mean. */
+  /**
+   * Difference between the means, rounded once. Null without a discussion or a final
+   * mean.
+   */
   change: number | null;
+  /**
+   * Whether the change is more than answers that vary when a question is asked twice:
+   * measured on the same people, it has to go the same way from the first answers and from
+   * the repeated ones, each beyond what their number allows for. False when either poll is
+   * in doubt. Null when first answers were not asked twice, or without a change.
+   */
+  changeBeyondNoise: boolean | null;
   /** Final answers by value. */
   distribution: Array<Bin>;
   /** By segment. Empty without segments. */
@@ -337,6 +375,16 @@ export type DecisionDelta = {
 export type Deleted = {
   /** Id of the deleted record. */
   id: string;
+};
+
+/** A difference with its 95% interval. */
+export type Difference = {
+  /** The difference. */
+  delta: number;
+  /** Lower end of the interval. */
+  low: number;
+  /** Upper end of the interval. */
+  high: number;
 };
 
 /** The fixed set of emotions an agent can report. */
@@ -588,8 +636,12 @@ export type Headline = {
   supportResponses: Responses | null;
   /** Change since the first answers. Null without a discussion or without clear answers. */
   supportChange: number | null;
+  /** See [`Support::change_beyond_noise`]. Null also in runs from before this was stored. */
+  supportChangeBeyondNoise: boolean | null;
   /** Mean sentiment. Null when no one gave a clear answer. */
   sentiment: number | null;
+  /** How many people are behind `sentiment`. Null in runs from before this was stored. */
+  sentimentResponses: Responses | null;
   /** Sentiment in words. Null without a mean. */
   sentimentLabel: string | null;
   /** Most chosen option of the first `choice` outcome. */
@@ -653,8 +705,22 @@ export type MindsChanged = {
    * Null when first answers were not asked twice.
    */
   noise: Share | null;
-  /** Whether the change is larger than the noise. Null when noise is unknown. */
+  /**
+   * `changed - noise` with its interval (Newcombe's hybrid score interval). Null when
+   * noise is unknown.
+   */
+  overNoise: Difference | null;
+  /**
+   * Whether the change is larger than the noise: the interval of `over_noise` is above 0
+   * and the result is not `in_doubt`. False also means that the two cannot be told apart.
+   * Null when noise is unknown.
+   */
   detectable: boolean | null;
+  /**
+   * Whether people without a clear position, at the start or at the end, could change
+   * this.
+   */
+  inDoubt: boolean;
   /** Movement between bands. Always nine entries. */
   flows: Array<Flow>;
   /** One sentence on how to read it. */
@@ -679,6 +745,19 @@ export type Moods = {
   /** Sentiment of -0.2 and below. */
   negative: Share;
 };
+
+/** A question, or a part of it, that a comparison leaves out. */
+export type NotCompared = {
+  /** The question. */
+  prompt: string;
+  /** Why. */
+  reason: NotComparedReason;
+  /** The same as a sentence for a person. */
+  message: string;
+};
+
+/** Why a question is not compared. */
+export type NotComparedReason = "open" | "onlyInFirst" | "onlyInSecond" | "differentKind" | "differentScale" | "differentOptions" | "noFinalPoll";
 
 /** A post that others responded to. */
 export type NotablePost = {
@@ -722,6 +801,13 @@ export type OpinionPoint = {
   /** Mean sentiment, -1 to 1. Null when no one gave a clear one. */
   meanSentiment: number | null;
   /**
+   * How many people are behind `bands`, and so behind `consensus`. In a round, someone
+   * counts as clear when they ever took a clear position.
+   */
+  responses: Responses;
+  /** The same for `mean_sentiment`. */
+  sentimentResponses: Responses;
+  /**
    * Whether people agree with each other at this point. The last point has the same
    * values as `consensus` of the results.
    */
@@ -755,6 +841,13 @@ export type OptionResult = {
    * answer on one side.
    */
   change: number | null;
+  /**
+   * Whether the change is more than answers that vary when a question is asked twice:
+   * measured on the same people, it has to go the same way from the first answers and from
+   * the repeated ones, each beyond what their number allows for. False when either poll is
+   * in doubt. Null when first answers were not asked twice, or without a change.
+   */
+  changeBeyondNoise: boolean | null;
 };
 
 /** Something the simulation measures. */
@@ -1097,8 +1190,13 @@ export type Reliability = {
    * taken.
    */
   failedPollRate: number | null;
-  /** Mean confidence in the final answers that state one, 0 to 1. Null when none does. */
+  /**
+   * Mean confidence in the final answers that state one, 0 to 1. Null when none does, and
+   * after a discussion without a final poll, because rounds do not ask for it.
+   */
   meanConfidence: number | null;
+  /** How many people are behind `mean_confidence`. Null when no poll gives the result. */
+  confidenceResponses: Responses | null;
   /**
    * Spread of the first answers (standard deviation of stance, 0 to 1). Null when no one
    * took a clear position.
@@ -1154,11 +1252,14 @@ export type Responses = {
   unclear: number;
   /** Those without a reply, or with one that could not be read at all. */
   noReply: number;
+  /** People of this run who were not asked, because it stopped first. Not part of `asked`. */
+  notReached: number;
   /**
-   * Whether the people without a clear answer could change how the result reads: they
-   * are at least a tenth of those asked, or at least as many as lie between the first
-   * and the second option, for the statement between support and oppose. True exactly
-   * when the poll that gives the result has a `missingAnswers` warning for the question.
+   * Whether the people without a clear answer could change how the result reads: with
+   * those not reached, they are at least a tenth of everyone, or at least as many as lie
+   * between the first and the second option, for the statement between support and oppose.
+   * In the poll that gives the result, a question in doubt has a `missingAnswers` warning,
+   * and mood, emotion or confidence in doubt a `missingMood` one.
    */
   inDoubt: boolean;
 };
@@ -1288,6 +1389,37 @@ export type SampleLoaded = {
   created: boolean;
 };
 
+/**
+ * A `scale` both simulations asked with the same ends: `b - a` of the means, with a 95%
+ * interval.
+ */
+export type ScaleDelta = {
+  /** The question. */
+  prompt: string;
+  /** Lowest possible value. */
+  min: number;
+  /** Highest possible value. */
+  max: number;
+  /** Decimals of every number here except the interval, which has one more. */
+  decimals: number;
+  /** Mean in the first simulation. Null when no one gave a clear answer. */
+  a: number | null;
+  /** Mean in the second simulation. */
+  b: number | null;
+  /** `b - a`, rounded once. Null when a side has no mean, like the interval. */
+  delta: number | null;
+  /** Lower end of the interval. */
+  low: number | null;
+  /** Upper end of the interval. */
+  high: number | null;
+  /** See [`ShareDelta::clear`]. */
+  clear: boolean;
+  /** How many of the people asked are behind each side. */
+  responses: ResponsesPair;
+  /** Why this difference needs care, as in [`DecisionDelta::caveat`]. */
+  caveat: ComparisonCaveat | null;
+};
+
 /** A 0 to 1 score with words. */
 export type Score = {
   /** Value, 0 to 1. Null when no one took a clear position. */
@@ -1296,6 +1428,11 @@ export type Score = {
   label: string;
   /** How to read it, when it needs care. */
   note: string | null;
+  /**
+   * Whether people without a clear position could change it, see
+   * [`Responses::in_doubt`].
+   */
+  inDoubt: boolean;
 };
 
 /** Random seeds of two simulations. Null when one was not started. */
@@ -1333,6 +1470,11 @@ export type SegmentAnswer = {
   counts: Array<number>;
   /** For a `scale`: mean value. Null for a `choice` or when no one answered. */
   mean: number | null;
+  /**
+   * How many people of the segment are behind these numbers. Null when no poll that asks
+   * this gives the result.
+   */
+  responses: Responses | null;
 };
 
 /** One segment. */
@@ -1350,9 +1492,18 @@ export type SegmentResult = {
    * clear answer at the start or at the end.
    */
   supportChange: number | null;
+  /** Whether that is more than answers that vary, see [`Support::change_beyond_noise`]. */
+  supportChangeBeyondNoise: boolean | null;
+  /** How many people of the segment are behind `bands`. */
+  responses: Responses;
   /** Final mean sentiment. Null when no one gave a clear answer. */
   sentiment: number | null;
-  /** Most chosen option of the first `choice` outcome. */
+  /** How many people of the segment are behind `sentiment`. */
+  sentimentResponses: Responses;
+  /**
+   * Most chosen option of the first `choice` outcome. Null without a final poll. Who is
+   * behind it is in `segments` of that outcome.
+   */
   topDecision: TopDecision | null;
   /** Fewer than 10 people: show counts, not percentages. */
   countsOnly: boolean;
@@ -1390,8 +1541,25 @@ export type Sentiment = {
   negative: Share | null;
   /** The same three for the first answers. Null when no one gave a clear one. */
   baseline: Moods | null;
+  /**
+   * Whether the change of the mean since the first answers is more than answers that vary,
+   * see [`Support::change_beyond_noise`].
+   */
+  changeBeyondNoise: boolean | null;
+  /**
+   * How many people are behind the mean and the shares, like [`Support::responses`]. The
+   * gap that counts is the one between positive and negative.
+   */
+  responses: Responses;
+  /** The same for the first answers. */
+  baselineResponses: Responses;
   /** All eight emotions, from most positive to most negative. */
   emotions: Array<EmotionShare>;
+  /**
+   * How many people are behind the emotions. The gap that counts is the one between the
+   * first and the second.
+   */
+  emotionResponses: Responses;
 };
 
 /**
@@ -1426,8 +1594,20 @@ export type ShareDelta = {
   low: number | null;
   /** Upper end of the interval. */
   high: number | null;
-  /** Whether the interval leaves out zero. Never true when `inDoubt` is on either side. */
+  /**
+   * Whether the interval leaves out zero. Never true when `inDoubt` is on either side or
+   * a side is unusable. It covers chance among the people of the two runs. Whole runs
+   * vary too.
+   */
   clear: boolean;
+};
+
+/** Something that holds for either side of a comparison. */
+export type SidePair = {
+  /** The first simulation. */
+  a: boolean;
+  /** The second simulation. */
+  b: boolean;
 };
 
 /** A simulation with its full setup. */
@@ -1672,6 +1852,13 @@ export type Support = {
    */
   change: number | null;
   /**
+   * Whether the change is more than answers that vary when a question is asked twice:
+   * measured on the same people, it has to go the same way from the first answers and from
+   * the repeated ones, each beyond what their number allows for. False when either poll is
+   * in doubt. Null when first answers were not asked twice, or without a change.
+   */
+  changeBeyondNoise: boolean | null;
+  /**
    * How many of the people asked are behind `latest`. After a discussion without a
    * final poll, someone counts as clear when they ever took a clear position.
    */
@@ -1697,11 +1884,15 @@ export type ThemeResult = {
    * when none of them has a final view.
    */
   lean: number | null;
+  /** Whether at least a tenth of those authors have no clear stance. */
+  leanInDoubt: boolean;
   /**
    * Mean sentiment of its posts, from the authors' mood when they wrote. Null when none
    * of them gave a clear one.
    */
   sentiment: number | null;
+  /** Whether at least a tenth of the posts have no clear mood behind them. */
+  sentimentInDoubt: boolean;
   /** Up to three posts, from different people. */
   quotes: Array<Quote>;
 };
@@ -1779,6 +1970,8 @@ export type VoiceGap = {
   everyone: Share;
   /** Difference. Positive when the conversation sounded more supportive than people were. */
   gap: number;
+  /** Whether people without a clear position could change either side. */
+  inDoubt: boolean;
 };
 
 /** Most engaged voices. Measures engagement, not persuasion. */
@@ -1797,10 +1990,16 @@ export type Warning = {
   message: string;
   /** The outcome it is about. Null for the statement and for the run as a whole. */
   outcomeId: string | null;
+  /**
+   * Whether the whole result should not be used: the model copied the example, or fewer
+   * than 80% of the people are behind it. Say it above the numbers. A comparison calls no
+   * difference clear when a side has such a warning.
+   */
+  unusable: boolean;
 };
 
 /** What a warning is about. */
-export type WarningKind = "lowSpread" | "nearUnanimous" | "repetitivePosts" | "withinNoise" | "lowCoverage" | "failedCalls" | "missingAnswers" | "incomplete" | "unclearAnswers" | "copiedExample" | "missingAnalysis";
+export type WarningKind = "lowSpread" | "nearUnanimous" | "repetitivePosts" | "withinNoise" | "lowCoverage" | "failedCalls" | "missingAnswers" | "missingMood" | "incomplete" | "unclearAnswers" | "copiedExample" | "missingAnalysis";
 
 /** Every route with its request and response body. */
 export interface Routes {

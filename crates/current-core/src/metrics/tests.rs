@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use super::*;
 use crate::model::{
-    Event, Follow, Issue, OpenAnswer, Phase, Population, Reaction, Segment, SimulationConfig,
-    Theme, Usage,
+    Event, Follow, Issue, OpenAnswer, Phase, Population, Reaction, Segment, Simulation,
+    SimulationConfig, Theme, Usage,
 };
 
 const DONE: SimulationStatus = SimulationStatus::Completed;
@@ -173,14 +173,546 @@ fn minds_changed_is_read_against_the_noise() {
         d.states.push(state(i, Stage::Stability, 0, stance));
     }
     let r = run(&d);
-    assert_eq!(r.minds_changed.as_ref().unwrap().detectable, Some(true));
-    // The stability check never counts as a view.
-    assert_eq!(r.opinion.len(), 3);
-
-    d.states.push(state(0, Stage::Stability, 0, -1.0));
-    let r = run(&d);
+    // Two against one of four says nothing, although two is more.
     assert_eq!(r.minds_changed.as_ref().unwrap().detectable, Some(false));
     assert!(kinds(&r).contains(&WarningKind::WithinNoise));
+    // The stability check never counts as a view.
+    assert_eq!(r.opinion.len(), 3);
+}
+
+/// Forty people of whom `moved` go from opposing to supporting. Asked twice, `noisy` of them
+/// gave the other answer.
+fn moved_against_noise(moved: usize, noisy: usize) -> RunData {
+    let last: Vec<f64> = (0..40)
+        .map(|i| if i < moved { 1.0 } else { -1.0 })
+        .collect();
+    let mut d = data(&[-1.0; 40], &last);
+    for i in 0..40 {
+        // From the other end, so that noise and change are not the same people.
+        let stance = if i >= 40 - noisy { 1.0 } else { -1.0 };
+        d.states.push(state(i, Stage::Stability, 0, stance));
+    }
+    d
+}
+
+/// An effect is claimed only when the interval of the difference to the noise leaves out 0.
+#[test]
+fn an_effect_over_noise_needs_more_than_a_larger_number() {
+    for (moved, noisy, detectable, note) in [
+        (0, 0, false, "No views changed."),
+        (
+            5,
+            4,
+            false,
+            "Asking the same question twice changed 4 of 40 views. The change after the discussion cannot be told apart from that.",
+        ),
+        (
+            1,
+            0,
+            false,
+            "Asking the same question twice changed none of 40 views. The change after the discussion cannot be told apart from that.",
+        ),
+        (
+            20,
+            4,
+            true,
+            "Asking the same question twice changed 4 of 40 views. The change after the discussion is larger than that.",
+        ),
+    ] {
+        let r = run(&moved_against_noise(moved, noisy));
+        let minds = r.minds_changed.as_ref().unwrap();
+        assert_eq!(minds.detectable, Some(detectable), "{moved} {noisy}");
+        assert_eq!(minds.note, note);
+        let over = minds.over_noise.unwrap();
+        assert_eq!(over.low > 0.0, detectable, "{over:?}");
+        // Without any change there is no effect to doubt.
+        let warned = kinds(&r).contains(&WarningKind::WithinNoise);
+        assert_eq!(warned, !detectable && moved > 0);
+        let expected = (moved > 0).then_some(detectable);
+        assert_eq!(
+            r.support.change_beyond_noise.filter(|_| moved > 0),
+            expected
+        );
+        assert_eq!(
+            headline(&r).support_change_beyond_noise,
+            r.support.change_beyond_noise
+        );
+        assert_eq!(
+            r.sentiment.change_beyond_noise,
+            r.support.change_beyond_noise
+        );
+    }
+    // People without a clear position could undo it.
+    let mut d = moved_against_noise(20, 4);
+    for s in d.states.iter_mut().filter(|s| s.stage == Stage::Final) {
+        if s.agent_id == "a0" || s.agent_id.as_str() >= "a37" && s.agent_id.len() == 3 {
+            s.stance = None;
+        }
+    }
+    let r = run(&d);
+    let minds = r.minds_changed.unwrap();
+    assert!(minds.in_doubt && minds.over_noise.unwrap().low > 0.0);
+    assert_eq!(minds.detectable, Some(false));
+    assert_eq!(r.support.change_beyond_noise, Some(false));
+    assert!(
+        minds
+            .note
+            .starts_with("Too many people gave no clear position")
+    );
+}
+
+/// People who end where their repeated answer already was have not moved.
+#[test]
+fn a_change_the_repeated_answers_show_too_is_noise() {
+    let mut d = moved_against_noise(20, 0);
+    for s in &mut d.states {
+        let i: usize = s.agent_id[1..].parse().unwrap();
+        if s.stage == Stage::Stability && i < 20 {
+            s.stance = Some(1.0);
+        }
+    }
+    let r = run(&d);
+    assert_eq!(r.support.change, Some(0.5));
+    assert_eq!(r.support.change_beyond_noise, Some(false));
+}
+
+/// The same caution for options, scales and segments: the second asking repeats those too.
+#[test]
+fn every_change_is_read_against_the_noise() {
+    let of = |moved: usize, repeated: bool| {
+        let mut d = moved_against_noise(moved, 0);
+        if !repeated {
+            d.states.retain(|s| s.stage != Stage::Stability);
+        }
+        let shape = with_outcomes();
+        d.config.outcomes = shape.config.outcomes;
+        d.config.population.segments = shape.config.population.segments;
+        for agent in &mut d.agents {
+            agent.segment_id = Some("x".into());
+        }
+        for s in &mut d.states {
+            let yes = s.stance > Some(0.0);
+            let (option, value) = if yes { ("Yes", 8.0) } else { ("No", 3.0) };
+            s.answers = BTreeMap::from([
+                ("buy".into(), Answer::Choice(option.into())),
+                ("trust".into(), Answer::Scale(value)),
+            ]);
+        }
+        let r = run(&d);
+        let Decision::Choice { options, .. } = &r.decisions[0] else {
+            panic!()
+        };
+        let Decision::Scale {
+            change_beyond_noise,
+            ..
+        } = &r.decisions[1]
+        else {
+            panic!()
+        };
+        [
+            options[0].change_beyond_noise,
+            options[1].change_beyond_noise,
+            *change_beyond_noise,
+            r.segments[0].support_change_beyond_noise,
+        ]
+    };
+    assert_eq!(of(20, true), [Some(true); 4]);
+    assert_eq!(of(2, true), [Some(false); 4]);
+    assert_eq!(of(20, false), [None; 4]);
+}
+
+/// A run stopped inside round 1 has some answers of the round and the first ones of
+/// everybody else. None of those is a final answer to an outcome.
+#[test]
+fn a_run_stopped_in_the_first_round_has_no_final_answers() {
+    let first_answers_only = |d: &RunData, source| {
+        let r = compute("s", SimulationStatus::Cancelled, d).unwrap();
+        assert_eq!(r.final_source, source);
+        let Decision::Choice {
+            options,
+            top,
+            segments,
+            responses,
+            ..
+        } = &r.decisions[0]
+        else {
+            panic!()
+        };
+        assert!(
+            options
+                .iter()
+                .all(|o| o.latest.is_none() && o.change.is_none())
+        );
+        assert_eq!(
+            (options[1].baseline.count, top, responses),
+            (3, &None, &None)
+        );
+        assert!(segments.iter().all(|s| s.total == 0 && s.counts == [0, 0]));
+        let Decision::Scale {
+            mean,
+            exact_mean,
+            spread,
+            median,
+            baseline_mean,
+            change,
+            answered,
+            distribution,
+            segments,
+            responses,
+            ..
+        } = &r.decisions[1]
+        else {
+            panic!()
+        };
+        assert_eq!([*mean, *exact_mean, *spread, *median, *change], [None; 5]);
+        assert_eq!(
+            (*baseline_mean, *answered, responses),
+            (Some(4.0), 0, &None)
+        );
+        assert!(distribution.iter().all(|bin| bin.count == 0));
+        assert!(segments.iter().all(|s| s.total == 0 && s.mean.is_none()));
+        assert!(r.segments.iter().all(|s| s.top_decision.is_none()));
+        assert_eq!(headline(&r).top_decision, None);
+        let r = r.reliability;
+        assert_eq!((r.mean_confidence, r.confidence_responses), (None, None));
+    };
+    let mut d = with_outcomes();
+    d.open_answers.clear();
+    d.states
+        .retain(|s| s.stage == Stage::Baseline || (s.stage == Stage::Round && s.agent_id == "a0"));
+    first_answers_only(&d, FinalSource::LastRound);
+    // The same when it stops before anyone in the round answers.
+    d.states.retain(|s| s.stage == Stage::Baseline);
+    first_answers_only(&d, FinalSource::Baseline);
+    // While it runs, the first answers are what there is so far.
+    let r = compute("s", SimulationStatus::Running, &d).unwrap();
+    assert!(headline(&r).top_decision.is_some());
+}
+
+/// 14 of 24 people were asked before the final poll was stopped.
+#[test]
+fn people_a_stopped_poll_did_not_reach_are_counted() {
+    let mut d = data(&[1.0; 24], &[1.0; 24]);
+    d.states
+        .retain(|s| s.stage != Stage::Final || s.agent_id[1..].parse::<usize>().unwrap() < 14);
+    let r = compute("s", SimulationStatus::Cancelled, &d).unwrap();
+    assert_eq!(r.final_source, FinalSource::Poll);
+    let behind = r.support.responses;
+    assert_eq!(
+        (behind.asked, behind.clear, behind.not_reached),
+        (14, 14, 10)
+    );
+    assert_eq!((behind.left_out(), behind.people()), (10, 24));
+    assert!(behind.in_doubt && r.consensus.in_doubt);
+    assert_eq!(
+        missing(&r)[0].1,
+        "The run ended before 10 of 24 people gave an answer on whether they support the statement. They are left out of the shares, so the real split may differ."
+    );
+    assert!(kinds(&r).contains(&WarningKind::LowCoverage));
+    // One of them answered, but not clearly.
+    d.states
+        .iter_mut()
+        .rfind(|s| s.stage == Stage::Final)
+        .unwrap()
+        .stance = None;
+    let r = compute("s", SimulationStatus::Cancelled, &d).unwrap();
+    assert!(
+        missing(&r)[0].1.starts_with(
+            "1 of 14 people gave no clear answer on whether they support the statement. The run ended before 10 more were asked."
+        ),
+        "{:?}",
+        missing(&r)
+    );
+    // In a run that is still going they are only not asked yet.
+    let r = compute("s", SimulationStatus::Running, &d).unwrap();
+    assert_eq!(r.support.responses.not_reached, 0);
+}
+
+/// Mood, emotion and confidence say who is behind them, like support does.
+#[test]
+fn numbers_from_doubted_answers_are_marked() {
+    let r = run(&data(&[0.5; 24], &[0.5; 24]));
+    let full = Responses {
+        asked: 24,
+        clear: 24,
+        ..Responses::default()
+    };
+    assert_eq!(r.sentiment.responses, full);
+    assert_eq!(r.sentiment.emotion_responses, full);
+    assert_eq!(r.reliability.confidence_responses, Some(full));
+    assert!(!r.consensus.in_doubt && !r.polarization.in_doubt);
+    assert!(!kinds(&r).contains(&WarningKind::MissingMood));
+
+    let mut d = data(&[0.5; 24], &[0.5; 24]);
+    d.config.population.segments = with_outcomes().config.population.segments;
+    d.themes = vec![Theme {
+        id: "t".into(),
+        title: "T".into(),
+        summary: String::new(),
+    }];
+    for (i, agent) in d.agents.iter_mut().enumerate() {
+        agent.segment_id = Some(if i < 12 { "x" } else { "y" }.into());
+    }
+    d.posts = (0..24)
+        .map(|i| post(&format!("p{i}"), i, 1, None, Some("t")))
+        .collect();
+    for s in &mut d.states {
+        let i: usize = s.agent_id[1..].parse().unwrap();
+        if s.stage != Stage::Baseline && i < 5 {
+            (s.stance, s.sentiment) = (None, None);
+            s.confidence = s.confidence.filter(|_| i > 2);
+        }
+    }
+    let r = run(&d);
+    assert_eq!(
+        (r.sentiment.responses.clear, r.sentiment.responses.unclear),
+        (19, 5)
+    );
+    assert!(r.sentiment.responses.in_doubt && !r.sentiment.baseline_responses.in_doubt);
+    assert!(!r.sentiment.emotion_responses.in_doubt);
+    assert_eq!(
+        headline(&r).sentiment_responses,
+        Some(r.sentiment.responses)
+    );
+    assert!(r.consensus.in_doubt && r.polarization.in_doubt);
+    assert!(r.minds_changed.as_ref().unwrap().in_doubt);
+    assert!(r.voices.gap.as_ref().unwrap().in_doubt);
+    assert!(r.themes.items[0].lean_in_doubt && r.themes.items[0].sentiment_in_doubt);
+    // Only the first segment has people without an answer.
+    let doubts: Vec<_> = (r.segments.iter())
+        .map(|s| {
+            (
+                s.responses.in_doubt,
+                s.sentiment_responses.in_doubt,
+                s.responses.asked,
+            )
+        })
+        .collect();
+    assert_eq!(doubts, [(true, true, 12), (false, false, 12)]);
+    let doubts: Vec<_> = (r.opinion.iter())
+        .map(|p| {
+            (
+                p.responses.in_doubt,
+                p.sentiment_responses.in_doubt,
+                p.consensus.in_doubt,
+            )
+        })
+        .collect();
+    assert_eq!(
+        doubts,
+        [
+            (false, false, false),
+            (true, true, true),
+            (true, true, true)
+        ]
+    );
+    let warning = r.reliability.warnings.iter();
+    let warning = warning.clone().find(|w| w.kind == WarningKind::MissingMood);
+    assert_eq!(
+        warning.unwrap().message,
+        "Up to 5 of 24 people gave no clear answer on their mood or confidence. They are left out of those numbers."
+    );
+}
+
+/// Results that should not be used say so, and no difference to them is called clear.
+#[test]
+fn an_unusable_result_is_marked_and_never_clear() {
+    let setup = crate::model::test_simulation();
+    let against = run(&data(&[-1.0; 40], &[-1.0; 40]));
+    let mut d = data(&[1.0; 40], &[1.0; 40]);
+    let good = run(&d);
+    let compared = compare((&setup, &against), (&setup, &good));
+    assert!(compared.support.clear);
+    assert_eq!(compared.unusable, SidePair::default());
+    let marked = |r: &Results| -> Vec<WarningKind> {
+        let warnings = r.reliability.warnings.iter();
+        warnings.filter(|w| w.unusable).map(|w| w.kind).collect()
+    };
+    assert_eq!(marked(&good), []);
+    d.states.iter_mut().for_each(|s| s.copied_example = true);
+    let copied = run(&d);
+    assert_eq!(marked(&copied), [WarningKind::CopiedExample]);
+    d.states.iter_mut().for_each(|s| s.copied_example = false);
+    d.config.population.size = 60;
+    let few = run(&d);
+    assert_eq!(marked(&few), [WarningKind::LowCoverage]);
+    for bad in [&copied, &few] {
+        for (a, b, start) in [
+            (
+                &against,
+                bad,
+                "Do not use this comparison: the second run’s",
+            ),
+            (bad, &against, "Do not use this comparison: the first run’s"),
+            (bad, bad, "Do not use this comparison: neither run’s"),
+        ] {
+            let compared = compare((&setup, a), (&setup, b));
+            assert!(!compared.support.clear && compared.chance_note.is_none());
+            let sides = [a, b].map(|side| std::ptr::eq(side, bad));
+            assert_eq!([compared.unusable.a, compared.unusable.b], sides);
+            assert!(compared.note.starts_with(start), "{}", compared.note);
+        }
+    }
+}
+
+/// On a scale from 0 to 1 a tenth is a lot, so nothing is rounded to it.
+#[test]
+fn a_narrow_scale_keeps_two_decimals() {
+    assert_eq!(
+        [(0.0, 1.0), (-1.0, 1.0), (1.0, 5.0)].map(|(a, b)| decimals(a, b)),
+        [2, 2, 1]
+    );
+    let of = |max: f64, first: [f64; 4], last: [f64; 4]| {
+        let mut d = with_outcomes();
+        d.config.outcomes[1].scale_min = Some(0.0);
+        d.config.outcomes[1].scale_max = Some(max);
+        for s in &mut d.states {
+            let i: usize = s.agent_id[1..].parse().unwrap();
+            let value = if s.stage == Stage::Final {
+                last[i]
+            } else {
+                first[i]
+            };
+            s.answers.insert("trust".into(), Answer::Scale(value));
+        }
+        let r = run(&d);
+        let Decision::Scale {
+            decimals,
+            mean,
+            median,
+            change,
+            distribution,
+            ..
+        } = &r.decisions[1]
+        else {
+            panic!()
+        };
+        (*decimals, *mean, *median, *change, distribution.len())
+    };
+    let narrow = of(1.0, [0.42; 4], [0.41, 0.44, 0.45, 0.49]);
+    assert_eq!(narrow, (2, Some(0.45), Some(0.45), Some(0.03), 10));
+    // 4.96 and 5 are the same to a reader, so there is no change.
+    let wide = of(10.0, [5.0; 4], [4.8, 5.0, 5.0, 5.0]);
+    assert_eq!(wide, (1, Some(5.0), Some(5.0), Some(0.0), 11));
+    // From 4.95 to 5.03 is 0.1. Both means read 5, so rounding them first would hide it.
+    let small = of(10.0, [4.9, 4.9, 5.0, 5.0], [5.0, 5.0, 5.0, 5.1]);
+    assert_eq!((small.1, small.3), (Some(5.0), Some(0.1)));
+}
+
+/// A comparison covers scales, and names every question that it leaves out.
+#[test]
+fn a_comparison_covers_scales_and_names_the_rest() {
+    let setup = crate::model::test_simulation();
+    let outcome = |id: &str, kind: OutcomeKind, max: f64| Outcome {
+        id: id.into(),
+        kind,
+        prompt: format!("{id}?"),
+        options: vec!["Yes".into(), "No".into()],
+        scale_min: Some(0.0),
+        scale_max: Some(max),
+        ..Outcome::default()
+    };
+    let side = |outcomes: Vec<Outcome>, value: f64, status| {
+        let mut d = data(&[0.0; 40], &[0.0; 40]);
+        d.config.outcomes = outcomes;
+        for s in &mut d.states {
+            s.answers = BTreeMap::from([
+                ("trust".into(), Answer::Scale(value)),
+                ("buy".into(), Answer::Choice("Yes".into())),
+            ]);
+        }
+        if status != DONE {
+            d.states.retain(|s| s.stage != Stage::Final);
+        }
+        compute("s", status, &d).unwrap()
+    };
+    use OutcomeKind::{Choice, Open, Scale};
+    let a = side(
+        vec![
+            outcome("trust", Scale, 10.0),
+            outcome("buy", Choice, 0.0),
+            outcome("why", Open, 0.0),
+            outcome("kind", Choice, 0.0),
+            outcome("ends", Scale, 10.0),
+            outcome("first", Open, 0.0),
+        ],
+        4.0,
+        DONE,
+    );
+    let theirs = vec![
+        outcome("buy", Choice, 0.0),
+        outcome("trust", Scale, 10.0),
+        outcome("why", Open, 0.0),
+        outcome("kind", Scale, 10.0),
+        outcome("ends", Scale, 5.0),
+        outcome("second", Choice, 0.0),
+    ];
+    let b = side(theirs.clone(), 7.0, DONE);
+    let found = compare((&setup, &a), (&setup, &b));
+    let [scale] = &found.scales[..] else {
+        panic!("{:?}", found.scales)
+    };
+    assert_eq!(
+        (scale.a, scale.b, scale.delta),
+        (Some(4.0), Some(7.0), Some(3.0))
+    );
+    assert!(
+        scale.clear && scale.low > Some(0.0) && scale.high < Some(5.0),
+        "{scale:?}"
+    );
+    assert_eq!((scale.decimals, scale.prompt.as_str()), (1, "trust?"));
+    // Support, two options and one scale.
+    assert_eq!(found.differences, 4);
+    let chance = found.chance_note.unwrap();
+    assert!(chance.contains("Of the 4 differences here"), "{chance}");
+    assert!(found.note.ends_with(&chance));
+    use NotComparedReason as Why;
+    let named: Vec<_> = (found.not_compared.iter())
+        .map(|left| (left.prompt.as_str(), left.reason))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            ("why?", Why::Open),
+            ("kind?", Why::DifferentKind),
+            ("ends?", Why::DifferentScale),
+            ("first?", Why::OnlyInFirst),
+            ("second?", Why::OnlyInSecond),
+        ]
+    );
+    assert_eq!(
+        found.not_compared[3].message,
+        "Only the first run asks this question: “first?”"
+    );
+    // Without a final poll there is no answer to compare, and the questions do not vanish.
+    let stopped = side(theirs.clone(), 7.0, SimulationStatus::Cancelled);
+    let found = compare((&setup, &b), (&setup, &stopped));
+    assert!(found.scales.is_empty() && found.decisions.is_empty());
+    let reasons: Vec<_> = found.not_compared.iter().map(|left| left.reason).collect();
+    let late = Why::NoFinalPoll;
+    assert_eq!(reasons, [late, late, Why::Open, late, late, late]);
+    // Options that only one side offers are left out, and that is said.
+    let mut other = theirs;
+    other[0].options.push("Later".into());
+    let other = side(other, 7.0, DONE);
+    let found = compare((&setup, &b), (&setup, &other));
+    assert_eq!(found.not_compared[0].reason, Why::DifferentOptions);
+    assert_eq!(found.decisions[0].options.len(), 2);
+    assert_eq!(found.scales[0].delta, Some(0.0));
+    assert!(!found.scales[0].clear);
+}
+
+/// Two runs with one seed have the same mix of people, so they show less of the variation.
+#[test]
+fn a_shared_seed_is_said() {
+    let mut setup = crate::model::test_simulation();
+    let r = run(&data(&[0.0; 4], &[1.0; 4]));
+    let note = |a: &Simulation, b: &Simulation| compare((a, &r), (b, &r)).note;
+    setup.config.seed = Some(7);
+    assert!(note(&setup, &setup).starts_with("The setups and seeds are the same"));
+    let mut other = setup.clone();
+    other.config.seed = Some(8);
+    assert!(note(&setup, &other).starts_with("The setups are the same"));
 }
 
 fn with_outcomes() -> RunData {
@@ -309,7 +841,11 @@ fn decisions_count_answers_not_agents() {
 #[test]
 fn histograms_cover_fractions_and_wide_scales() {
     let bins = histogram(&[0.0, 0.05, 1.0], 0.0, 1.0);
-    assert_eq!((bins.len(), bins[0].count, bins[1].count), (2, 2, 1));
+    assert_eq!((bins.len(), bins[0].count, bins[9].count), (10, 2, 1));
+    // Every column takes what starts it, also where a division is not exact.
+    let tenths: Vec<f64> = (0..10).map(|i| f64::from(i) / 5.0).collect();
+    let bins = histogram(&tenths, 0.0, 2.0);
+    assert!(bins.iter().all(|bin| bin.count == 1), "{bins:?}");
     let bins = histogram(&[0.0, 55.0, 100.0], 0.0, 100.0);
     assert_eq!(bins.len(), 10);
     assert_eq!((bins[0].count, bins[5].count, bins[9].count), (1, 1, 1));
@@ -604,22 +1140,6 @@ fn no_data_is_never_a_number() {
         ..Segment::default()
     }];
     assert_eq!(run(&d).segments[0].bands.mean_stance, None);
-}
-
-#[test]
-fn asking_twice_is_called_noise_only_when_it_changed_something() {
-    let note = |again: &[f64]| {
-        let mut d = data(&[1.0; 4], &[-1.0; 4]);
-        for (i, stance) in again.iter().enumerate() {
-            d.states.push(state(i, Stage::Stability, 0, *stance));
-        }
-        run(&d).minds_changed.unwrap().note
-    };
-    let quiet = note(&[1.0; 4]);
-    assert!(quiet.contains("changed none of 4 views"), "{quiet}");
-    assert!(!quiet.contains("noise"), "{quiet}");
-    let loud = note(&[1.0, 1.0, 1.0, 0.0]);
-    assert!(loud.contains("changed 1 of 4 views, so part"), "{loud}");
 }
 
 #[test]
@@ -943,6 +1463,7 @@ fn people_without_a_clear_answer_are_counted_beside_the_number() {
         clear: 13,
         unclear: 9,
         no_reply: 2,
+        not_reached: 0,
         in_doubt: true,
     };
     assert_eq!(*responses, Some(last));

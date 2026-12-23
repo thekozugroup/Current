@@ -7,8 +7,9 @@ use serde_json::Value;
 
 use crate::{
     matching,
+    metrics::{decimals, to_decimals},
     model::{Answer, Emotion, Outcome, OutcomeKind},
-    util::{clip, round_to},
+    util::clip,
 };
 
 /// Longest post kept.
@@ -55,15 +56,22 @@ pub(super) fn emotion(value: &Value) -> Option<Emotion> {
 
 /// Text of a key, tidied. Placeholders and empty values count as missing.
 pub(super) fn text(value: &Value) -> Option<String> {
+    written(value).filter(|text| bare(text) != "none")
+}
+
+/// Free text that is not a placeholder. "None" can be one, or the answer to a question such
+/// as "What worries you?".
+fn written(value: &Value) -> Option<String> {
     let text = value.as_str()?.trim();
-    let bare = text.trim_matches(['"', '.', '-', ' ']).to_lowercase();
-    if matches!(
-        bare.as_str(),
-        "" | "none" | "null" | "n/a" | "na" | "empty" | "..." | "…"
-    ) {
-        return None;
-    }
-    Some(clip(text, MAX_POST))
+    let placeholder = matches!(
+        bare(text).as_str(),
+        "" | "null" | "n/a" | "na" | "empty" | "…"
+    );
+    (!placeholder).then(|| clip(text, MAX_POST))
+}
+
+fn bare(text: &str) -> String {
+    text.trim_matches(['"', '.', '-', ' ']).to_lowercase()
 }
 
 /// Matches an answer to one of the options and returns that option's own text.
@@ -87,7 +95,7 @@ fn scale(value: &Value, outcome: &Outcome) -> Option<f64> {
         Some(number) => (min..=max).contains(&number).then_some(number),
         None => matching::number(word(value)?, min, max),
     }?;
-    Some(round_to(number, 1).clamp(min, max))
+    Some(to_decimals(number, decimals(min, max)).clamp(min, max))
 }
 
 /// Answers to `choice` and `scale` outcomes, from the keys `q1`, `q2` and so on. An answer
@@ -115,7 +123,7 @@ pub(super) fn open_answers(value: &Value, outcomes: &[Outcome]) -> Vec<(String, 
         .enumerate()
         .filter(|(_, outcome)| outcome.kind == OutcomeKind::Open)
         .filter_map(|(index, outcome)| {
-            let text = text(&value[format!("q{}", index + 1)])?;
+            let text = written(&value[format!("q{}", index + 1)])?;
             Some((outcome.id.clone(), text))
         })
         .collect()
@@ -193,6 +201,35 @@ mod tests {
             json!("lots"),
         ] {
             assert_eq!(read(outside.clone()), BTreeMap::new(), "{outside}");
+        }
+    }
+
+    #[test]
+    fn a_narrow_scale_keeps_two_decimals() {
+        let read = |max: f64, value: f64| {
+            let outcome = Outcome {
+                kind: OutcomeKind::Scale,
+                scale_min: Some(0.0),
+                scale_max: Some(max),
+                ..Outcome::default()
+            };
+            scale(&json!(value), &outcome)
+        };
+        assert_eq!(read(1.0, 0.456), Some(0.46));
+        assert_eq!(read(10.0, 4.56), Some(4.6));
+    }
+
+    #[test]
+    fn none_answers_an_open_question() {
+        let outcomes = [Outcome {
+            id: "worry".into(),
+            kind: OutcomeKind::Open,
+            ..Outcome::default()
+        }];
+        let read = |text: &str| open_answers(&json!({"q1": text}), &outcomes);
+        assert_eq!(read(" None. "), [("worry".to_owned(), "None.".to_owned())]);
+        for empty in ["", "...", "…", "null", "n/a"] {
+            assert_eq!(read(empty), [], "{empty}");
         }
     }
 

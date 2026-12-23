@@ -180,7 +180,10 @@ so far. `simulations/results` is `null` until the first answers are in.
 **When the final poll fails.** If fewer than half of the people answer it, the run ends as
 `failed` and `error` says how many did. The results stay readable: `finalSource` is
 `lastRound`, support and mood come from the last round of discussion, and outcomes, which
-only the poll measures, have `null` for `latest`, `mean` and `median`. A run with 0 rounds
+only the poll measures, have only their `baseline` fields: `latest`, `top`, `mean`, `exactMean`,
+`spread`, `median`, `change` and `responses` are `null`, counts are 0, and `topDecision` of the
+segments and `meanConfidence` are `null` too. The same holds for a run that was stopped, in
+whatever round. If no one had answered in a round yet, `finalSource` is `baseline`. A run with 0 rounds
 has no final poll and ends with its first answers, which need half of the people as well:
 otherwise it is `failed`, and `finalSource` is `baseline`.
 
@@ -196,26 +199,50 @@ step.
 and `sentimentLabel`), for every `change` and `supportChange` with no clear answers on one
 side, for `delta`, `low` and `high` in a comparison, for `score` of consensus and
 polarization, `baselineSpread`, `mindsChanged`, `voices.gap` and the `participation` of a
-round no one was online in. `stance` is `null` for someone who never took a clear position,
+round no one was online in. `mindsChanged.overNoise` is `null` without answers asked twice. `stance` is `null` for someone who never took a clear position,
 also on a post, a quote and in the graph. `themes.otherPosts` is `null` when posts were not
 sorted. A share of no one has `total` 0: show it as "no answers", not as 0%.
 
 **Who is behind a number.** `support.responses` and `responses` of every decision say, for
 the poll that gives the result, how many people were `asked`, how many gave a `clear` answer
 to that question, how many replied but stayed `unclear` after the second question, and how
-many gave `noReply`. The three add up to `asked`. `baselineResponses` has the same for the
+many gave `noReply`. The three add up to `asked`. `notReached` counts the people a stopped run
+did not get to, on top of `asked`. `baselineResponses` has the same for the
 first answers. Shares and means cover the clear answers only. `responses` of a decision is
 `null` when its poll did not give a result (`finalSource` is `lastRound`); for support it
-then counts who ever took a clear position. People a stopped run did not get to were not
-asked. When those without a clear answer are at least 10% of the people asked, or at least
-as many as lie between the first and the second option (for support: between support and
+then counts who ever took a clear position. When those without a clear answer, with
+`notReached`, are at least 10% of `asked` and `notReached` together, or at least as many as lie between the first and the second option (for support: between support and
 oppose), `inDoubt` is true and a `missingAnswers` warning names the question. Its
 `outcomeId` is `null` for support. When `clear` is 0, the warning says that there is no
 result, because there is no share or mean to doubt. The question then gets no
 `nearUnanimous` warning. `inDoubt` is there wherever the counts are, also for the first
 answers, which have no warning of their own. The list of simulations has `supportResponses`
 and `topDecisionResponses` beside its numbers, which are `null` for runs from before they
-were stored with `inDoubt`.
+were stored with `inDoubt`. `sentimentResponses` is there too.
+
+The same counts are in `sentiment.responses`, `sentiment.baselineResponses`,
+`sentiment.emotionResponses`, `reliability.confidenceResponses`, `responses` and
+`sentimentResponses` of every entry of `segments` and `opinion`, and `responses` of the
+`segments` of a decision. One `missingMood` warning covers mood, emotion and confidence.
+Numbers made from the stance only carry the verdict: `inDoubt` in `consensus`, `polarization`,
+`mindsChanged` and `voices.gap`, and `leanInDoubt` and `sentimentInDoubt` in a theme.
+
+**A result that must not be used.** Every warning has `unusable`. It is true for
+`copiedExample` and `lowCoverage` (fewer than 80% of the people). Say these above the numbers.
+
+**Changes and noise.** `mindsChanged.overNoise` is the share of changed minds minus the noise,
+with its 95% interval. `detectable` is true only when that interval is above 0 and the result
+is not `inDoubt`. When it is false, the two cannot be told apart, which is not the same as no
+effect. `changeBeyondNoise` says the same of the `change` beside it, in `support`,
+`sentiment`, each option and each scale, and `supportChangeBeyondNoise` in `segments` and in
+the list of simulations. It is `null` without a change or when first answers were not asked
+twice. How both are calculated is in
+[What Current measures](metrics.md#change-and-noise).
+
+**Scales.** `decimals` of a scale is 2 when its range is 2 or less, otherwise 1. `mean`,
+`median`, `baselineMean`, `change` and the means of the segments have that many. `change` is
+rounded once, so show it as it is and do not subtract the two means. 0 is no change.
+`exactMean` and `spread` (standard deviation) are for calculations.
 
 **Mood, voices and posts.** `sentiment` has `positive`, `neutral` and `negative` as shares of
 the people who said how they feel at the end, and `baseline` with the same three for the first
@@ -240,12 +267,19 @@ their questions stayed unclear. See [What Current measures](metrics.md#how-answe
 of those, a `copiedExample` warning says not to use the result.
 
 **Comparing.** `simulations/compare` lists every part of the setup that differs, the
-statement included. `seeds` is separate because two runs normally have different ones.
-`clear` means that the 95% interval of a difference (Newcombe's hybrid score interval)
-leaves out 0 and that neither side is `inDoubt`. `caveat` says why the difference in support
+statement included. `seeds` is separate because it is no difference in setup: a duplicate
+keeps the seed of its original, others have their own. What a seed fixes is in
+[What Current measures](metrics.md#comparing-two-simulations). `decisions` has the shared
+choices and `scales` the shared scales with both means, `delta`, `low`, `high` and `clear`.
+`notCompared` names every other question, with a `reason` and the same as a sentence in
+`message`. `clear` means that the 95% interval of a difference (Newcombe's hybrid score interval)
+leaves out 0, that neither side is `inDoubt` and that neither is unusable. `unusable` says
+which side is. `clear` covers chance among the people of the two runs and not that whole runs
+vary, and some of many differences are clear by chance. `chanceNote` says so when anything is
+clear, and `differences` is how many there are. `caveat` says why the difference in support
 needs care: `missingAnswers` when a side is in doubt, otherwise `partialRun` when a side is
-not the result of a completed run, otherwise `null`. Each entry of `decisions` has a
-`caveat` of its own. `partialRun` leaves `clear` as it is. `note` says how to read the
+not the result of a completed run, otherwise `null`. Each entry of `decisions` and
+`scales` has a `caveat` of its own. `partialRun` leaves `clear` as it is. `note` says how to read the
 result, and names support and each question where the people without a clear answer could
 explain the difference. When a side is not a final poll, it names where the numbers of each side come from,
 and it calls a difference variation between runs only for the final polls of two completed

@@ -130,7 +130,8 @@ fn metrics_have_something_to_show() {
     let results = metrics::compute("s", SimulationStatus::Completed, &data).unwrap();
     let minds = results.minds_changed.as_ref().unwrap();
     assert_eq!((minds.changed.count, minds.noise.unwrap().count), (9, 3));
-    assert_eq!(minds.detectable, Some(true));
+    // 9 against 3 of 28 is just within what so few people allow for.
+    assert_eq!(minds.detectable, Some(false));
     assert_eq!(results.themes.items.len(), 6);
     assert!(
         results
@@ -151,7 +152,10 @@ fn metrics_have_something_to_show() {
     );
     assert_eq!(results.voices.top.len(), 8);
     assert_eq!(results.notable_posts.len(), 5);
-    assert_eq!(results.reliability.warnings, []);
+    let warnings: Vec<_> = (results.reliability.warnings.iter())
+        .map(|warning| warning.kind)
+        .collect();
+    assert_eq!(warnings, [metrics::WarningKind::WithinNoise]);
     match &results.decisions[..] {
         [
             Decision::Choice { top, .. },

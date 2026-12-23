@@ -34,13 +34,73 @@ pub(super) fn median(values: &[f64]) -> Option<f64> {
 
 /// Wilson score interval of `count` out of `total`, unrounded.
 pub(super) fn wilson(count: f64, n: f64) -> (f64, f64) {
-    if n <= 0.0 {
-        return (0.0, 1.0);
-    }
     let p = count / n;
+    Mean {
+        mean: p,
+        variance: p * (1.0 - p),
+        n,
+    }
+    .interval()
+}
+
+/// A mean of values between 0 and 1.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Mean {
+    pub mean: f64,
+    pub variance: f64,
+    pub n: f64,
+}
+
+impl Mean {
+    pub(super) fn of(values: &[f64]) -> Option<Self> {
+        Some(Self {
+            mean: mean(values.iter().copied())?,
+            variance: stdev(values.iter().copied())?.powi(2),
+            n: values.len() as f64,
+        })
+    }
+
+    /// Wilson's interval with the variance of the values in the place of `p(1 - p)`. For
+    /// values that are all 0 or 1 it is Wilson's own. Like that one it has a width also when
+    /// everyone gives the same answer.
+    fn interval(&self) -> (f64, f64) {
+        if self.n > 0.0 {
+            score_interval(self.mean, self.variance, self.n)
+        } else {
+            (0.0, 1.0)
+        }
+    }
+
+    /// 95% interval of `self - other`, see [`newcombe`].
+    pub(super) fn minus(&self, other: &Self) -> (f64, f64) {
+        if self.n <= 0.0 || other.n <= 0.0 {
+            return (-1.0, 1.0);
+        }
+        let (p1, p2) = (self.mean, other.mean);
+        let ((l1, u1), (l2, u2)) = (self.interval(), other.interval());
+        let difference = p1 - p2;
+        (
+            (difference - (p1 - l1).hypot(u2 - p2)).max(-1.0),
+            (difference + (u1 - p1).hypot(p2 - l2)).min(1.0),
+        )
+    }
+}
+
+/// Which way people moved, from one difference of -1 to 1 for each person: 1 or -1 when the
+/// 95% interval of the mean leaves out 0, otherwise 0. Answers that only vary go both ways and
+/// cancel out, so this is what is left beyond them.
+pub(super) fn direction(moves: &[f64]) -> i8 {
+    let halves: Vec<f64> = moves.iter().map(|by| f64::midpoint(*by, 1.0)).collect();
+    let Some((low, high)) = Mean::of(&halves).map(|mean| mean.interval()) else {
+        return 0;
+    };
+    i8::from(low > 0.5) - i8::from(high < 0.5)
+}
+
+fn score_interval(p: f64, variance: f64, n: f64) -> (f64, f64) {
     let z2 = Z * Z;
     let centre = p + z2 / (2.0 * n);
-    let margin = Z * (p * (1.0 - p) / n + z2 / (4.0 * n * n)).sqrt();
+    let margin = Z * (variance / n + z2 / (4.0 * n * n)).sqrt();
     let scale = 1.0 + z2 / n;
     (
         ((centre - margin) / scale).max(0.0),
@@ -53,16 +113,15 @@ pub(super) fn wilson(count: f64, n: f64) -> (f64, f64) {
 /// holds for small groups and for shares near 0 and 1, where the simple interval is far
 /// too narrow.
 pub(super) fn newcombe(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
-    if a.1 <= 0.0 || b.1 <= 0.0 {
-        return (-1.0, 1.0);
-    }
-    let (p1, p2) = (a.0 / a.1, b.0 / b.1);
-    let ((l1, u1), (l2, u2)) = (wilson(a.0, a.1), wilson(b.0, b.1));
-    let difference = p1 - p2;
-    (
-        (difference - (p1 - l1).hypot(u2 - p2)).max(-1.0),
-        (difference + (u1 - p1).hypot(p2 - l2)).min(1.0),
-    )
+    let side = |(count, n): (f64, f64)| {
+        let p = if n > 0.0 { count / n } else { 0.0 };
+        Mean {
+            mean: p,
+            variance: p * (1.0 - p),
+            n,
+        }
+    };
+    side(a).minus(&side(b))
 }
 
 /// A share with its Wilson score interval.
@@ -130,6 +189,7 @@ fn trigrams(text: &str) -> HashSet<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::Rng;
 
     #[test]
     fn wilson_interval_matches_known_values() {
@@ -171,6 +231,65 @@ mod tests {
             assert!((mirrored.0 + got.1).abs() < 1e-12 && (mirrored.1 + got.0).abs() < 1e-12);
         }
         assert_eq!(newcombe((0.0, 0.0), (1.0, 2.0)), (-1.0, 1.0));
+    }
+
+    /// For answers of 0 and 1 the interval of a mean is that of a share.
+    #[test]
+    fn a_mean_has_the_interval_of_a_share() {
+        for (count, n) in [(0, 4), (3, 10), (12, 24), (24, 24)] {
+            let values: Vec<f64> = (0..n).map(|i| f64::from(u8::from(i < count))).collect();
+            let (low, high) = Mean::of(&values).unwrap().interval();
+            let known = share(count, n);
+            assert!((low - known.low).abs() < 1e-4 && (high - known.high).abs() < 1e-4);
+        }
+    }
+
+    /// Without any real difference, few intervals leave out 0, whatever the size and the
+    /// shape of the answers.
+    #[test]
+    fn a_difference_of_means_is_rarely_clear_by_chance() {
+        const RUNS: usize = 4_000;
+        let mut rng = Rng::new(5, &[1]);
+        // On a scale from 0 to 10: any answer, mostly the middle, mostly an end.
+        let shapes: [&[f64]; 3] = [
+            &[0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0],
+            &[0.4, 0.5, 0.5, 0.5, 0.6, 0.6, 0.9],
+            &[0.0, 0.0, 0.0, 0.0, 0.0, 0.1, 0.2, 1.0],
+        ];
+        for shape in shapes {
+            for n in [4, 8, 24, 100] {
+                let mut draw =
+                    || -> Vec<f64> { (0..n).map(|_| rng.pick(shape).unwrap()).collect() };
+                let (mut apart, mut moved) = (0, 0);
+                for _ in 0..RUNS {
+                    let (a, b) = (draw(), draw());
+                    let (low, high) = Mean::of(&a).unwrap().minus(&Mean::of(&b).unwrap());
+                    apart += usize::from(low > 0.0 || high < 0.0);
+                    let moves: Vec<f64> = a.iter().zip(&b).map(|(a, b)| a - b).collect();
+                    moved += usize::from(direction(&moves) != 0);
+                }
+                for wrong in [apart, moved] {
+                    let rate = wrong as f64 / RUNS as f64;
+                    assert!(rate < 0.07, "{shape:?} with {n}: {rate}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_direction_needs_more_than_answers_that_vary() {
+        let moves = |up: usize, down: usize, still: usize| {
+            let mut all = vec![1.0; up];
+            all.extend(vec![-1.0; down]);
+            all.extend(vec![0.0; still]);
+            direction(&all)
+        };
+        assert_eq!(moves(0, 0, 0), 0);
+        assert_eq!(moves(0, 0, 24), 0);
+        assert_eq!(moves(1, 0, 3), 0);
+        assert_eq!(moves(7, 6, 11), 0);
+        assert_eq!(moves(10, 1, 13), 1);
+        assert_eq!(moves(1, 10, 13), -1);
     }
 
     #[test]

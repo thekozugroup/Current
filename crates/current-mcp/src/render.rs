@@ -846,6 +846,7 @@ mod tests {
             clear: 13,
             unclear: 9,
             no_reply: 2,
+            not_reached: 0,
             in_doubt: true,
         };
         assert_eq!(

@@ -5,12 +5,12 @@ mod compare;
 mod stats;
 mod types;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 pub use compare::compare;
 pub use types::*;
 
-use self::stats::{mean, median, repeated_share, share, stdev};
+use self::stats::{direction, mean, median, newcombe, repeated_share, share, stdev};
 use crate::{
     model::{
         Action, Agent, AgentState, Answer, Band, Emotion, Outcome, OutcomeKind, Phase, Post,
@@ -51,9 +51,22 @@ pub(crate) fn enough(answered: usize, people: usize) -> bool {
     answered > 0 && answered * 2 >= people
 }
 
+/// Decimals of the answers and means on a scale. A whole step is little on a wide scale and
+/// everything on one from 0 to 1.
+pub(crate) fn decimals(min: f64, max: f64) -> u32 {
+    if max - min <= 2.0 { 2 } else { 1 }
+}
+
+/// Rounds a value on a scale with that many decimals.
+pub(crate) fn to_decimals(value: f64, decimals: u32) -> f64 {
+    round_to(value, i32::try_from(decimals).unwrap_or(4))
+}
+
 /// Lookups over a run's data.
 struct Index<'a> {
     data: &'a RunData,
+    /// Whether the run ended before it was done, so that some people were never asked.
+    stopped: bool,
     agents: HashMap<&'a str, &'a Agent>,
     baseline: HashMap<&'a str, &'a AgentState>,
     stability: HashMap<&'a str, &'a AgentState>,
@@ -67,9 +80,13 @@ struct Index<'a> {
 }
 
 impl<'a> Index<'a> {
-    fn new(data: &'a RunData) -> Self {
+    fn new(data: &'a RunData, status: SimulationStatus) -> Self {
         let mut index = Self {
             data,
+            stopped: matches!(
+                status,
+                SimulationStatus::Failed | SimulationStatus::Cancelled
+            ),
             agents: data.agents.iter().map(|a| (a.id.as_str(), a)).collect(),
             baseline: HashMap::new(),
             stability: HashMap::new(),
@@ -135,52 +152,104 @@ impl<'a> Index<'a> {
         usable(state, last && self.open.contains(state.agent_id.as_str()))
     }
 
-    /// What came back in a private poll. `clear` says whether someone's answer to the
-    /// question could be read. `None` when the poll was not taken. People a stopped run did
-    /// not get to were not asked.
-    fn polled(&self, stage: Stage, clear: impl Fn(&AgentState) -> bool) -> Option<Responses> {
+    /// What came back from everyone, or from one segment. `clear` says whether someone's
+    /// answer to the question could be read.
+    fn account(
+        &self,
+        segment: Option<&str>,
+        state: impl Fn(&str) -> Option<&'a AgentState>,
+        failed: &HashSet<&str>,
+        clear: impl Fn(&AgentState) -> bool,
+    ) -> Responses {
+        let mut found = Responses::default();
+        let people = (self.data.agents.iter())
+            .filter(|agent| segment.is_none() || agent.segment_id.as_deref() == segment);
+        for agent in people {
+            match state(&agent.id) {
+                Some(state) if clear(state) => found.clear += 1,
+                Some(_) => found.unclear += 1,
+                None if failed.contains(agent.id.as_str()) => found.no_reply += 1,
+                None => found.not_reached += u32::from(self.stopped),
+            }
+        }
+        found.asked = found.clear + found.missing();
+        found
+    }
+
+    /// What came back in a private poll. `None` when the poll was not taken.
+    fn polled(
+        &self,
+        stage: Stage,
+        segment: Option<&str>,
+        clear: impl Fn(&AgentState) -> bool,
+    ) -> Option<Responses> {
         let (states, phase) = match stage {
             Stage::Final => (&self.finals, Phase::Final),
             _ => (&self.baseline, Phase::Baseline),
         };
-        let failed = (self.data.issues.iter())
+        let failed: HashSet<&str> = (self.data.issues.iter())
             .filter(|issue| issue.phase == phase)
             .filter_map(|issue| issue.agent_id.as_deref())
             .collect();
-        let responses = responses(
-            states.values().copied(),
-            |id| states.contains_key(id),
-            &failed,
-            clear,
-        );
-        (responses.asked > 0).then_some(responses)
+        (!states.is_empty() || !failed.is_empty())
+            .then(|| self.account(segment, |id| states.get(id).copied(), &failed, clear))
     }
 
-    /// What is known of everyone's position at the end of a round, or with `u32::MAX` after
-    /// a discussion without a final poll.
-    fn known(&self, round: u32) -> Responses {
+    /// What is known of everyone at the end of a round, or with `u32::MAX` after a
+    /// discussion without a final poll.
+    fn known(
+        &self,
+        round: u32,
+        segment: Option<&str>,
+        clear: impl Fn(&AgentState) -> bool,
+    ) -> Responses {
         let failed = (self.data.issues.iter())
             .filter(|issue| matches!(issue.phase, Phase::Baseline | Phase::Rounds))
             .filter(|issue| issue.round.unwrap_or_default() <= round)
             .filter_map(|issue| issue.agent_id.as_deref())
             .collect();
-        responses(
-            self.round_views(round).into_iter(),
-            |id| self.at(id, round).is_some(),
-            &failed,
-            |state| state.stance.is_some(),
-        )
+        self.account(segment, |id| self.at(id, round), &failed, clear)
+    }
+
+    /// What came back on a question that polls and rounds both ask, at one moment.
+    fn moment(
+        &self,
+        (stage, round): (Stage, u32),
+        segment: Option<&str>,
+        clear: impl Fn(&AgentState) -> bool,
+    ) -> Responses {
+        match stage {
+            Stage::Round => self.known(round, segment, clear),
+            _ => self.polled(stage, segment, clear).unwrap_or_default(),
+        }
     }
 
     /// What came back on the statement at one moment, with the verdict on `bands`.
-    fn position(&self, stage: Stage, round: u32, bands: &Bands) -> Responses {
-        let counts = match stage {
-            Stage::Round => self.known(round),
-            _ => self
-                .polled(stage, |state| state.stance.is_some())
-                .unwrap_or_default(),
-        };
-        support_judged(counts, bands)
+    fn position(&self, at: (Stage, u32), segment: Option<&str>, bands: &Bands) -> Responses {
+        support_judged(
+            self.moment(at, segment, |state| state.stance.is_some()),
+            bands,
+        )
+    }
+
+    /// What came back on how people feel at one moment, with the verdict on `moods`.
+    fn mood(&self, at: (Stage, u32), segment: Option<&str>, moods: Option<&Moods>) -> Responses {
+        let gap = moods.map(|moods| moods.positive.count.abs_diff(moods.negative.count));
+        judged(
+            self.moment(at, segment, |state| state.sentiment.is_some()),
+            gap,
+        )
+    }
+
+    /// Whether there are final answers to the questions that only polls ask: the outcomes and
+    /// how sure people are. Rounds do not ask them. When a run stops before its final poll no
+    /// one has a final answer, and the first ones are not passed off as that.
+    fn measured(&self, source: FinalSource) -> bool {
+        match source {
+            FinalSource::Poll => true,
+            FinalSource::LastRound => false,
+            FinalSource::Baseline => self.data.config.rounds == 0 || !self.stopped,
+        }
     }
 
     fn final_views(&self) -> (FinalSource, Vec<View<'a>>) {
@@ -245,32 +314,25 @@ impl<'a> Index<'a> {
     }
 }
 
-fn responses<'a>(
-    states: impl Iterator<Item = &'a AgentState>,
-    replied: impl Fn(&str) -> bool,
-    failed: &HashSet<&str>,
-    clear: impl Fn(&AgentState) -> bool,
-) -> Responses {
-    let mut found = Responses {
-        no_reply: count(failed.iter().filter(|id| !replied(id)).count()),
-        ..Responses::default()
-    };
-    for state in states {
-        if clear(state) {
-            found.clear += 1;
-        } else {
-            found.unclear += 1;
-        }
+/// The moment that gives the result.
+fn moment_of(source: FinalSource) -> (Stage, u32) {
+    match source {
+        FinalSource::Poll => (Stage::Final, 0),
+        FinalSource::LastRound => (Stage::Round, u32::MAX),
+        FinalSource::Baseline => (Stage::Baseline, 0),
     }
-    found.asked = found.clear + found.missing();
-    found
+}
+
+/// Whether so many people are missing that a mean or a share cannot speak for the group.
+fn many(missing: u32, people: u32) -> bool {
+    missing > 0 && missing * 10 >= people
 }
 
 /// Whether the people without a clear answer could change how a question reads: a tenth of
-/// those asked, or as many as lie between the two counts that are compared.
+/// everyone, or as many as lie between the two counts that are compared.
 fn doubtful(responses: &Responses, gap: Option<u32>) -> bool {
-    let missing = responses.missing();
-    missing > 0 && (missing * 10 >= responses.asked || gap.is_some_and(|gap| missing >= gap))
+    let missing = responses.left_out();
+    many(missing, responses.people()) || (missing > 0 && gap.is_some_and(|gap| missing >= gap))
 }
 
 /// The counts with the verdict on them. Everything that asks whether a question is in
@@ -299,13 +361,49 @@ fn change(now: &Share, before: &Share) -> Option<f64> {
     Some(round_to(now.known()? - before.known()?, 4))
 }
 
+/// Whether a change since the first answers is more than answers that vary. `value` reads
+/// what changed from a state, from 0 to 1. Everyone is compared with themselves, once with
+/// the first answer and once with the repeated one: a change that depends on which of the
+/// two is taken is noise. `None` without a change or without repeated answers.
+fn beyond_noise(
+    index: &Index<'_>,
+    views: &[View<'_>],
+    change: Option<f64>,
+    in_doubt: bool,
+    value: impl Fn(&AgentState) -> Option<f64>,
+) -> Option<bool> {
+    let change = change?;
+    let since = |before: &HashMap<&str, &AgentState>| -> Vec<f64> {
+        views
+            .iter()
+            .filter_map(|view| {
+                let before = before.get(view.agent.id.as_str())?;
+                Some(value(view.state)? - value(before)?)
+            })
+            .collect()
+    };
+    let again = since(&index.stability);
+    if again.is_empty() {
+        return None;
+    }
+    let way = direction(&since(&index.baseline));
+    let same_way = way == direction(&again) && f64::from(way) * change > 0.0;
+    Some(same_way && !in_doubt)
+}
+
+/// 1 for someone who supports the statement, 0 for anyone else with a clear position.
+fn supports(state: &AgentState) -> Option<f64> {
+    let support = Band::of(state.stance?) == Band::Support;
+    Some(f64::from(u8::from(support)))
+}
+
 /// Computes every metric. `None` until the first answers are in.
 pub(crate) fn compute(
     simulation_id: &str,
     status: SimulationStatus,
     data: &RunData,
 ) -> Option<Results> {
-    let index = Index::new(data);
+    let index = Index::new(data, status);
     let (source, views) = index.final_views();
     if views.is_empty() {
         return None;
@@ -314,16 +412,24 @@ pub(crate) fn compute(
     let discussed = source != FinalSource::Baseline;
     let latest = bands(views.iter().map(|view| view.state));
     let baseline = bands(first.iter().map(|view| view.state));
-    let baseline_responses = index.position(Stage::Baseline, 0, &baseline);
-    let responses = match source {
-        FinalSource::Poll => index.position(Stage::Final, 0, &latest),
-        FinalSource::LastRound => index.position(Stage::Round, u32::MAX, &latest),
-        FinalSource::Baseline => baseline_responses,
-    };
+    let baseline_responses = index.position((Stage::Baseline, 0), None, &baseline);
+    let responses = index.position(moment_of(source), None, &latest);
+    let in_doubt = responses.in_doubt || (discussed && baseline_responses.in_doubt);
+    let measured = index.measured(source);
+    let polled: &[View<'_>] = if measured { &views } else { &[] };
     let answered = count(views.iter().filter(|view| index.tells(view.state)).count());
 
-    let segments = segments(&views, &first, data, discussed);
-    let minds_changed = discussed.then(|| minds_changed(&index, &views)).flatten();
+    let minds_changed = discussed
+        .then(|| minds_changed(&index, &views, in_doubt))
+        .flatten();
+    let support_change = change(&latest.support, &baseline.support).filter(|_| discussed);
+    let confidence_responses = measured
+        .then(|| {
+            let (stage, _) = moment_of(source);
+            index.polled(stage, None, |state| state.confidence.is_some())
+        })
+        .flatten()
+        .map(|counts| judged(counts, None));
     let states: Vec<&AgentState> = views.iter().map(|view| view.state).collect();
     let consensus = consensus(&states, responses.in_doubt);
     let mut results = Results {
@@ -334,7 +440,8 @@ pub(crate) fn compute(
         support: Support {
             latest,
             baseline,
-            change: change(&latest.support, &baseline.support).filter(|_| discussed),
+            change: support_change,
+            change_beyond_noise: beyond_noise(&index, &views, support_change, in_doubt, supports),
             responses,
             baseline_responses,
         },
@@ -343,15 +450,15 @@ pub(crate) fn compute(
             .config
             .outcomes
             .iter()
-            .map(|outcome| decision(&index, outcome, &views, &first, source))
+            .map(|outcome| decision(&index, outcome, polled, &first, source))
             .collect(),
-        sentiment: sentiment(&views, &first),
+        sentiment: sentiment(&index, &views, &first, source),
         consensus,
-        polarization: polarization(&latest, &views),
+        polarization: polarization(&latest, &views, responses.in_doubt),
         minds_changed,
         themes: themes(&index, &views),
-        segments,
-        voices: voices(&index, &views),
+        segments: segments(&index, &views, polled, &first, source),
+        voices: voices(&index, &views, responses.in_doubt),
         notable_posts: notable_posts(&index),
         engagement: engagement(data),
         reliability: Reliability {
@@ -360,7 +467,8 @@ pub(crate) fn compute(
             coverage: 0.0,
             failed_call_rate: 0.0,
             failed_poll_rate: failed_poll_rate(data),
-            mean_confidence: average(views.iter().filter_map(|v| v.state.confidence), 4),
+            mean_confidence: average(polled.iter().filter_map(|v| v.state.confidence), 4),
+            confidence_responses,
             baseline_spread: stdev(first.iter().filter_map(|v| v.state.stance))
                 .map(|spread| round_to(spread, 4)),
             repeated_posts: round_to(
@@ -409,6 +517,8 @@ pub(crate) fn headline(results: &Results) -> Headline {
         support: results.support.latest.support,
         support_responses: Some(results.support.responses),
         support_change: results.support.change,
+        support_change_beyond_noise: results.support.change_beyond_noise,
+        sentiment_responses: Some(results.sentiment.responses),
         sentiment: results.sentiment.mean,
         sentiment_label: results.sentiment.label.clone(),
         top_decision,
@@ -448,14 +558,18 @@ fn opinion(index: &Index<'_>) -> Vec<OpinionPoint> {
         let bands = bands(states.iter().copied());
         // Without a poll the last round is the result, with everything known by then.
         let ends = source == FinalSource::LastRound && round == index.last_round;
-        let known = if ends { u32::MAX } else { round };
+        let at = (stage, if ends { u32::MAX } else { round });
+        let responses = index.position(at, None, &bands);
+        let felt = moods(states.iter().copied());
         OpinionPoint {
             stage,
             round,
             label,
             bands,
             mean_sentiment: average(states.iter().filter_map(|s| s.sentiment), 4),
-            consensus: consensus(states, index.position(stage, known, &bands).in_doubt),
+            consensus: consensus(states, responses.in_doubt),
+            responses,
+            sentiment_responses: index.mood(at, None, felt.as_ref()),
             events: if stage == Stage::Round {
                 index
                     .data
@@ -546,17 +660,21 @@ fn decision(
     source: FinalSource,
 ) -> Decision {
     let discussed = source != FinalSource::Baseline;
-    // Rounds do not ask the outcomes, so without a poll no one has a final answer.
-    let measured = source != FinalSource::LastRound;
+    let measured = index.measured(source);
     // The poll that gives the result, and the first one.
+    let last = |segment: Option<&str>, clear: &dyn Fn(&AgentState) -> bool| {
+        measured
+            .then(|| index.polled(moment_of(source).0, segment, clear))
+            .flatten()
+    };
     let polls = |clear: &dyn Fn(&AgentState) -> bool| {
-        let first = index.polled(Stage::Baseline, clear);
-        let last = match source {
-            FinalSource::Poll => index.polled(Stage::Final, clear),
-            FinalSource::LastRound => None,
-            FinalSource::Baseline => first,
-        };
-        (last, first)
+        (
+            last(None, clear),
+            index.polled(Stage::Baseline, None, clear),
+        )
+    };
+    let doubts = |last: Option<Responses>, first: Option<Responses>| {
+        [last, first].into_iter().flatten().any(|r| r.in_doubt)
     };
     let outcome_id = outcome.id.clone();
     let prompt = outcome.prompt.clone();
@@ -565,9 +683,11 @@ fn decision(
         OutcomeKind::Choice => {
             let (now, before) = (tally(views, outcome), tally(first, outcome));
             let (total, first_total) = (now.iter().sum(), before.iter().sum());
-            let (responses, baseline_responses) = polls(&|state| chosen(state, outcome).is_some());
+            let clear = |state: &AgentState| chosen(state, outcome).is_some();
+            let (responses, baseline_responses) = polls(&clear);
             let responses = responses.map(|counts| judged(counts, lead(&now)));
             let baseline_responses = baseline_responses.map(|counts| judged(counts, lead(&before)));
+            let in_doubt = doubts(responses, baseline_responses);
             Decision::Choice {
                 outcome_id,
                 prompt,
@@ -578,13 +698,21 @@ fn decision(
                     .map(|(option, (now, before))| {
                         let latest = measured.then(|| share(*now, total));
                         let baseline = share(*before, first_total);
+                        let change = latest
+                            .filter(|_| discussed)
+                            .and_then(|latest| change(&latest, &baseline));
+                        let chose = |state: &AgentState| {
+                            let same = chosen(state, outcome)? == option;
+                            Some(f64::from(u8::from(same)))
+                        };
                         OptionResult {
                             option: option.clone(),
                             latest,
                             baseline,
-                            change: latest
-                                .filter(|_| discussed)
-                                .and_then(|latest| change(&latest, &baseline)),
+                            change,
+                            change_beyond_noise: beyond_noise(
+                                index, views, change, in_doubt, chose,
+                            ),
                         }
                     })
                     .collect(),
@@ -598,6 +726,8 @@ fn decision(
                         SegmentAnswer {
                             segment_id: segment.id.clone(),
                             segment_name: segment.name.clone(),
+                            responses: last(Some(&segment.id), &clear)
+                                .map(|found| judged(found, lead(&counts))),
                             total: count(counts.iter().sum()),
                             counts: counts.into_iter().map(count).collect(),
                             mean: None,
@@ -617,25 +747,42 @@ fn decision(
                     .collect()
             };
             let (now, before) = (values(views), values(first));
-            let average = |values: &[f64]| average(values.iter().copied(), 2);
-            let (responses, baseline_responses) = polls(&|state| rated(state, outcome).is_some());
+            let decimals = decimals(min, max);
+            let exact = |values: &[f64]| mean(values.iter().copied());
+            let shown = |value: f64| to_decimals(value, decimals);
+            let clear = |state: &AgentState| rated(state, outcome).is_some();
+            let (responses, baseline_responses) = polls(&clear);
             let [responses, baseline_responses] =
                 [responses, baseline_responses].map(|counts| counts.map(|c| judged(c, None)));
+            let change = match (exact(&now), exact(&before)) {
+                (Some(now), Some(before)) if discussed => Some(shown(now - before)),
+                _ => None,
+            };
+            let place = |state: &AgentState| {
+                (max > min).then_some((rated(state, outcome)? - min) / (max - min))
+            };
             Decision::Scale {
                 outcome_id,
                 prompt,
                 min,
                 max,
+                decimals,
                 min_label: outcome.min_label.clone(),
                 max_label: outcome.max_label.clone(),
                 answered: count(now.len()),
-                mean: average(&now),
-                median: median(&now),
-                baseline_mean: average(&before),
-                change: match (average(&now), average(&before)) {
-                    (Some(now), Some(before)) if discussed => Some(round_to(now - before, 2)),
-                    _ => None,
-                },
+                mean: exact(&now).map(shown),
+                median: median(&now).map(shown),
+                exact_mean: exact(&now).map(|mean| round_to(mean, 4)),
+                spread: stdev(now.iter().copied()).map(|spread| round_to(spread, 4)),
+                baseline_mean: exact(&before).map(shown),
+                change,
+                change_beyond_noise: beyond_noise(
+                    index,
+                    views,
+                    change,
+                    doubts(responses, baseline_responses),
+                    place,
+                ),
                 distribution: histogram(&now, min, max),
                 segments: config
                     .population
@@ -646,9 +793,11 @@ fn decision(
                         SegmentAnswer {
                             segment_id: segment.id.clone(),
                             segment_name: segment.name.clone(),
+                            responses: last(Some(&segment.id), &clear)
+                                .map(|found| judged(found, None)),
                             total: count(values.len()),
                             counts: Vec::new(),
-                            mean: average(&values),
+                            mean: exact(&values).map(shown),
                         }
                     })
                     .collect(),
@@ -689,7 +838,7 @@ fn decision(
             // Answers to an open question are shown even when the poll that asked it failed.
             let first = index.data.config.rounds == 0;
             let asked = if first { Stage::Baseline } else { Stage::Final };
-            let responses = index.polled(asked, |state| {
+            let responses = index.polled(asked, None, |state| {
                 (index.data.open_answers.iter())
                     .any(|a| a.outcome_id == outcome.id && a.agent_id == state.agent_id)
             });
@@ -718,9 +867,11 @@ fn decision(
     }
 }
 
-/// One column per whole number for short whole-number scales, otherwise ten equal ones.
+/// One column per whole number for short whole-number scales, otherwise ten equal ones. A
+/// scale with two decimals, such as 0 to 1, always gets ten.
 fn histogram(values: &[f64], min: f64, max: f64) -> Vec<Bin> {
-    let whole = min.fract() == 0.0 && max.fract() == 0.0 && max - min <= 20.0;
+    let whole =
+        min.fract() == 0.0 && max.fract() == 0.0 && max - min <= 20.0 && decimals(min, max) == 1;
     let bins = if whole { (max - min) as usize + 1 } else { 10 };
     let width = (max - min) / 10.0;
     let mut counts = vec![0u32; bins];
@@ -728,7 +879,8 @@ fn histogram(values: &[f64], min: f64, max: f64) -> Vec<Bin> {
         let at = if whole {
             (value - min).round()
         } else {
-            ((value - min) / width).floor()
+            // 0.6 / 0.2 is a little less than 3.
+            ((value - min) / width + 1e-9).floor()
         };
         if let Some(count) = counts.get_mut((at.max(0.0) as usize).min(bins - 1)) {
             *count += 1;
@@ -764,8 +916,8 @@ pub(crate) fn sentiment_label(value: f64) -> &'static str {
 }
 
 /// People by mood. `None` when no one said how they feel.
-fn moods(views: &[View<'_>]) -> Option<Moods> {
-    let felt: Vec<f64> = views.iter().filter_map(|v| v.state.sentiment).collect();
+fn moods<'a>(states: impl Iterator<Item = &'a AgentState>) -> Option<Moods> {
+    let felt: Vec<f64> = states.filter_map(|state| state.sentiment).collect();
     let of = |labels: [&str; 2]| {
         let in_it = felt
             .iter()
@@ -779,47 +931,74 @@ fn moods(views: &[View<'_>]) -> Option<Moods> {
     })
 }
 
-fn sentiment(views: &[View<'_>], first: &[View<'_>]) -> Sentiment {
-    let latest = moods(views);
-    let mood = |views: &[View<'_>]| average(views.iter().filter_map(|v| v.state.sentiment), 4);
-    let now = mood(views);
+fn sentiment(
+    index: &Index<'_>,
+    views: &[View<'_>],
+    first: &[View<'_>],
+    source: FinalSource,
+) -> Sentiment {
+    let of = |views: &[View<'_>]| moods(views.iter().map(|view| view.state));
+    let (latest, baseline) = (of(views), of(first));
+    let exact = |views: &[View<'_>]| mean(views.iter().filter_map(|v| v.state.sentiment));
+    let (now, before) = (exact(views), exact(first));
+    let change = match (now, before) {
+        (Some(now), Some(before)) if source != FinalSource::Baseline => Some(now - before),
+        _ => None,
+    };
+    let at = moment_of(source);
+    let responses = index.mood(at, None, latest.as_ref());
+    let baseline_responses = index.mood((Stage::Baseline, 0), None, baseline.as_ref());
     let known: Vec<Emotion> = views.iter().filter_map(|v| v.state.emotion).collect();
+    let felt = Emotion::ALL.map(|emotion| known.iter().filter(|felt| **felt == emotion).count());
+    let mean = now.map(|mean| round_to(mean, 4));
     Sentiment {
-        mean: now,
-        baseline_mean: mood(first),
-        label: now.map(|mean| sentiment_label(mean).to_owned()),
+        mean,
+        baseline_mean: before.map(|mean| round_to(mean, 4)),
+        label: mean.map(|mean| sentiment_label(mean).to_owned()),
         positive: latest.map(|moods| moods.positive),
         neutral: latest.map(|moods| moods.neutral),
         negative: latest.map(|moods| moods.negative),
-        baseline: moods(first),
+        baseline,
+        change_beyond_noise: beyond_noise(
+            index,
+            views,
+            change,
+            responses.in_doubt || baseline_responses.in_doubt,
+            |state| state.sentiment.map(|felt| f64::midpoint(felt, 1.0)),
+        ),
+        responses,
+        baseline_responses,
         emotions: Emotion::ALL
             .into_iter()
-            .map(|emotion| EmotionShare {
+            .zip(felt)
+            .map(|(emotion, people)| EmotionShare {
                 emotion,
-                share: share(
-                    known.iter().filter(|felt| **felt == emotion).count(),
-                    known.len(),
-                ),
+                share: share(people, known.len()),
             })
             .collect(),
+        emotion_responses: judged(
+            index.moment(at, None, |state| state.emotion.is_some()),
+            lead(&felt),
+        ),
     }
 }
 
 /// A score without anyone behind it.
-fn no_score() -> Score {
+fn no_score(in_doubt: bool) -> Score {
     Score {
         score: None,
         label: "No clear answers".to_owned(),
         note: None,
+        in_doubt,
     }
 }
 
-/// `doubtful` says that people without a clear position could change the picture. Then the
+/// `in_doubt` says that people without a clear position could change the picture. Then the
 /// agreement of the others says nothing about how the model writes.
-fn consensus(states: &[&AgentState], doubtful: bool) -> Score {
+fn consensus(states: &[&AgentState], in_doubt: bool) -> Score {
     let stances: Vec<f64> = states.iter().filter_map(|state| state.stance).collect();
     let Some(spread) = stdev(stances.iter().copied()) else {
-        return no_score();
+        return no_score(in_doubt);
     };
     let score = (1.0 - spread).clamp(0.0, 1.0);
     let label = match score {
@@ -834,17 +1013,18 @@ fn consensus(states: &[&AgentState], doubtful: bool) -> Score {
         note: if stances.len() < 2 {
             Some("One person always agrees with themselves.".to_owned())
         } else {
-            (score >= 0.8 && !doubtful).then(|| {
+            (score >= 0.8 && !in_doubt).then(|| {
                 "Agreement this high can come from one model writing every answer.".to_owned()
             })
         },
+        in_doubt,
     }
 }
 
 /// `2 x supporters x opponents x distance between their mean stances`.
-fn polarization(bands: &Bands, views: &[View<'_>]) -> Score {
+fn polarization(bands: &Bands, views: &[View<'_>], in_doubt: bool) -> Score {
     if bands.support.total == 0 {
-        return no_score();
+        return no_score(in_doubt);
     }
     let camp = |band| {
         mean(
@@ -872,11 +1052,12 @@ fn polarization(bands: &Bands, views: &[View<'_>]) -> Score {
         score: Some(round_to(score, 4)),
         label: label.to_owned(),
         note: None,
+        in_doubt,
     }
 }
 
 /// `None` when no one took a clear position both times.
-fn minds_changed(index: &Index<'_>, views: &[View<'_>]) -> Option<MindsChanged> {
+fn minds_changed(index: &Index<'_>, views: &[View<'_>], in_doubt: bool) -> Option<MindsChanged> {
     const BANDS: [Band; 3] = [Band::Support, Band::Neutral, Band::Oppose];
     let pairs: Vec<(Band, Band)> = views
         .iter()
@@ -899,26 +1080,48 @@ fn minds_changed(index: &Index<'_>, views: &[View<'_>]) -> Option<MindsChanged> 
         .collect();
     let noise =
         (!retest.is_empty()).then(|| share(retest.iter().filter(|c| **c).count(), retest.len()));
-    let detectable = noise.map(|noise| changed.share > noise.share);
-    let note = match (detectable, noise) {
-        (Some(false), _) => {
-            "Discussion had no detectable effect: views changed no more than when the same question was asked twice."
+    let over_noise = noise.map(|noise| {
+        let pair = |share: Share| (f64::from(share.count), f64::from(share.total));
+        let exact = |share: Share| f64::from(share.count) / f64::from(share.total);
+        let (low, high) = newcombe(pair(changed), pair(noise));
+        Difference {
+            delta: round_to(exact(changed) - exact(noise), 4),
+            low: round_to(low, 4),
+            high: round_to(high, 4),
+        }
+    });
+    let larger = over_noise.map(|difference| difference.low > 0.0);
+    let detectable = larger.map(|larger| larger && !in_doubt);
+    let note = match (noise, larger) {
+        _ if changed.count == 0 => "No views changed.".to_owned(),
+        (Some(_), Some(true)) if in_doubt => {
+            "Too many people gave no clear position to say whether the discussion changed views."
                 .to_owned()
         }
-        (Some(true), Some(noise)) if noise.count == 0 => format!(
-            "Asking the same question twice changed none of {} views, so this change is more than the model varying its answers.",
-            noise.total
-        ),
-        (Some(true), Some(noise)) => format!(
-            "Asking the same question twice changed {} of {} views, so part of this change is noise.",
-            noise.count, noise.total
-        ),
-        _ => "First answers were not all asked twice, so some of this change may be noise.".to_owned(),
+        (Some(noise), Some(larger)) => {
+            let changed = match noise.count {
+                0 => "none".to_owned(),
+                count => count.to_string(),
+            };
+            let verdict = if larger {
+                "is larger than that"
+            } else {
+                "cannot be told apart from that"
+            };
+            format!(
+                "Asking the same question twice changed {changed} of {} views. The change after the discussion {verdict}.",
+                noise.total
+            )
+        }
+        _ => "First answers were not all asked twice, so some of this change may be noise."
+            .to_owned(),
     };
     Some(MindsChanged {
         changed,
         noise,
+        over_noise,
         detectable,
+        in_doubt,
         flows: BANDS
             .into_iter()
             .flat_map(|from| BANDS.map(|to| (from, to)))
@@ -955,13 +1158,15 @@ fn themes(index: &Index<'_>, views: &[View<'_>]) -> Themes {
             if posts.is_empty() {
                 return None;
             }
-            let authors: HashSet<&str> = posts.iter().map(|p| p.agent_id.as_str()).collect();
-            let lean = average(authors.iter().filter_map(|id| stances.get(id).copied()), 4);
-            let moods = posts.iter().filter_map(|post| {
-                let state = index.at(&post.agent_id, post.round)?;
-                state.sentiment
-            });
-            let sentiment = average(moods, 4);
+            // In a fixed order, because the last digit of a sum depends on it.
+            let authors: BTreeSet<&str> = posts.iter().map(|p| p.agent_id.as_str()).collect();
+            let leans: Vec<f64> = (authors.iter())
+                .filter_map(|id| stances.get(id).copied())
+                .collect();
+            let moods: Vec<f64> = (posts.iter())
+                .filter_map(|post| index.at(&post.agent_id, post.round)?.sentiment)
+                .collect();
+            let few = |known: usize, all: usize| many(count(all - known), count(all));
             let total = posts.len();
             // Most engaged first, then the fuller post, then the earlier one.
             posts.sort_by(|a, b| {
@@ -984,8 +1189,10 @@ fn themes(index: &Index<'_>, views: &[View<'_>]) -> Themes {
                 summary: theme.summary.clone(),
                 authors: share(authors.len(), writers.len()),
                 posts: count(total),
-                lean,
-                sentiment,
+                lean: average(leans.iter().copied(), 4),
+                lean_in_doubt: few(leans.len(), authors.len()),
+                sentiment: average(moods.iter().copied(), 4),
+                sentiment_in_doubt: few(moods.len(), total),
                 quotes,
             })
         })
@@ -1003,12 +1210,17 @@ fn themes(index: &Index<'_>, views: &[View<'_>]) -> Themes {
     }
 }
 
+/// `polled` are the views of the poll that gives the result, or none without one.
 fn segments(
+    index: &Index<'_>,
     views: &[View<'_>],
+    polled: &[View<'_>],
     first: &[View<'_>],
-    data: &RunData,
-    discussed: bool,
+    source: FinalSource,
 ) -> Vec<SegmentResult> {
+    let data = index.data;
+    let discussed = source != FinalSource::Baseline;
+    let at = moment_of(source);
     let choice = data
         .config
         .outcomes
@@ -1022,15 +1234,30 @@ fn segments(
             let members = in_segment(views, &segment.id);
             let now = bands(members.iter().map(|view| view.state));
             let before = bands(in_segment(first, &segment.id).iter().map(|view| view.state));
+            let id = Some(segment.id.as_str());
+            let responses = index.position(at, id, &now);
+            let first_responses = index.position((Stage::Baseline, 0), id, &before);
+            let in_doubt = responses.in_doubt || first_responses.in_doubt;
+            let support_change = change(&now.support, &before.support).filter(|_| discussed);
+            let felt = moods(members.iter().map(|view| view.state));
             SegmentResult {
                 id: segment.id.clone(),
                 name: segment.name.clone(),
                 size: count(members.len()),
                 bands: now,
-                support_change: change(&now.support, &before.support).filter(|_| discussed),
+                support_change,
+                support_change_beyond_noise: beyond_noise(
+                    index,
+                    &members,
+                    support_change,
+                    in_doubt,
+                    supports,
+                ),
+                responses,
+                sentiment_responses: index.mood(at, id, felt.as_ref()),
                 sentiment: average(members.iter().filter_map(|v| v.state.sentiment), 4),
                 top_decision: choice.and_then(|outcome| {
-                    let counts = tally(&members, outcome);
+                    let counts = tally(&in_segment(polled, &segment.id), outcome);
                     let top = leader(&counts)?;
                     Some(TopDecision {
                         outcome_id: outcome.id.clone(),
@@ -1089,7 +1316,7 @@ pub(crate) fn received(data: &RunData) -> HashMap<&str, Received> {
     totals
 }
 
-fn voices(index: &Index<'_>, views: &[View<'_>]) -> Voices {
+fn voices(index: &Index<'_>, views: &[View<'_>], in_doubt: bool) -> Voices {
     let mut per_agent: HashMap<&str, Received> = HashMap::new();
     for (post, got) in received(index.data) {
         if let Some(post) = index.posts.get(post) {
@@ -1134,15 +1361,19 @@ fn voices(index: &Index<'_>, views: &[View<'_>]) -> Voices {
         .filter(|post| post.round > 0)
         .map(|post| post.agent_id.as_str())
         .collect();
-    let spoke = views
-        .iter()
-        .filter(|view| posters.contains(view.agent.id.as_str()));
-    let posters = bands(spoke.map(|view| view.state)).support;
+    let spoke: Vec<&AgentState> = (views.iter())
+        .filter(|view| posters.contains(view.agent.id.as_str()))
+        .map(|view| view.state)
+        .collect();
+    let posters = bands(spoke.iter().copied()).support;
+    let silent = count(spoke.len()) - posters.total;
+    let in_doubt = in_doubt || many(silent, count(spoke.len()));
     let everyone = bands(views.iter().map(|view| view.state)).support;
     let gap = change(&posters, &everyone).map(|gap| VoiceGap {
         posters,
         everyone,
         gap,
+        in_doubt,
     });
     Voices { top, gap }
 }
@@ -1325,19 +1556,35 @@ impl Asked {
     }
 }
 
+/// Whether a warning means that the whole result should not be used.
+fn unusable(kind: WarningKind) -> bool {
+    matches!(kind, WarningKind::CopiedExample | WarningKind::LowCoverage)
+}
+
 /// Warnings for each question whose reading the people without a clear answer could change.
 fn missing_answers(results: &Results) -> Vec<Warning> {
     let warning = |message: String, id: Option<&String>| Warning {
         kind: WarningKind::MissingAnswers,
         message,
         outcome_id: id.cloned(),
+        unusable: false,
     };
     let some = |responses: &Responses, question: &str, left_out: &str| {
-        format!(
-            "{} of {} people gave no clear answer {question} They are left out of the {left_out}.",
-            responses.missing(),
-            responses.asked
-        )
+        let who = match (responses.missing(), responses.not_reached) {
+            (0, late) => format!(
+                "The run ended before {late} of {} people gave an answer {question}",
+                responses.people()
+            ),
+            (missing, 0) => format!(
+                "{missing} of {} people gave no clear answer {question}",
+                responses.asked
+            ),
+            (missing, late) => format!(
+                "{missing} of {} people gave no clear answer {question} The run ended before {late} more were asked.",
+                responses.asked
+            ),
+        };
+        format!("{who} They are left out of the {left_out}.")
     };
     const SHARES: &str = "shares, so the real split may differ";
     const MEAN: &str = "mean, so the real one may differ";
@@ -1388,7 +1635,45 @@ fn missing_answers(results: &Results) -> Vec<Warning> {
             found.push(warning(message, Some(id)));
         }
     }
+    found.extend(missing_moods(results));
     found
+}
+
+/// One warning for how people feel, their emotion and their confidence.
+fn missing_moods(results: &Results) -> Option<Warning> {
+    let asked = [
+        ("mood", Some(results.sentiment.responses)),
+        ("emotion", Some(results.sentiment.emotion_responses)),
+        ("confidence", results.reliability.confidence_responses),
+    ];
+    let doubted: Vec<(&str, Responses)> = (asked.into_iter())
+        .filter_map(|(name, responses)| Some((name, responses?)))
+        .filter(|(_, responses)| responses.in_doubt)
+        .collect();
+    let names: Vec<&str> = doubted.iter().map(|(name, _)| *name).collect();
+    let (last, others) = names.split_last()?;
+    let names = match others {
+        [] => (*last).to_owned(),
+        others => format!("{} or {last}", others.join(", ")),
+    };
+    let most = doubted.iter().map(|(_, responses)| responses);
+    let most = most.max_by_key(|responses| responses.left_out())?;
+    let message = if doubted.iter().all(|(_, responses)| responses.clear == 0) {
+        format!("Nobody gave a clear answer on their {names}, so there are no numbers for it.")
+    } else {
+        let up_to = if others.is_empty() { "" } else { "Up to " };
+        format!(
+            "{up_to}{} of {} people gave no clear answer on their {names}. They are left out of those numbers.",
+            most.left_out(),
+            most.people()
+        )
+    };
+    Some(Warning {
+        kind: WarningKind::MissingMood,
+        message,
+        outcome_id: None,
+        unusable: false,
+    })
 }
 
 fn finish_reliability(results: &mut Results, asked: &Asked) {
@@ -1400,6 +1685,7 @@ fn finish_reliability(results: &mut Results, asked: &Asked) {
             kind,
             message,
             outcome_id: None,
+            unusable: unusable(kind),
         });
     };
     let r = &mut results.reliability;
@@ -1445,7 +1731,7 @@ fn finish_reliability(results: &mut Results, asked: &Asked) {
                     r.planned
                 ),
                 _ => format!(
-                    "Only {} of {} people are behind the final numbers.",
+                    "Only {} of {} people are behind the final numbers. Do not use this result.",
                     r.answered, r.planned
                 ),
             },
@@ -1529,11 +1815,12 @@ fn finish_reliability(results: &mut Results, asked: &Asked) {
     if results
         .minds_changed
         .as_ref()
-        .is_some_and(|minds| minds.detectable == Some(false))
+        .is_some_and(|minds| minds.detectable == Some(false) && minds.changed.count > 0)
     {
         warn(
             WarningKind::WithinNoise,
-            "Discussion moved views no more than asking the same question twice did.".to_owned(),
+            "The change in views cannot be told apart from the model varying its answers."
+                .to_owned(),
         );
     }
     if results.status == SimulationStatus::Completed {
@@ -1555,10 +1842,9 @@ fn finish_reliability(results: &mut Results, asked: &Asked) {
         }
     }
     // After what makes the whole result doubtful, before the rest.
-    let whole = [WarningKind::Incomplete, WarningKind::CopiedExample];
     let at = warnings
         .iter()
-        .take_while(|warning| whole.contains(&warning.kind))
+        .take_while(|warning| warning.kind == WarningKind::Incomplete || warning.unusable)
         .count();
     warnings.splice(at..at, missing);
     results.reliability.warnings = warnings;

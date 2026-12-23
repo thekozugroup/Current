@@ -88,7 +88,7 @@ async fn compare_never_calls_different_setups_the_same() {
         same["note"]
             .as_str()
             .unwrap()
-            .contains("The setups are the same")
+            .contains("The setups and seeds are the same")
     );
     assert_eq!(same["seeds"], json!({"a": 7, "b": 7}));
 

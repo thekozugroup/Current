@@ -340,6 +340,62 @@ async fn cancelling_keeps_what_was_collected() {
     assert_eq!(results["engagement"]["posts"], 12);
 }
 
+/// Stopping inside round 1 leaves the first answers of everyone the round did not reach. They
+/// are not the final result.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_stopped_in_its_first_round_has_no_final_answers() {
+    let lab = Lab::new("openai", Fault::None, 300).await;
+    let mut config = lab.config();
+    config["concurrency"] = json!(1);
+    config["activeShare"] = json!(1.0);
+    config["stabilityCheck"] = json!(false);
+    let id = lab.create(config).await;
+    lab.call("simulations/run", json!({"id": id})).await;
+    loop {
+        let state = lab.call("simulations/progress", json!({"id": id})).await;
+        assert_eq!(state["status"], "running", "{state}");
+        let progress = &state["progress"];
+        if progress["phase"] == "rounds" && progress["stepDone"].as_u64() >= Some(1) {
+            assert_eq!(progress["round"], 0, "{state}");
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    lab.call("simulations/cancel", json!({"id": id})).await;
+    assert_eq!(lab.wait(&id).await["status"], "cancelled");
+    let results = lab.call("simulations/results", json!({"id": id})).await;
+    assert_eq!(results["finalSource"], "lastRound");
+    let (mut choices, mut scales) = (0, 0);
+    for decision in results["decisions"].as_array().unwrap() {
+        match decision["kind"].as_str().unwrap() {
+            "choice" => {
+                choices += 1;
+                assert_eq!(decision["top"], Value::Null);
+                for option in decision["options"].as_array().unwrap() {
+                    assert_eq!(option["latest"], Value::Null);
+                }
+                assert_ne!(decision["options"][0]["baseline"]["total"], 0);
+            }
+            "scale" => {
+                scales += 1;
+                for field in ["mean", "median", "change", "spread"] {
+                    assert_eq!(decision[field], Value::Null, "{decision}");
+                }
+                assert_eq!(decision["answered"], 0);
+                assert_ne!(decision["baselineMean"], Value::Null);
+            }
+            _ => continue,
+        }
+        for segment in decision["segments"].as_array().unwrap() {
+            assert_eq!(segment["total"], 0, "{decision}");
+        }
+    }
+    assert!(choices > 0 && scales > 0, "{results}");
+    for segment in results["segments"].as_array().unwrap() {
+        assert_eq!(segment["topDecision"], Value::Null);
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn another_process_can_follow_and_stop_a_run() {
     let lab = Lab::new("openai", Fault::None, 60).await;

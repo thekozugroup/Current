@@ -45,10 +45,14 @@ pub struct Responses {
     pub unclear: u32,
     /// Those without a reply, or with one that could not be read at all.
     pub no_reply: u32,
-    /// Whether the people without a clear answer could change how the result reads: they
-    /// are at least a tenth of those asked, or at least as many as lie between the first
-    /// and the second option, for the statement between support and oppose. True exactly
-    /// when the poll that gives the result has a `missingAnswers` warning for the question.
+    /// People of this run who were not asked, because it stopped first. Not part of `asked`.
+    #[serde(default)]
+    pub not_reached: u32,
+    /// Whether the people without a clear answer could change how the result reads: with
+    /// those not reached, they are at least a tenth of everyone, or at least as many as lie
+    /// between the first and the second option, for the statement between support and oppose.
+    /// In the poll that gives the result, a question in doubt has a `missingAnswers` warning,
+    /// and mood, emotion or confidence in doubt a `missingMood` one.
     pub in_doubt: bool,
 }
 
@@ -56,6 +60,16 @@ impl Responses {
     /// People without a clear answer.
     pub fn missing(&self) -> u32 {
         self.unclear + self.no_reply
+    }
+
+    /// Everyone who is not behind the result: [`Self::missing`] and those not reached.
+    pub fn left_out(&self) -> u32 {
+        self.missing() + self.not_reached
+    }
+
+    /// Everyone who could have been behind the result.
+    pub fn people(&self) -> u32 {
+        self.asked + self.not_reached
     }
 }
 
@@ -106,6 +120,11 @@ pub struct Support {
     /// Change in the support share, for example 0.12 for 12 points more. Null without
     /// a discussion, or when no one gave a clear answer at the start or at the end.
     pub change: Option<f64>,
+    /// Whether the change is more than answers that vary when a question is asked twice:
+    /// measured on the same people, it has to go the same way from the first answers and from
+    /// the repeated ones, each beyond what their number allows for. False when either poll is
+    /// in doubt. Null when first answers were not asked twice, or without a change.
+    pub change_beyond_noise: Option<bool>,
     /// How many of the people asked are behind `latest`. After a discussion without a
     /// final poll, someone counts as clear when they ever took a clear position.
     pub responses: Responses,
@@ -127,6 +146,11 @@ pub struct OpinionPoint {
     pub bands: Bands,
     /// Mean sentiment, -1 to 1. Null when no one gave a clear one.
     pub mean_sentiment: Option<f64>,
+    /// How many people are behind `bands`, and so behind `consensus`. In a round, someone
+    /// counts as clear when they ever took a clear position.
+    pub responses: Responses,
+    /// The same for `mean_sentiment`.
+    pub sentiment_responses: Responses,
     /// Whether people agree with each other at this point. The last point has the same
     /// values as `consensus` of the results.
     pub consensus: Score,
@@ -149,6 +173,11 @@ pub struct OptionResult {
     /// Difference. Null without a discussion or a final share, or when no one gave a clear
     /// answer on one side.
     pub change: Option<f64>,
+    /// Whether the change is more than answers that vary when a question is asked twice:
+    /// measured on the same people, it has to go the same way from the first answers and from
+    /// the repeated ones, each beyond what their number allows for. False when either poll is
+    /// in doubt. Null when first answers were not asked twice, or without a change.
+    pub change_beyond_noise: Option<bool>,
 }
 
 /// How one segment answered an outcome.
@@ -166,6 +195,9 @@ pub struct SegmentAnswer {
     pub counts: Vec<u32>,
     /// For a `scale`: mean value. Null for a `choice` or when no one answered.
     pub mean: Option<f64>,
+    /// How many people of the segment are behind these numbers. Null when no poll that asks
+    /// this gives the result.
+    pub responses: Option<Responses>,
 }
 
 /// Column of a histogram.
@@ -247,6 +279,9 @@ pub enum Decision {
         min: f64,
         /// Highest possible value.
         max: f64,
+        /// Decimals of every answer, mean and change on this scale: 2 when the range is 2 or
+        /// less, otherwise 1. A change that rounds to 0 is none.
+        decimals: u32,
         /// What the lowest value means.
         min_label: Option<String>,
         /// What the highest value means.
@@ -257,10 +292,20 @@ pub enum Decision {
         mean: Option<f64>,
         /// Final median. Null when no one answered or there was no final poll.
         median: Option<f64>,
+        /// Final mean with four decimals, for calculations. Null like `mean`.
+        exact_mean: Option<f64>,
+        /// How far the final answers are apart: their standard deviation. Null like `mean`.
+        spread: Option<f64>,
         /// First mean. Null when no one answered.
         baseline_mean: Option<f64>,
-        /// Difference between the means. Null without a discussion or a final mean.
+        /// Difference between the means, rounded once. Null without a discussion or a final
+        /// mean.
         change: Option<f64>,
+        /// Whether the change is more than answers that vary when a question is asked twice:
+        /// measured on the same people, it has to go the same way from the first answers and from
+        /// the repeated ones, each beyond what their number allows for. False when either poll is
+        /// in doubt. Null when first answers were not asked twice, or without a change.
+        change_beyond_noise: Option<bool>,
         /// Final answers by value.
         distribution: Vec<Bin>,
         /// By segment. Empty without segments.
@@ -335,8 +380,19 @@ pub struct Sentiment {
     pub negative: Option<Share>,
     /// The same three for the first answers. Null when no one gave a clear one.
     pub baseline: Option<Moods>,
+    /// Whether the change of the mean since the first answers is more than answers that vary,
+    /// see [`Support::change_beyond_noise`].
+    pub change_beyond_noise: Option<bool>,
+    /// How many people are behind the mean and the shares, like [`Support::responses`]. The
+    /// gap that counts is the one between positive and negative.
+    pub responses: Responses,
+    /// The same for the first answers.
+    pub baseline_responses: Responses,
     /// All eight emotions, from most positive to most negative.
     pub emotions: Vec<EmotionShare>,
+    /// How many people are behind the emotions. The gap that counts is the one between the
+    /// first and the second.
+    pub emotion_responses: Responses,
 }
 
 /// A 0 to 1 score with words.
@@ -349,6 +405,9 @@ pub struct Score {
     pub label: String,
     /// How to read it, when it needs care.
     pub note: Option<String>,
+    /// Whether people without a clear position could change it, see
+    /// [`Responses::in_doubt`].
+    pub in_doubt: bool,
 }
 
 /// Agents who went from one band to another. Includes those who stayed.
@@ -363,6 +422,18 @@ pub struct Flow {
     pub count: u32,
 }
 
+/// A difference with its 95% interval.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Difference {
+    /// The difference.
+    pub delta: f64,
+    /// Lower end of the interval.
+    pub low: f64,
+    /// Upper end of the interval.
+    pub high: f64,
+}
+
 /// Whether discussion changed views.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -372,8 +443,16 @@ pub struct MindsChanged {
     /// Agents whose band differed when the first question was simply asked twice.
     /// Null when first answers were not asked twice.
     pub noise: Option<Share>,
-    /// Whether the change is larger than the noise. Null when noise is unknown.
+    /// `changed - noise` with its interval (Newcombe's hybrid score interval). Null when
+    /// noise is unknown.
+    pub over_noise: Option<Difference>,
+    /// Whether the change is larger than the noise: the interval of `over_noise` is above 0
+    /// and the result is not `in_doubt`. False also means that the two cannot be told apart.
+    /// Null when noise is unknown.
     pub detectable: Option<bool>,
+    /// Whether people without a clear position, at the start or at the end, could change
+    /// this.
+    pub in_doubt: bool,
     /// Movement between bands. Always nine entries.
     pub flows: Vec<Flow>,
     /// One sentence on how to read it.
@@ -397,9 +476,13 @@ pub struct ThemeResult {
     /// Mean stance of those authors. Shows whether it is a reason for or against. Null
     /// when none of them has a final view.
     pub lean: Option<f64>,
+    /// Whether at least a tenth of those authors have no clear stance.
+    pub lean_in_doubt: bool,
     /// Mean sentiment of its posts, from the authors' mood when they wrote. Null when none
     /// of them gave a clear one.
     pub sentiment: Option<f64>,
+    /// Whether at least a tenth of the posts have no clear mood behind them.
+    pub sentiment_in_doubt: bool,
     /// Up to three posts, from different people.
     pub quotes: Vec<Quote>,
 }
@@ -441,9 +524,16 @@ pub struct SegmentResult {
     /// Change in support. Null without a discussion, or when no one in the segment gave a
     /// clear answer at the start or at the end.
     pub support_change: Option<f64>,
+    /// Whether that is more than answers that vary, see [`Support::change_beyond_noise`].
+    pub support_change_beyond_noise: Option<bool>,
+    /// How many people of the segment are behind `bands`.
+    pub responses: Responses,
     /// Final mean sentiment. Null when no one gave a clear answer.
     pub sentiment: Option<f64>,
-    /// Most chosen option of the first `choice` outcome.
+    /// How many people of the segment are behind `sentiment`.
+    pub sentiment_responses: Responses,
+    /// Most chosen option of the first `choice` outcome. Null without a final poll. Who is
+    /// behind it is in `segments` of that outcome.
     pub top_decision: Option<TopDecision>,
     /// Fewer than 10 people: show counts, not percentages.
     pub counts_only: bool,
@@ -485,6 +575,8 @@ pub struct VoiceGap {
     pub everyone: Share,
     /// Difference. Positive when the conversation sounded more supportive than people were.
     pub gap: f64,
+    /// Whether people without a clear position could change either side.
+    pub in_doubt: bool,
 }
 
 /// Most engaged voices. Measures engagement, not persuasion.
@@ -596,6 +688,8 @@ pub enum WarningKind {
     FailedCalls,
     /// People without a clear answer could change how one question reads.
     MissingAnswers,
+    /// The same for how people feel, their emotion or their confidence.
+    MissingMood,
     /// The run stopped early, or too few people answered the final poll.
     Incomplete,
     /// Parts of many answers stayed missing or unclear after asking twice.
@@ -616,6 +710,10 @@ pub struct Warning {
     pub message: String,
     /// The outcome it is about. Null for the statement and for the run as a whole.
     pub outcome_id: Option<String>,
+    /// Whether the whole result should not be used: the model copied the example, or fewer
+    /// than 80% of the people are behind it. Say it above the numbers. A comparison calls no
+    /// difference clear when a side has such a warning.
+    pub unusable: bool,
 }
 
 /// How much weight the run can bear.
@@ -636,8 +734,11 @@ pub struct Reliability {
     /// final poll, or the first answers without a discussion. Null when that poll was not
     /// taken.
     pub failed_poll_rate: Option<f64>,
-    /// Mean confidence in the final answers that state one, 0 to 1. Null when none does.
+    /// Mean confidence in the final answers that state one, 0 to 1. Null when none does, and
+    /// after a discussion without a final poll, because rounds do not ask for it.
     pub mean_confidence: Option<f64>,
+    /// How many people are behind `mean_confidence`. Null when no poll gives the result.
+    pub confidence_responses: Option<Responses>,
     /// Spread of the first answers (standard deviation of stance, 0 to 1). Null when no one
     /// took a clear position.
     pub baseline_spread: Option<f64>,
@@ -716,8 +817,14 @@ pub struct Headline {
     pub support_responses: Option<Responses>,
     /// Change since the first answers. Null without a discussion or without clear answers.
     pub support_change: Option<f64>,
+    /// See [`Support::change_beyond_noise`]. Null also in runs from before this was stored.
+    #[serde(default)]
+    pub support_change_beyond_noise: Option<bool>,
     /// Mean sentiment. Null when no one gave a clear answer.
     pub sentiment: Option<f64>,
+    /// How many people are behind `sentiment`. Null in runs from before this was stored.
+    #[serde(default)]
+    pub sentiment_responses: Option<Responses>,
     /// Sentiment in words. Null without a mean.
     pub sentiment_label: Option<String>,
     /// Most chosen option of the first `choice` outcome.
@@ -774,7 +881,9 @@ pub struct ShareDelta {
     pub low: Option<f64>,
     /// Upper end of the interval.
     pub high: Option<f64>,
-    /// Whether the interval leaves out zero. Never true when `inDoubt` is on either side.
+    /// Whether the interval leaves out zero. Never true when `inDoubt` is on either side or
+    /// a side is unusable. It covers chance among the people of the two runs. Whole runs
+    /// vary too.
     pub clear: bool,
 }
 
@@ -814,6 +923,79 @@ pub struct DecisionDelta {
     pub caveat: Option<ComparisonCaveat>,
 }
 
+/// A `scale` both simulations asked with the same ends: `b - a` of the means, with a 95%
+/// interval.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ScaleDelta {
+    /// The question.
+    pub prompt: String,
+    /// Lowest possible value.
+    pub min: f64,
+    /// Highest possible value.
+    pub max: f64,
+    /// Decimals of every number here except the interval, which has one more.
+    pub decimals: u32,
+    /// Mean in the first simulation. Null when no one gave a clear answer.
+    pub a: Option<f64>,
+    /// Mean in the second simulation.
+    pub b: Option<f64>,
+    /// `b - a`, rounded once. Null when a side has no mean, like the interval.
+    pub delta: Option<f64>,
+    /// Lower end of the interval.
+    pub low: Option<f64>,
+    /// Upper end of the interval.
+    pub high: Option<f64>,
+    /// See [`ShareDelta::clear`].
+    pub clear: bool,
+    /// How many of the people asked are behind each side.
+    pub responses: ResponsesPair,
+    /// Why this difference needs care, as in [`DecisionDelta::caveat`].
+    pub caveat: Option<ComparisonCaveat>,
+}
+
+/// Why a question is not compared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum NotComparedReason {
+    /// Answers in free text have no difference to calculate.
+    Open,
+    /// Only the first simulation asks it.
+    OnlyInFirst,
+    /// Only the second simulation asks it.
+    OnlyInSecond,
+    /// One asks it as a choice, the other as a scale or in free text.
+    DifferentKind,
+    /// The scales have different ends.
+    DifferentScale,
+    /// Some options are in one simulation only. The others are compared.
+    DifferentOptions,
+    /// A side has no final poll that asked it.
+    NoFinalPoll,
+}
+
+/// A question, or a part of it, that a comparison leaves out.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct NotCompared {
+    /// The question.
+    pub prompt: String,
+    /// Why.
+    pub reason: NotComparedReason,
+    /// The same as a sentence for a person.
+    pub message: String,
+}
+
+/// Something that holds for either side of a comparison.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SidePair {
+    /// The first simulation.
+    pub a: bool,
+    /// The second simulation.
+    pub b: bool,
+}
+
 /// Random seeds of two simulations. Null when one was not started.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -837,7 +1019,8 @@ pub struct Comparison {
     /// Other parts of the setup that differ, for example `Model`. When this is not
     /// empty, the difference cannot be put down to the factors alone.
     pub other_differences: Vec<String>,
-    /// Seeds. Two runs normally have different ones, so that is not a difference in setup.
+    /// Seeds. A duplicate keeps the seed of its original, simulations made one by one have
+    /// different ones. Neither is a difference in setup.
     pub seeds: SeedPair,
     /// Difference in support.
     pub support: ShareDelta,
@@ -848,6 +1031,18 @@ pub struct Comparison {
     pub caveat: Option<ComparisonCaveat>,
     /// Difference in each shared `choice` that both final polls answered.
     pub decisions: Vec<DecisionDelta>,
+    /// Difference in each shared `scale` that both final polls asked.
+    pub scales: Vec<ScaleDelta>,
+    /// What is not in `decisions` or `scales`, and why.
+    pub not_compared: Vec<NotCompared>,
+    /// Which sides have a warning that makes their result unusable, see
+    /// [`Warning::unusable`]. No difference is called clear then.
+    pub unusable: SidePair,
+    /// How many differences have an interval: support, every option and every scale.
+    pub differences: u32,
+    /// What `clear` leaves open: that whole runs vary too, and that some of many
+    /// differences look clear by chance. Null when nothing is clear. `note` ends with it.
+    pub chance_note: Option<String>,
     /// One sentence on how to read it.
     pub note: String,
 }

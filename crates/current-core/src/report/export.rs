@@ -22,12 +22,16 @@ pub(crate) fn share(share: &Share) -> String {
 }
 
 /// A change since the first answers. Without a discussion there is nothing to compare, and
-/// without clear answers on one side there is no change either.
-fn points(change: Option<f64>, source: FinalSource) -> String {
+/// without clear answers on one side there is no change either. `beyond_noise` is false when
+/// answers that only vary could explain it.
+fn points(change: Option<f64>, beyond_noise: Option<bool>, source: FinalSource) -> String {
     match change.map(|change| (change * 100.0).round()) {
         None if source == FinalSource::Baseline => "no discussion".to_owned(),
         None => "no answers".to_owned(),
         Some(0.0) => "no change".to_owned(),
+        Some(points) if beyond_noise == Some(false) => {
+            format!("{points:+.0} points (may be noise)")
+        }
         Some(points) => format!("{points:+.0} points"),
     }
 }
@@ -54,11 +58,15 @@ fn interval(share: &Share) -> String {
 /// Who is behind a result, in words.
 pub(crate) fn counts(responses: &Responses) -> String {
     format!(
-        "{} asked, {} clear, {} unclear, {} without a reply{}",
+        "{} asked, {} clear, {} unclear, {} without a reply{}{}",
         responses.asked,
         responses.clear,
         responses.unclear,
         responses.no_reply,
+        match responses.not_reached {
+            0 => String::new(),
+            late => format!(", {late} not asked before the run ended"),
+        },
         if responses.in_doubt && responses.clear == 0 {
             ", so there is no result"
         } else if responses.in_doubt {
@@ -154,7 +162,11 @@ pub(crate) fn markdown(simulation: &Simulation, results: &Results) -> String {
     let _ = writeln!(
         out,
         "| Change in support | {} | |",
-        points(results.support.change, results.final_source)
+        points(
+            results.support.change,
+            results.support.change_beyond_noise,
+            results.final_source
+        )
     );
     let _ = writeln!(
         out,
@@ -455,7 +467,7 @@ fn decision(out: &mut String, decision: &Decision, source: FinalSource) {
                         .map_or_else(|| "No final poll".to_owned(), of),
                     option.latest.as_ref().map(interval).unwrap_or_default(),
                     if option.latest.is_some() {
-                        points(option.change, source)
+                        points(option.change, option.change_beyond_noise, source)
                     } else {
                         String::new()
                     }
@@ -470,10 +482,18 @@ fn decision(out: &mut String, decision: &Decision, source: FinalSource) {
             mean,
             median,
             baseline_mean,
+            change,
+            change_beyond_noise,
             responses,
             baseline_responses,
             ..
         } => {
+            let noise = match change {
+                Some(change) if *change != 0.0 && *change_beyond_noise == Some(false) => {
+                    " The change may be noise."
+                }
+                _ => "",
+            };
             let show = |value: &Option<f64>| {
                 value.map_or_else(|| "no answers".to_owned(), |value| value.to_string())
             };
@@ -487,7 +507,7 @@ fn decision(out: &mut String, decision: &Decision, source: FinalSource) {
             } else {
                 let _ = writeln!(
                     out,
-                    "### {}\n\nOn a scale from {min} to {max}: mean {}, median {}, first mean {}.",
+                    "### {}\n\nOn a scale from {min} to {max}: mean {}, median {}, first mean {}.{noise}",
                     one_line(prompt),
                     show(mean),
                     show(median),
@@ -572,4 +592,36 @@ pub(crate) fn file_name(simulation: &Simulation, extension: &str) -> String {
         slug.join("-")
     };
     format!("{slug}.{extension}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_change_says_when_it_may_be_noise() {
+        let text = |change, beyond| points(change, beyond, FinalSource::Poll);
+        assert_eq!(text(Some(0.14), Some(false)), "+14 points (may be noise)");
+        assert_eq!(text(Some(0.14), Some(true)), "+14 points");
+        assert_eq!(text(Some(0.14), None), "+14 points");
+        assert_eq!(text(Some(0.0), Some(false)), "no change");
+    }
+
+    #[test]
+    fn people_who_were_not_asked_are_named() {
+        let mut behind = Responses {
+            asked: 14,
+            clear: 14,
+            ..Responses::default()
+        };
+        assert_eq!(
+            counts(&behind),
+            "14 asked, 14 clear, 0 unclear, 0 without a reply"
+        );
+        (behind.not_reached, behind.in_doubt) = (10, true);
+        assert_eq!(
+            counts(&behind),
+            "14 asked, 14 clear, 0 unclear, 0 without a reply, 10 not asked before the run ended, so the result is in doubt"
+        );
+    }
 }

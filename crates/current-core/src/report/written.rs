@@ -58,6 +58,14 @@ fn quotes(results: &Results) -> Vec<Quote> {
     quotes
 }
 
+/// Said after a change that answers which only vary could explain.
+fn may_be_noise(change: Option<f64>, beyond_noise: Option<bool>) -> &'static str {
+    match (change, beyond_noise) {
+        (Some(change), Some(false)) if change != 0.0 => ", may be noise",
+        _ => "",
+    }
+}
+
 /// The numbers in words, for the model.
 fn digest(proposition: &str, r: &Results) -> String {
     let mut text = String::new();
@@ -84,11 +92,11 @@ fn digest(proposition: &str, r: &Results) -> String {
         positions(&r.support.latest, ["support", "are neutral", "oppose"])
     );
     // Only where it matters, so that a full poll does not cost words.
-    let behind = |responses: &metrics::Responses| match responses.missing() {
+    let behind = |responses: &metrics::Responses| match responses.left_out() {
         0 => String::new(),
         _ => format!(" People behind this: {}.", counts(responses)),
     };
-    if r.support.responses.missing() > 0 {
+    if r.support.responses.left_out() > 0 {
         let _ = writeln!(text, "{}", behind(&r.support.responses).trim_start());
     }
     if r.final_source != FinalSource::Baseline {
@@ -112,6 +120,9 @@ fn digest(proposition: &str, r: &Results) -> String {
             }
             before = &point.bands.support;
         }
+    }
+    if !may_be_noise(r.support.change, r.support.change_beyond_noise).is_empty() {
+        let _ = writeln!(text, "The change in support since the start may be noise.");
     }
     let _ = writeln!(
         text,
@@ -148,10 +159,11 @@ fn digest(proposition: &str, r: &Results) -> String {
                     .iter()
                     .filter_map(|o| {
                         Some(format!(
-                            "{} {} (first {})",
+                            "{} {} (first {}{})",
                             quoted(&o.option, 200),
                             of(o.latest.as_ref()?),
-                            of(&o.baseline)
+                            of(&o.baseline),
+                            may_be_noise(o.change, o.change_beyond_noise)
                         ))
                     })
                     .collect();
@@ -171,14 +183,17 @@ fn digest(proposition: &str, r: &Results) -> String {
                 max,
                 mean: Some(mean),
                 baseline_mean,
+                change,
+                change_beyond_noise,
                 responses,
                 ..
             } => {
                 let _ = writeln!(
                     text,
-                    "Asked {} from {min} to {max}: mean {mean}, first {}.{}",
+                    "Asked {} from {min} to {max}: mean {mean}, first {}{}.{}",
                     quoted(prompt, 1000),
                     baseline_mean.map_or_else(|| "unknown".to_owned(), |mean| mean.to_string()),
+                    may_be_noise(*change, *change_beyond_noise),
                     responses.as_ref().map(behind).unwrap_or_default()
                 );
             }
@@ -336,6 +351,19 @@ fn read(value: &Value, quotes: &[Quote]) -> Result<Report, String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_model_is_told_which_changes_may_be_noise() {
+        assert_eq!(may_be_noise(Some(0.1), Some(false)), ", may be noise");
+        for (change, beyond) in [
+            (Some(0.1), Some(true)),
+            (Some(0.1), None),
+            (Some(0.0), Some(false)),
+            (None, None),
+        ] {
+            assert_eq!(may_be_noise(change, beyond), "");
+        }
+    }
 
     #[test]
     fn evidence_must_point_at_real_posts() {
