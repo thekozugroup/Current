@@ -6,9 +6,11 @@ import { mount, Storage } from "nsh";
 import { Window } from "nsh/desktop";
 import { useTransport } from "../src/api/client";
 import { type News, useNative } from "../src/api/native";
+import type { Simulation, SimulationStatus } from "../src/api/types";
 import { App } from "../src/shell/App";
 import { titleBarOptions } from "../src/shell/window";
 import { fakeCore, type Scenario } from "./fake-core";
+import { type Runs, withLibrary } from "./fake-library";
 
 /** What a test asks for. The size counts with `--target`, where the window does not follow the test's own. */
 export interface Setting extends Scenario {
@@ -17,29 +19,39 @@ export interface Setting extends Scenario {
   mcpServer?: string | null;
   /** The app runs as its Flatpak. */
   flatpak?: boolean;
+  /** The system tells its text size, or not as macOS. Without it, as the platform does. */
+  tellsTextSize?: boolean;
   /** What each of these routes fails with, one message for each time, before it answers. */
   failing?: Record<string, string[]>;
   /** How every run that is going ends, from this reading of the simulations on. */
   ending?: { at: number; status: "completed" | "failed" };
+  /** Whose the runs are that go on, and which do not stop in time. */
+  runs?: Runs;
+  /** What simulations of a status say instead of what the fake core says. */
+  instead?: { [S in SimulationStatus]?: Partial<Pick<Simulation, "error" | "usage">> };
 }
 
 const text = await Storage.getItem("test.setting");
-const { size, failing = {}, ending, mcpServer = null, flatpak = false, ...scenario } = JSON.parse(text ?? "{}") as Setting;
+const { size, failing = {}, ending, instead, runs, tellsTextSize, mcpServer = null, flatpak = false, ...scenario } = JSON.parse(text ?? "{}") as Setting;
 const saved: string[] = [];
 const told: News[] = [];
 const core = fakeCore(scenario);
+/** An answer of the core with what the test wants said `instead`. */
+const corrected = (answer: string): string =>
+  JSON.stringify(JSON.parse(answer), (_, value) => (typeof value?.status === "string" ? { ...value, ...instead?.[value.status as SimulationStatus] } : value));
 /** How often the app asked for each route. */
 const asked: Record<string, number> = {};
-useTransport((route, body) => {
+useTransport(withLibrary((route, body) => {
   asked[route] = (asked[route] ?? 0) + 1;
   void Storage.setItem("test.asked", JSON.stringify(asked));
   const message = failing[route]?.shift();
   if (message) return Promise.reject(new Error(JSON.stringify({ code: "internal", message, fields: [], remoteText: null })));
-  const answer = core(route, body);
+  const answer = instead ? core(route, body).then(corrected) : core(route, body);
   if (route !== "simulations/list" || !ending || asked[route]! < ending.at) return answer;
   return answer.then((list) => list.replaceAll('"status":"running"', `"status":"${ending.status}"`));
-});
+}, runs));
 useNative({
+  ...(tellsTextSize === undefined ? {} : { tellsTextSize: () => tellsTextSize }),
   mcpServerPath: async () => mcpServer,
   inFlatpak: async () => flatpak,
   saveTextFile: async ({ fileName }) => {

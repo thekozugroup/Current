@@ -1,6 +1,7 @@
 import { platform, resource, View } from "nsh";
 import { normalizeError, request } from "../../api/client";
 import { showInFileManager } from "../../api/native";
+import { TextSizeSetting } from "../../shell/TextSizeSetting";
 import { reportError } from "../../state/library";
 import { appearance, setAppearance, type Appearance } from "../../state/preferences";
 import { openSample } from "../../state/router";
@@ -26,6 +27,7 @@ export function GeneralSettings() {
       <SettingRow label="Appearance">
         <SegmentedControl label="Appearance" options={appearances} value={appearance.get()} onChange={setAppearance} />
       </SettingRow>
+      <TextSizeSetting />
       <SettingRow label="Data folder" hint={info()?.dataDir ?? ""}>
         <View class="flex-row gap-2">
           <CopyButton text={info()?.dataDir ?? ""} label="Copy path" />

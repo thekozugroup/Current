@@ -1,4 +1,4 @@
-import { cleanup, context, signal, Text, type TextLayoutLine } from "nsh";
+import { cleanup, context, inputModality, signal, Text, untracked, type TextLayoutLine } from "nsh";
 import { focusRing } from "./styles";
 import { Tooltip } from "./tooltip";
 
@@ -28,13 +28,24 @@ export function isCut({ text, bounds, capHeight }: TextLayoutLine): boolean {
   return textWidth(text, size) > width * 1.06;
 }
 
+/** Whether the keyboard brought the focus to a control, and the handlers for the control that find it out. */
+function createFocused() {
+  const focused = signal(false);
+  return {
+    focused: (): boolean => focused(),
+    onFocusIn: (): void => focused.set(untracked(inputModality) === "keyboard"),
+    onFocusOut: (): void => focused.set(false),
+  };
+}
+
 /** What a control does with the texts inside it that were cut. `null` says that this one no longer is. */
 type Report = (key: object, text: string | null) => void;
 const Holder = context<Report | null>(null);
 
 /**
  * For a control with `Cut` inside: the keyboard rests on the control, not on a text in it, so the control tells what
- * was cut. Put `Provider` around its content and `<Tooltip label={texts()} />` on it while `texts()` is not empty.
+ * was cut. Put `Provider` around its content, and `tooltip={cuts.tooltip()}`, `onFocusIn={cuts.onFocusIn}` and
+ * `onFocusOut={cuts.onFocusOut}` on it.
  */
 export function createCuts() {
   const cuts = signal<ReadonlyMap<object, string>>(new Map());
@@ -45,7 +56,16 @@ export function createCuts() {
     else next.set(key, text);
     cuts.set(next);
   };
-  return { Provider: Holder.Provider, report, texts: (): string => [...cuts().values()].join("\n") };
+  const texts = (): string => [...cuts().values()].join("\n");
+  const { focused, onFocusIn, onFocusOut } = createFocused();
+  return {
+    Provider: Holder.Provider,
+    report,
+    texts,
+    tooltip: () => (texts() ? <Tooltip label={texts()} focused={focused()} /> : undefined),
+    onFocusIn,
+    onFocusOut,
+  };
 }
 
 /**
@@ -68,6 +88,7 @@ export function Cut(props: {
   const cut = signal(false);
   const report = Holder();
   const key = {};
+  const { focused, onFocusIn, onFocusOut } = createFocused();
   cleanup(() => report?.(key, null));
   return (
     <Text
@@ -80,7 +101,9 @@ export function Cut(props: {
         ...(props.middle ? { textOverflow: "ellipsis-middle" as const } : {}),
         ...(props.grow ? { flexGrow: props.grow, flexBasis: 0 } : {}),
       }}
-      tooltip={cut() && !report ? <Tooltip label={props.children} placement="top" /> : undefined}
+      tooltip={cut() && !report ? <Tooltip label={props.children} placement="top" focused={focused()} /> : undefined}
+      onFocusIn={onFocusIn}
+      onFocusOut={onFocusOut}
       onTextLayout={({ lines }) => {
         const last = lines.at(-1);
         cut.set(last !== undefined && isCut(last));

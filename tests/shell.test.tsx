@@ -149,12 +149,12 @@ describe("the shell", () => {
 
     await app.press("id:page-menu");
     await choose(app, "role:menuitem[Duplicate]");
-    await app.waitFor("role:header[Pedestrian harbour copy]");
+    await app.waitFor("role:header[Copy of Pedestrian harbour]");
 
     await app.press("id:page-menu");
     await choose(app, "role:menuitem[Delete…]");
     await app.press("role:button[Delete simulation]");
-    await app.waitFor(row("Pedestrian harbour copy"), { state: "gone" });
+    await app.waitFor(row("Copy of Pedestrian harbour"), { state: "gone" });
     expect(app.shows("role:header[City transit]")).toBe(true);
   });
 

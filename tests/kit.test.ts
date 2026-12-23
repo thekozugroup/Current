@@ -35,8 +35,8 @@ describe("the accent", () => {
   }
 });
 
-const controls = (fontScale: number, colorScheme: "light" | "dark" = "light"): Promise<App> =>
-  open("./Controls.tsx", { platform: "linux", width: 1500, height: 900, fontScale, colorScheme });
+const controls = (fontScale: number, colorScheme: "light" | "dark" = "light", platform: "linux" | "macos" = "linux"): Promise<App> =>
+  open("./Controls.tsx", { platform, width: 1500, height: 900, fontScale, colorScheme });
 
 describe("the controls", () => {
   test("grow with the system's text size", async () => {
@@ -64,13 +64,17 @@ describe("the controls", () => {
     }
   });
 
-  test("show the text they cut to the keyboard as well", async () => {
-    const app = await controls(1.3);
-    const whole = () => app.count("text:Raise the monthly plan to $49 for everyone");
-    const before = whole();
-    for (let steps = 0; whole() === before && steps < 40; steps += 1) await app.keyboard.press("tab");
-    expect(whole()).toBe(before + 1);
-  });
+  for (const platform of ["linux", "macos"] as const) {
+    test(`show the text they cut to the keyboard as well on ${platform}`, async () => {
+      const app = await controls(1.3, "light", platform);
+      const whole = () => app.count("text:Raise the monthly plan to $49 for everyone");
+      const before = whole();
+      for (let steps = 0; whole() === before && steps < 40; steps += 1) await app.keyboard.press("tab");
+      expect(whole()).toBe(before + 1);
+      await app.keyboard.press("shift+tab");
+      await app.waitUntil(() => whole() === before);
+    });
+  }
 
   test("say how far a run is", async () => {
     const app = await controls(1);

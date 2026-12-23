@@ -133,7 +133,7 @@ describe("the search", () => {
     for (let nth = 0; nth < 8; nth += 1) {
       await app.press(row("Close Harbour Street to cars"));
       await app.keyboard.press("mod+d");
-      await app.waitUntil(() => app.count("role:treeitem[/copy$/]") === nth + 1);
+      await app.waitUntil(() => app.count("role:treeitem[/^Copy /]") === nth + 1);
     }
     await app.keyboard.press("mod+k");
     await app.waitFor("role:option");
@@ -161,17 +161,18 @@ describe("the shortcuts", () => {
   test("act on the simulation on screen, and only where they apply", async () => {
     const app = await library();
     await app.keyboard.press("mod+d");
-    expect(app.count("role:treeitem[/copy$/]")).toBe(0);
+    expect(app.count("role:treeitem[/^Copy /]")).toBe(0);
     await app.press(row("Close Harbour Street to cars"));
     await app.keyboard.press("mod+2");
     expect(app.accessibility("role:tab[Simulation]")?.selected).toBe(true);
     await app.keyboard.press("mod+1");
     expect(app.accessibility("role:tab[Overview]")?.selected).toBe(true);
     await app.keyboard.press("mod+d");
-    await app.waitFor(row("Close Harbour Street to cars copy"));
+    await app.waitFor(row("Copy of Close Harbour Street to cars"));
 
     await app.press(row("Remove the free tier"));
     await app.keyboard.press("mod+.");
+    await app.press("id:stop-run-action");
     await app.waitUntil(() => app.count("label:Stopped") === 2);
     await app.keyboard.press("mod+r");
     await app.waitFor("text:Run “Remove the free tier” again?");

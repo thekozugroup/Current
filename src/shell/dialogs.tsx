@@ -1,5 +1,7 @@
 import { computed, signal } from "nsh";
+import { request } from "../api/client";
 import type { SimulationSummary, Space } from "../api/types";
+import { holdsResults } from "../pages/setup/draft";
 import {
   createSpace,
   deleteSimulation,
@@ -10,7 +12,7 @@ import {
   simulationsIn,
 } from "../state/library";
 import { currentSimulation, navigate, openSpace, selectedSpace } from "../state/router";
-import { runSimulation } from "../state/simulation-actions";
+import { runSimulation, stopSimulation } from "../state/simulation-actions";
 import { counted, Dialog, Input } from "../ui";
 import { RunCost } from "./RunCost";
 
@@ -22,6 +24,7 @@ type Naming =
 type Removal = { kind: "space"; space: Space } | { kind: "simulation"; simulation: SimulationSummary };
 
 const rerun = signal<SimulationSummary | null>(null);
+const stopping = signal<string | null>(null);
 const naming = signal<Naming | null>(null);
 const removal = signal<Removal | null>(null);
 const draft = signal("");
@@ -56,9 +59,17 @@ export function askToDeleteSimulation(simulation: SimulationSummary): void {
 }
 
 /** Runs a simulation. When an earlier run left results, asks first, as they are deleted. */
-export function askToRun(simulation: SimulationSummary): void {
-  if (simulation.status === "draft") void runSimulation(simulation.id);
-  else rerun.set(simulation);
+export async function askToRun(simulation: SimulationSummary): Promise<void> {
+  // The lists do not say what a run used. Asking is the safe way when that cannot be read.
+  const deletes =
+    simulation.status !== "draft" && (await request("simulations/get", { id: simulation.id }).then(holdsResults, () => true));
+  if (deletes) rerun.set(simulation);
+  else await runSimulation(simulation.id);
+}
+
+/** Asks before a run is stopped, as it cannot go on afterwards. */
+export function askToStop({ id }: Pick<SimulationSummary, "id">): void {
+  stopping.set(id);
 }
 
 const namingCopy: Record<Naming["kind"], { title: string; label: string; action: string }> = {
@@ -171,6 +182,21 @@ export function ShellDialogs() {
       >
         <If when={asked()?.id}>{(id) => <RunCost simulationId={id()} />}</If>
       </Dialog>
+      <Dialog
+        testID="stop-run"
+        open={stopping() !== null}
+        onClose={() => stopping.set(null)}
+        title="Stop this run?"
+        message="It cannot be continued. What was collected is kept."
+        cautious
+        cancel="Keep running"
+        action="Stop"
+        onAction={() => {
+          const id = stopping();
+          stopping.set(null);
+          if (id !== null) void stopSimulation(id);
+        }}
+      />
     </>
   );
 }

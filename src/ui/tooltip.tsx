@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { platform, signal, Text, View } from "nsh";
 import { Tooltip as BaseTooltip } from "nsh/base";
 import { Keycap } from "./keycap";
 import { quick } from "./styles";
@@ -10,9 +10,14 @@ export function Tooltip(props: {
   note?: string;
   shortcut?: string;
   placement?: "top" | "bottom" | "left" | "right";
+  /** Whether the keyboard focus is on the control. macOS opens no tooltip for it by itself, the other systems do. */
+  focused?: boolean;
 }) {
+  const pointed = signal(false);
   return (
     <BaseTooltip
+      open={platform.os === "macos" ? pointed() || props.focused === true : undefined}
+      onOpenChange={({ open }) => pointed.set(open)}
       placement={props.placement ?? "bottom"}
       offset={6}
       margin={8}

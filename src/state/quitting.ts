@@ -27,42 +27,51 @@ export function guardQuit(guard: QuitGuard): () => void {
 /** The simulations that are running. */
 export const running = computed<SimulationSummary[]>(() => simulations().filter((one) => one.status === "running"));
 
-/** How long the app waits for its runs to end once it was told to quit, and how often it looks, in milliseconds. */
-const LONGEST_STOP = 3_000;
-const LOOK_AGAIN = 100;
-
-/**
- * Stops every run and waits until each has kept what it collected. An endpoint that takes its time holds the app up
- * for `LONGEST_STOP` at most: the next launch finds such a run and marks it as stopped.
- */
-export async function stopEveryRun(): Promise<void> {
-  const stops = untracked(running).map(({ id }) => request("simulations/cancel", { id }));
-  await Promise.allSettled(stops);
-  const patience = Date.now() + LONGEST_STOP;
-  while (Date.now() < patience) {
-    const left = await request("simulations/list").catch(() => []);
-    if (!left.some((one) => one.status === "running")) return;
-    await new Promise((resume) => setTimeout(resume, LOOK_AGAIN));
-  }
+/** What the person is asked about the runs that end with the app, and how far that is. */
+interface Question {
+  way: WayOut;
+  /** Ids of the simulations it is about. */
+  runs: readonly string[];
+  /** `late`: these runs were stopped and have not kept their end in time. */
+  step: "asking" | "stopping" | "late";
 }
 
-const question = signal<WayOut | null>(null);
+const question = signal<Question | null>(null);
 /** The question whether to quit while something is running, or `null`. */
-export const quitQuestion = (): WayOut | null => question();
-/** Settles that question. */
-export function answerQuit(how: "go" | "stay"): void {
-  const way = question();
+export const quitQuestion = (): Question | null => question();
+
+/** Settles the question. To go on stops the runs first, and asks once more about any that do not end in time. */
+export async function answerQuit(how: "go" | "stay"): Promise<void> {
+  const asked = untracked(question);
+  if (asked === null || asked.step === "stopping") return;
+  const { way, runs, step } = asked;
+  if (how === "go" && step === "asking") {
+    question.set({ way, runs, step: "stopping" });
+    const late = await request("app/runs/stop").then(({ stillRunning }) => stillRunning, () => runs);
+    if (late.length > 0) return void question.set({ way, runs: late, step: "late" });
+  }
   question.set(null);
-  way?.[how]();
+  way[how]();
+}
+
+/** The runs that end with the app. Those of the MCP server go on without it. */
+async function ownRuns(): Promise<readonly string[]> {
+  const going = untracked(running).map(({ id }) => id);
+  if (going.length === 0) return going;
+  // Asking about too many runs is safer than losing one.
+  return request("app/info").then(({ ownRuns: own }) => own ?? going, () => going);
 }
 
 /** The runs are asked about last, as a guard's own answer may start one. */
-function leave(finish: () => void, stay: () => void, asked: readonly QuitGuard[] = []): void {
+async function leave(finish: () => void, stay: () => void, asked: readonly QuitGuard[] = []): Promise<void> {
   const next = untracked(guards).find((guard) => !asked.includes(guard) && guard.holds());
-  if (next) return next.ask({ go: () => leave(finish, stay, [...asked, next]), stay });
-  if (untracked(running).length === 0) return finish();
+  if (next) return next.ask({ go: () => void leave(finish, stay, [...asked, next]), stay });
+  const runs = await ownRuns();
+  if (runs.length === 0) return finish();
+  // While the question is on screen, asking to quit again changes nothing.
+  if (untracked(question) !== null) return;
   // A run belongs to the app, not to its window. Without the app there is nothing left to do it.
-  question.set({ go: () => void stopEveryRun().then(() => Application.quit()), stay });
+  question.set({ way: { go: () => Application.quit(), stay }, runs, step: "asking" });
 }
 
 /** Asks before the window closes or the app quits while something would be lost. Belongs to the window's component. */
@@ -70,12 +79,16 @@ export function watchQuitting(): void {
   const window = currentWindow();
   const holds = computed(() => running().length > 0 || guards().some((guard) => guard.holds()));
   cleanup(window.on("closePress", () => {
-    if (untracked(holds)) leave(() => window.close(), () => {});
+    if (untracked(holds)) void leave(() => window.close(), () => {});
+  }));
+  // Logging out and shutting down ask nothing and leave the app a moment. It is enough for most runs to keep their end.
+  cleanup(Application.on("quit", () => {
+    if (untracked(running).length > 0) void request("app/runs/stop").catch(() => {});
   }));
   effect(() => {
     const ask = holds();
     window.set({ closeOnPress: !ask });
     if (!ask) return;
-    cleanup(Application.on("quitRequest", () => leave(() => Application.quit(), () => Application.cancelQuitRequest())));
+    cleanup(Application.on("quitRequest", () => void leave(() => Application.quit(), () => Application.cancelQuitRequest())));
   });
 }

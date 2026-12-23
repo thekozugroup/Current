@@ -36,8 +36,8 @@ export const simulationsIn = (spaceId: string): SimulationSummary[] =>
 const RUNNING_INTERVAL = 2_000;
 const IDLE_INTERVAL = 10_000;
 let nextRead: number | undefined;
-/** The lists as they came last. Reading the same again changes nothing on screen. */
-let lastRead = "";
+/** The state of the lists on screen, by the engine's name for it. It answers with what changed since. */
+let version: string | null = null;
 const inOrder = createInOrder();
 
 /** Whether any of the app can be seen. What nobody sees is not read again until somebody does, unless a run may end. */
@@ -51,22 +51,31 @@ function scheduleRead(running: boolean): void {
   }, running ? RUNNING_INTERVAL : IDLE_INTERVAL);
 }
 
-/** Reads every space and simulation again, and goes on reading from time to time while the app is in view. */
+/** The list with changed and new simulations put in, newest first. Those that did not change stay the same objects. */
+function withChanges(list: SimulationSummary[], changed: SimulationSummary[]): SimulationSummary[] {
+  const next = new Map(changed.map((one) => [one.id, one]));
+  const kept = list.map((one) => {
+    const newer = next.get(one.id) ?? one;
+    next.delete(one.id);
+    return newer;
+  });
+  return [...next.values(), ...kept].sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));
+}
+
+/** Reads what changed in the lists, and goes on reading from time to time while the app is in view. */
 export const refreshLibrary = (): Promise<void> =>
   inOrder(
-    () => Promise.all([request("spaces/list"), request("simulations/list")]),
-    ([nextSpaces, nextSimulations]) => {
-      const read = JSON.stringify([nextSpaces, nextSimulations]);
+    () => request("library/read", { since: version }),
+    (read) => {
       batch(() => {
-        if (read !== lastRead) {
-          spaceList.set(nextSpaces);
-          simulationList.set(nextSimulations);
-        }
+        if (read.spaces !== null) spaceList.set(read.spaces);
+        if (read.whole) simulationList.set(read.simulations);
+        else if (read.simulations.length > 0) simulationList.set(withChanges(untracked(simulationList), read.simulations));
         loadState.set("ready");
         readError.set(null);
       });
-      lastRead = read;
-      scheduleRead(nextSimulations.some((s) => s.status === "running"));
+      version = read.version;
+      scheduleRead(untracked(simulationList).some((s) => s.status === "running"));
     },
     (error) => {
       batch(() => {

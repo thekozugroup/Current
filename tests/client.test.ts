@@ -18,12 +18,15 @@ test("an error of the core comes back whole", () => {
   expect(error.remoteText).toBe(null);
 });
 
-test("an error says what exactly went wrong and which host it is about, or null", () => {
+test("an error says what exactly went wrong and which host it is about and what was held back from it, or null", () => {
   const known = { code: "invalid", message: "Enter the key.", fields: [], remoteText: null };
-  const { reason, host } = normalizeError(rejection({ ...known, reason: "stored_key_new_host", host: "new.example:8080" }));
-  expect({ reason, host }).toEqual({ reason: "stored_key_new_host", host: "new.example:8080" });
+  const refused = { reason: "stored_key_new_host", host: "new.example:8080" };
+  for (const heldBack of ["key", "headers", "both"]) {
+    const error = normalizeError(rejection({ ...known, ...refused, heldBack }));
+    expect({ reason: error.reason, host: error.host, heldBack: error.heldBack }).toEqual({ ...refused, heldBack });
+  }
   const without = normalizeError(rejection(known));
-  expect([without.reason, without.host]).toEqual([null, null]);
+  expect([without.reason, without.host, without.heldBack]).toEqual([null, null, null]);
 });
 
 test("an endpoint's own words stay apart from the message, and as they are", () => {

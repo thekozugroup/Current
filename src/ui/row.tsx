@@ -5,7 +5,6 @@ import { Keycap } from "./keycap";
 import { createCuts, Cut } from "./cut";
 import { captionText, focusRingInside, washTransition } from "./styles";
 import { grown } from "./text-size";
-import { Tooltip } from "./tooltip";
 
 /** The surface of a pressable row in a list or a sidebar. */
 export const rowSurface = `group rounded-(--radius-row) hover:bg-accent active:bg-accent-active selected:bg-selection ${washTransition} ${focusRingInside}`;
@@ -37,7 +36,9 @@ export function Row(props: {
       onPress={() => props.onPress()}
       role={props.option ? "option" : undefined}
       accessibilityLabel={props.spokenLabel ?? props.label}
-      tooltip={cuts.texts() ? <Tooltip label={cuts.texts()} /> : undefined}
+      tooltip={cuts.tooltip()}
+      onFocusIn={cuts.onFocusIn}
+      onFocusOut={cuts.onFocusOut}
       class={`flex-row items-center gap-2 self-stretch px-2 ${rowSurface}`}
       style={{ height: grown(props.below ? 44 : 28) }}
     >

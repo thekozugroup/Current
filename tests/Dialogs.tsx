@@ -44,6 +44,7 @@ function Dialogs() {
         {...common}
         open={shown() === "alternative"}
         title="Alternative"
+        testID="alternative"
         message="It has a third button."
         alternative={{ label: "Another way", onPress: says("other") }}
       />

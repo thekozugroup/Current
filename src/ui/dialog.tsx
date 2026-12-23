@@ -24,6 +24,7 @@ interface DialogProps {
   size?: "regular" | "wide";
   /** Set when a field among the children takes the focus as the dialog opens, so that the action does not. */
   hasField?: boolean;
+  /** Its buttons are `<testID>-alternative`, `<testID>-cancel` and `<testID>-action`. */
   testID?: string;
   children?: JSX.Element;
 }
@@ -56,6 +57,7 @@ function Content(props: DialogProps) {
     const first = cancels(props) && props.cancel !== null ? "cancel" : "action";
     if (which === first && !props.hasField) queueMicrotask(() => button.focus());
   };
+  const buttonId = (which: "alternative" | "cancel" | "action") => (props.testID === undefined ? undefined : `${props.testID}-${which}`);
   return (
     <View
       testID={props.testID}
@@ -79,15 +81,22 @@ function Content(props: DialogProps) {
         <If when={props.alternative}>
           {(other) => (
             <View class="flex-1 items-start">
-              <Button label={other().label} onPress={() => other().onPress()} />
+              <Button testID={buttonId("alternative")} label={other().label} onPress={() => other().onPress()} />
             </View>
           )}
         </If>
         <If when={props.cancel !== null}>
-          <Button ref={focusFirst("cancel")} label={props.cancel ?? "Cancel"} look={props.cautious && !props.destructive ? "primary" : "secondary"} onPress={() => props.onClose()} />
+          <Button
+            ref={focusFirst("cancel")}
+            testID={buttonId("cancel")}
+            label={props.cancel ?? "Cancel"}
+            look={props.cautious && !props.destructive ? "primary" : "secondary"}
+            onPress={() => props.onClose()}
+          />
         </If>
         <Button
           ref={focusFirst("action")}
+          testID={buttonId("action")}
           label={props.action}
           look={props.destructive ? "destructive" : props.cautious ? "secondary" : "primary"}
           disabled={props.actionDisabled}

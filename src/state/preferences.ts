@@ -1,4 +1,5 @@
-import { setColorScheme, signal, Storage } from "nsh";
+import { setColorScheme, setFontScale, signal, Storage } from "nsh";
+import { tellsTextSize } from "../api/native";
 
 /** A value the app keeps between launches. */
 interface Preference<T> {
@@ -47,6 +48,21 @@ export function setAppearance(next: Appearance): void {
   appearance.set(next);
   setColorScheme(next);
 }
+
+export type TextSize = "default" | "large" | "larger";
+const textScales: Record<TextSize, number | "system"> = { default: "system", large: 1.15, larger: 1.3 };
+
+/** The text size of the app's own, for a system that does not tell the one chosen in its settings. */
+export const textSize = preference<TextSize>(
+  "text.size",
+  "default",
+  (stored): stored is TextSize => stored === "default" || stored === "large" || stored === "larger",
+);
+/** Keeps `next` and shows all text at that size. */
+export function setTextSize(next: TextSize): void {
+  textSize.set(next);
+  setFontScale(textScales[next]);
+}
 export const sidebarWidth = preference(
   "sidebar.width",
   240,
@@ -83,5 +99,6 @@ const ready = signal(false);
 export const preferencesReady = (): boolean => ready();
 void Promise.allSettled(loads).then(() => {
   setColorScheme(appearance.get());
+  if (!tellsTextSize()) setFontScale(textScales[textSize.get()]);
   ready.set(true);
 });

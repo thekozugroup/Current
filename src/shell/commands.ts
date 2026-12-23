@@ -5,9 +5,9 @@ import { METRICS_GUIDE, REPORT_A_PROBLEM } from "../pages/settings/links";
 import { openForm } from "../state/open-form";
 import { sidebarVisible } from "../state/preferences";
 import { currentSimulation, openNewSimulation, openSettings, route, setTab } from "../state/router";
-import { canExport, canRun, canStop, duplicateAndOpen, exportSimulation, stopSimulation } from "../state/simulation-actions";
+import { canExport, canRun, canStop, duplicateAndOpen, exportSimulation } from "../state/simulation-actions";
 import { shortcuts } from "./shortcuts";
-import { askForNewSpace, askToDeleteSimulation, askToRun } from "./dialogs";
+import { askForNewSpace, askToDeleteSimulation, askToRun, askToStop } from "./dialogs";
 
 export { openSettings, shortcuts };
 
@@ -75,9 +75,9 @@ const commands = {
     run: () => openForm()?.run ?? onSimulation(({ status }) => canRun(status), askToRun)(),
   },
   stop: {
-    label: "Stop",
+    label: "Stop…",
     shortcut: shortcuts.stop,
-    run: onSimulation(({ status }) => canStop(status), ({ id }) => void stopSimulation(id)),
+    run: onSimulation(({ status, error }) => canStop(status, error), askToStop),
   },
   duplicate: {
     label: "Duplicate",

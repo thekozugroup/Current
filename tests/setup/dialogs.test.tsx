@@ -65,6 +65,18 @@ describe("the shared dialog", () => {
     });
   }
 
+  test("its buttons are known by its id, whatever they say", async () => {
+    for (const [which, says] of [
+      ["alternative", "other"],
+      ["cancel", "closed"],
+      ["action", "acted"],
+    ] as const) {
+      const app = await start("alternative");
+      await app.press(`id:alternative-${which}`);
+      expect(log(app)).toBe(says);
+    }
+  });
+
   test("a button reached with Tab takes Return", async () => {
     // Tab goes round: from the action to the first button of the row.
     expect(await after(await start("alternative"), "tab", "enter")).toBe("other");
@@ -303,6 +315,38 @@ describe("the app's dialogs", () => {
       await closed(on);
       expect(on.count("label:Stopped")).toBe(1);
     }
+  });
+
+  test("running again after a run that got no answer asks nothing", async () => {
+    const usage = { calls: 24, failedCalls: 24, steps: 24, promptTokens: 0, completionTokens: 0, durationMs: 0 };
+    const on = await app({ instead: { failed: { usage } } });
+    await on.press(row("Night buses every 20 minutes"));
+    await on.keyboard.press("mod+r");
+    await on.waitUntil(() => on.count("label:Failed") === 0);
+    expect(on.shows("role:alertdialog")).toBe(false);
+  });
+
+  test("stopping a run: Return and Escape keep it running", async () => {
+    const on = await app();
+    await on.press(row("Remove the free tier"));
+    for (const key of ["enter", "escape"]) {
+      await on.keyboard.press("mod+.");
+      await on.waitFor("role:alertdialog >> text:Stop this run?");
+      expect(on.shows("text:It cannot be continued. What was collected is kept.")).toBe(true);
+      await on.keyboard.press(key);
+      await closed(on);
+      expect(on.count("label:Stopped")).toBe(1);
+    }
+    await on.keyboard.press("mod+.");
+    await on.press("id:stop-run-action");
+    await on.waitUntil(() => on.count("label:Stopped") === 2);
+  });
+
+  test("a run whose end is not saved yet cannot be stopped", async () => {
+    const on = await app({ instead: { running: { error: "The disk is full." } } });
+    await on.press(row("Remove the free tier"));
+    await on.keyboard.press("mod+.");
+    expect(on.count("role:alertdialog")).toBe(0);
   });
 
   test("the endpoint sheet: Return in a field saves, Escape closes", async () => {

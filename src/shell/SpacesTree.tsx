@@ -48,7 +48,7 @@ function RenameField(props: { name: string; maxLength: number; onFinish: (name: 
 
 /** About as many characters as a narrow sidebar shows of a name. */
 const ALWAYS_SHOWN = 14;
-/** Whether another simulation of the space starts with the same words, as a copy or a variant does: only their ends tell them apart. */
+/** Whether another simulation of the space starts with the same words, as a variant does: only their ends tell them apart. */
 const startsAsAnother = ({ id, name, spaceId }: SimulationSummary): boolean =>
   simulationsIn(spaceId).some((other) => other.id !== id && other.name.slice(0, ALWAYS_SHOWN) === name.slice(0, ALWAYS_SHOWN));
 

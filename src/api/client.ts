@@ -1,5 +1,5 @@
 import { Current } from "current-native";
-import type { ApiError as ApiErrorBody, ErrorCode, ErrorReason, FieldError, RouteName, Routes } from "./types";
+import type { ApiError as ApiErrorBody, ErrorCode, ErrorReason, FieldError, HeldBack, RouteName, Routes } from "./types";
 
 /**
  * Why a request failed: a `code` to branch on, a `message` written for the person using the app, and the
@@ -12,10 +12,12 @@ export class ApiError extends Error implements ApiErrorBody {
   readonly reason: ErrorReason | null;
   /** The new host that would get a saved key, when `reason` is `stored_key_new_host`. */
   readonly host: string | null;
+  /** What of the endpoint was not sent to that host, and would be with the person's consent. */
+  readonly heldBack: HeldBack | null;
   /** What the endpoint itself answered, when the failure came from one. Never part of `message`. */
   readonly remoteText: string | null;
 
-  constructor({ code, message, fields, remoteText, reason = null, host = null }: ApiErrorBody) {
+  constructor({ code, message, fields, remoteText, reason = null, host = null, heldBack = null }: ApiErrorBody) {
     super(message);
     this.name = "ApiError";
     this.code = code;
@@ -23,6 +25,7 @@ export class ApiError extends Error implements ApiErrorBody {
     this.remoteText = remoteText;
     this.reason = reason;
     this.host = host;
+    this.heldBack = heldBack;
   }
 }
 
@@ -40,6 +43,7 @@ export function normalizeError(reason: unknown): ApiError {
         remoteText: typeof parsed.remoteText === "string" ? parsed.remoteText : null,
         reason: parsed.reason,
         host: parsed.host,
+        heldBack: parsed.heldBack,
       });
     }
   } catch {

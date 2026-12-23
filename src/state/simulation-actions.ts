@@ -9,7 +9,8 @@ import { openSimulation } from "./router";
 /** What can be done with a simulation in each status. The menu bar, the menus and the toolbar agree on it. */
 export const canRun = (status: SimulationStatus): boolean =>
   status === "draft" || status === "failed" || status === "cancelled";
-export const canStop = (status: SimulationStatus): boolean => status === "running";
+/** A run with an error is over, and only its end is not saved yet. */
+export const canStop = (status: SimulationStatus, error: string | null = null): boolean => status === "running" && error === null;
 export const canExport = (simulation: Pick<SimulationSummary, "status" | "headline">): boolean =>
   simulation.status !== "running" && simulation.headline !== null;
 
