@@ -2,7 +2,7 @@ import { Text, View } from "nsh";
 import type { Results, Simulation } from "../../../api/types";
 import { captionText, counted } from "../../../ui";
 import { DataTable, TableLine } from "../../../viz/DataTable";
-import { checksOf, limitOfMethod, sampleUnchecked } from "../dashboard/readings";
+import { checksOf, limitOfMethod, sampleUnchecked } from "../words/checks";
 import { Detail } from "./Detail";
 import { Doubt } from "./Responses";
 

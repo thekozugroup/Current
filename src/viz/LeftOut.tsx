@@ -2,7 +2,7 @@ import { View } from "nsh";
 import { TriangleAlert } from "nsh-icon-lucide";
 import type { Responses } from "../api/types";
 import { captionText, Icon, whole } from "../ui";
-import { Cut } from "./Cut";
+import { Cut, safeWidth } from "./Cut";
 import { leftOut, leftOutOf, leftOutText } from "./format";
 import { BandMark } from "./marks";
 
@@ -21,30 +21,40 @@ export function Caution(props: { children: string; lines?: number }) {
 /** Whether a question has people who are in none of its shares. Runs from before they were counted do not say. */
 export const hasLeftOut = (responses: Responses | null | undefined): responses is Responses => !!responses && leftOut(responses) > 0;
 
+/** The same for `If`: the people of a question that somebody is missing from, or nothing. */
+export const ifLeftOut = (responses: Responses | null | undefined): Responses | null => (hasLeftOut(responses) ? responses : null);
+
+export type LeftOutForm = "count" | "parts";
+
+function lineText(responses: Responses, form: LeftOutForm): string {
+  if (form === "count") return responses.inDoubt ? leftOutOf(responses) : `${whole(leftOut(responses))} left out`;
+  return responses.inDoubt ? `${leftOutOf(responses)}: ${leftOutText(responses)}` : leftOutText(responses);
+}
+
+/** How wide the line gets at most, with its mark. */
+export const leftOutWidth = (responses: Responses, form: LeftOutForm): number => 24 + Math.ceil(safeWidth(lineText(responses, form), 12));
+
 /**
  * The people who are missing from a number, on one line under it: "4 left out" where there is little room, "3 unclear,
  * 1 no reply" elsewhere. Where the core says that they could change what the number says, the line is a caution. Draws
  * nothing when nobody is missing.
  */
-export function LeftOutLine(props: { responses: Responses | null | undefined; form: "count" | "parts" }) {
-  const text = () => {
-    const responses = props.responses!;
-    if (props.form === "count") return responses.inDoubt ? leftOutOf(responses) : `${whole(leftOut(responses))} left out`;
-    return responses.inDoubt ? `${leftOutOf(responses)}: ${leftOutText(responses)}` : leftOutText(responses);
-  };
+export function LeftOutLine(props: { responses: Responses | null | undefined; form: LeftOutForm }) {
   return (
-    <If when={hasLeftOut(props.responses)}>
-      <If
-        when={props.responses!.inDoubt}
-        else={
-          <View class="flex-row items-center gap-1.5">
-            <BandMark band="unclear" size={8} />
-            <Cut class={`${captionText} min-w-0 flex-1 tabular-nums text-muted-foreground`}>{text()}</Cut>
-          </View>
-        }
-      >
-        <Caution>{text()}</Caution>
-      </If>
+    <If when={ifLeftOut(props.responses)}>
+      {(responses) => (
+        <If
+          when={responses().inDoubt}
+          else={
+            <View class="flex-row items-center gap-1.5">
+              <BandMark band="unclear" size={8} />
+              <Cut class={`${captionText} min-w-0 flex-1 tabular-nums text-muted-foreground`}>{lineText(responses(), props.form)}</Cut>
+            </View>
+          }
+        >
+          <Caution>{lineText(responses(), props.form)}</Caution>
+        </If>
+      )}
     </If>
   );
 }

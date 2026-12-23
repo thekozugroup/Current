@@ -1,11 +1,11 @@
 /** People whose answers could not be read: what every place says about them, with pictures in light and dark. */
 import { expect, test, type App } from "nsh/test";
 import { type Widget, writeLayout, type WidgetSize } from "../../src/pages/simulation/dashboard/layout";
-import { shoot } from "../shoot";
 import type { FakeRun } from "./fake-results";
+import { shootStill } from "../shoot";
 import { atPoint, openResults, openRun } from "./open-results";
 
-/** Everyone who said something clear chose the first option. Eleven others are in no share. */
+/** Everyone who said something clear chose the first option. Eleven others are in no share: ten unclear, one without a reply. */
 const split: FakeRun = { name: "Thirteen clear answers", people: 24, unclear: { views: 2, noReply: 1, outcome: 11 } };
 const noViews: FakeRun = { name: "Nobody takes a side", people: 24, unclear: { views: 24 } };
 /** The same with a summary from before the core counted who is missing. */
@@ -32,16 +32,18 @@ test("a decision that eleven of 24 left open is no clear result at any size", as
   await openRun(small, split.name);
   await small.waitFor("id:open-decisions-1 >> text:11 of 24 left out");
   await small.waitFor("id:open-decisions-1 >> text:/13 of 13$/");
-  expect(nameOf(small, "open-decisions-1")).toContain("Be careful. Left out: 11 of the 24 people asked. 11 gave no clear answer.");
+  expect(nameOf(small, "open-decisions-1")).toContain("Be careful. Left out: 11 of the 24 people asked. 10 gave no clear answer and 1 did not reply.");
   await small.waitFor("id:open-support >> text:2 left out");
   expect(nameOf(small, "open-support")).toContain("Left out: 2 of the 24 people asked. 1 gave no clear answer and 1 did not reply.");
   expect(nameOf(small, "open-support")).not.toContain("Be careful");
-  expect(small.count("id:open-decisions-2 >> text:/left out/")).toBe(0);
-  await small.waitFor("id:doubts >> text:11 of 24 people gave no clear answer to \u201cWhat would you do on the first Saturday?\u201d They are left out of the shares, so the real split may differ.");
+  // Whoever did not reply is missing from every question of the poll, which is no doubt by itself.
+  await small.waitFor("id:open-decisions-2 >> text:1 left out");
+  expect(nameOf(small, "open-decisions-2")).not.toContain("Be careful");
+  await small.waitFor("id:doubts >> text:11 of 24 people gave no clear answer to “What would you do on the first Saturday?” They are left out of the shares, so the real split may differ.");
 
   const medium = await openOn([split], "medium");
   await openRun(medium, split.name);
-  await medium.waitFor("id:open-decisions-1 >> text:11 of 24 left out: 11 unclear");
+  await medium.waitFor("id:open-decisions-1 >> text:11 of 24 left out: 10 unclear, 1 no reply");
   await medium.waitFor("id:open-support >> text:1 unclear, 1 no reply");
   await medium.waitFor("id:open-opinion >> text:1 unclear, 1 no reply");
   await medium.waitFor("id:open-trust >> text:13 of 24");
@@ -65,12 +67,12 @@ test("the details count who is behind a number, and say what unclear means", asy
   await app.waitFor("id:widget-detail", { state: "gone" });
   await app.press("id:open-decisions-1");
   await app.waitFor("id:doubt >> text:/They are left out of the shares.*Of everyone asked, 54%, 13 of 24, are known to have chosen/");
-  expect(cells().join(" ")).toContain("Final poll 24 13 11 0");
+  expect(cells().join(" ")).toContain("Final poll 24 13 10 1");
   await app.press("role:button[Done]");
   await app.waitFor("id:widget-detail", { state: "gone" });
   await app.press("id:open-trust");
   await app.waitFor("id:widget-detail >> text:/^Clear answers to /");
-  await app.waitFor("id:widget-detail >> text:Left out: 11 unclear.");
+  await app.waitFor("id:widget-detail >> text:Left out: 10 unclear, 1 no reply.");
 }, 60_000);
 
 test("while nobody is missing, one line counts the answers in place of the table", async () => {
@@ -91,7 +93,7 @@ test("someone without a clear view has a state of their own, which is not Neutra
   await openRun(app, split.name, "Simulation");
   await atPoint(app, "Final poll");
   await app.waitFor("text:2 no clear view");
-  await app.waitFor("text:11 of 24 left out: 11 unclear");
+  await app.waitFor("text:11 of 24 left out: 10 unclear, 1 no reply");
   await app.waitFor("text:1 unclear, 1 no reply");
   await app.press("text:People");
   await app.press("role:button[/^Ada Aalto, .*, no clear view$/]");
@@ -118,11 +120,11 @@ test("checks of a run that stopped count its first answers, as Decisions does", 
     await openRun(app, stopped.name);
     await app.waitFor("id:open-trust >> text:13 of 24");
     expect(app.count("id:open-trust >> text:Nobody")).toBe(0);
-    if (size === "medium") await app.waitFor("id:open-decisions-1 >> text:11 of 24 left out: 11 unclear");
+    if (size === "medium") await app.waitFor("id:open-decisions-1 >> text:11 of 24 left out");
     else await app.waitFor("id:open-decisions-all >> text:11 of 24 left out");
     await app.press("id:open-trust");
     await app.waitFor("id:widget-detail >> text:/^Clear first answers to /");
-    await app.waitFor("id:widget-detail >> text:Left out: 11 unclear.");
+    await app.waitFor("id:widget-detail >> text:Left out: 10 unclear, 1 no reply.");
   }
   // The open question is for the final poll, so nothing is claimed about it.
   const clear: FakeRun = { ...stopped, name: "Stopped, all clear", unclear: {} };
@@ -138,15 +140,15 @@ test("the first answers and who is missing from them share a line, and leave roo
   await openRun(app, stopped.name);
   const widget = "id:open-decisions-1";
   await app.waitFor(`${widget} >> text:First answers`);
-  expect(app.count(`${widget} >> text:/^\\d+% \u00b7 \\d+$/`)).toBe(4);
+  expect(app.count(`${widget} >> text:/^\\d+% · \\d+$/`)).toBe(4);
   const level = (selector: string) => app.layout(selector)!.y;
-  expect(Math.abs(level(`${widget} >> text:First answers`) - level(`${widget} >> text:11 of 24 left out: 11 unclear`)) <= 1).toBe(true);
+  expect(Math.abs(level(`${widget} >> text:First answers`) - level(`${widget} >> text:11 of 24 left out`)) <= 1).toBe(true);
 }, 60_000);
 
 test("figures stand level beside a question on two lines, in one size", async () => {
   const app = await openOn([split], "small");
   await openRun(app, split.name);
-  const figures = [["support", "68%"], ["decisions-1", "100%"], ["decisions-2", "/^\\d\\.\\d of 10$/"], ["trust", "/^1 warning$/"], ["changed", "/ of 21$/"]];
+  const figures = [["support", "68%"], ["decisions-1", "100%"], ["decisions-2", "/^\\d\\.\\d of 10$/"], ["trust", "/^2 warnings$/"], ["changed", "/ of 21$/"]];
   await app.waitFor("id:open-decisions-1 >> text:13 of 13");
   const boxes = figures.map(([id, text]) => {
     const box = app.layout(`id:open-${id} >> text:${text}`);
@@ -158,20 +160,24 @@ test("figures stand level beside a question on two lines, in one size", async ()
 }, 60_000);
 
 test("a run where nobody was clear says so in one line, and Checks lists the questions", async () => {
-  const silent: FakeRun = { name: "Nobody answered", silent: true };
-  const app = await openOn([silent, noViews], "small");
+  // Without a single clear answer there is no final poll to go by, so such a run fails.
+  const silent: FakeRun = { name: "Nobody answered", silent: true, outcomes: 2, status: "failed", reached: 6 };
+  const onlyOpen: FakeRun = { name: "Only the open question", silent: true };
+  const app = await openOn([silent, onlyOpen, noViews], "small");
   await openRun(app, silent.name);
   await app.waitFor("id:doubts >> text:Nobody gave a clear answer to any question, so there are no results.");
   expect(app.count("id:doubts >> text:/./")).toBe(1);
   await app.waitFor("id:open-support >> text:/^Nobody gave a clear answer/");
   expect(app.count("text:No result")).toBe(0);
   await app.press("id:open-trust");
-  await app.waitFor("id:widget-detail >> text:/^Clear answers to /");
+  await app.waitFor("id:widget-detail >> text:/^Clear first answers to /");
   await app.waitFor("id:widget-detail >> text:0 of 28");
-  await app.waitFor("id:widget-detail >> text:Nobody gave a clear answer to this question, so it has no result: \u201cWhat would you do on the first Saturday?\u201d");
   await app.press("role:button[Done]");
   await app.waitFor("id:widget-detail", { state: "gone" });
   // Where one question did get answers, the engine's words are shown.
+  await app.press("role:treeitem[Harbour district]");
+  await openRun(app, onlyOpen.name);
+  await app.waitFor("id:doubts >> text:Nobody gave a clear answer to this question, so it has no result: “What would you do on the first Saturday?”");
   await app.press("role:treeitem[Harbour district]");
   await openRun(app, noViews.name);
   await app.waitFor("id:doubts >> text:Nobody gave a clear answer on whether they support the statement, so there is no result for it.");
@@ -186,7 +192,7 @@ test("the table and the comparison name who is missing, and the table says nothi
   await app.waitFor("id:comparison >> text:Too many answers are missing to call this a clear difference");
   expect(app.count("id:comparison >> text:/^(Larger than|The difference could be) chance/")).toBe(1);
   await app.waitFor("id:comparison >> text:/^2 of 24 left out in .Thirteen clear answers. \\(1 unclear, 1 no reply\\)/");
-  await app.waitFor("id:comparison >> text:/^11 of 24 left out in .Thirteen clear answers. \\(11 unclear\\)\\.$/");
+  await app.waitFor("id:comparison >> text:/^11 of 24 left out in .Thirteen clear answers. \\(10 unclear, 1 no reply\\)\\.$/");
   // What that means for the comparison is the engine's to say, once.
   expect(app.count("id:comparison >> text:/People without a clear answer could explain the difference in the answers to .What would you do on the first Saturday\\?.$/")).toBe(1);
   expect(app.count("text:/real difference may/")).toBe(0);
@@ -221,31 +227,26 @@ for (const colorScheme of ["light", "dark"] as const) {
         const app = await openOn(runs, size, colorScheme);
         await openRun(app, run.name);
         await app.waitFor("id:open-trust");
-        await app.wait(400);
-        await shoot(app, `results-unclear-${short}-${size}-${colorScheme}`);
+        await shootStill(app, `results-unclear-${short}-${size}-${colorScheme}`);
         if (size !== "small") continue;
         for (const id of ["support", "decisions-1", "trust"]) {
           await app.press(`id:open-${id}`);
           await app.waitFor("id:widget-detail");
-          await app.wait(300);
-          await shoot(app, `results-unclear-${short}-detail-${id}-${colorScheme}`);
+          await shootStill(app, `results-unclear-${short}-detail-${id}-${colorScheme}`);
           await app.press("role:button[Done]");
           await app.waitFor("id:widget-detail", { state: "gone" });
         }
         await app.press("role:tab[Simulation]");
         await atPoint(app, run === stopped ? "Round 4" : "Final poll");
-        await app.wait(400);
-        await shoot(app, `results-unclear-${short}-simulation-${colorScheme}`);
+        await shootStill(app, `results-unclear-${short}-simulation-${colorScheme}`);
         await app.press("text:People");
         await app.press("role:button[/^Ada Aalto, /]");
         await app.waitFor("id:person-details");
-        await app.wait(300);
-        await shoot(app, `results-unclear-${short}-person-${colorScheme}`);
+        await shootStill(app, `results-unclear-${short}-person-${colorScheme}`);
       }
     }
     const app = await openResults({ runs: [everyone, split], size: { width: 1180, height: 1000 } }, { colorScheme });
     await app.waitFor("id:comparison");
-    await app.wait(400);
-    await shoot(app, `results-unclear-space-${colorScheme}`);
+    await shootStill(app, `results-unclear-space-${colorScheme}`);
   }, 300_000);
 }

@@ -1,16 +1,13 @@
 /** The arrangement of the Overview's widgets: which there are, at which size, in which order. */
+import type { Subject, Topic } from "../words/subject";
 
 export type WidgetSize = "small" | "medium" | "large";
-export type WidgetKind =
-  | "support" | "sentiment" | "agreement" | "changed" | "opinion" | "decisions" | "themes" | "tone"
-  | "segments" | "voices" | "posts" | "activity" | "trust" | "report" | "run";
+/** There is a widget for each subject. */
+export type WidgetKind = Subject;
 
 /** One widget of the dashboard. */
-export interface Widget {
-  kind: WidgetKind;
+export interface Widget extends Topic {
   size: WidgetSize;
-  /** For Decisions: the position of the outcome it shows, or `null` for all of them. */
-  outcome: number | null;
 }
 
 /** The widest a simulation's list of outcomes can be. */
@@ -45,21 +42,21 @@ const facts: Record<WidgetKind, KindFacts> = {
 export const widgetKinds = Object.keys(facts) as WidgetKind[];
 
 export const kindName = (kind: WidgetKind): string => facts[kind].name;
-export const kindAbout = ({ kind, outcome }: Pick<Widget, "kind" | "outcome">): string | undefined =>
+export const kindAbout = ({ kind, outcome }: Topic): string | undefined =>
   kind === "decisions" && outcome === null ? "The answers to all your outcomes." : facts[kind].about;
 
 /** The sizes a widget comes in, the smallest first. Every outcome together only fits the largest. */
-export const sizesOf = ({ kind, outcome }: Pick<Widget, "kind" | "outcome">): readonly WidgetSize[] =>
+export const sizesOf = ({ kind, outcome }: Topic): readonly WidgetSize[] =>
   kind === "decisions" && outcome === null ? ["large"] : facts[kind].sizes;
 
 /** The size a widget has when it is added. */
-export function firstSize(widget: Pick<Widget, "kind" | "outcome">): WidgetSize {
+export function firstSize(widget: Topic): WidgetSize {
   const sizes = sizesOf(widget);
   return sizes.includes("medium") ? "medium" : sizes[0];
 }
 
 /** What tells a widget from the others. Only Decisions can be there more than once, once for each setting. */
-export const widgetId = ({ kind, outcome }: Pick<Widget, "kind" | "outcome">): string =>
+export const widgetId = ({ kind, outcome }: Topic): string =>
   kind === "decisions" ? `decisions-${outcome === null ? "all" : outcome + 1}` : kind;
 
 const widget = (kind: WidgetKind, size: WidgetSize): Widget => ({ kind, size, outcome: null });
@@ -224,7 +221,7 @@ export const isPresent = ({ kind, outcome }: Widget, outcomes: number): boolean 
   kind !== "decisions" || outcome === null || outcome < outcomes;
 
 /** The widgets that can still be added. */
-export function missingWidgets(layout: readonly Widget[], outcomes: number): Pick<Widget, "kind" | "outcome">[] {
+export function missingWidgets(layout: readonly Widget[], outcomes: number): Topic[] {
   return widgetKinds
     .flatMap((kind) => (kind === "decisions" ? outcomeSettings(outcomes) : [null]).map((outcome) => ({ kind, outcome })))
     .filter((one) => indexOf(layout, widgetId(one)) < 0);

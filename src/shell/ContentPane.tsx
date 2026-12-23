@@ -24,7 +24,7 @@ import { askToRun } from "./dialogs";
 import { simulationMenu, spaceMenu } from "./entry-menus";
 import { TitleBarRow, WindowActions } from "./TitleBarRow";
 import { Cut } from "../viz/Cut";
-import { phaseParts } from "../viz/format";
+import { endedEarly, phaseParts } from "../viz/format";
 
 const simulationTabs: Option<SimulationTab>[] = [
   { value: "overview", label: "Overview" },
@@ -88,7 +88,10 @@ const exportMenu = (id: string): MenuEntry[] => [
 /** What can be done with the simulation on screen now, by where its run stands. */
 function SimulationActions(props: { simulation: SimulationSummary; tab: SimulationTab }) {
   // The page follows the run more closely than the lists do.
-  const run = () => (liveRun()?.id === props.simulation.id ? liveRun()! : props.simulation);
+  const run = () => {
+    const live = liveRun();
+    return live?.id === props.simulation.id ? live : props.simulation;
+  };
   return (
     <>
       <If when={canStop(run().status)}>
@@ -105,8 +108,8 @@ function SimulationActions(props: { simulation: SimulationSummary; tab: Simulati
         </If>
         <Button label="Stop" onPress={() => void stopSimulation(props.simulation.id)} />
       </If>
-      <If when={run().status === "failed" || run().status === "cancelled"}>
-        <Button label="Run again" onPress={() => askToRun(props.simulation)} />
+      <If when={endedEarly(run().status)}>
+        <Button label="Run again…" onPress={() => askToRun(props.simulation)} />
       </If>
       <If when={run().status === "completed"}>
         <IconButton
@@ -136,6 +139,11 @@ function Toolbar() {
     const now = route();
     return now.page === "simulation" && selectedSimulation()?.status !== "draft" ? now.tab : null;
   };
+  /** The simulation on screen with its view. */
+  const viewed = () => {
+    const [simulation, now] = [selectedSimulation(), tab()];
+    return simulation && now ? { simulation, tab: now } : null;
+  };
   /** The tab a simulation was last on, which its setup leads back to. */
   let lastTab: SimulationTab = "overview";
   effect(() => {
@@ -148,36 +156,39 @@ function Toolbar() {
         <If when={!sidebarVisible.get()}>
           <WindowActions />
         </If>
-        <If when={setupOf() !== null}>
-          <View class={sidebarVisible.get() ? "pl-3" : "pl-1"}>
-            <BackButton simulation={setupOf()!} tab={() => lastTab} />
-          </View>
+        <If when={setupOf()}>
+          {(simulation) => (
+            <View class={sidebarVisible.get() ? "pl-3" : "pl-1"}>
+              <BackButton simulation={simulation()} tab={() => lastTab} />
+            </View>
+          )}
         </If>
         <View class={`min-w-0 shrink flex-row items-center gap-1.5 ${setupOf() !== null ? "pl-1.5" : sidebarVisible.get() ? "pl-6" : "pl-3"}`}>
-          <If when={parentSpace() !== null}>
-            <Cut
-              class="hidden max-w-[140px] shrink-0 text-sm text-subtle-foreground @[980px]/toolbar:flex">{parentSpace()!.name}</Cut>
-            <View class="hidden @[980px]/toolbar:flex">
-              <Icon icon={ChevronRight} size={12} class="text-subtle-foreground" />
-            </View>
+          <If when={parentSpace()}>
+            {(space) => (
+              <>
+                <Cut class="hidden max-w-[140px] shrink-0 text-sm text-subtle-foreground @[980px]/toolbar:flex">{space().name}</Cut>
+                <View class="hidden @[980px]/toolbar:flex">
+                  <Icon icon={ChevronRight} size={12} class="text-subtle-foreground" />
+                </View>
+              </>
+            )}
           </If>
-          <Cut
-            role="header"
-            class="shrink min-w-0 text-sm font-semibold text-foreground">{pageTitle()}</Cut>
+          <Cut role="header" class="shrink min-w-0 text-sm font-semibold text-foreground">{pageTitle()}</Cut>
         </View>
       </View>
-      <If when={tab() !== null}>
-        <View>
-          <Tabs label="Views of this simulation" tabs={simulationTabs} value={tab()!} onChange={setTab} />
-        </View>
+      <If when={tab()}>
+        {(shown) => (
+          <View>
+            <Tabs label="Views of this simulation" tabs={simulationTabs} value={shown()} onChange={setTab} />
+          </View>
+        )}
       </If>
       <View
         class="min-w-0 flex-1 flex-row items-center justify-end gap-1"
         style={{ paddingRight: titleBar().right > 0 ? 12 : 16 }}
       >
-        <If when={selectedSimulation() !== null && tab() !== null}>
-          <SimulationActions simulation={selectedSimulation()!} tab={tab()!} />
-        </If>
+        <If when={viewed()}>{(view) => <SimulationActions {...view()} />}</If>
         <If when={pageMenu().length > 0}>
           <Menu
             align="end"

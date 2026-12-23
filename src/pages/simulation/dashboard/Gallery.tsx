@@ -2,18 +2,17 @@ import { signal, Text, View, type ViewRef } from "nsh";
 import type { Decision } from "../../../api/types";
 import { Button, captionText, SegmentedControl } from "../../../ui";
 import { Cut } from "../../../viz/Cut";
+import type { Topic } from "../words/subject";
 import { addWidget, firstSize, kindAbout, kindName, missingWidgets, sizeNames, sizesOf, type Widget, widgetId, type WidgetSize } from "./layout";
 import { changeLayout, layout } from "./layout-store";
 import { widgetCorner } from "./parts";
 
-type Addable = Pick<Widget, "kind" | "outcome">;
-
-function nameOf({ kind, outcome }: Addable, decisions: readonly Decision[]): string {
+function nameOf({ kind, outcome }: Topic, decisions: readonly Decision[]): string {
   if (kind !== "decisions") return kindName(kind);
   return `Decisions: ${outcome === null ? "all outcomes" : (decisions[outcome]?.prompt ?? "")}`;
 }
 
-function GalleryRow(props: { widget: Addable; name: string; first: boolean; ref?: (add: ViewRef) => void; onAdd: (widget: Widget) => void }) {
+function GalleryRow(props: { widget: Topic; name: string; first: boolean; ref?: (add: ViewRef) => void; onAdd: (widget: Widget) => void }) {
   const size = signal<WidgetSize>(firstSize(props.widget));
   return (
     <View class={`flex-row items-center gap-4 py-2.5 ${props.first ? "" : "border-t border-border"}`}>
@@ -64,10 +63,7 @@ export function Gallery(props: {
       class={`${widgetCorner} gap-1.5 border border-border bg-card px-4 pb-1.5 pt-4`}
     >
       <Text role="header" class="text-sm font-semibold text-foreground">Add widgets</Text>
-      <Each
-        of={missing()}
-        key={widgetId}
-      >
+      <Each of={missing()} key={widgetId}>
         {(widget, index) => (
           <GalleryRow
             widget={widget()}

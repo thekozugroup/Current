@@ -15,6 +15,16 @@ export interface ViewState extends Point {
   scale: number;
 }
 
+/** Whether two layouts have the same people at the same places. A run gives the same layout again after every round. */
+export const sameLayout = (a: readonly GraphNode[], b: readonly GraphNode[]): boolean =>
+  a === b ||
+  (a.length === b.length &&
+    a.every((node, index) => {
+      const other = b[index];
+      return node.agentId === other.agentId && node.x === other.x && node.y === other.y && node.followers === other.followers;
+    }));
+export const sameSize = (a: Size, b: Size): boolean => a.width === b.width && a.height === b.height;
+
 /** Everything in view, as the graph starts. */
 export const fitted: ViewState = { scale: 1, x: 0, y: 0 };
 
@@ -23,6 +33,8 @@ const MARGIN = 32;
 const TOP = 56;
 /** What stays free between two marks. */
 const APART = 4;
+/** How much further a mark reaches than its radius: a diamond is wider than a circle of the same area. */
+export const MARK_REACH = 1.2;
 const MAX_SCALE = 6;
 
 /** The room for people inside `size`, moved and scaled by `view`. */
@@ -37,6 +49,12 @@ export function frameOf(size: Size, view: ViewState): Frame {
   };
 }
 
+/** Where a place on the canvas went when the frame under it changed from `before` to `now`. */
+export const follow = (at: Point, before: Frame, now: Frame): Point => ({
+  x: now.x + ((at.x - before.x) / before.width) * now.width,
+  y: now.y + ((at.y - before.y) / before.height) * now.height,
+});
+
 export const onCanvas = (at: Point, frame: Frame): Point => ({
   x: frame.x + at.x * frame.width,
   y: frame.y + at.y * frame.height,
@@ -49,6 +67,23 @@ function filled(values: readonly number[]): number[] {
   return range < 0.2 ? [...values] : values.map((value) => (value - low) / range);
 }
 
+const clamp = (value: number, limit: number): number => Math.min(limit, Math.max(0, value));
+
+/** How much nearer to each other two marks may come before the lists of `nearby` are out of date. */
+const SLACK = 24;
+/** For each mark the later ones that it could touch until one of them has moved by half of `SLACK`. */
+function nearby(x: readonly number[], y: readonly number[], radius: readonly number[]): number[][] {
+  return x.map((left, one) => {
+    const [top, reach] = [y[one], radius[one] + APART + SLACK];
+    const found: number[] = [];
+    for (let other = one + 1; other < x.length; other++) {
+      const far = reach + radius[other];
+      if (Math.abs(x[other] - left) < far && Math.abs(y[other] - top) < far) found.push(other);
+    }
+    return found;
+  });
+}
+
 /**
  * The layout stretched over the room there is in `size`, with marks that would cover each other moved apart. Who is
  * near whom stays as the engine placed them.
@@ -58,33 +93,49 @@ export function arrange(nodes: readonly GraphNode[], size: Size, radiusOf: (foll
   const { width, height } = frameOf(size, fitted);
   const across = filled(nodes.map(({ x }) => x));
   const down = filled(nodes.map(({ y }) => y));
-  const at = nodes.map((node, index) => ({ x: across[index] * width, y: down[index] * height, radius: radiusOf(node.followers) * 1.2 }));
-  // Each round looks at every pair, so a crowd gets fewer of them.
+  const x = across.map((value) => value * width);
+  const y = down.map((value) => value * height);
+  const radius = nodes.map(({ followers }) => radiusOf(followers) * MARK_REACH);
+  let near = nearby(x, y, radius);
+  // Where everyone was when `near` was found.
+  let [homeX, homeY] = [[...x], [...y]];
+  const strayed = (one: number): boolean => Math.abs(x[one] - homeX[one]) > SLACK / 2 || Math.abs(y[one] - homeY[one]) > SLACK / 2;
+  // A crowd gets fewer rounds.
   const rounds = Math.min(80, Math.ceil(4_000_000 / (nodes.length * nodes.length)));
   for (let round = 0, moved = true; moved && round < rounds; round++) {
     moved = false;
-    for (let one = 0; one < at.length; one++) {
-      for (let other = one + 1; other < at.length; other++) {
-        const [a, b] = [at[one], at[other]];
-        const wanted = a.radius + b.radius + APART;
-        let [dx, dy] = [b.x - a.x, b.y - a.y];
+    for (let one = 0; one < x.length; one++) {
+      for (let index = 0; index < near[one].length; index++) {
+        const other = near[one][index];
+        const wanted = radius[one] + radius[other] + APART;
+        let dx = x[other] - x[one];
+        let dy = y[other] - y[one];
         if (Math.abs(dx) >= wanted || Math.abs(dy) >= wanted) continue;
-        let distance = Math.hypot(dx, dy);
-        if (distance >= wanted - 0.01) continue;
-        if (distance < 0.01) {
+        const gap = Math.hypot(dx, dy);
+        if (gap >= wanted - 0.01) continue;
+        let distance = gap;
+        if (gap < 0.01) {
           // Two at one point part in a direction of their own.
-          [dx, dy, distance] = [Math.cos(one * 2.4 + other), Math.sin(one * 2.4 + other), 1];
+          dx = Math.cos(one * 2.4 + other);
+          dy = Math.sin(one * 2.4 + other);
+          distance = 1;
         }
-        const gap = Math.hypot(b.x - a.x, b.y - a.y);
         const push = (wanted - gap) / 2 / distance;
-        const kept = (value: number, limit: number) => Math.min(limit, Math.max(0, value));
-        [a.x, a.y] = [kept(a.x - dx * push, width), kept(a.y - dy * push, height)];
-        [b.x, b.y] = [kept(b.x + dx * push, width), kept(b.y + dy * push, height)];
+        x[one] = clamp(x[one] - dx * push, width);
+        y[one] = clamp(y[one] - dy * push, height);
+        x[other] = clamp(x[other] + dx * push, width);
+        y[other] = clamp(y[other] + dy * push, height);
         moved = true;
+        if (strayed(one) || strayed(other)) {
+          near = nearby(x, y, radius);
+          [homeX, homeY] = [[...x], [...y]];
+          // Goes on after `other`, in the same order.
+          index = near[one].filter((mate) => mate <= other).length - 1;
+        }
       }
     }
   }
-  return nodes.map((node, index) => ({ ...node, x: at[index].x / width, y: at[index].y / height }));
+  return nodes.map((node, index) => ({ ...node, x: x[index] / width, y: y[index] / height }));
 }
 
 /** Zooms by `factor`, keeping what is under `at` in its place. */

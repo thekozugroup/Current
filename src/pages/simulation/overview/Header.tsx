@@ -1,16 +1,16 @@
 import { Text, View } from "nsh";
 import type { Simulation } from "../../../api/types";
-import { providers } from "../../../state/providers";
 import { statusNames, counted } from "../../../ui";
 import { dayText, duration } from "../../../viz/format";
 import { Cut } from "../../../viz/Cut";
+import { endpointOf } from "../words/run";
 
 /** Who was asked, how long, by which model and when. */
-export function metaLine({ config, model, sample, status, startedAt, finishedAt }: Simulation): string {
+export function metaLine(simulation: Simulation): string {
+  const { config, model, sample, status, startedAt, finishedAt } = simulation;
   const parts = [counted(config.population.size, "simulated person", "simulated people"), counted(config.rounds, "round", "rounds")];
   if (sample) return [...parts, "Example data, written by hand"].join(" · ");
-  const endpoint = providers().find((provider) => provider.id === config.providerId)?.name;
-  const asked = [model || config.model, endpoint].filter(Boolean).join(" on ");
+  const asked = [model || config.model, endpointOf(simulation)].filter(Boolean).join(" on ");
   if (asked) parts.push(asked);
   if (startedAt && finishedAt) {
     const took = duration(Date.parse(finishedAt) - Date.parse(startedAt));

@@ -2,10 +2,10 @@ import { cleanup, computed, signal, Text, View, type ViewRef } from "nsh";
 import type { Results, Simulation } from "../../../api/types";
 import { Button } from "../../../ui";
 import type { RunStore } from "../run-store";
+import { isSpare } from "../words/readings";
 import { Gallery } from "./Gallery";
 import { columnsFor, defaultLayout, GAP, isPresent, place, spanOf, type Widget, widgetId } from "./layout";
 import { editing, followSpare, layout, setColumns, setEditing } from "./layout-store";
-import { isSpare } from "./readings";
 import { titleLines, titleOf, WidgetCard } from "./WidgetCard";
 import { WidgetDetail } from "./WidgetDetail";
 
@@ -86,7 +86,10 @@ export function Dashboard(props: {
   };
   return (
     <View class="gap-4">
-      <View testID="widget-grid" style={{ height: grid().height }} onLayout={({ bounds }) => {
+      <View
+        testID="widget-grid"
+        style={{ height: grid().height }}
+        onLayout={({ bounds }) => {
           width.set(bounds.size.width);
           setColumns(columnsFor(bounds.size.width).columns);
         }}
@@ -110,7 +113,9 @@ export function Dashboard(props: {
         </If>
       </View>
       <If when={layout() !== null && shown().length === 0}>
-        <Text class="py-6 text-center text-sm text-muted-foreground">No widgets</Text>
+        <Text class="py-6 text-center text-sm text-muted-foreground">
+          {editing() ? "No widgets. Press “Add widget” to choose some." : "No widgets. Press “Edit widgets” to add some."}
+        </Text>
       </If>
       <If
         when={editing()}

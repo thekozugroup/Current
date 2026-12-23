@@ -1,18 +1,21 @@
 import { Text, View } from "nsh";
 import { CircleAlert } from "nsh-icon-lucide";
 import type { Results, Simulation } from "../../../api/types";
-import { captionText, Icon, Notice, RoundTicks, counted, RemoteText } from "../../../ui";
-import { nobodyClear } from "../dashboard/readings";
+import { captionText, Icon, Notice, RoundTicks, counted, RemoteText, whole } from "../../../ui";
 import { duration, phaseText } from "../../../viz/format";
+import { readingWidth, slideTransition } from "../../../viz/styles";
+import { nobodyClear } from "../words/checks";
+import { stoppedText } from "../words/run";
 
 /** How far a run is, over the numbers it has so far. */
 export function Running(props: { simulation: Simulation; plannedCalls: number | null; partial: boolean }) {
   const progress = () => props.simulation.progress;
+  /** `null` until the first calls are counted, which is after a whole step. */
   const calls = () => {
     const { calls: made, durationMs } = props.simulation.usage;
-    if (made === 0) return "No model calls counted yet";
-    const planned = props.plannedCalls === null ? "" : ` of about ${Math.max(props.plannedCalls, made)}`;
-    return `${made}${planned} model calls · ${duration(durationMs)}`;
+    if (made === 0) return null;
+    const planned = props.plannedCalls === null ? "" : ` of about ${whole(Math.max(props.plannedCalls, made))}`;
+    return `${whole(made)}${planned} model calls · ${duration(durationMs)}`;
   };
   return (
     <View class="gap-3 border-b border-border pb-6">
@@ -22,7 +25,7 @@ export function Running(props: { simulation: Simulation; plannedCalls: number | 
         </Text>
         <RoundTicks size="page" progress={progress()} />
         <View class="flex-1" />
-        <Text class="text-xs tabular-nums text-subtle-foreground">{calls()}</Text>
+        <If when={calls()}>{(text) => <Text class="text-xs tabular-nums text-subtle-foreground">{text()}</Text>}</If>
       </View>
       <View
         role="progressbar"
@@ -31,7 +34,7 @@ export function Running(props: { simulation: Simulation; plannedCalls: number | 
         class="h-1 overflow-hidden rounded-full bg-muted"
       >
         <View
-          class="h-1 w-full rounded-full bg-primary transition-transform duration-[240ms] motion-reduce:transition-none"
+          class={`h-1 w-full rounded-full bg-primary ${slideTransition}`}
           style={{ transform: `translateX(${(progress().fraction - 1) * 100}%)` }}
         />
       </View>
@@ -76,23 +79,21 @@ export function Doubts(props: { results: Results | null }) {
   );
 }
 
-/** Why a run ended early, and what is left of it. The toolbar above it has Run again. */
-export function Ended(props: { simulation: Simulation; partial: boolean }) {
+/** Why a run ended early, and what is left of it. The toolbar above it has “Run again…”. */
+export function Ended(props: { simulation: Simulation; results: Results | null }) {
   const failed = () => props.simulation.status === "failed";
   const reason = () => {
-    const { round, totalRounds } = props.simulation.progress;
     if (failed()) return props.simulation.error ?? "The run ended before it was complete.";
-    const kept = props.partial ? "The numbers below are partial." : "It had no answers yet.";
-    return round > 0 ? `Stopped after round ${round} of ${totalRounds}. ${kept}` : kept;
+    return props.results ? "The numbers below are partial." : "It had no answers yet.";
   };
   return (
     <View class="flex-row items-start gap-3 border-b border-border pb-5">
       <View class="pt-0.5">
         <Icon icon={CircleAlert} class={failed() ? "text-destructive" : "text-warning"} />
       </View>
-      <View class="max-w-[640px] flex-1 gap-1">
+      <View class={`${readingWidth} flex-1 gap-1`}>
         <Text role="header" class="text-base font-semibold text-foreground">
-          {failed() ? "This run failed" : "This run was stopped"}
+          {failed() ? "This run failed" : stoppedText(props.simulation, props.results)}
         </Text>
         <Text class="select-text text-sm leading-5 text-muted-foreground">{reason()}</Text>
         <If when={failed() && !!props.simulation.remoteText}>

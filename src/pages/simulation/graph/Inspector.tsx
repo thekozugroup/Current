@@ -24,19 +24,21 @@ function PeopleList(props: { graph: Graph; frame: GraphFrame; onSelect: (agentId
     const stance = stances().get(agentId);
     return stance === undefined ? null : positionOf(stance);
   };
+  const spoken = ({ id, name, occupation }: Graph["agents"][number]) => {
+    const view = viewOf(id);
+    return `${name}, ${occupation}, ${view === null ? "no view yet" : positionNames[view].toLowerCase()}`;
+  };
   return (
     <List each={props.graph.agents} estimatedItemSize={44} style={{ flex: 1 }}>
       {(agent) => (
         <View class="px-2 pb-0.5">
           <BaseButton
-            accessibilityLabel={`${agent().name}, ${agent().occupation}, ${viewOf(agent().id) === null ? "no view yet" : positionNames[viewOf(agent().id)!].toLowerCase()}`}
+            accessibilityLabel={spoken(agent())}
             onPress={() => props.onSelect(agent().id)}
             class={`flex-row items-center gap-2 px-2 py-1.5 ${rowSurface}`}
           >
             <View class="w-[9px]">
-              <If when={viewOf(agent().id) !== null}>
-                <BandMark band={viewOf(agent().id)!} />
-              </If>
+              <If when={viewOf(agent().id)}>{(view) => <BandMark band={view()} />}</If>
             </View>
             <View class="min-w-0 flex-1">
               <Cut class="text-sm text-foreground">{agent().name}</Cut>
@@ -68,54 +70,50 @@ export function Inspector(props: { run: RunStore; graph: Graph; results: Results
     const posts = counted(feed.total(), "post", "posts");
     return whole() ? `${posts}, all rounds` : `${posts}, ${pointName(frame()).toLowerCase()}`;
   };
-  const empty = () => {
-    if (feed.error()) return feed.error()!.message;
-    return feed.ready() ? "Nobody posted at this point." : "";
-  };
+  const empty = () => feed.error()?.message ?? (feed.ready() ? "Nobody posted at this point." : "");
+  const themes = () => props.results?.themes.items ?? [];
   return (
     <If
-      when={props.run.person() === null}
+      when={props.run.person()}
       else={
+        <View class="flex-1">
+          <View class="h-11 flex-row items-center gap-3 px-4">
+            <View>
+              <SegmentedControl label="List" options={listings} value={listing()} onChange={(next) => listing.set(next)} />
+            </View>
+            <If when={listing() === "posts" && themes().length > 0}>
+              <ThemeSelect themes={themes()} value={theme()} onChange={props.run.selectTheme} />
+            </If>
+          </View>
+          <If
+            when={listing() === "posts"}
+            else={<PeopleList graph={props.graph} frame={frame()} onSelect={props.run.selectPerson} />}
+          >
+            <Text testID="posts-caption" class="px-4 pb-2 text-xs tabular-nums text-subtle-foreground">
+              {feed.ready() ? caption() : " "}
+            </Text>
+            <List
+              each={feed.posts()}
+              estimatedItemSize={110}
+              style={{ flex: 1 }}
+              onLoadMore={feed.more}
+              empty={<Text class="px-4 text-sm leading-5 text-muted-foreground">{empty()}</Text>}
+            >
+              {(post) => <PostRow post={post()} dated={whole()} onSelectAuthor={props.run.selectPerson} />}
+            </List>
+          </If>
+        </View>
+      }
+    >
+      {(person) => (
         <PersonDetails
           simulationId={props.run.id}
-          agentId={props.run.person()!}
+          agentId={person()}
           frame={frame()}
           version={props.version}
           onClose={() => props.run.selectPerson(null)}
         />
-      }
-    >
-      <View class="flex-1">
-        <View class="h-11 flex-row items-center gap-3 px-4">
-          <View>
-            <SegmentedControl label="List" options={listings} value={listing()} onChange={(next) => listing.set(next)} />
-          </View>
-          <If when={listing() === "posts" && (props.results?.themes.items.length ?? 0) > 0}>
-            <ThemeSelect
-              themes={props.results!.themes.items}
-              value={theme()}
-              onChange={props.run.selectTheme}
-            />
-          </If>
-        </View>
-        <If
-          when={listing() === "posts"}
-          else={<PeopleList graph={props.graph} frame={frame()} onSelect={props.run.selectPerson} />}
-        >
-          <Text testID="posts-caption" class="px-4 pb-2 text-xs tabular-nums text-subtle-foreground">
-            {feed.ready() ? caption() : " "}
-          </Text>
-          <List
-            each={feed.posts()}
-            estimatedItemSize={110}
-            style={{ flex: 1 }}
-            onLoadMore={feed.more}
-            empty={<Text class="px-4 text-sm leading-5 text-muted-foreground">{empty()}</Text>}
-          >
-            {(post) => <PostRow post={post()} dated={whole()} onSelectAuthor={props.run.selectPerson} />}
-          </List>
-        </If>
-      </View>
+      )}
     </If>
   );
 }

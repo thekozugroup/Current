@@ -1,4 +1,13 @@
-import type { Graph } from "../../../api/types";
+/** Whose view changed, and how far. */
+import type { Band, Graph, MindsChanged } from "../../../api/types";
+import { bandNames } from "../../../viz/format";
+
+/** The changes of view that were made, the most common first. */
+export const movesOf = ({ flows }: MindsChanged): { name: string; count: number }[] =>
+  flows
+    .filter(({ from, to, count }) => from !== to && count > 0)
+    .sort((a, b) => b.count - a.count)
+    .map(({ from, to, count }) => ({ name: `${bandNames[from]} to ${bandNames[to as Band].toLowerCase()}`, count }));
 
 interface Move {
   id: string;

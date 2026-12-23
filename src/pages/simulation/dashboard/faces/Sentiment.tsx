@@ -1,13 +1,12 @@
 import { Text, View } from "nsh";
-import type { Share } from "../../../../api/types";
-import { captionText, percent } from "../../../../ui";
-import { pointName } from "../../../../viz/format";
+import { captionText } from "../../../../ui";
+import { shareAndCount } from "../../../../viz/format";
+import { LINE_ENDS_HEIGHT, LineEnds } from "../../../../viz/LineEnds";
 import { Bar } from "../../../../viz/marks";
 import { ScoreLine } from "../../../../viz/ScoreLine";
-import { type FaceProps, FigureFace, Foot, LineEnds, SplitFace } from "../parts";
-import { feeling, moodsOf } from "../readings";
-
-const countText = (share: Share): string => `${percent(share.share)} \u00b7 ${share.count}`;
+import { moodsOf } from "../../words/moods";
+import { feeling, sentimentSummary } from "../../words/reading";
+import { CAPTION_LINE, type FaceProps, FIGURE_HEAD, FigureFace, Foot, SplitFace, TEXT_LINE } from "../parts";
 
 /** Mean sentiment over the points of the run. */
 function Line(props: { results: FaceProps["results"]; height: number }) {
@@ -16,17 +15,19 @@ function Line(props: { results: FaceProps["results"]; height: number }) {
     <ScoreLine
       height={props.height}
       values={points().map((point) => point.meanSentiment)}
-      label={`Sentiment. ${points().map((point) => `${pointName(point)}: ${feeling(point.meanSentiment)}`).join(", ")}`}
+      label={sentimentSummary(points())}
     />
   );
 }
 
-/** Three rows of 16 points with 6 between them, and the space over them. */
-const MOODS = 72;
-/** The figure with its words, and the table under a large line with the values at its ends. */
-const HEAD = 100;
-const TABLE = 118;
-const ENDS = 32;
+const ROW_GAP = 6;
+/** The three moods under a medium line, with the space over them. */
+const MOODS = 3 * TEXT_LINE + 2 * ROW_GAP + 12;
+/** The table under a large line: its head, and each mood under a line with a space on both sides. */
+const TABLE = CAPTION_LINE + 3 * (ROW_GAP + 1 + ROW_GAP + TEXT_LINE);
+/** The space around a large line and its ends. */
+const AIR = 42;
+const LEAST_LINE = 24;
 
 /** How people feel, in the first answers and now, each with its bar. */
 function MoodTable(props: { results: FaceProps["results"] }) {
@@ -45,10 +46,10 @@ function MoodTable(props: { results: FaceProps["results"] }) {
           <View class="flex-row items-center gap-2.5 border-t border-border pt-1.5">
             <Text class="w-16 text-sm text-foreground">{mood().name}</Text>
             <Bar share={mood().latest.share} />
-            <If when={compared()}>
-              <Text class={`${captionText} w-16 text-right tabular-nums text-muted-foreground`}>{countText(mood().first!)}</Text>
+            <If when={compared() ? mood().first : null}>
+              {(first) => <Text class={`${captionText} w-16 text-right tabular-nums text-muted-foreground`}>{shareAndCount(first())}</Text>}
             </If>
-            <Text class={`${captionText} w-16 text-right tabular-nums text-foreground`}>{countText(mood().latest)}</Text>
+            <Text class={`${captionText} w-16 text-right tabular-nums text-foreground`}>{shareAndCount(mood().latest)}</Text>
           </View>
         )}
       </Each>
@@ -74,7 +75,7 @@ export function SentimentFace(props: FaceProps) {
                   {(mood) => (
                     <View class="h-4 flex-row items-center justify-between gap-2">
                       <Text class="text-sm text-foreground">{mood().name}</Text>
-                      <Text class={`${captionText} tabular-nums text-muted-foreground`}>{countText(mood().latest)}</Text>
+                      <Text class={`${captionText} tabular-nums text-muted-foreground`}>{shareAndCount(mood().latest)}</Text>
                     </View>
                   )}
                 </Each>
@@ -85,12 +86,12 @@ export function SentimentFace(props: FaceProps) {
       }
     >
       <View class="flex-1 justify-between">
-        <View style={{ height: HEAD }}>
-          <FigureFace {...props} width={props.room.width} />
+        <View style={{ height: FIGURE_HEAD }}>
+          <FigureFace widget={props.widget} simulation={props.simulation} results={props.results} drop={props.drop} width={props.room.width} />
         </View>
         <If when={points().length > 1} else={<Foot>From \u22121, very negative, to +1, very positive</Foot>}>
           <View class="gap-1">
-            <Line results={props.results} height={Math.max(24, props.room.height - HEAD - TABLE - ENDS - 24)} />
+            <Line results={props.results} height={Math.max(LEAST_LINE, props.room.height - FIGURE_HEAD - TABLE - LINE_ENDS_HEIGHT - AIR)} />
             <LineEnds points={points()} text={({ meanSentiment }) => feeling(meanSentiment)} />
           </View>
         </If>

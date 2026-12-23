@@ -3,7 +3,8 @@
  * between views. See `core.test.tsx` for how to run it: with `--target`, in a data folder of its own.
  */
 import { expect, open, test, type App } from "nsh/test";
-import { shoot } from "../shoot";
+import { BETWEEN_KEYS, TOOLTIP_WAIT } from "../results/open-results";
+import { shoot, shootStill, still } from "../shoot";
 
 async function openSample(colorScheme: "light" | "dark"): Promise<App> {
   const app = await open("../../App.tsx", { platform: "linux", width: 1180, height: 780, colorScheme });
@@ -34,7 +35,7 @@ test("the sample grades nothing, leaves nobody out, and its leading answers and 
     const name = app.accessibility(selector)!.name!;
     const shown = app.texts().filter((text) => text === name).length;
     // A tooltip with the whole text would show it once more.
-    await app.wait(1_200);
+    await app.wait(TOOLTIP_WAIT);
     expect(`${name}: ${app.texts().filter((text) => text === name).length - shown} tooltips`).toBe(`${name}: 0 tooltips`);
   }
 }, 60_000);
@@ -45,8 +46,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       const app = await openSample(colorScheme);
       await app.setViewport(size.width, size.height);
       await app.waitFor("id:open-posts >> text:/: most (replies|agreement|disagreement), \\d+$/");
-      await app.wait(300);
-      await shoot(app, `results-dash-sample-${size.width}-${colorScheme}`);
+      await shootStill(app, `results-dash-sample-${size.width}-${colorScheme}`);
     }, 60_000);
   }
 
@@ -61,24 +61,21 @@ for (const colorScheme of ["light", "dark"] as const) {
     await app.waitFor("id:open-support >> text:14 of 28");
     await app.waitFor("id:open-posts >> text:/: most (replies|agreement|disagreement), \\d+$/");
     await app.scroll("id:overview", 1200);
-    await app.wait(300);
-    await shoot(app, `results-dash-sample-${colorScheme}-2`);
+    await shootStill(app, `results-dash-sample-${colorScheme}-2`);
     await app.scroll("id:overview", -4000);
     for (const widget of widgets) {
       await app.press(`id:open-${widget}`);
       await app.waitFor("id:widget-detail");
       const explained = !["segments", "activity", "report", "run"].includes(widget);
       expect(app.count("id:widget-detail >> role:button[How this is measured]")).toBe(explained ? 1 : 0);
-      await app.wait(250);
-      await shoot(app, `results-dash-detail-${widget}-${colorScheme}`);
+      await shootStill(app, `results-dash-detail-${widget}-${colorScheme}`);
       await app.press("role:button[Done]");
       await app.waitFor("id:widget-detail", { state: "gone" });
     }
     await app.press("role:tab[Simulation]");
     await app.waitFor("id:scrubber");
     await app.waitFor("id:inputs-outputs >> text:/^28 people in /");
-    await app.wait(400);
-    await shoot(app, `results-sample-${colorScheme}-graph`);
+    await shootStill(app, `results-sample-${colorScheme}-graph`);
     // The first answers, six rounds and the final poll.
     expect(app.count("id:frame-7")).toBe(1);
     expect(app.count("id:frame-8")).toBe(0);
@@ -103,7 +100,7 @@ test("the arrow keys choose people in the graph and move through the run", async
       await app.keyboard.press("tab");
       if (step < 9) continue;
       await app.keyboard.press("right");
-      await app.wait(60);
+      await app.wait(BETWEEN_KEYS);
     }
     expect(reached()).toBe(true);
   };
@@ -120,7 +117,7 @@ test("the widgets are arranged with the keyboard alone", async () => {
   const press = async (key: string, times = 1) => {
     for (let time = 0; time < times; time++) {
       await app.keyboard.press(key);
-      await app.wait(80);
+      await app.wait(BETWEEN_KEYS);
     }
   };
   const kept = () => app.storage()["dashboard.layout"] ?? "";
@@ -130,14 +127,14 @@ test("the widgets are arranged with the keyboard alone", async () => {
   await shoot(app, "results-dash-focus");
   await press("enter");
   await app.waitFor("id:widget-detail");
-  await app.wait(300);
+  await still(app);
   await press("enter");
   await app.waitFor("id:widget-detail", { state: "gone" });
   await press("enter");
   await app.waitFor("id:widget-detail");
   await press("escape");
   await app.waitFor("id:widget-detail", { state: "gone" });
-  await app.wait(300);
+  await still(app);
 
   await press("shift+tab");
   await press("enter");
@@ -160,8 +157,7 @@ test("the widgets are arranged with the keyboard alone", async () => {
   await app.waitFor("id:widget-support", { state: "gone" });
   // The focus goes to the first widget that can be added, so Return adds it.
   await app.press("id:show-gallery");
-  await app.wait(600);
-  await shoot(app, "results-dash-gallery-focus");
+  await shootStill(app, "results-dash-gallery-focus");
   await press("enter");
   await app.waitFor("id:widget-support");
   await press("escape");

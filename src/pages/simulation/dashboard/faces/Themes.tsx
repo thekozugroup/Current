@@ -1,26 +1,27 @@
 import { View } from "nsh";
-import type { Band, ThemeResult } from "../../../../api/types";
-import { bandOf } from "../../../../viz/format";
-import { counted, percent } from "../../../../ui";
+import type { ThemeResult } from "../../../../api/types";
+import { bandOf, shareAndCount } from "../../../../viz/format";
+import { counted } from "../../../../ui";
+import { leanNames } from "../../../../viz/marks";
 import { planRows } from "../../../../viz/share-rows";
-import { type FaceProps, Foot, Nothing, type ShareItem, ShareList, textOf } from "../parts";
+import { reasonFor } from "../../words/run";
+import { CAPTION_LINE, type FaceProps, Foot, Nothing, READING_LINE, type ShareItem, ShareList, textOf } from "../parts";
 import { QuoteLines } from "../QuoteLines";
-import { reasonFor } from "../readings";
 
-const leans: Record<Band, string> = { support: "Leans support", neutral: "Mixed", oppose: "Leans oppose" };
 const SHOWN = { medium: 3, large: 6 };
-/** The quote under a large list: three lines of 20 points and one that says who said it. */
-const QUOTE = 79;
-const FOOT = 21;
+const QUOTE_LINES = 3;
+/** The quote under a large list, with the line that says who said it. */
+const QUOTE = QUOTE_LINES * READING_LINE + 4 + CAPTION_LINE;
+const FOOT = CAPTION_LINE + 6;
 const PART_GAP = 12;
 
 const itemOf = ({ title, authors }: ThemeResult): ShareItem => ({
   name: title,
   share: authors.share,
-  value: `${percent(authors.share)} \u00b7 ${authors.count}`,
+  value: shareAndCount(authors),
 });
 const leaningItemOf = (theme: ThemeResult): ShareItem =>
-  theme.lean === null ? itemOf(theme) : { ...itemOf(theme), mark: { position: bandOf(theme.lean), label: leans[bandOf(theme.lean)] } };
+  theme.lean === null ? itemOf(theme) : { ...itemOf(theme), mark: { position: bandOf(theme.lean), label: leanNames[bandOf(theme.lean)] } };
 
 export function ThemesFace(props: FaceProps) {
   const items = () => props.results.themes.items;
@@ -53,8 +54,8 @@ export function ThemesFace(props: FaceProps) {
             <ShareList items={shown()} plan={plan()} restElsewhere />
             <Foot>{about()}</Foot>
           </View>
-          <If when={!!quote()}>
-            <QuoteLines text={quote()!.text} by={quote()!.agentName} stance={quote()!.stance} detail={items()[0].title} lines={3} />
+          <If when={quote()}>
+            {(said) => <QuoteLines text={said().text} by={said().agentName} stance={said().stance} detail={items()[0].title} lines={QUOTE_LINES} />}
           </If>
         </View>
       </If>

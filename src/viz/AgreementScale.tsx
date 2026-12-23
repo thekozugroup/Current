@@ -2,14 +2,7 @@ import { Text, View } from "nsh";
 import type { OpinionPoint } from "../api/types";
 import { captionText, decimal } from "../ui";
 import { pointName } from "./format";
-
-/** Where the engine's words for agreement begin, from the lowest: see `docs/metrics.md`. */
-export const agreementSteps = [
-  { from: 0, word: "Divided" },
-  { from: 0.4, word: "Mixed views" },
-  { from: 0.6, word: "Broad agreement" },
-  { from: 0.8, word: "Strong agreement" },
-] as const;
+import { agreementSteps } from "./limits";
 
 /** What a `ScoreLine` draws for agreement over the points of a run. */
 export const agreementLine = (points: readonly OpinionPoint[]) => ({

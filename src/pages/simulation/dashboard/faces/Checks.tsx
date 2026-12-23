@@ -1,8 +1,8 @@
 import { Text, View } from "nsh";
 import { captionText } from "../../../../ui";
 import { Cut } from "../../../../viz/Cut";
-import { type FaceProps, FigureFace, Foot, SplitFace } from "../parts";
-import { checksOf } from "../readings";
+import { checksOf } from "../../words/checks";
+import { CAPTION_LINE, type FaceProps, FIGURE_HEAD, FigureFace, Foot, SplitFace, TEXT_LINE } from "../parts";
 
 function CheckLine(props: { name: string; value: string }) {
   return (
@@ -13,25 +13,28 @@ function CheckLine(props: { name: string; value: string }) {
   );
 }
 
-/** The figure and the words over a large list. */
-const HEAD = 100;
-const ROW = 39;
+/** A check with the space to the next: its name, which in a large widget has the reason under it. */
+const ROW = { medium: TEXT_LINE + 10, large: TEXT_LINE + CAPTION_LINE + 8 };
+/** The line under the list, with the space over it. */
+const FOOT = { medium: CAPTION_LINE + 10, large: CAPTION_LINE + 9 };
 
 export function ChecksFace(props: FaceProps) {
   const checks = () => checksOf(props.results);
   const running = () => props.simulation.status === "running";
-  // Each takes its name, its reason and the space to the next.
-  const fits = () => Math.max(1, Math.floor((props.room.height - HEAD - 24) / ROW));
+  const figure = () => (
+    <FigureFace widget={props.widget} simulation={props.simulation} results={props.results} drop={props.drop} width={props.room.width} />
+  );
+  const fits = () => Math.max(1, Math.floor((props.room.height - FIGURE_HEAD - FOOT.large) / ROW.large));
   const rest = () => checks().length - fits();
   return (
-    <If when={!props.simulation.sample} else={<FigureFace {...props} width={props.room.width} />}>
+    <If when={!props.simulation.sample} else={figure()}>
       <If
         when={props.widget.size === "large"}
         else={
           <SplitFace {...props}>
             {({ height }) => (
               <View class="gap-2.5">
-                <Each of={checks().slice(0, Math.max(1, Math.floor((height - 25) / 26)))} key={(check) => check.name}>
+                <Each of={checks().slice(0, Math.max(1, Math.floor((height - FOOT.medium) / ROW.medium)))} key={(check) => check.name}>
                   {(check) => <CheckLine name={check().short ?? check().name} value={check().value} />}
                 </Each>
                 <If when={running()}>
@@ -43,9 +46,7 @@ export function ChecksFace(props: FaceProps) {
         }
       >
         <View class="flex-1 justify-between">
-          <View style={{ height: HEAD }}>
-            <FigureFace {...props} width={props.room.width} />
-          </View>
+          <View style={{ height: FIGURE_HEAD }}>{figure()}</View>
           <View class="gap-2">
             <Each of={checks().slice(0, fits())} key={(check) => check.name}>
               {(check) => (

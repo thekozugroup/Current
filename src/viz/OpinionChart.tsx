@@ -3,12 +3,13 @@ import type { Band, Bands, OpinionPoint } from "../api/types";
 import { captionText, focusRing } from "../ui/styles";
 import { axisLabels, bandCenters, nearest, opinionSummary, pointSummary, spreadLabels, stretches } from "./chart-geometry";
 import { bandNames, bandOrder, inList, isEmpty, nobodyAnswered, pointName, shareText } from "./format";
-import { BandMark, bandColor, canvasFont } from "./marks";
+import { BandMark, bandColor, canvasFont, NewsDot } from "./marks";
 import { Cut } from "./Cut";
 import { figureWidth } from "./share-rows";
 
 const PLOT_HEIGHT = 200;
-const AXIS_HEIGHT = 30;
+/** What the axis takes under the plot. */
+export const AXIS_HEIGHT = 30;
 const LEFT = 38;
 /** Room for half of a round tick at the last point. */
 const RIGHT = 6;
@@ -248,7 +249,7 @@ export function EventNote(props: { points: OpinionPoint[] }) {
   return (
     <If when={rounds().length > 0}>
       <View class="flex-row items-center gap-1.5">
-        <View class="size-[7px] rounded-full bg-foreground" />
+        <NewsDot />
         <Cut class={`${captionText} min-w-0 flex-1 text-muted-foreground`}>
           {`News in ${rounds().length === 1 ? "round" : "rounds"} ${inList(rounds())}`}
         </Cut>

@@ -2,6 +2,7 @@ import { Text, View } from "nsh";
 import { simulationsIn } from "../state/library";
 import { openNewSimulation, selectedSpace } from "../state/router";
 import { Button, EmptyState, PageScroll } from "../ui";
+import { readingWidth } from "../viz/styles";
 import { Compare } from "./space/Compare";
 import { SimulationTable } from "./space/SimulationTable";
 
@@ -21,10 +22,10 @@ export function SpacePage() {
     >
       <PageScroll testID="space-page">
         <View class="@container w-full max-w-[1040px] gap-8 px-6 pb-12 pt-5">
-          <If when={!!space()?.description}>
-            <Text class="max-w-[640px] select-text text-sm leading-5 text-muted-foreground">
-              {space()!.description}
-            </Text>
+          <If when={space()?.description}>
+            {(description) => (
+              <Text class={`${readingWidth} select-text text-sm leading-5 text-muted-foreground`}>{description()}</Text>
+            )}
           </If>
           <SimulationTable simulations={simulations()} />
           <If when={completed().length > 1}>

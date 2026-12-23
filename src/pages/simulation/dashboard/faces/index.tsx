@@ -40,10 +40,12 @@ const faces: Record<WidgetKind, (props: FaceProps) => JSX.Element> = {
 export function Face(props: Omit<FaceProps, "results"> & { results: FaceProps["results"] | null }) {
   return (
     <If
-      when={props.widget.size === "small" || props.results === null}
-      else={<Drawn {...props} results={props.results!} />}
+      when={props.widget.size === "small" ? null : props.results}
+      else={
+        <FigureFace widget={props.widget} simulation={props.simulation} results={props.results} drop={props.drop} width={props.room.width} />
+      }
     >
-      <FigureFace {...props} width={props.room.width} />
+      {(results) => <Drawn {...props} results={results()} />}
     </If>
   );
 }

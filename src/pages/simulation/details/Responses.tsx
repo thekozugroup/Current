@@ -4,6 +4,7 @@ import type { Bands, Decision, FinalSource, Responses, Warning } from "../../../
 import { captionText, Icon, percent, whole } from "../../../ui";
 import { Cell, DataTable, HeadCell, TableLine, WideCell } from "../../../viz/DataTable";
 import { Caution, hasLeftOut } from "../../../viz/LeftOut";
+import { readingWidth } from "../../../viz/styles";
 
 /** What the counts of the last answers are called, after what the final numbers come from. */
 const lastNames: Record<FinalSource, string> = { poll: "Final poll", lastRound: "Latest answers", baseline: "First answers" };
@@ -37,7 +38,7 @@ export function ResponseCounts(props: { last: Responses | null; first: Responses
         </If>
       }
     >
-      <View class="max-w-[640px] gap-2" testID="response-counts">
+      <View class={`${readingWidth} gap-2`} testID="response-counts">
         <View class="max-w-[520px]">
           <DataTable label="How many people are behind this">
             <TableLine head>
@@ -87,7 +88,7 @@ export function Doubt(props: { warning: Warning | undefined; ofEveryone?: string
           <View class="pt-0.5">
             <Icon icon={TriangleAlert} size={14} class="text-warning" />
           </View>
-          <Text class="max-w-[640px] flex-1 select-text text-sm leading-5 text-foreground">
+          <Text class={`${readingWidth} flex-1 select-text text-sm leading-5 text-foreground`}>
             {[warning().message, props.ofEveryone].filter(Boolean).join(" ")}
           </Text>
         </View>

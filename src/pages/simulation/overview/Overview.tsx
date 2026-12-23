@@ -1,6 +1,7 @@
 import { View } from "nsh";
 import { setTab } from "../../../state/router";
 import { PageScroll } from "../../../ui";
+import { endedEarly } from "../../../viz/format";
 import { Dashboard } from "../dashboard/Dashboard";
 import { EditBar } from "../dashboard/EditBar";
 import type { RunStore } from "../run-store";
@@ -12,7 +13,6 @@ export function Overview(props: { run: RunStore }) {
   const simulation = () => props.run.simulation();
   const results = () => props.run.results();
   const running = () => simulation()?.status === "running";
-  const ended = () => simulation()?.status === "failed" || simulation()?.status === "cancelled";
 
   /** Edit mode is only there with a dashboard, which says how. */
   let showGallery = (): void => {};
@@ -31,26 +31,30 @@ export function Overview(props: { run: RunStore }) {
       <EditBar onShowGallery={() => showGallery()} />
       <PageScroll testID="overview">
         <View class="@container w-full gap-4 px-6 pb-6 pt-5">
-          <If when={simulation() !== null} else={<HeaderSkeleton />}>
-            <Header simulation={simulation()!} />
-            <If when={running()}>
-              <Running simulation={simulation()!} plannedCalls={props.run.plannedCalls()} partial={results() !== null} />
-            </If>
-            <If when={ended()}>
-              <Ended simulation={simulation()!} partial={results() !== null} />
-            </If>
-            <Doubts results={results()} />
-            {/* A run that ended without a single answer has nothing for a dashboard. */}
-            <If when={results() !== null || running()}>
-              <Dashboard
-                simulation={simulation()!}
-                results={results()}
-                run={props.run}
-                onShowPosts={showPosts}
-                onShowPerson={showPerson}
-                onGallery={(show) => (showGallery = show)}
-              />
-            </If>
+          <If when={simulation()} else={<HeaderSkeleton />}>
+            {(shown) => (
+              <>
+                <Header simulation={shown()} />
+                <If when={running()}>
+                  <Running simulation={shown()} plannedCalls={props.run.plannedCalls()} partial={results() !== null} />
+                </If>
+                <If when={endedEarly(shown().status)}>
+                  <Ended simulation={shown()} results={results()} />
+                </If>
+                <Doubts results={results()} />
+                {/* A run that ended without a single answer has nothing for a dashboard. */}
+                <If when={results() !== null || running()}>
+                  <Dashboard
+                    simulation={shown()}
+                    results={results()}
+                    run={props.run}
+                    onShowPosts={showPosts}
+                    onShowPerson={showPerson}
+                    onGallery={(show) => (showGallery = show)}
+                  />
+                </If>
+              </>
+            )}
           </If>
         </View>
       </PageScroll>

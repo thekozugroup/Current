@@ -41,3 +41,8 @@ export const requestsOf = (app: App): Partial<Record<RouteName, number>> =>
 /** Waits until the graph shows a point of the run, by its name: "First answers", "Round 3", "Final poll". */
 export const atPoint = (app: App, name: string): Promise<void> =>
   app.waitUntil(() => app.accessibility("id:frame-name")?.name === name);
+
+/** Longer than the pointer has to rest before a tooltip shows. For a test that there is none. */
+export const TOOLTIP_WAIT = 1_200;
+/** What a platform needs to move the focus before the next key. */
+export const BETWEEN_KEYS = 80;

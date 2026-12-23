@@ -1,9 +1,9 @@
 import { Text, View } from "nsh";
-import type { Responses, SimulationSummary } from "../../api/types";
+import type { Headline, Responses, SimulationSummary } from "../../api/types";
 import { openSimulation } from "../../state/router";
 import { RoundTicks, StatusDot, statusNames, changeText } from "../../ui";
 import { Cell, DataTable, HeadCell, TableLine, TableLink, WideCell } from "../../viz/DataTable";
-import { dayText, phaseText, isEmpty, shareText } from "../../viz/format";
+import { dayText, endedEarly, phaseText, isEmpty, shareText } from "../../viz/format";
 import { Bar } from "../../viz/marks";
 import { Cut } from "../../viz/Cut";
 import { LeftOutLine } from "../../viz/LeftOut";
@@ -40,37 +40,38 @@ function Missing(props: { responses: Responses | null }) {
   return <LeftOutLine responses={props.responses} form="count" />;
 }
 
-function Numbers(props: { simulation: SimulationSummary }) {
-  const headline = () => props.simulation.headline!;
+function Numbers(props: { headline: Headline }) {
   return (
     <>
       <WideCell class={support}>
-        <If when={!isEmpty(headline().support)}>
-          <Bar share={headline().support.share} class="hidden w-14 @[860px]:flex" />
+        <If when={!isEmpty(props.headline.support)}>
+          <Bar share={props.headline.support.share} class="hidden w-14 @[860px]:flex" />
         </If>
         <View class="min-w-0 flex-1">
-          <Text class="text-sm tabular-nums text-foreground">{shareText(headline().support)}</Text>
-          <Missing responses={headline().supportResponses} />
+          <Text class="text-sm tabular-nums text-foreground">{shareText(props.headline.support)}</Text>
+          <Missing responses={props.headline.supportResponses} />
         </View>
       </WideCell>
       <Cell class={change} align="right">
-        {headline().supportChange === null ? "" : changeText(headline().supportChange!)}
+        {props.headline.supportChange === null ? "" : changeText(props.headline.supportChange)}
       </Cell>
-      <Cell class={sentiment}>{headline().sentimentLabel ?? "None"}</Cell>
+      <Cell class={sentiment}>{props.headline.sentimentLabel ?? "None"}</Cell>
       <WideCell class={choice}>
         <View class="min-w-0 flex-1">
-          <Text class="text-sm text-foreground">{headline().topDecision?.option ?? ""}</Text>
-          <Missing responses={headline().topDecisionResponses} />
+          <Text class="text-sm text-foreground">{props.headline.topDecision?.option ?? ""}</Text>
+          <Missing responses={props.headline.topDecisionResponses} />
         </View>
       </WideCell>
     </>
   );
 }
 
+const finishedText = ({ finishedAt }: SimulationSummary): string => (finishedAt === null ? "" : dayText(finishedAt));
+
 /** The simulations of a space side by side, each with its result or where its run stands. */
 export function SimulationTable(props: { simulations: SimulationSummary[] }) {
-  const measured = (simulation: SimulationSummary) => simulation.headline !== null && simulation.status !== "running";
-  const partial = ({ status }: SimulationSummary) => status === "failed" || status === "cancelled";
+  /** The numbers of a run that has ended. */
+  const measured = ({ headline, status }: SimulationSummary) => (status === "running" ? null : headline);
   return (
     <DataTable label="Simulations in this space">
       <TableLine head>
@@ -94,7 +95,7 @@ export function SimulationTable(props: { simulations: SimulationSummary[] }) {
               </View>
               <View class="min-w-0 flex-1">
                 <Text class="text-sm font-medium text-foreground">{simulation().name}</Text>
-                <If when={partial(simulation())}>
+                <If when={endedEarly(simulation().status)}>
                   <Text class="text-xs text-subtle-foreground">
                     {`${statusNames[simulation().status]}, numbers are partial`}
                   </Text>
@@ -102,12 +103,12 @@ export function SimulationTable(props: { simulations: SimulationSummary[] }) {
               </View>
             </View>
             <If when={measured(simulation())} else={<State simulation={simulation()} />}>
-              <Numbers simulation={simulation()} />
+              {(headline) => <Numbers headline={headline()} />}
             </If>
             <Cell class={people} align="right">{String(simulation().populationSize)}</Cell>
             <Cell class={rounds} align="right">{String(simulation().rounds)}</Cell>
             <Cell class={finished} muted>
-              {simulation().finishedAt === null ? "" : dayText(simulation().finishedAt!)}
+              {finishedText(simulation())}
             </Cell>
           </TableLink>
         )}

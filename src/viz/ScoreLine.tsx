@@ -33,7 +33,8 @@ export function ScoreLine(props: { values: (number | null)[]; label: string; hei
         for (const stretch of valued) {
           cx.beginPath();
           stretch.forEach((index, at) => {
-            const to = y(props.values[index]!);
+            // A stretch holds only points with a value.
+            const to = y(props.values[index] ?? 0);
             if (at === 0) cx.moveTo(x(index), to);
             else cx.lineTo(x(index), to);
           });

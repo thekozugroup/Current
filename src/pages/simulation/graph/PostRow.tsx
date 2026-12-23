@@ -46,8 +46,8 @@ export function PostRow(props: {
           <Cut class="min-w-0 flex-1 text-xs text-subtle-foreground">{props.post.occupation}</Cut>
         </If>
       </View>
-      <If when={props.post.parent !== null}>
-        <Cut class={`${captionText} text-subtle-foreground`}>{`To ${props.post.parent!.agentName}: ${props.post.parent!.excerpt}`}</Cut>
+      <If when={props.post.parent}>
+        {(parent) => <Cut class={`${captionText} text-subtle-foreground`}>{`To ${parent().agentName}: ${parent().excerpt}`}</Cut>}
       </If>
       <Text class="select-text text-sm leading-5 text-foreground">{props.post.content}</Text>
       <If when={footer() !== "" && (!!props.onSelectAuthor || received(props.post) !== "")}>

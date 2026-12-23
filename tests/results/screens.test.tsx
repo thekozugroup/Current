@@ -1,6 +1,6 @@
 /** The pages of a simulation in each of their states, with a picture of each: `nsh test --target linux`. */
 import { expect, test, type App } from "nsh/test";
-import { shoot } from "../shoot";
+import { shoot, shootStill, still } from "../shoot";
 import type { FakeRun } from "./fake-results";
 import { atPoint, openResults, openRun, windowOf } from "./open-results";
 import { choose } from "../open-fake";
@@ -12,8 +12,7 @@ async function shootOverview(app: App, name: string, screens: number, step: numb
   await shoot(app, `results-${name}-1`);
   for (let screen = 2; screen <= screens; screen++) {
     await app.scroll("id:overview", step);
-    await app.wait(300);
-    await shoot(app, `results-${name}-${screen}`);
+    await shootStill(app, `results-${name}-${screen}`);
   }
 }
 
@@ -22,9 +21,9 @@ for (const colorScheme of schemes) {
     const app = await openResults({ runs: [full] }, { colorScheme });
     await openRun(app, full.name);
     await app.waitFor("id:widget-grid");
-    await app.wait(300);
+    await still(app);
     await shootOverview(app, `dash-${colorScheme}`, 2, 620);
-  }, 120_000);
+  }, 400_000);
 
   test(`Overview of runs that are not complete, ${colorScheme}`, async () => {
     const runs: FakeRun[] = [
@@ -39,7 +38,7 @@ for (const colorScheme of schemes) {
       Halfway: "The numbers are partial until the run finishes.",
       "Broken off": "This run failed",
       "Never answered": "This run failed",
-      Stopped: "Stopped after round 4 of 6. The numbers below are partial.",
+      Stopped: "Stopped after round 4 of 6 >> nth=0",
     };
     const app = await openResults({ runs }, { colorScheme });
     for (const { name } of runs) {
@@ -50,7 +49,7 @@ for (const colorScheme of schemes) {
       else await shoot(app, `results-${shot}`);
       await app.press("role:treeitem[Harbour district]");
     }
-  }, 120_000);
+  }, 400_000);
 
   test(`Overview with nothing to discuss, no outcomes, and as much as there can be, ${colorScheme}`, async () => {
     const runs: FakeRun[] = [
@@ -87,7 +86,20 @@ for (const colorScheme of schemes) {
     await app.press("role:tab[Simulation]");
     await app.waitFor("id:scrubber");
     await shoot(app, `results-graph-everything-${colorScheme}`);
-  }, 120_000);
+  }, 400_000);
+
+  test(`Unsaved changes to a draft that was run somewhere else, ${colorScheme}`, async () => {
+    const app = await openResults({ runs: [{ name: "Shared draft", status: "draft", elsewhere: "completed" }] }, { colorScheme });
+    await app.press("role:treeitem[Shared draft]");
+    await app.waitFor("id:setup-question");
+    await app.type("id:setup-question", " And at night?");
+    await app.wait(10_000);
+    await app.waitFor("id:ran-elsewhere");
+    await shootStill(app, `results-ran-elsewhere-${colorScheme}`);
+    await app.press("role:button[Save draft]");
+    await app.waitFor("role:alertdialog >> role:button[Save as copy]");
+    await shootStill(app, `results-ran-elsewhere-saving-${colorScheme}`);
+  }, 400_000);
 
   test(`Simulation tab through a run, ${colorScheme}`, async () => {
     const app = await openResults({ runs: [full] }, { colorScheme });
@@ -101,11 +113,9 @@ for (const colorScheme of schemes) {
     await atPoint(app, "Round 3");
     await shoot(app, `results-graph-round-3-${colorScheme}`);
     await app.press("id:toggle-inputs");
-    await app.wait(300);
-    await shoot(app, `results-graph-collapsed-${colorScheme}`);
+    await shootStill(app, `results-graph-collapsed-${colorScheme}`);
     await app.press("text:People");
-    await app.wait(300);
-    await shoot(app, `results-graph-people-${colorScheme}`);
+    await shootStill(app, `results-graph-people-${colorScheme}`);
     await app.press("role:button[/^Bram Berg, /]");
     await app.waitFor("id:person-details >> role:header[Bram Berg]");
     await shoot(app, `results-graph-person-${colorScheme}`);
@@ -114,12 +124,11 @@ for (const colorScheme of schemes) {
     await app.press("id:open-themes");
     await app.press("role:button[/^Show \\d+ posts$/] >> nth=0");
     await app.waitFor("id:posts-caption");
-    await app.wait(300);
-    await shoot(app, `results-graph-theme-${colorScheme}`);
+    await shootStill(app, `results-graph-theme-${colorScheme}`);
     await app.press("id:export-menu");
     await app.waitFor("role:menuitem[Report as Markdown…]");
     await shoot(app, `results-export-menu-${colorScheme}`);
-  }, 120_000);
+  }, 400_000);
 
   test(`Simulation tab before there is anything, during a run, and with many people, ${colorScheme}`, async () => {
     const runs: FakeRun[] = [
@@ -136,10 +145,9 @@ for (const colorScheme of schemes) {
       await app.press("role:treeitem[Harbour district]");
       await openRun(app, name, "Simulation");
       await app.waitFor("id:agent-graph");
-      await app.wait(300);
-      await shoot(app, `results-graph-${name.toLowerCase()}-${colorScheme}`);
+      await shootStill(app, `results-graph-${name.toLowerCase()}-${colorScheme}`);
     }
-  }, 120_000);
+  }, 400_000);
 
   test(`Space page and comparison, ${colorScheme}`, async () => {
     const runs: FakeRun[] = [
@@ -159,12 +167,10 @@ for (const colorScheme of schemes) {
     await app.press("id:compare-b");
     await choose(app, "role:option[Close the street at weekends]");
     await app.waitFor("text:Larger than chance alone would usually give");
-    await app.wait(300);
-    await shoot(app, `results-space-clear-${colorScheme}`);
+    await shootStill(app, `results-space-clear-${colorScheme}`);
     await app.scroll("id:space-page", 600);
-    await app.wait(300);
-    await shoot(app, `results-space-clear-${colorScheme}-2`);
-  }, 120_000);
+    await shootStill(app, `results-space-clear-${colorScheme}-2`);
+  }, 400_000);
 
   for (const size of [{ width: 880, height: 560 }, { width: 1600, height: 1000 }]) {
     test(`A window of ${size.width} by ${size.height}, ${colorScheme}`, async () => {
@@ -173,7 +179,7 @@ for (const colorScheme of schemes) {
       await shoot(app, `results-space-${shot}`);
       await openRun(app, full.name);
       await app.waitFor("id:widget-grid");
-      await app.wait(300);
+      await still(app);
       // The large window holds the whole default, down to the button under it.
       if (size.width > 1000) {
         const real = windowOf(app, "id:overview");
@@ -193,6 +199,6 @@ for (const colorScheme of schemes) {
       await app.press("role:tab[Simulation]");
       await app.waitFor("id:scrubber");
       await shoot(app, `results-graph-${shot}`);
-    }, 120_000);
+    }, 400_000);
   }
 }

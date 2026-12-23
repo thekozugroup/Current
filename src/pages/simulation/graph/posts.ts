@@ -1,6 +1,7 @@
 import { cleanup, effect, signal, type Accessor } from "nsh";
-import { type ApiError, normalizeError, request } from "../../../api/client";
+import { type ApiError, request } from "../../../api/client";
 import type { PostsRequest, PostView } from "../../../api/types";
+import { createNewest } from "../../../state/answers";
 
 /** How many posts one request brings. */
 const PAGE = 100;
@@ -20,29 +21,29 @@ export function createPostFeed(query: () => { filter: Omit<PostsRequest, "offset
   const total = signal(0);
   const ready = signal(false);
   const error = signal<ApiError | null>(null);
-  let current = 0;
+  const newest = createNewest();
   let filter: Omit<PostsRequest, "offset" | "limit"> | null = null;
   let loading = false;
   let shown = "";
 
-  const read = async (offset: number, limit: number): Promise<void> => {
+  const read = (offset: number, limit: number): void => {
     if (!filter) return;
-    const number = ++current;
+    const asked = { ...filter, offset, limit };
+    const done = (failure: ApiError | null) => {
+      error.set(failure);
+      loading = false;
+      ready.set(true);
+    };
     loading = true;
-    try {
-      const page = await request("simulations/posts", { ...filter, offset, limit });
-      if (number !== current) return;
-      posts.set(offset === 0 ? page.posts : [...posts(), ...page.posts]);
-      total.set(page.total);
-      error.set(null);
-    } catch (reason) {
-      if (number === current) error.set(normalizeError(reason));
-    } finally {
-      if (number === current) {
-        loading = false;
-        ready.set(true);
-      }
-    }
+    void newest(
+      () => request("simulations/posts", asked),
+      (page) => {
+        posts.set(offset === 0 ? page.posts : [...posts(), ...page.posts]);
+        total.set(page.total);
+        done(null);
+      },
+      done,
+    );
   };
 
   effect(() => {
@@ -57,11 +58,10 @@ export function createPostFeed(query: () => { filter: Omit<PostsRequest, "offset
         ready.set(false);
         posts.set([]);
       }
-      void read(0, sameList ? Math.max(PAGE, posts().length) : PAGE);
+      read(0, sameList ? Math.max(PAGE, posts().length) : PAGE);
     }, 0);
     cleanup(() => clearTimeout(start));
   });
-  cleanup(() => current++);
 
   return {
     posts,
@@ -69,7 +69,7 @@ export function createPostFeed(query: () => { filter: Omit<PostsRequest, "offset
     ready,
     error,
     more: () => {
-      if (!loading && posts().length < total()) void read(posts().length, PAGE);
+      if (!loading && posts().length < total()) read(posts().length, PAGE);
     },
   };
 }

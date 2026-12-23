@@ -1,25 +1,34 @@
 import { signal, Text, View, type JSX, type ViewRef } from "nsh";
 import type { Results, Simulation } from "../../../api/types";
 import { exportSimulation } from "../../../state/simulation-actions";
-import { Dialog, Disclosure, WebLink } from "../../../ui";
-import { Decisions } from "../overview/Decisions";
-import { Absent } from "../overview/Detail";
-import { Activity, Segments, Voices } from "../overview/Groups";
-import { Agreement, AgreementWords } from "../overview/Agreement";
-import { Checks } from "../overview/Checks";
-import { Changed, Posts, RunDetails, Sentiment, SentimentPoints, Support } from "../overview/Measures";
-import { Opinion } from "../overview/Opinion";
-import { Themes, Tone } from "../overview/Themes";
-import { ReportText } from "../overview/Report";
+import { Dialog, Disclosure, signed, WebLink } from "../../../ui";
+import { STANCE_LIMIT, responseWeights } from "../../../viz/limits";
+import { readingWidth } from "../../../viz/styles";
 import { METRICS_GUIDE } from "../../settings/links";
+import { Activity } from "../details/Activity";
+import { Agreement, AgreementWords } from "../details/Agreement";
+import { Changed } from "../details/Changed";
+import { Checks } from "../details/Checks";
+import { Decisions } from "../details/Decisions";
+import { Absent } from "../details/Detail";
+import { Opinion } from "../details/Opinion";
+import { Posts } from "../details/Posts";
+import { ReportText } from "../details/Report";
+import { RunDetails } from "../details/RunDetails";
+import { Segments } from "../details/Segments";
+import { Sentiment, SentimentPoints } from "../details/Sentiment";
+import { Support } from "../details/Support";
+import { Themes } from "../details/Themes";
+import { Tone } from "../details/Tone";
+import { Voices } from "../details/Voices";
 import type { RunStore } from "../run-store";
+import { asOf, reasonFor } from "../words/run";
 import { kindName, type Widget, type WidgetKind } from "./layout";
-import { asOf, reasonFor } from "./readings";
 
 /** How a number is measured, where its detail does not say so already. `docs/metrics.md` has all of it. */
 const measures: Partial<Record<WidgetKind, string>> = {
   support:
-    "People whose view is above +0.2, from \u22121 (strongly oppose) to +1 (strongly support). The interval reflects the number of people only.",
+    `People whose view is above ${signed(STANCE_LIMIT, 1)}, from \u22121 (strongly oppose) to +1 (strongly support). The interval reflects the number of people only.`,
   sentiment: "The mean of how people feel, from \u22121 to +1. It can differ from whether they support the statement.",
   agreement: "Agreement is 1 minus the standard deviation of people\u2019s views, which run from \u22121 to +1.",
   changed:
@@ -29,11 +38,15 @@ const measures: Partial<Record<WidgetKind, string>> = {
   themes:
     "The share is how many of the people who posted wrote about a theme. The lean is their mean view. The model names the themes.",
   tone: "The share of people who reported each emotion as their main one.",
-  voices: "A reply counts 2, an agreement 1 and a disagreement a half. The share is out of everyone\u2019s total.",
-  posts: "After the first three, posts are ordered by responses. A reply counts 2, an agreement 1 and a disagreement a half.",
+  voices: `${responseWeights} The share is out of everyone\u2019s total.`,
+  posts: `After the first three, posts are ordered by responses. ${responseWeights}`,
   trust: "The checks look at how the run went. They cannot tell whether real people would answer the same.",
   run: "Calls and tokens are as the endpoint reported them.",
 };
+
+/** The kinds of widget that draw from the results. Run details are there without any. */
+type CountedKind = Exclude<WidgetKind, "run">;
+const countedOf = ({ kind, ...widget }: Widget): (Widget & { kind: CountedKind }) | null => (kind === "run" ? null : { ...widget, kind });
 
 /** How the widget's number is measured, closed until someone asks. */
 function Measured(props: { kind: WidgetKind; text: string; results: Results | null }) {
@@ -51,13 +64,9 @@ function Measured(props: { kind: WidgetKind; text: string; results: Results | nu
       }}
       content={
         <View ref={(view: ViewRef) => (end = view)} class="gap-4 pb-3 pl-6 pt-2">
-          <Text class="max-w-[640px] select-text text-sm leading-5 text-muted-foreground">{props.text}</Text>
-          <If when={props.kind === "agreement" && props.results !== null}>
-            <AgreementWords results={props.results!} />
-          </If>
-          <If when={props.kind === "sentiment" && props.results !== null}>
-            <SentimentPoints results={props.results!} />
-          </If>
+          <Text class={`${readingWidth} select-text text-sm leading-5 text-muted-foreground`}>{props.text}</Text>
+          <If when={props.kind === "agreement" ? props.results : null}>{(results) => <AgreementWords results={results()} />}</If>
+          <If when={props.kind === "sentiment" ? props.results : null}>{(results) => <SentimentPoints results={results()} />}</If>
           <WebLink label="How the numbers are calculated" url={METRICS_GUIDE} />
         </View>
       }
@@ -65,8 +74,9 @@ function Measured(props: { kind: WidgetKind; text: string; results: Results | nu
   );
 }
 
+/** What the results have on a widget's subject. */
 function Content(props: {
-  widget: Widget;
+  widget: Widget & { kind: CountedKind };
   simulation: Simulation;
   results: Results;
   run: RunStore;
@@ -76,7 +86,7 @@ function Content(props: {
   const running = () => props.simulation.status === "running";
   const missing = () => reasonFor(props.widget.kind, props.simulation, props.results);
   const { kind } = props.widget;
-  const content: Record<WidgetKind, () => JSX.Element> = {
+  const content: Record<CountedKind, () => JSX.Element> = {
     support: () => <Support results={props.results} statement={props.simulation.proposition} />,
     sentiment: () => <Sentiment results={props.results} />,
     agreement: () => <Agreement results={props.results} />,
@@ -91,11 +101,10 @@ function Content(props: {
     activity: () => <Activity results={props.results} missing={missing()} />,
     trust: () => <Checks results={props.results} simulation={props.simulation} />,
     report: () => (
-      <If when={props.results.report !== null} else={<Absent>{missing()}</Absent>}>
-        <ReportText report={props.results.report!} sample={props.simulation.sample} />
+      <If when={props.results.report} else={<Absent>{missing()}</Absent>}>
+        {(report) => <ReportText report={report()} sample={props.simulation.sample} />}
       </If>
     ),
-    run: () => <RunDetails simulation={props.simulation} plannedCalls={props.run.plannedCalls()} />,
   };
   return <>{content[kind]()}</>;
 }
@@ -132,18 +141,21 @@ export function WidgetDetail(props: {
       <If when={props.widget}>
         {(widget) => (
           <View class="@container gap-6">
-            <If
-              when={props.results !== null || widget().kind === "run"}
-              else={<Absent>{reasonFor(widget().kind, props.simulation, null)}</Absent>}
-            >
-              <Content
-                widget={widget()}
-                simulation={props.simulation}
-                results={props.results!}
-                run={props.run}
-                onShowPosts={props.onShowPosts}
-                onShowPerson={props.onShowPerson}
-              />
+            <If when={countedOf(widget())} else={<RunDetails simulation={props.simulation} plannedCalls={props.run.plannedCalls()} />}>
+              {(widget) => (
+                <If when={props.results} else={<Absent>{reasonFor(widget().kind, props.simulation, null)}</Absent>}>
+                  {(results) => (
+                    <Content
+                      widget={widget()}
+                      simulation={props.simulation}
+                      results={results()}
+                      run={props.run}
+                      onShowPosts={props.onShowPosts}
+                      onShowPerson={props.onShowPerson}
+                    />
+                  )}
+                </If>
+              )}
             </If>
             <If when={measuredBy(widget().kind)}>
               {(text) => <Measured kind={widget().kind} text={text()} results={props.results} />}

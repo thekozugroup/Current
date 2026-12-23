@@ -1,16 +1,15 @@
 import { Text, View } from "nsh";
-import { providers } from "../../../../state/providers";
 import { captionText, whole } from "../../../../ui";
 import { Cut } from "../../../../viz/Cut";
+import { endpointOf, removedEndpoint } from "../../words/run";
 import { type FaceProps, SplitFace } from "../parts";
 
 export function RunFace(props: FaceProps) {
   const lines = (): [string, string][] => {
     const { config, model, usage } = props.simulation;
-    const endpoint = providers().find((provider) => provider.id === config.providerId)?.name;
     const planned = props.run.plannedCalls();
     return [
-      ["Endpoint", endpoint ?? "No longer in Settings"],
+      ["Endpoint", endpointOf(props.simulation) ?? removedEndpoint],
       ["Model", model || config.model || "Not set"],
       ["Tokens in", whole(usage.promptTokens)],
       ["Tokens out", whole(usage.completionTokens)],

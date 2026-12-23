@@ -3,7 +3,7 @@ import type { OpinionPoint, Results } from "../../../api/types";
 import { Button } from "../../../ui";
 import { opinionSummary } from "../../../viz/chart-geometry";
 import { bandNames, bandOrder, pointName, shareText } from "../../../viz/format";
-import { BandMark } from "../../../viz/marks";
+import { BandMark, NewsDot } from "../../../viz/marks";
 import { OpinionChart, StackedBar } from "../../../viz/OpinionChart";
 import { Cell, DataTable, HeadCell, TableLine } from "../../../viz/DataTable";
 import { Detail } from "./Detail";
@@ -18,7 +18,7 @@ export function EventList(props: { points: OpinionPoint[] }) {
         <Each of={events()} key={(event) => event.key}>
           {(event) => (
             <View class="flex-row gap-2.5">
-              <View class="mt-1.5 size-[7px] shrink-0 rounded-full bg-foreground" />
+              <NewsDot class="mt-1.5" />
               <Text class="flex-1 text-sm leading-5 text-muted-foreground">
                 <Text class="font-medium text-foreground">{`${pointName(event().point)}: `}</Text>
                 {event().text}

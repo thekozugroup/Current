@@ -3,10 +3,13 @@ import { ChevronDown, ChevronUp } from "nsh-icon-lucide";
 import type { Results, Simulation } from "../../../api/types";
 import { openSetup, setTab } from "../../../state/router";
 import { Button, captionText, IconButton, counted, people } from "../../../ui";
-import { inList } from "../../../viz/format";
+import { inList, leftOut } from "../../../viz/format";
 import { Cut } from "../../../viz/Cut";
 import { hasLeftOut, LeftOutLine } from "../../../viz/LeftOut";
-import { asOf, isMissing, type Missing, readDecision, type Reading, readingOf, reasonFor, sampleModel } from "../dashboard/readings";
+import { readDecision } from "../words/decisions";
+import { isMissing, type Missing, type Reading } from "../words/reading";
+import { readingOf } from "../words/readings";
+import { asOf, reasonFor, sampleModel } from "../words/run";
 
 /* What went in, a line for each kind */
 
@@ -62,7 +65,7 @@ function Inputs(props: { simulation: Simulation }) {
 
 /** Support in the same words as its widget. */
 const supportReading = (simulation: Simulation, results: Results | null): Reading | Missing =>
-  readingOf({ kind: "support", size: "small", outcome: null }, simulation, results);
+  readingOf({ kind: "support", outcome: null }, simulation, results);
 
 function outcomeReading(simulation: Simulation, results: Results | null, outcomeId: string): Reading | Missing {
   const decision = results?.decisions.find((one) => one.outcomeId === outcomeId);
@@ -81,15 +84,19 @@ function Output(props: { prompt: string; reading: Reading | Missing; stacked: bo
     return isMissing(reading) ? reading.missing : "";
   };
   // That these are only the first answers comes first, as the end may be cut.
-  const words = () => [shown()!.note === "First answers" ? "first answers" : "", shown()!.unit, shown()!.meaning].filter(Boolean).join(" \u00b7 ");
+  const words = ({ firstOnly, unit, meaning }: Reading) => [firstOnly ? "first answers" : "", unit, meaning].filter(Boolean).join(" · ");
   const answer = () => (
     <View class="min-w-0 gap-0.5" style={props.stacked ? {} : { flexGrow: 3, flexBasis: 0 }}>
-      <If when={shown() !== null} else={<Cut class="text-sm text-muted-foreground">{missing()}</Cut>}>
-        <View class="flex-row items-baseline gap-1.5">
-          <Text class="shrink-0 text-sm font-semibold tabular-nums text-foreground">{shown()!.figure}</Text>
-          <Cut class="min-w-0 flex-1 text-sm tabular-nums text-foreground">{words()}</Cut>
-        </View>
-        <LeftOutLine responses={props.reading.responses} form="parts" />
+      <If when={shown()} else={<Cut class="text-sm text-muted-foreground">{missing()}</Cut>}>
+        {(reading) => (
+          <>
+            <View class="flex-row items-baseline gap-1.5">
+              <Text class="shrink-0 text-sm font-semibold tabular-nums text-foreground">{reading().figure}</Text>
+              <Cut class="min-w-0 flex-1 text-sm tabular-nums text-foreground">{words(reading())}</Cut>
+            </View>
+            <LeftOutLine responses={reading().responses} form="parts" />
+          </>
+        )}
       </If>
     </View>
   );
@@ -146,8 +153,8 @@ function Title(props: { children: string; note?: string | null }) {
       <Text role="header" class="text-base font-semibold text-foreground">
         {props.children}
       </Text>
-      <If when={!!props.note}>
-        <Text class={`${captionText} tabular-nums text-muted-foreground`}>{props.note!}</Text>
+      <If when={props.note}>
+        {(note) => <Text class={`${captionText} tabular-nums text-muted-foreground`}>{note()}</Text>}
       </If>
     </View>
   );
@@ -163,7 +170,7 @@ export function InputsOutputs(props: {
   const shortOutput = () => {
     const support = supportReading(props.simulation, props.results);
     if (isMissing(support)) return support.missing;
-    const missing = hasLeftOut(support.responses) ? `, ${support.responses.unclear + support.responses.noReply} left out` : "";
+    const missing = hasLeftOut(support.responses) ? `, ${leftOut(support.responses)} left out` : "";
     return `Support ${support.figure}, ${support.meaning}${missing}`;
   };
   const toggle = () => (

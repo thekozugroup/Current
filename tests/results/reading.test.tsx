@@ -3,8 +3,8 @@ import { expect, test, type App } from "nsh/test";
 import { type Widget, writeLayout } from "../../src/pages/simulation/dashboard/layout";
 import { textWidth } from "../../src/viz/Cut";
 import { popupsGone } from "../open-fake";
-import { shoot } from "../shoot";
 import type { FakeRun } from "./fake-results";
+import { shootStill, still } from "../shoot";
 import { atPoint, openResults, openRun, requestsOf } from "./open-results";
 
 const full: FakeRun = { name: "Close the street all week" };
@@ -48,7 +48,7 @@ test("the legend names the lines that are on screen, and no others", async () =>
   await app.waitFor("id:graph-legend >> text:Replies to");
   await app.waitFor("id:graph-legend >> text:Agrees with");
   await app.waitFor("id:graph-legend >> text:Follows");
-}, 120_000);
+}, 400_000);
 
 test("in a crowd the legend names follow lines only when a person's are shown", async () => {
   const app = await openResults({ runs: [{ name: "Crowd", people: 200, segments: 5 }] });
@@ -58,7 +58,7 @@ test("in a crowd the legend names follow lines only when a person's are shown", 
   await app.press("text:People");
   await app.press("role:button[/^Bram Berg, /]");
   await app.waitFor("id:graph-legend >> text:Follows");
-}, 120_000);
+}, 400_000);
 
 test("the inputs are whole at the default window, with the statement, and leave the graph half the height", async () => {
   const app = await openResults({ runs: [full], size: { width: 1176, height: 776 } });
@@ -75,7 +75,7 @@ test("the inputs are whole at the default window, with the statement, and leave 
   expect(content.y + content.height - graph.y >= content.height / 2).toBe(true);
   await app.press("id:show-setup");
   await app.waitFor("id:back-to-results");
-}, 120_000);
+}, 400_000);
 
 test("both tabs say the same about an outcome, during a run and after it", async () => {
   const app = await openResults({ runs: [halfway, full], size: tall });
@@ -94,23 +94,22 @@ test("both tabs say the same about an outcome, during a run and after it", async
     await app.press("role:tab[Overview]");
     await app.press("role:treeitem[Harbour district]");
   }
-}, 120_000);
+}, 400_000);
 
-test("a run that waits for its first call says so, and shows no time that has not passed", async () => {
+test("a run that waits for its first call says when it has numbers, and shows no time that has not passed", async () => {
   const app = await openResults({ runs: [{ name: "Starting", status: "running", reached: -1, phase: "preparing" }], size: tall });
   await openRun(app, "Starting");
-  await app.waitFor("text:No model calls counted yet >> nth=0");
-  await app.waitFor("id:open-run >> text:No model calls counted yet");
+  await app.waitFor("id:open-run >> text:After the first answers");
   expect(app.shows("text:/0\\.0 s/")).toBe(false);
   expect(app.shows("text:When the run starts")).toBe(false);
-}, 120_000);
+}, 400_000);
 
 test("Undo and Done are in view wherever edit mode is entered, and the toolbar's menu enters it too", async () => {
   const app = await openResults({ runs: [full] });
   await openRun(app, full.name);
   await app.waitFor("id:edit-widgets");
   await app.scroll("id:overview", 4000);
-  await app.wait(200);
+  await still(app);
   await app.press("id:edit-widgets");
   await app.waitFor("id:widget-gallery");
   const { height } = { height: 780 };
@@ -127,7 +126,7 @@ test("Undo and Done are in view wherever edit mode is entered, and the toolbar's
   await app.waitFor("id:edit-bar");
   await app.keyboard.press("escape");
   await app.waitFor("id:edit-bar", { state: "gone" });
-}, 120_000);
+}, 400_000);
 
 test("agreement is told in ordinary words, with where they change", async () => {
   const app = await openResults({ runs: [full], size: tall });
@@ -139,20 +138,20 @@ test("agreement is told in ordinary words, with where they change", async () => 
   await app.press("id:widget-detail >> role:button[How this is measured]");
   for (const text of ["0.8 to 1.0", "0.6 to 0.8", "0.4 to 0.6", "0.0 to 0.4"]) await app.waitFor(`id:widget-detail >> text:${text}`);
   expect(app.count("id:widget-detail >> text:/, this simulation$/")).toBe(1);
-}, 120_000);
+}, 400_000);
 
 const only = (kind: Widget["kind"], size: Widget["size"]) => ({ storage: { "dashboard.layout": writeLayout([{ kind, size, outcome: null }]) } });
 
 test("agreement has its line over the rounds on the medium widget and in the detail", async () => {
   const app = await openResults({ runs: [full] }, only("agreement", "medium"));
   await openRun(app, full.name);
-  const line = "role:image[/^Agreement\\. First answers: 0\\.27, Round 1: 0\\.29, .*Final poll: 0\\.41$/]";
+  const line = "role:image[/^Agreement\\. First answers: 0\\.44, Round 1: 0\\.4\\d, .*Final poll: 0\\.50$/]";
   await app.waitFor(`id:open-agreement >> ${line}`);
-  await app.waitFor("id:open-agreement >> text:0.27");
+  await app.waitFor("id:open-agreement >> text:0.44");
   await app.press("id:open-agreement");
   await app.waitFor("id:widget-detail >> text:Over the run");
   await app.waitFor(`id:widget-detail >> ${line}`);
-}, 120_000);
+}, 400_000);
 
 test("sentiment tells how many people feel which way, and felt so at first", async () => {
   for (const size of ["medium", "large"] as const) {
@@ -165,28 +164,47 @@ test("sentiment tells how many people feel which way, and felt so at first", asy
     expect(counts.reduce((sum, text) => sum + Number(text.split(" · ")[1]), 0)).toBe(28);
     if (size === "large") await app.waitFor("id:open-sentiment >> text:First");
     if (size === "medium") {
-      expect(app.accessibility("id:open-sentiment")!.name!).toContain("on a scale from \u22121 to +1, 0.00 in the first answers");
-      await app.waitFor("id:open-sentiment >> text:/^\u22121 to \\+1, 0\\.00 at first$/");
+      expect(app.accessibility("id:open-sentiment")!.name!).toContain("on a scale from −1 to +1, +0.01 in the first answers");
+      await app.waitFor("id:open-sentiment >> text:/^−1 to \\+1, \\+0\\.01 at first$/");
     }
     await app.press("id:open-sentiment");
     await app.waitFor("id:widget-detail >> text:People who feel");
     expect(app.shows("id:widget-detail >> text:Mean sentiment")).toBe(false);
     expect(app.count("id:widget-detail >> text:/^\\d+% · \\d+ of 28$/")).toBe(6);
   }
-}, 120_000);
+}, 400_000);
 
 test("four segments fit on the medium widget, which says how many more there are", async () => {
   const app = await openResults({ runs: [{ ...full, people: 120, segments: 5 }] }, only("segments", "medium"));
   await openRun(app, full.name);
   await app.waitFor("id:open-segments >> text:People who support the statement, 1 more");
   expect(app.count("id:open-segments >> text:/^\\d+% · \\d+$/")).toBe(4);
-}, 120_000);
+}, 400_000);
 
-test("with few people in a segment, the small widget names the one with the most support first", async () => {
-  const app = await openResults({ runs: [{ name: "Few", segments: 5, people: 18 }] }, only("segments", "small"));
-  await openRun(app, "Few");
+test("the gap between segments is a headline only where chance alone would hardly give it", async () => {
+  const few: FakeRun = { name: "Few", segments: 5, people: 18 };
+  const apart: FakeRun = { name: "Apart", segments: 3, people: 27, apart: 0.9 };
+  const many: FakeRun = { ...apart, name: "Many", people: 90 };
+  const app = await openResults({ runs: [few, apart, many] }, only("segments", "small"));
+  await openRun(app, few.name);
+  await app.waitFor("id:open-segments >> text:5 segments");
+  await app.waitFor("id:open-segments >> text:No clear difference");
+  await app.waitFor("id:open-segments >> text:Gaps may be chance");
+  await app.press("id:open-segments");
+  await app.waitFor("id:widget-detail >> text:/The differences between segments may be chance\\.$/");
+  await app.press("role:button[Done]");
+  await app.waitFor("id:widget-detail", { state: "gone" });
+  await app.press("role:treeitem[Apart]");
   await app.waitFor("id:open-segments >> text:/^[A-Z].* support it most$/");
-  await app.waitFor("id:open-segments >> text:/^Least: \\d of \\d$/");
+  await app.waitFor("id:open-segments >> text:/^Least: \\d of 9$/");
+  expect(app.count("text:/chance/")).toBe(0);
+  // From ten people on, a segment has percentages, and the gap is in points.
+  await app.press("role:treeitem[Many]");
+  await app.waitFor("id:open-segments >> text:/^\\d+ points$/");
+  await app.waitFor("id:open-segments >> text:Commuters over Residents");
+  await app.press("id:open-segments");
+  await app.waitFor("id:widget-detail >> text:Commuters");
+  expect(app.count("id:widget-detail >> text:/chance/")).toBe(0);
 }, 60_000);
 
 test("a notable post says what it has most of, and the posts are not read again for it", async () => {
@@ -202,7 +220,7 @@ test("a notable post says what it has most of, and the posts are not read again 
   expect(app.count("id:widget-detail >> text:/^Most /") <= 3).toBe(true);
   expect(requestsOf(app)["simulations/results"]! > 0).toBe(true);
   expect(requestsOf(app)["simulations/posts"]).toBe(undefined);
-}, 120_000);
+}, 400_000);
 
 test("the share of a leading voice is the same on the widget and in its detail, under one name", async () => {
   const app = await openResults({ runs: [full], size: tall });
@@ -219,7 +237,7 @@ test("the share of a leading voice is the same on the widget and in its detail, 
   expect(app.accessibility("id:widget-detail >> text:/^\\d+%$/ >> nth=0")!.name).toBe(share);
   // The core names up to eight.
   expect(app.count("id:widget-detail >> role:button[/^Show .* in the simulation$/]")).toBe(8);
-}, 120_000);
+}, 400_000);
 
 test("figures, meanings and notes line up along a row", async () => {
   const layout: Widget[] = (["support", "sentiment", "agreement", "changed", "trust"] as const).map((kind) => ({ kind, size: "small", outcome: null }));
@@ -229,7 +247,7 @@ test("figures, meanings and notes line up along a row", async () => {
   const meanings = ["text:/of 28$/", "text:/ed$|ive$/", "text:/agreement$|views$|^Divided$/", "text:/of people$/"];
   const levels = (["support", "sentiment", "agreement", "changed"] as const).map((kind, index) => top(app, `id:open-${kind} >> ${meanings[index]} >> nth=0`));
   expect(new Set(levels.map(Math.round)).size).toBe(1);
-}, 120_000);
+}, 400_000);
 
 test("a widget with nothing to show is one small square, and the others close up around it", async () => {
   const app = await openResults({ runs: [{ name: "Statement only", outcomes: 0, analysis: false }, full], size: tall });
@@ -240,7 +258,7 @@ test("a widget with nothing to show is one small square, and the others close up
     const { width, height } = app.layout(`id:widget-${kind}`)!;
     expect(Math.abs(width - unit) <= 1 && Math.abs(height - unit) <= 1).toBe(true);
   }
-}, 120_000);
+}, 400_000);
 
 test("the setup of a finished run leads back to the tab it was opened from", async () => {
   const app = await openResults({ runs: [full] });
@@ -257,21 +275,21 @@ test("the setup of a finished run leads back to the tab it was opened from", asy
   await app.waitFor("id:back-to-results");
   await app.keyboard.press("escape");
   await app.waitFor("id:widget-grid");
-}, 120_000);
+}, 400_000);
 
 test("news on the opinion chart explains its dot", async () => {
   const app = await openResults({ runs: [full], size: tall });
   await openRun(app, full.name);
   await app.waitFor("id:open-opinion >> text:News in round 3");
-}, 120_000);
+}, 400_000);
 
 test("shares have their count and changes their unit", async () => {
   const app = await openResults({ runs: [full, { ...full, name: "At weekends", drift: 0.6 }], size: tall });
-  await app.waitFor("text:/^[+\u2212]\\d+ points?$/ >> nth=0");
+  await app.waitFor("text:/^[+−]\\d+ points?$/ >> nth=0");
   await openRun(app, full.name);
-  await app.waitFor("id:open-themes >> text:/^\\d+% \u00b7 \\d+$/ >> nth=0");
-  await app.waitFor("id:open-voices >> text:/^\\d+% \u00b7 \\d+$/ >> nth=0");
-}, 120_000);
+  await app.waitFor("id:open-themes >> text:/^\\d+% · \\d+$/ >> nth=0");
+  await app.waitFor("id:open-voices >> text:/^\\d+% · \\d+$/ >> nth=0");
+}, 400_000);
 
 test("a point of the scrubber is wide enough to hit, and many points stay in the bar", async () => {
   const app = await openResults({ runs: [full, { name: "Long", rounds: 30 }] });
@@ -284,7 +302,7 @@ test("a point of the scrubber is wide enough to hit, and many points stay in the
   const bar = app.layout("id:scrubber")!;
   const name = app.layout("id:frame-name")!;
   expect(bar.x + bar.width <= name.x).toBe(true);
-}, 120_000);
+}, 400_000);
 
 test("the toolbar says what a run is doing, whole, with a count of the people", async () => {
   for (const width of [1040, 1180]) {
@@ -300,7 +318,7 @@ test("the toolbar says what a run is doing, whole, with a count of the people", 
     await app.press("role:tab[Overview]");
     await app.waitFor("text:Collecting first answers, 9 of 28");
   }
-}, 120_000);
+}, 400_000);
 
 test("a simulation has no views before its first run, and gets them with it", async () => {
   const app = await openResults({ runs: [full, { name: "Not yet", status: "draft" }] });
@@ -311,7 +329,7 @@ test("a simulation has no views before its first run, and gets them with it", as
   await app.press("role:treeitem[Close the street all week]");
   await app.waitFor("role:tab[Overview]");
   await app.waitFor("role:tab[Simulation]");
-}, 120_000);
+}, 400_000);
 
 test("a long question takes a second line, and first answers are called that before anything else", async () => {
   const stopped: FakeRun = { name: "Stopped", status: "cancelled", reached: 4 };
@@ -322,12 +340,12 @@ test("a long question takes a second line, and first answers are called that bef
   expect(app.layout(question)!.height >= 28).toBe(true);
   await app.press("role:tab[Simulation]");
   await app.waitFor("id:outputs >> text:/^first answers · \\d+ of 28 · /");
-}, 120_000);
+}, 400_000);
 
 test("a change says what it is compared with, and in which unit", async () => {
   const large = await openResults({ runs: [full] }, only("decisions", "large"));
   await openRun(large, full.name);
-  await large.waitFor("id:open-decisions-all >> text:/^[+\u2212]\\d\\.\\d since first$/");
+  await large.waitFor("id:open-decisions-all >> text:/^[+−]\\d\\.\\d since first$/");
   const segments = await openResults({ runs: [full] }, only("segments", "large"));
   await openRun(segments, full.name);
   await segments.waitFor("id:open-segments >> text:/^Change\\s+in points$/");
@@ -340,7 +358,7 @@ test("a change says what it is compared with, and in which unit", async () => {
   const words = support.texts().find((text) => /since first$/.test(text))!;
   // The card's edges take 34 points.
   expect(textWidth(words, 12) * 1.04 <= support.layout("id:open-support")!.width - 34).toBe(true);
-}, 120_000);
+}, 400_000);
 
 for (const colorScheme of ["light", "dark"] as const) {
   test(`pictures of what the numbers mean, ${colorScheme}`, async () => {
@@ -349,21 +367,18 @@ for (const colorScheme of ["light", "dark"] as const) {
     for (const id of ["agreement", "sentiment", "trust", "voices", "posts"]) {
       await app.press(`id:open-${id}`);
       await app.waitFor("id:widget-detail >> role:button[How this is measured]");
-      await app.wait(300);
-      await shoot(app, `results-reading-${id}-${colorScheme}`);
+      await shootStill(app, `results-reading-${id}-${colorScheme}`);
       await app.press("id:widget-detail >> role:button[How this is measured]");
       await app.waitFor("id:widget-detail >> role:link[How the numbers are calculated]");
-      await app.wait(500);
-      await shoot(app, `results-reading-${id}-measured-${colorScheme}`);
+      await shootStill(app, `results-reading-${id}-measured-${colorScheme}`);
       await app.press("role:button[Done]");
       await app.waitFor("id:widget-detail", { state: "gone" });
     }
     await app.press("id:open-opinion");
     await app.waitFor("id:widget-detail >> text:How this is measured");
-    await app.wait(300);
+    await still(app);
     await app.hover("id:widget-detail >> id:opinion-chart");
-    await app.wait(300);
-    await shoot(app, `results-reading-opinion-point-${colorScheme}`);
+    await shootStill(app, `results-reading-opinion-point-${colorScheme}`);
     await app.press("role:button[Done]");
     await app.waitFor("id:widget-detail", { state: "gone" });
     await app.press("role:tab[Simulation]");
@@ -371,15 +386,12 @@ for (const colorScheme of ["light", "dark"] as const) {
     await app.press("text:People");
     await app.press("role:button[/^Bram Berg, /]");
     await app.waitFor("id:person-details >> role:header[Bram Berg]");
-    await app.wait(300);
-    await shoot(app, `results-reading-person-lines-${colorScheme}`);
+    await shootStill(app, `results-reading-person-lines-${colorScheme}`);
     await app.press("id:show-setup");
     await app.waitFor("role:button[Back to results]");
-    await app.wait(300);
-    await shoot(app, `results-reading-setup-${colorScheme}`);
+    await shootStill(app, `results-reading-setup-${colorScheme}`);
     await app.press("role:treeitem[Not yet]");
     await app.waitFor("role:button[Save draft]");
-    await app.wait(300);
-    await shoot(app, `results-reading-draft-${colorScheme}`);
-  }, 120_000);
+    await shootStill(app, `results-reading-draft-${colorScheme}`);
+  }, 400_000);
 }

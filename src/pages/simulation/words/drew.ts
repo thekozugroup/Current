@@ -1,9 +1,9 @@
 import type { NotablePost, NotableReason } from "../../../api/types";
 import { counted } from "../../../ui/numbers";
 
-/** What a post drew from others, in words. */
-export const drewText = ({ replies, agrees, disagrees }: Pick<NotablePost, "replies" | "agrees" | "disagrees">): string =>
-  [counted(replies, "reply", "replies"), counted(agrees, "agreement", "agreements"), counted(disagrees, "disagreement", "disagreements")].join(", ");
+/** What a post or a person drew from others, in words. */
+export const drewText = ({ replies, agrees, disagrees }: Pick<NotablePost, "replies" | "agrees" | "disagrees">, between = ", "): string =>
+  [counted(replies, "reply", "replies"), counted(agrees, "agreement", "agreements"), counted(disagrees, "disagreement", "disagreements")].join(between);
 
 /** What a post has more of than any other, and its count. Those that follow by their score stand out in nothing. */
 const mosts: Record<NotableReason, { name: string; count: (post: NotablePost) => number } | null> = {

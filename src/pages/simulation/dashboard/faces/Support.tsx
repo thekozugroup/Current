@@ -32,6 +32,10 @@ function BandCounts(props: { name: string; full: string; bands: FaceProps["resul
 
 export function SupportFace(props: FaceProps) {
   const support = () => props.results.support;
+  const latestName = () => {
+    const last = props.results.opinion.at(-1);
+    return last ? pointName(last) : "Latest answers";
+  };
   return (
     <SplitFace {...props}>
       {() => (
@@ -39,7 +43,7 @@ export function SupportFace(props: FaceProps) {
           <If when={support().change !== null || props.results.opinion.length > 1}>
             <BandCounts name="First" full="First answers" bands={support().baseline} />
           </If>
-          <BandCounts name="Latest" full={pointName(props.results.opinion.at(-1)!)} bands={support().latest} />
+          <BandCounts name="Latest" full={latestName()} bands={support().latest} />
           <Foot>{intervalText(support().latest.support)}</Foot>
         </View>
       )}

@@ -1,7 +1,8 @@
 import { Canvas, Text, token, View, type CanvasRenderingContext2D } from "nsh";
 import { captionText } from "../ui";
 import type { Band } from "../api/types";
-import { bandOf, type Position, positionNames, positionOf } from "./format";
+import { bandOf, known, type Position, positionNames, positionOf } from "./format";
+import { MARK_REACH } from "./graph-geometry";
 
 export const bandColor = (band: Band): string => token(`data-${band}`);
 
@@ -41,7 +42,7 @@ export function drawView(
   const line = Math.max(1.75, radius * 0.3);
   cx.beginPath();
   if (view === "oppose") {
-    const reach = radius * 1.2;
+    const reach = radius * MARK_REACH;
     cx.moveTo(x, y - reach);
     cx.lineTo(x + reach, y);
     cx.lineTo(x, y + reach);
@@ -116,34 +117,42 @@ export function ChangeMark(props: { change: number }) {
 }
 
 /** A share as a thin bar. The number is always written beside it, so it is hidden from screen readers. */
-export function Bar(props: { share: number; tone?: "ink" | "support"; class?: string }) {
+export function Bar(props: { share: number; class?: string }) {
   return (
     <View accessibilityElementsHidden class={`h-1.5 rounded-full bg-muted ${props.class ?? "flex-1"}`}>
       <View
-        class={`h-1.5 rounded-full ${props.tone === "support" ? "bg-data-support" : "bg-subtle-foreground"}`}
+        class="h-1.5 rounded-full bg-subtle-foreground"
         style={{ width: `${Math.max(0, Math.min(1, props.share)) * 100}%`, minWidth: props.share > 0 ? 3 : 0 }}
       />
     </View>
   );
 }
 
-const leanNames: Record<Band, string> = { support: "Leans support", neutral: "Mixed", oppose: "Leans oppose" };
+/** Which way the people behind a theme lean. */
+export const leanNames: Record<Band, string> = { support: "Leans support", neutral: "Mixed", oppose: "Leans oppose" };
 
 /** Where the people behind a theme stand on average: a dot on a line from oppose to support. */
 export function LeanTrack(props: { lean: number | null }) {
   return (
-    <If when={props.lean !== null} else={<Text class={`${captionText} text-muted-foreground`}>No views to tell where it leans</Text>}>
-      <View class="flex-row items-center gap-2.5">
-        <View accessibilityElementsHidden class="h-2 w-20 justify-center">
-          <View class="h-px bg-track" />
-          <View class="absolute left-1/2 top-0.5 h-1 w-px bg-track" />
-          <View
-            class="absolute top-0 size-2 rounded-full bg-foreground"
-            style={{ left: `${((props.lean! + 1) / 2) * 90}%` }}
-          />
+    <If when={known(props.lean)} else={<Text class={`${captionText} text-muted-foreground`}>No views to tell where it leans</Text>}>
+      {(lean) => (
+        <View class="flex-row items-center gap-2.5">
+          <View accessibilityElementsHidden class="h-2 w-20 justify-center">
+            <View class="h-px bg-track" />
+            <View class="absolute left-1/2 top-0.5 h-1 w-px bg-track" />
+            <View
+              class="absolute top-0 size-2 rounded-full bg-foreground"
+              style={{ left: `${((lean().value + 1) / 2) * 90}%` }}
+            />
+          </View>
+          <Text class={`${captionText} text-muted-foreground`}>{leanNames[bandOf(lean().value)]}</Text>
         </View>
-        <Text class={`${captionText} text-muted-foreground`}>{leanNames[bandOf(props.lean!)]}</Text>
-      </View>
+      )}
     </If>
   );
+}
+
+/** The mark of news that reached people in a round. */
+export function NewsDot(props: { class?: string }) {
+  return <View class={`size-[7px] shrink-0 rounded-full bg-foreground ${props.class ?? ""}`} />;
 }

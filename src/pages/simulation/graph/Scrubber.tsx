@@ -2,7 +2,7 @@ import { cleanup, effect, signal, Text, View } from "nsh";
 import { Pause, Play } from "nsh-icon-lucide";
 import type { GraphFrame } from "../../../api/types";
 import { IconButton } from "../../../ui";
-import { focusRing } from "../../../ui/styles";
+import { focusRing, washTransition } from "../../../ui/styles";
 import { bandOrder, pointName, type Position, positionNames } from "../../../viz/format";
 import { BandMark } from "../../../viz/marks";
 import { Cut } from "../../../viz/Cut";
@@ -80,7 +80,7 @@ export function Scrubber(props: { frames: GraphFrame[]; frame: number; onSelect:
               class="group h-7 min-w-0 flex-1 items-center justify-center"
             >
               <View
-                class={`w-[3px] rounded-full transition-colors duration-[120ms] group-hover:h-4 motion-reduce:transition-none ${index() === props.frame ? "h-4.5" : "h-3"} ${index() <= props.frame ? "bg-primary" : "bg-tick"}`}
+                class={`w-[3px] rounded-full ${washTransition} group-hover:h-4 ${index() === props.frame ? "h-4.5" : "h-3"} ${index() <= props.frame ? "bg-primary" : "bg-tick"}`}
               />
               <If when={frame().events.length > 0}>
                 <View class="absolute bottom-0 size-1 rounded-full bg-foreground" />

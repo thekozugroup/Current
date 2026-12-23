@@ -1,6 +1,7 @@
 import { batch, cleanup, effect, signal, untracked } from "nsh";
-import { type ApiError, normalizeError, request } from "../../api/client";
+import { type ApiError, request } from "../../api/client";
 import type { Graph, Results, RunState, Simulation } from "../../api/types";
+import { createNewest } from "../../state/answers";
 import { simulations } from "../../state/library";
 
 /** How long after an answer the progress of a run is asked for again, in milliseconds. */
@@ -22,7 +23,7 @@ export interface RunStore {
   /** Why the page could not be read. */
   error: () => ApiError | null;
   reload: () => void;
-  /** Reads the graph and keeps it up to date from now on. */
+  /** Reads the graph and keeps it up to date while the component that calls this is there. It is by far the largest answer. */
   needGraph: () => void;
 
   /** The point of the run on screen, an index into the graph's frames. */
@@ -53,10 +54,13 @@ export function createRunStore(id: string): RunStore {
   const theme = signal<ThemeFilter>(null);
 
   let closed = false;
-  let graphNeeded = false;
+  /** How many components show the graph. */
+  let graphShown = 0;
+  /** The step of the run that the graph was read at. */
+  let graphStep: string | null = null;
   let timer: number | undefined;
-  /** The read whose answers count. A later one makes the answers of those before it stale. */
-  let current = 0;
+  const newest = createNewest();
+  const newestEstimate = createNewest();
 
   const step = ({ status, progress }: Pick<RunState, "status" | "progress">): string =>
     `${status}/${progress.phase}/${progress.round}`;
@@ -69,56 +73,70 @@ export function createRunStore(id: string): RunStore {
     }
   };
 
-  const follow = (read: number): void => {
+  /** Asks for the progress in a while, and for everything once the run has come to another step. */
+  const follow = (): void => {
     clearTimeout(timer);
-    timer = setTimeout(async () => {
-      try {
-        const state = await request("simulations/progress", { id });
-        if (closed || read !== current) return;
-        const known = simulation();
-        if (known && step(state) === step(known)) {
-          place(state);
-          follow(read);
-        } else {
-          await readAll();
-        }
-      } catch {
-        // One answer that did not come is no reason to stop following. What is on screen stays.
-        if (!closed && read === current) follow(read);
-      }
-    }, POLL_INTERVAL);
+    timer = setTimeout(
+      () =>
+        void newest(
+          () => request("simulations/progress", { id }),
+          (state) => {
+            const known = simulation();
+            if (!known || step(state) !== step(known)) return readAll();
+            place(state);
+            follow();
+          },
+          // One answer that did not come is no reason to stop following. What is on screen stays.
+          follow,
+        ),
+      POLL_INTERVAL,
+    );
   };
 
-  async function readAll(): Promise<void> {
-    const read = ++current;
-    try {
-      const [nextSimulation, nextResults, nextGraph] = await Promise.all([
-        request("simulations/get", { id }),
-        request("simulations/results", { id }),
-        graphNeeded ? request("simulations/graph", { id }) : null,
-      ]);
-      if (closed || read !== current) return;
-      const { status, progress, usage, headline, remoteText, revision } = nextSimulation;
-      batch(() => {
-        simulation.set(nextSimulation);
-        results.set(nextResults);
-        if (nextGraph) graph.set(nextGraph);
-        openRun.set({ id, status, progress, usage, headline, error: nextSimulation.error, remoteText, revision });
-        error.set(null);
-      });
-      if (status === "running") follow(read);
-      if (status !== "draft" && !nextSimulation.sample && plannedCalls() === null) {
-        const estimate = await request("simulations/estimate", { id, config: nextSimulation.config });
-        if (!closed) plannedCalls.set(estimate.calls);
-      }
-    } catch (reason) {
-      if (closed || read !== current) return;
-      if (simulation() === null) error.set(normalizeError(reason));
-      else if (simulation()?.status === "running") follow(read);
-    }
+  const estimate = ({ status, sample, config }: Simulation): void => {
+    if (status === "draft" || sample || plannedCalls() !== null) return;
+    void newestEstimate(
+      () => request("simulations/estimate", { id, config }),
+      ({ calls }) => plannedCalls.set(calls),
+      // The page does without it, and the next read asks again.
+      () => {},
+    );
+  };
+
+  function readAll(): void {
+    // The progress of a moment later must not take the place of this.
+    clearTimeout(timer);
+    const withGraph = graphShown > 0;
+    void newest(
+      () =>
+        Promise.all([
+          request("simulations/get", { id }),
+          request("simulations/results", { id }),
+          withGraph ? request("simulations/graph", { id }) : null,
+        ]),
+      ([nextSimulation, nextResults, nextGraph]) => {
+        const { status, progress, usage, headline, remoteText, revision } = nextSimulation;
+        batch(() => {
+          simulation.set(nextSimulation);
+          results.set(nextResults);
+          if (nextGraph) {
+            graph.set(nextGraph);
+            graphStep = step(nextSimulation);
+          }
+          openRun.set({ id, status, progress, usage, headline, error: nextSimulation.error, remoteText, revision });
+          error.set(null);
+        });
+        if (status === "running") follow();
+        estimate(nextSimulation);
+      },
+      (failure) => {
+        if (simulation() === null) error.set(failure);
+        else if (simulation()?.status === "running") follow();
+      },
+    );
   }
 
-  void untracked(readAll);
+  untracked(readAll);
   // The lists tell when something else started, stopped or changed this simulation.
   let listed: string | null = null;
   effect(() => {
@@ -129,7 +147,9 @@ export function createRunStore(id: string): RunStore {
     const version = [summary.status, summary.startedAt, summary.finishedAt, saved].join("/");
     const changed = listed !== null && listed !== version;
     listed = version;
-    if (changed) setTimeout(() => void (closed ? undefined : readAll()), 0);
+    if (changed) setTimeout(() => {
+      if (!closed) readAll();
+    }, 0);
   });
   cleanup(() => {
     closed = true;
@@ -148,11 +168,14 @@ export function createRunStore(id: string): RunStore {
     graph,
     plannedCalls,
     error,
-    reload: () => void readAll(),
+    reload: readAll,
     needGraph: () => {
-      if (graphNeeded) return;
-      graphNeeded = true;
-      void untracked(readAll);
+      graphShown++;
+      cleanup(() => graphShown--);
+      const known = untracked(simulation);
+      // Where another component shows it, it is up to date or on its way.
+      if (graphShown > 1) return;
+      if (known === null || step(known) !== graphStep) untracked(readAll);
     },
     frame: () => Math.max(0, Math.min(pickedFrame() ?? lastFrame(), lastFrame())),
     // Choosing the newest point goes back to following the run.

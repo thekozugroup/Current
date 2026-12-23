@@ -2,6 +2,7 @@ import { Canvas, Text, token, View } from "nsh";
 import type { AgentState } from "../api/types";
 import { stretches } from "./chart-geometry";
 import { bandOf, pointName, positionNames, positionOf } from "./format";
+import { STANCE_LIMIT } from "./limits";
 import { drawUnclear, drawView } from "./marks";
 
 const HEIGHT = 72;
@@ -30,7 +31,7 @@ export function StanceLine(props: { states: AgentState[]; current: number }) {
           cx.strokeStyle = token("border");
           cx.lineWidth = 1;
           cx.beginPath();
-          for (const limit of [0.2, -0.2]) {
+          for (const limit of [STANCE_LIMIT, -STANCE_LIMIT]) {
             cx.moveTo(0, y(limit));
             cx.lineTo(width, y(limit));
           }

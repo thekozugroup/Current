@@ -3,6 +3,7 @@ import { captionText } from "../../../ui";
 import type { Quote } from "../../../api/types";
 import { roundName } from "../../../viz/format";
 import { StanceMark } from "../../../viz/marks";
+import { readingWidth } from "../../../viz/styles";
 
 /** What a widget opens to, under the name of the widget. `note` says in one line what to know before reading it. */
 export function Detail(props: { note?: string; action?: JSX.Element; children: JSX.Element }) {
@@ -19,14 +20,13 @@ export function Detail(props: { note?: string; action?: JSX.Element; children: J
   );
 }
 
-/** A named part of a detail. */
-export function Part(props: { title: string; children: JSX.Element }) {
+/** What was found, as lines of text. */
+export function Lines(props: { lines: string[] }) {
   return (
-    <View class="gap-2.5">
-      <Text role="header" class="text-sm font-semibold text-foreground">
-        {props.title}
-      </Text>
-      {props.children}
+    <View class="gap-1">
+      <Each of={props.lines}>
+        {(line) => <Text class="select-text text-sm leading-5 tabular-nums text-foreground">{line()}</Text>}
+      </Each>
     </View>
   );
 }
@@ -63,6 +63,6 @@ export function QuoteText(props: { quote: Quote }) {
 
 /** Why a part of the page has nothing to show. */
 export function Absent(props: { children: JSX.Element }) {
-  return <Text class="max-w-[640px] text-sm leading-5 text-muted-foreground">{props.children}</Text>;
+  return <Text class={`${readingWidth} text-sm leading-5 text-muted-foreground`}>{props.children}</Text>;
 }
 

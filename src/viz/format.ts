@@ -1,5 +1,6 @@
-import type { Band, Emotion, FinalSource, Phase, Progress, Responses, Share, Stage } from "../api/types";
+import type { Band, Emotion, FinalSource, Phase, Progress, Responses, Share, SimulationStatus, Stage } from "../api/types";
 import { decimal, people, percent, plain, whole } from "../ui/numbers";
+import { STANCE_LIMIT } from "./limits";
 
 /** "3", "3 and 5", "3, 5 and 7". */
 export const inList = (items: readonly string[]): string =>
@@ -10,10 +11,10 @@ export const bandNames: Record<Band, string> = { support: "Support", neutral: "N
 /** The bands as they are stacked, from the top. */
 export const bandOrder: readonly Band[] = ["support", "neutral", "oppose"];
 
-/** The band a stance is in. The limits are the engine's: above +0.2 is support, below -0.2 is oppose. */
+/** The band a stance is in, by the engine's limit. */
 export function bandOf(stance: number): Band {
-  if (stance > 0.2) return "support";
-  return stance < -0.2 ? "oppose" : "neutral";
+  if (stance > STANCE_LIMIT) return "support";
+  return stance < -STANCE_LIMIT ? "oppose" : "neutral";
 }
 
 /** What a person thinks: one of the bands, or nothing that could be told from their answers. */
@@ -23,15 +24,19 @@ export const positionNames: Record<Position, string> = { ...bandNames, unclear: 
 export const positionOf = (stance: number | null): Position => (stance === null ? "unclear" : bandOf(stance));
 
 export const ofTotal = (share: Share): string => `${share.count} of ${share.total}`;
+/** A number that may be missing, for `If`, which takes a zero for nothing as well. */
+export const known = (value: number | null): { value: number } | null => (value === null ? null : { value });
 /** Whether a share is one of nobody, which is no share at all. */
 export const isEmpty = (share: Share): boolean => share.total === 0;
 /** Why a number that needs people's answers is not there. */
 export const nobodyAnswered = "Nobody gave a clear answer";
 /** Why a number that needs people's feelings is not there. */
 export const nobodyFelt = "Nobody said how they feel";
-/** "54% · 15 of 28". */
-export const shareText = (share: Share): string =>
-  isEmpty(share) ? "No clear answers" : `${percent(share.share)} · ${ofTotal(share)}`;
+/** A share with its count, for where the total stands elsewhere: "54% · 15". */
+export const shareAndCount = ({ share, count }: Pick<Share, "share" | "count">): string => `${percent(share)} · ${whole(count)}`;
+/** The same with the total: "54% · 15 of 28". `empty` is what a share of nobody says. */
+export const shareText = (share: Share, empty = "No clear answers"): string =>
+  isEmpty(share) ? empty : `${percent(share.share)} · ${ofTotal(share)}`;
 /** "95% interval 36–71%". */
 export const intervalText = (share: Share): string =>
   `95% interval ${Math.round(share.low * 100)}–${Math.round(share.high * 100)}%`;
@@ -95,6 +100,9 @@ export function pointName(point: { stage: Stage; round: number }): string {
 /** When something was written: posts of round 0 are the first answers. */
 export const roundName = (round: number): string => (round === 0 ? "first answers" : `round ${round}`);
 
+/** Whether a run ended before it was complete. */
+export const endedEarly = (status: SimulationStatus): boolean => status === "failed" || status === "cancelled";
+
 /** What the engine is doing. */
 const phaseNames: Record<Phase, string> = {
   idle: "Waiting to start",
@@ -125,7 +133,7 @@ export function phaseText(progress: Progress): string {
 /** The same in few words, parted so that a narrow place can cut the words, their comma included, and never the count. */
 export function phaseParts(progress: Progress): { words: string; count: string } {
   const count = stepCount(progress);
-  return count ? { words: `${pollNames[progress.phase]!},`, count } : { words: phaseText(progress), count };
+  return count ? { words: `${pollNames[progress.phase] ?? ""},`, count } : { words: phaseText(progress), count };
 }
 
 export const emotionNames: Record<Emotion, string> = {

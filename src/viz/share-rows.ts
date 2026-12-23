@@ -1,5 +1,5 @@
 /** How a list of shares is laid out: which form its rows take so that names can be read, and how many rows fit. */
-import { textWidth } from "./Cut";
+import { safeWidth, textWidth } from "./Cut";
 
 /**
  * The forms of a row, from the roomiest. `tall` has the name beside the value and the bar under both, `stacked` gives
@@ -22,7 +22,7 @@ const NAME_SIZE = 13;
 const VALUE_SIZE = 12;
 
 /** How wide figures are, which all take the width of a wide one. The estimate leaves room, as a cut number says nothing. */
-export const figureWidth = (text: string, size: number): number => textWidth(text.replace(/1/g, "0"), size) * 1.08 + 3;
+export const figureWidth = (text: string, size: number): number => safeWidth(text.replace(/1/g, "0"), size) + 3;
 
 export interface RowText {
   name: string;

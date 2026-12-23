@@ -1,5 +1,6 @@
 import { Text, View } from "nsh";
 import type { RoundActivity } from "../api/types";
+import { readingWidth } from "./styles";
 
 const HEIGHT = 28;
 
@@ -15,7 +16,7 @@ export function ActivityChart(props: { rounds: RoundActivity[] }) {
   const rounds = () => props.rounds;
   const most = () => Math.max(1, ...rounds().flatMap((round) => kinds.map((kind) => kind.of(round))));
   return (
-    <View class="max-w-[640px] gap-2">
+    <View class={`${readingWidth} gap-2`}>
       <Each of={kinds} key={(kind) => kind.name}>
         {(kind) => (
           <View

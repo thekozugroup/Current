@@ -1,15 +1,15 @@
 import { Text, View } from "nsh";
 import type { Decision, Results } from "../../../api/types";
-import { isEmpty, nobodyAnswered, scaleRange, shareText } from "../../../viz/format";
-import { changeText, percent, plain, signed } from "../../../ui";
+import { isEmpty, known, nobodyAnswered, scaleRange, shareAndCount, shareText } from "../../../viz/format";
+import { changeText, plain, signed } from "../../../ui";
 import { Histogram } from "../../../viz/Histogram";
 import { Bar, ChangeMark } from "../../../viz/marks";
-import { doubtAbout } from "../dashboard/readings";
+import { doubtAbout } from "../words/checks";
+import { ofKind, type Scale } from "../words/decisions";
 import { Absent, Entry, QuoteText, Detail } from "./Detail";
 import { Doubt, ResponseCounts, topOfEveryone } from "./Responses";
 
 type Choice = Extract<Decision, { kind: "choice" }>;
-type Scale = Extract<Decision, { kind: "scale" }>;
 type Open = Extract<Decision, { kind: "open" }>;
 
 const quotesPerGroup = 2;
@@ -41,14 +41,14 @@ function ChoiceResult(props: { decision: Choice; running: boolean }) {
             <View class="flex-row items-center gap-3">
               <Text class="w-[34%] text-sm text-foreground">{option().option}</Text>
               <Bar share={option().shown.share} />
-              <Text class="w-[88px] text-sm tabular-nums text-foreground">
-                {`${percent(option().shown.share)} · ${option().shown.count}`}
-              </Text>
-              <If when={option().change !== null}>
-                <View class="w-[84px] flex-row items-center gap-1.5">
-                  <ChangeMark change={option().change!} />
-                  <Text class="text-xs tabular-nums text-subtle-foreground">{changeText(option().change!)}</Text>
-                </View>
+              <Text class="w-[88px] text-sm tabular-nums text-foreground">{shareAndCount(option().shown)}</Text>
+              <If when={known(option().change)}>
+                {(change) => (
+                  <View class="w-[84px] flex-row items-center gap-1.5">
+                    <ChangeMark change={change().value} />
+                    <Text class="text-xs tabular-nums text-subtle-foreground">{changeText(change().value)}</Text>
+                  </View>
+                )}
               </If>
             </View>
           )}
@@ -63,43 +63,39 @@ const scaleChange = (change: number): string =>
 
 function ScaleResult(props: { decision: Scale; running: boolean }) {
   const end = (value: number, label: string | null) => (label ? `${plain(value)}, ${label.toLowerCase()}` : plain(value));
+  const missing = () => {
+    const { baselineMean } = props.decision;
+    const first = baselineMean === null ? "" : ` The mean of the first answers was ${plain(baselineMean)} ${scaleRange(props.decision)}.`;
+    return `${pending(props.running, props.decision)}${first}`;
+  };
   return (
-    <If
-      when={props.decision.mean !== null}
-      else={
-        <Absent>
-          {props.decision.baselineMean === null
-            ? pending(props.running, props.decision)
-            : `${pending(props.running, props.decision)} The mean of the first answers was ${plain(props.decision.baselineMean)} ${scaleRange(props.decision)}.`}
-        </Absent>
-      }
-    >
-      <View class="flex-row flex-wrap items-start gap-x-8 gap-y-3">
-        <View class="w-[132px] gap-0.5">
-          <Text class="text-2xl font-semibold tabular-nums text-foreground">
-            {plain(props.decision.mean!)}
-            <Text class="text-sm font-normal text-muted-foreground">{` ${scaleRange(props.decision)}`}</Text>
-          </Text>
-          <Text class="text-xs tabular-nums text-subtle-foreground">
-            {`Mean of ${props.decision.answered} answers`}
-          </Text>
-          <If when={props.decision.median !== null}>
-            <Text class="text-xs tabular-nums text-subtle-foreground">{`Median ${plain(props.decision.median!)}`}</Text>
-          </If>
-          <If when={props.decision.change !== null}>
-            <Text class="text-xs tabular-nums text-subtle-foreground">
-              {scaleChange(props.decision.change!)}
+    <If when={known(props.decision.mean)} else={<Absent>{missing()}</Absent>}>
+      {(mean) => (
+        <View class="flex-row flex-wrap items-start gap-x-8 gap-y-3">
+          <View class="w-[132px] gap-0.5">
+            <Text class="text-2xl font-semibold tabular-nums text-foreground">
+              {plain(mean().value)}
+              <Text class="text-sm font-normal text-muted-foreground">{` ${scaleRange(props.decision)}`}</Text>
             </Text>
-          </If>
+            <Text class="text-xs tabular-nums text-subtle-foreground">
+              {`Mean of ${props.decision.answered} answers`}
+            </Text>
+            <If when={known(props.decision.median)}>
+              {(median) => <Text class="text-xs tabular-nums text-subtle-foreground">{`Median ${plain(median().value)}`}</Text>}
+            </If>
+            <If when={known(props.decision.change)}>
+              {(change) => <Text class="text-xs tabular-nums text-subtle-foreground">{scaleChange(change().value)}</Text>}
+            </If>
+          </View>
+          <View class="min-w-[240px] flex-1">
+            <Histogram
+              bins={props.decision.distribution}
+              minLabel={end(props.decision.min, props.decision.minLabel)}
+              maxLabel={end(props.decision.max, props.decision.maxLabel)}
+            />
+          </View>
         </View>
-        <View class="min-w-[240px] flex-1">
-          <Histogram
-            bins={props.decision.distribution}
-            minLabel={end(props.decision.min, props.decision.minLabel)}
-            maxLabel={end(props.decision.max, props.decision.maxLabel)}
-          />
-        </View>
-      </View>
+      )}
     </If>
   );
 }
@@ -151,14 +147,14 @@ export function Decisions(props: { results: Results; running: boolean; outcome: 
           <Each of={shown()} key={(decision) => decision.outcomeId}>
             {(decision, index) => (
               <Entry title={decision().prompt} first={index() === 0}>
-                <If when={decision().kind === "choice"}>
-                  <ChoiceResult decision={decision() as Choice} running={props.running} />
+                <If when={ofKind(decision(), "choice")}>
+                  {(choice) => <ChoiceResult decision={choice()} running={props.running} />}
                 </If>
-                <If when={decision().kind === "scale"}>
-                  <ScaleResult decision={decision() as Scale} running={props.running} />
+                <If when={ofKind(decision(), "scale")}>
+                  {(scale) => <ScaleResult decision={scale()} running={props.running} />}
                 </If>
-                <If when={decision().kind === "open"}>
-                  <OpenResult decision={decision() as Open} running={props.running} />
+                <If when={ofKind(decision(), "open")}>
+                  {(open) => <OpenResult decision={open()} running={props.running} />}
                 </If>
                 <Doubt warning={doubtAbout(props.results, decision().outcomeId)} ofEveryone={topOfEveryone(decision())} />
                 <ResponseCounts last={decision().responses} first={decision().baselineResponses} source={props.results.finalSource} as="one of the options or a number on the scale" />

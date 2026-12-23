@@ -26,7 +26,7 @@ export function EditBar(props: { onShowGallery: () => void }) {
         </Text>
         <Button label="Undo" look="quiet" disabled={!canUndo()} onPress={undo} />
         <Button label="Redo" look="quiet" disabled={!canRedo()} onPress={redo} />
-        <Button label="Reset to default" onPress={() => resetting.set(true)} />
+        <Button label="Reset to default…" onPress={() => resetting.set(true)} />
         <Button label="Add widget" testID="show-gallery" onPress={() => props.onShowGallery()} />
         <Button label="Done" look="primary" onPress={() => setEditing(false)} />
         <Dialog

@@ -1,7 +1,7 @@
 import { Text, View } from "nsh";
 import type { Results } from "../../../api/types";
 import { Button, captionText, counted } from "../../../ui";
-import { emotionNames, ofTotal, shareText } from "../../../viz/format";
+import { ofTotal } from "../../../viz/format";
 import { Bar, LeanTrack } from "../../../viz/marks";
 import { Absent, Entry, QuoteText, Detail } from "./Detail";
 
@@ -39,30 +39,5 @@ export function Themes(props: { results: Results; running: boolean; onShowPosts:
         </View>
       </If>
     </Detail>
-  );
-}
-
-/** The emotions people reported, the most common first. */
-export function Tone(props: { results: Results }) {
-  const reported = () =>
-    props.results.sentiment.emotions
-      .filter((emotion) => emotion.share.count > 0)
-      .sort((a, b) => b.share.count - a.share.count);
-  return (
-    <If when={reported().length > 0}>
-      <Detail>
-        <View class="max-w-[640px] gap-2.5">
-          <Each of={reported()} key={(emotion) => emotion.emotion}>
-            {(emotion) => (
-              <View class="flex-row items-center gap-3">
-                <Text class="w-[96px] text-sm text-foreground">{emotionNames[emotion().emotion]}</Text>
-                <Bar share={emotion().share.share} />
-                <Text class="w-[104px] text-sm tabular-nums text-foreground">{shareText(emotion().share)}</Text>
-              </View>
-            )}
-          </Each>
-        </View>
-      </Detail>
-    </If>
   );
 }

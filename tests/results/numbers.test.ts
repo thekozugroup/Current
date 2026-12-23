@@ -1,14 +1,18 @@
 import { expect, test } from "nsh/test";
-import type { Bands, Comparison, GraphNode, OpinionPoint, Phase, Progress, Responses, Share, SimulationSummary } from "../../src/api/types";
+import type { Bands, Comparison, Decision, GraphNode, OpinionPoint, Phase, Progress, Responses, Results, SegmentResult, Share, SimulationSummary } from "../../src/api/types";
+import { answersOf, readDecision } from "../../src/pages/simulation/words/decisions";
+import { readSegments } from "../../src/pages/simulation/words/segments";
+import { asOf, stoppedAt } from "../../src/pages/simulation/words/run";
 import { inputLines } from "../../src/pages/simulation/graph/InputsOutputs";
 import { latestPair, needsNote, verdict } from "../../src/pages/space/Compare";
 import { axisLabels, bandCenters, nearest, spreadLabels, stretches } from "../../src/viz/chart-geometry";
 import { bandOf, dayText, duration, intervalText, phaseParts, phaseText, scaleRange, shareText } from "../../src/viz/format";
 import { changeText, counted, percent, plain, signed, signedPoints } from "../../src/ui/numbers";
-import { arrange, fitted, frameOf, neighbour, nodeAt, onCanvas, placeNames, shortName, zoomAround } from "../../src/viz/graph-geometry";
-import { emphasis } from "../../src/viz/AgentGraph";
+import { arrange, fitted, follow, frameOf, neighbour, nodeAt, onCanvas, placeNames, sameLayout, shortName, zoomAround } from "../../src/viz/graph-geometry";
+import { emphasis } from "../../src/viz/graph-drawing";
 import { cardWidth } from "../../src/viz/OpinionChart";
 import { divide, figureWidth, planLists, planRows } from "../../src/viz/share-rows";
+import { shareOf } from "./engine-rules";
 import { fakeSimulation } from "./fake-results";
 
 const share = (count: number, total: number, low = 0, high = 1): Share => ({ count, total, share: count / total, low, high });
@@ -89,7 +93,7 @@ test("a run says what it is doing in the app's own words, with a count of the pe
 test("the card of a point holds each share on one line", () => {
   const bands = (count: number, total: number): Bands => ({ support: share(count, total), neutral: share(0, total), oppose: share(0, total), meanStance: 0 });
   // The mark and the longest name take 67 points, the edges 22.
-  for (const [count, total, text] of [[13, 28, "46% \u00b7 13 of 28"], [1200, 1200, "100% \u00b7 1200 of 1200"]] as const) {
+  for (const [count, total, text] of [[13, 28, "46% · 13 of 28"], [1200, 1200, "100% · 1200 of 1200"]] as const) {
     expect(cardWidth(bands(count, total)) >= 89 + figureWidth(text, 11)).toBe(true);
   }
 });
@@ -155,6 +159,73 @@ test("the layout fills the pane, whatever its shape, and marks do not cover each
   expect(arrange([], { width: 600, height: 400 }, () => 6)).toEqual([]);
 });
 
+test("names keep their place beside the people while the graph is dragged and zoomed", () => {
+  const size = { width: 640, height: 420 };
+  const before = frameOf(size, fitted);
+  const person = onCanvas({ x: 0.3, y: 0.7 }, before);
+  for (const view of [fitted, { scale: 1, x: 40, y: -25 }, { scale: 2.5, x: 10, y: 60 }]) {
+    const now = frameOf(size, view);
+    const [moved, there] = [follow(person, before, now), onCanvas({ x: 0.3, y: 0.7 }, now)];
+    expect(Math.hypot(moved.x - there.x, moved.y - there.y) < 1e-9).toBe(true);
+  }
+});
+
+test("a layout is only another one when somebody is somewhere else", () => {
+  const layout: GraphNode[] = [{ agentId: "a", x: 0.2, y: 0.4, followers: 2 }, { agentId: "b", x: 0.6, y: 0.1, followers: 0 }];
+  expect(sameLayout(layout, layout.map((node) => ({ ...node })))).toBe(true);
+  expect(sameLayout(layout, layout.slice(1))).toBe(false);
+  expect(sameLayout(layout, layout.map((node) => ({ ...node, x: node.x / 2 })))).toBe(false);
+});
+
+const segment = (name: string, support: number, total: number): SegmentResult => {
+  const bands: Bands = { support: shareOf(support, total), neutral: shareOf(0, total), oppose: shareOf(total - support, total), meanStance: 0 };
+  return { id: name, name, size: total, bands, supportChange: null, sentiment: null, topDecision: null, countsOnly: total < 10 };
+};
+
+test("a gap between segments is named only where it is more than chance", () => {
+  const clear = readSegments([segment("Residents", 27, 30), segment("Commuters", 9, 30)], null);
+  expect([clear.figure, clear.unit, clear.meaning, clear.note]).toEqual(["60", "points", "Residents over Commuters", "90% and 30% support"]);
+  const small = readSegments([segment("Residents", 6, 9), segment("Students", 4, 9), segment("Commuters", 3, 9)], null);
+  expect([small.figure, small.unit, small.meaning, small.note]).toEqual(["3", "segments", "No clear difference", "Gaps may be chance"]);
+  expect(small.tooltip).toContain("Most support: Residents, 6 of 9. Least: Commuters, 3 of 9.");
+  // The same gap that holds between two segments is expected of the widest among many.
+  const two = [segment("Residents", 20, 30), segment("Commuters", 11, 30)];
+  const others = ["Students", "Parents", "Cyclists", "Visitors", "Teachers", "Couriers"].map((name) => segment(name, 15, 30));
+  expect(readSegments(two, null).unit).toBe("points");
+  expect(readSegments([...two, ...others], null).unit).toBe("segments");
+});
+
+test("an outcome names who shares the first place, and nobody when nobody answered", () => {
+  const counts: Responses = { asked: 12, clear: 12, unclear: 0, noReply: 0, inDoubt: false };
+  const decision = (...chosen: number[]): Decision => ({
+    kind: "choice",
+    outcomeId: "one",
+    prompt: "What would you do?",
+    responses: counts,
+    baselineResponses: counts,
+    options: chosen.map((count, index) => ({ option: ["Walk", "Take the bus", "Drive"][index], baseline: shareOf(count, 12), latest: shareOf(count, 12), change: 0 })),
+    top: null,
+    segments: [],
+  });
+  const meaning = (...chosen: number[]) => {
+    const reading = readDecision(decision(...chosen), false);
+    return "meaning" in reading ? reading.meaning : "";
+  };
+  expect(answersOf(decision(3, 7, 2))[0].name).toBe("Take the bus");
+  expect(meaning(3, 7, 2)).toBe("Take the bus");
+  expect(meaning(6, 6, 0)).toBe("Walk, tied with Take the bus");
+  expect(meaning(4, 4, 4)).toBe("Walk, tied with 2 others");
+});
+
+test("a stopped run names one round everywhere, also when some people had their turn in the next", () => {
+  const simulation = fakeSimulation({ name: "Stopped", status: "cancelled", reached: 4 });
+  const upTo = (round: number) => ({ opinion: [{ stage: "round", round }] }) as unknown as Results;
+  expect(stoppedAt(simulation, upTo(4))).toBe("after round 4");
+  expect(asOf(simulation, upTo(4))).toBe("After round 4 of 6");
+  expect(stoppedAt(simulation, upTo(5))).toBe("in round 5");
+  expect(asOf(simulation, upTo(5))).toBe("Stopped in round 5 of 6");
+});
+
 test("a segment's name is beside its own people, covers nobody, and is left out where there is no place", () => {
   const size = { width: 600, height: 400 };
   const mark = (group: string, x: number, y: number) => ({ group, x, y, radius: 7 });
@@ -191,13 +262,13 @@ test("the axis names the first round as one and goes on at a regular step", () =
 });
 
 test("rows of shares give a name the room it needs before a bar", () => {
-  const long = { name: "Someone standing by to help at the machines", value: "43% \u00b7 12" };
-  const short = { name: "Yes", value: "57% \u00b7 16" };
+  const long = { name: "Someone standing by to help at the machines", value: "43% · 12" };
+  const short = { name: "Yes", value: "57% · 16" };
   expect(planRows([short, short], 300, 100).forms).toEqual(["tall", "tall"]);
   expect(planRows([long, short], 300, 100).forms).toEqual(["stacked", "stacked"]);
   // Every row is laid out as the longest name needs, or loses its bar where that shows more rows.
   expect(planRows([long, short, short], 300, 120).forms).toEqual(["stacked", "stacked", "stacked"]);
-  const wide = { ...long, value: "39% \u00b7 11" };
+  const wide = { ...long, value: "39% · 11" };
   expect(planRows([short, wide, short], 210, 92).forms).toEqual(["bare", "wrapped", "bare"]);
   expect(planRows([short, wide, short], 310, 90).forms).toEqual(["low", "lowWrapped", "low"]);
   // A list that keeps its bars shows fewer rows, and a name that is too long for its line takes two.

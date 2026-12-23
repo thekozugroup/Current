@@ -13,6 +13,9 @@ function widthOf(character: string): number {
 export const textWidth = (text: string, size: number): number =>
   [...text.trim()].reduce((sum, character) => sum + widthOf(character) * size, 0);
 
+/** How wide a text gets at most. The estimate is a little short for some texts and system fonts. */
+export const safeWidth = (text: string, size: number): number => textWidth(text, size) * 1.08;
+
 /**
  * Whether a line was cut. Its `text` is all there was left to show, also when only a part of it was drawn, so
  * a line that is drawn much narrower than its text would be was cut.

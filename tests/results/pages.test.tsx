@@ -149,15 +149,15 @@ test("a run can be stopped, and what it collected stays", async () => {
   const app = await openResults({ runs: [{ name: "Standing", status: "running", reached: 3 }] });
   await openRun(app, "Standing");
   await app.press("role:button[Stop]");
-  await app.waitFor("text:Stopped after round 3 of 6. The numbers below are partial.");
+  await app.waitFor("text:Stopped after round 3 of 6 >> nth=0");
   expect(app.shows("id:opinion-chart")).toBe(true);
 }, 120_000);
 
 test("a failed run says why, and running it again asks first", async () => {
   const app = await openResults({ runs: [{ name: "Broken off", status: "failed", reached: 2 }] });
   await openRun(app, "Broken off");
-  await app.waitFor("text:/The endpoint stopped answering after 5 tries/");
-  await app.press("role:button[Run again]");
+  await app.waitFor("text:/^The endpoint had a server error/");
+  await app.press("role:button[Run again…]");
   await app.waitFor("text:Run “Broken off” again?");
   await app.press("role:button[Delete and run]");
   await app.waitFor("text:Preparing the scenario");
@@ -191,7 +191,7 @@ test("a space with one finished run has nothing to compare", async () => {
 test("a failed run keeps the endpoint's own words apart from the reason", async () => {
   const app = await openResults({ runs: [{ name: "Broken off", status: "failed", reached: 2 }] });
   await openRun(app, "Broken off");
-  await app.waitFor("text:The endpoint stopped answering after 5 tries. Check that it is running, then run the simulation again.");
+  await app.waitFor("text:The endpoint had a server error (503). Try again in a moment.");
   await app.waitFor("text:/^The endpoint answered: “upstream connect error/");
   await app.press("id:open-run");
   await app.waitFor("id:widget-detail >> text:/^The endpoint answered: “upstream connect error/");
@@ -215,10 +215,109 @@ test("a run nobody answered shows no made up numbers, in the widgets, their deta
   ]) {
     await app.press(`id:open-${widget}`);
     await app.waitFor(`id:widget-detail >> text:${text} >> nth=0`);
-    expect(app.shows("id:widget-detail >> text:/^0%|NaN|null/")).toBe(false);
+    // Checks counts the replies, which did come: nothing failed.
+    expect(app.shows(`id:widget-detail >> text:${widget === "trust" ? "/NaN|null/" : "/^0%|NaN|null/"}`)).toBe(false);
     await app.press("role:button[Done]");
     await app.waitFor("id:widget-detail", { state: "gone" });
   }
   await app.press("id:open-trust");
-  await app.waitFor("id:widget-detail >> text:Failed in the last poll");
+  await app.waitFor("id:widget-detail >> text:Failed in the final poll");
 }, 120_000);
+
+test("a run that stopped during a round names that round in every place", async () => {
+  const app = await openResults({ runs: [{ name: "Stopped", status: "cancelled", reached: 3, midRound: true }], size: { width: 1180, height: 2400 } });
+  await openRun(app, "Stopped");
+  await app.waitFor("text:Stopped in round 4 of 6 >> nth=0");
+  await app.waitFor("id:open-support >> text:Stopped in round 4 of 6");
+  expect(app.count("text:/[Aa]fter round 3/")).toBe(0);
+});
+
+test("steps without a usable reply are counted of the steps, not of the calls", async () => {
+  const app = await openResults({ runs: [{ name: "One silent", people: 24, unclear: { views: 1, noReply: 1 } }], size: { width: 1180, height: 2400 } });
+  await openRun(app, "One silent");
+  await app.press("id:open-run");
+  // 24 people in the first answers, six rounds and the final poll.
+  await app.waitFor("id:widget-detail >> text:Failed steps");
+  await app.waitFor("id:widget-detail >> text:2 of 192, 1%");
+  await app.waitFor("id:widget-detail >> text:190");
+});
+
+test("a segment in which nobody answered has no most common answer, and no tie", async () => {
+  const app = await openResults({ runs: [{ name: "One unread", people: 9, segments: 9, unclear: { outcome: 3 } }], size: { width: 1180, height: 2400 } });
+  await openRun(app, "One unread");
+  await app.press("id:open-segments");
+  await app.waitFor("id:widget-detail >> text:None >> nth=0");
+  expect(app.count("id:widget-detail >> text:None")).toBe(3);
+  expect(app.count("id:widget-detail >> text:/^Tied/")).toBe(0);
+});
+
+test("the graph is read again after a round only while it is on screen", async () => {
+  const app = await openResults({ runs: [{ name: "Moving", status: "running", reached: 1, pace: 2 }] });
+  await openRun(app, "Moving", "Simulation");
+  await atPoint(app, "Round 2");
+  await app.press("role:tab[Overview]");
+  await app.waitFor("text:After round 2 of 6 >> nth=0");
+  const read = requestsOf(app)["simulations/graph"]!;
+  await app.waitFor("text:After round 4 of 6 >> nth=0");
+  expect(requestsOf(app)["simulations/graph"]).toBe(read);
+  await app.press("role:tab[Simulation]");
+  await app.waitUntil(() => /^(Round [4-6]|Final poll)$/.test(app.accessibility("id:frame-name")?.name ?? ""));
+});
+
+/** A draft with a changed question, which another window or an agent has run since. */
+async function editedAndRun(elsewhere: "running" | "completed" | "cancelled"): Promise<App> {
+  const app = await openResults({ runs: [{ name: "Shared draft", status: "draft", elsewhere }] });
+  await app.press("role:treeitem[Shared draft]");
+  await app.waitFor("id:setup-question");
+  await app.type("id:setup-question", " And at night?");
+  // The lists are read again every ten seconds.
+  await app.wait(10_000);
+  await app.waitFor("id:ran-elsewhere");
+  expect(app.value("id:setup-question")).toContain("And at night?");
+  return app;
+}
+
+test("a run started somewhere else leaves unsaved changes in the form, which saves them as a copy", async () => {
+  for (const elsewhere of ["running", "completed"] as const) {
+    const app = await editedAndRun(elsewhere);
+    await app.waitFor("text:This was run somewhere else. “Save draft” keeps yours as a copy.");
+    await app.press("role:button[Save draft]");
+    await app.press("role:alertdialog >> role:button[Save as copy]");
+    await app.waitFor("role:treeitem[Shared draft copy]");
+    await app.waitFor("id:ran-elsewhere", { state: "gone" });
+    await app.waitFor("id:setup-question");
+    expect(app.value("id:setup-question")).toContain("And at night?");
+    await app.press("role:treeitem[Shared draft]");
+    await app.waitFor("id:widget-grid");
+  }
+}, 60_000);
+
+test("from a form whose draft was run somewhere else, the results are one question away", async () => {
+  const app = await editedAndRun("cancelled");
+  await app.waitFor("text:This was run somewhere else. Your changes are not saved.");
+  await app.press("role:button[Show results]");
+  await app.waitFor("text:Save your changes?");
+  await app.press("role:button[Cancel]");
+  expect(app.value("id:setup-question")).toContain("And at night?");
+  await app.press("role:button[Show results]");
+  await app.press("role:button[Leave without saving]");
+  await app.waitFor("id:widget-grid");
+  expect(app.count("id:setup-question")).toBe(0);
+}, 60_000);
+
+test("loading what was run somewhere else, in place of the own changes, shows its results", async () => {
+  const app = await editedAndRun("completed");
+  await app.press("role:button[Save draft]");
+  await app.press("role:alertdialog >> role:button[Load theirs]");
+  await app.waitFor("id:widget-grid");
+  expect(app.count("id:ran-elsewhere")).toBe(0);
+}, 60_000);
+
+test("a form without unsaved changes gives way to a run that was started somewhere else", async () => {
+  const app = await openResults({ runs: [{ name: "Shared draft", status: "draft", elsewhere: "running" }] });
+  await app.press("role:treeitem[Shared draft]");
+  await app.waitFor("id:setup-question");
+  await app.wait(10_000);
+  await app.waitFor("id:widget-grid");
+  expect(app.count("id:ran-elsewhere")).toBe(0);
+}, 60_000);

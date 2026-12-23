@@ -1,15 +1,14 @@
 import { Text, View } from "nsh";
 import type { Report } from "../../../api/types";
+import { Part } from "../../../viz/Part";
+import { readingWidth } from "../../../viz/styles";
 import { Detail, QuoteText } from "./Detail";
 
 /** Points of a list under a title. */
 function Points(props: { title: string; items: string[] }) {
   return (
     <If when={props.items.length > 0}>
-      <View class="gap-2">
-        <Text role="header" class="text-sm font-semibold text-foreground">
-          {props.title}
-        </Text>
+      <Part title={props.title}>
         <Each of={props.items}>
           {(item) => (
             <View class="flex-row gap-2.5">
@@ -18,7 +17,7 @@ function Points(props: { title: string; items: string[] }) {
             </View>
           )}
         </Each>
-      </View>
+      </Part>
     </If>
   );
 }
@@ -27,7 +26,7 @@ function Points(props: { title: string; items: string[] }) {
 export function ReportText(props: { report: Report; sample: boolean }) {
   return (
     <Detail note={props.sample ? "Example data, written by hand" : "Written by the model from this run\u2019s numbers and posts."}>
-      <View class="max-w-[640px] gap-6">
+      <View class={`${readingWidth} gap-6`}>
         <View class="gap-2">
           <Text role="header" class="select-text text-base font-semibold text-foreground">{props.report.headline}</Text>
           <Text class="select-text text-sm leading-5 text-foreground">{props.report.summary}</Text>

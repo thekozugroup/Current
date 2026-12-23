@@ -1,11 +1,11 @@
 import { Text, View } from "nsh";
 import type { Voice } from "../../../../api/types";
-import { captionText, percent, whole } from "../../../../ui";
+import { captionText } from "../../../../ui";
 import { Cut } from "../../../../viz/Cut";
-import { positionNames, positionOf } from "../../../../viz/format";
+import { positionNames, positionOf, shareAndCount } from "../../../../viz/format";
 import { StanceMark } from "../../../../viz/marks";
+import { asOf, reasonFor } from "../../words/run";
 import { type FaceProps, Foot, Nothing } from "../parts";
-import { asOf, reasonFor } from "../readings";
 
 const responsesTo = ({ replies, agrees, disagrees }: Voice): number => replies + agrees + disagrees;
 
@@ -28,13 +28,13 @@ export function VoicesFace(props: FaceProps) {
                 </View>
                 <Text class={`${captionText} text-muted-foreground`}>{positionNames[positionOf(voice().stance)]}</Text>
                 <Text class="w-[62px] text-right text-sm tabular-nums text-foreground">
-                  {`${percent(voice().share)} \u00b7 ${whole(responsesTo(voice()))}`}
+                  {shareAndCount({ share: voice().share, count: responsesTo(voice()) })}
                 </Text>
               </View>
             )}
           </Each>
         </View>
-        <Foot>{asOf(props.simulation, props.results) ?? "Weighted share \u00b7 responses received"}</Foot>
+        <Foot>{asOf(props.simulation, props.results) ?? "Weighted share · responses received"}</Foot>
       </View>
     </If>
   );

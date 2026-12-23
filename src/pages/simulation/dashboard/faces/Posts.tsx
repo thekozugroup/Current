@@ -1,9 +1,9 @@
 import { View } from "nsh";
 import { roundName } from "../../../../viz/format";
-import { reasonText } from "../drew";
+import { reasonText } from "../../words/drew";
+import { reasonFor } from "../../words/run";
 import { type FaceProps, Nothing } from "../parts";
 import { QuoteLines } from "../QuoteLines";
-import { reasonFor } from "../readings";
 
 export function PostsFace(props: FaceProps) {
   const posts = () => props.results.notablePosts;
