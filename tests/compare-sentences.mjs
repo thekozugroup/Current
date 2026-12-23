@@ -4,7 +4,8 @@
  *   node tests/compare-sentences.mjs
  *
  * It lists every sentence in an `engine-sentences.ts` that is in no text of `crates/current-core/src`, and fails when
- * there is one. A value counts as a gap on both sides: `{}` in Rust, `{}` or `${…}` in TypeScript.
+ * there is one. A value counts as a gap on both sides: `{}` in Rust, `{}` or `${…}` in TypeScript. A text the engine
+ * holds by name, `{USE_KEY_FIELD}` for `const USE_KEY_FIELD: &str = "…"`, is read as that text and is no gap.
  */
 import { globSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
@@ -14,13 +15,24 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const files = (pattern) => globSync(pattern, { cwd: root }).map((file) => join(root, file));
 const GAP = "\u0000";
 
-/** The texts of a Rust file, with a line that ends in `\` joined to the next. */
-const rustTexts = (source) =>
+/** A Rust text as written, with a line that ends in `\` joined to the next. */
+const plain = (text) =>
+  text
+    .replace(/\\\r?\n\s*/g, "")
+    .replace(/\\n/g, "\n")
+    .replace(/\\(.)/g, "$1");
+
+/** The texts a Rust file gives a name: `const NAME: &str = "…"`. */
+const namedTexts = (source) =>
+  [...source.matchAll(/\bconst ([A-Z][A-Z0-9_]*): &(?:'static )?str\s*=\s*"((?:[^"\\]|\\[\s\S])*)"/g)].map(
+    ([, name, text]) => [name, plain(text)],
+  );
+
+/** The texts of a Rust file. A name in braces stands for its text when `named` has it, and is a gap otherwise. */
+const rustTexts = (source, named) =>
   [...source.matchAll(/"((?:[^"\\]|\\[\s\S])*)"/g)].map(([, text]) =>
-    text
-      .replace(/\\\r?\n\s*/g, "")
-      .replace(/\\n/g, "\n")
-      .replace(/\\(.)/g, "$1")
+    plain(text)
+      .replace(/\{([A-Z][A-Z0-9_]*)\}/g, (whole, name) => named.get(name) ?? whole)
       .replace(/\{[^{}]*\}/g, GAP),
   );
 
@@ -33,7 +45,16 @@ function sentences(source) {
     .filter((text) => /\w \w/.test(text));
 }
 
-const engine = files("crates/current-core/src/**/*.rs").flatMap((file) => rustTexts(readFileSync(file, "utf8")));
+const sources = files("crates/current-core/src/**/*.rs").map((file) => readFileSync(file, "utf8"));
+/** Each name with its text. A name that two files give different texts stands for neither. */
+const named = new Map();
+const twice = new Set();
+for (const [name, text] of sources.flatMap(namedTexts)) {
+  if (named.has(name) && named.get(name) !== text) twice.add(name);
+  named.set(name, text);
+}
+for (const name of twice) named.delete(name);
+const engine = sources.flatMap((source) => rustTexts(source, named));
 const shapeOf = (text) =>
   text
     .split(GAP)
