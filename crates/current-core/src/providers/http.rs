@@ -7,7 +7,7 @@ use std::{
 };
 
 use reqwest::{
-    Client, Method, StatusCode,
+    Client, ClientBuilder, Method, StatusCode,
     header::{HeaderMap, HeaderName, HeaderValue, LOCATION, RETRY_AFTER},
 };
 use serde_json::Value;
@@ -41,6 +41,24 @@ pub(super) struct Http {
     quirks: Mutex<Quirks>,
 }
 
+/// How requests are sent to this address.
+fn connection(url: &reqwest::Url, timeout: Duration) -> ClientBuilder {
+    let builder = Client::builder()
+        .user_agent(concat!("Current/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(15).min(timeout))
+        .timeout(timeout)
+        // Headers go along with a redirect, to any host.
+        .redirect(reqwest::redirect::Policy::none())
+        // Every request is counted, so none may be repeated out of sight.
+        .retry(reqwest::retry::never());
+    // A system proxy cannot reach a model server on this machine.
+    if is_loopback(url) {
+        builder.no_proxy()
+    } else {
+        builder
+    }
+}
+
 impl Http {
     pub(super) fn new(endpoint: Endpoint, mut headers: HeaderMap) -> Result<Self, ProviderError> {
         let url = reqwest::Url::parse(&endpoint.base_url)
@@ -55,19 +73,7 @@ impl Http {
         for (name, value) in &endpoint.headers {
             headers.insert(header_name(name)?, secret_value(name, value.expose())?);
         }
-        let mut builder = Client::builder()
-            .user_agent(concat!("Current/", env!("CARGO_PKG_VERSION")))
-            .connect_timeout(Duration::from_secs(15).min(endpoint.timeout))
-            .timeout(endpoint.timeout)
-            // Headers go along with a redirect, to any host.
-            .redirect(reqwest::redirect::Policy::none())
-            // Every request is counted, so none may be repeated out of sight.
-            .retry(reqwest::retry::never());
-        // A system proxy cannot reach a model server on this machine.
-        if is_loopback(&url) {
-            builder = builder.no_proxy();
-        }
-        let client = builder.build().map_err(|_| {
+        let client = connection(&url, endpoint.timeout).build().map_err(|_| {
             ProviderError::Setup("Current could not set up a secure connection.".to_owned())
         })?;
         Ok(Self {
@@ -612,6 +618,60 @@ pub(super) fn secret_value(name: &str, value: &str) -> Result<HeaderValue, Provi
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::{
+        io::{Read, Write},
+        net::{TcpListener, TcpStream},
+        sync::{
+            Arc,
+            atomic::{AtomicU32, Ordering},
+        },
+    };
+
+    /// Speaks just enough HTTP/2 to refuse every request, and counts them.
+    fn refuse_streams(mut stream: TcpStream, requests: &AtomicU32) -> std::io::Result<()> {
+        const HEADERS: u8 = 1;
+        const RST_STREAM: u8 = 3;
+        const SETTINGS: u8 = 4;
+        const REFUSED_STREAM: u8 = 7;
+        stream.read_exact(&mut [0; 24])?;
+        stream.write_all(&[0, 0, 0, SETTINGS, 0, 0, 0, 0, 0])?;
+        loop {
+            let mut head = [0; 9];
+            stream.read_exact(&mut head)?;
+            let length = u32::from_be_bytes([0, head[0], head[1], head[2]]);
+            std::io::copy(&mut (&stream).take(length.into()), &mut std::io::sink())?;
+            if head[3] == HEADERS {
+                requests.fetch_add(1, Ordering::SeqCst);
+                let mut reset = [0, 0, 4, RST_STREAM, 0, 0, 0, 0, 0, 0, 0, 0, REFUSED_STREAM];
+                reset[5..9].copy_from_slice(&head[5..]);
+                stream.write_all(&reset)?;
+            }
+        }
+    }
+
+    /// The HTTP library sends a request again by itself when an HTTP/2 server refuses it,
+    /// unless it is told not to. Nobody would count those.
+    #[tokio::test]
+    async fn nothing_is_sent_again_out_of_sight() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let url = reqwest::Url::parse(&url).unwrap();
+        let requests = Arc::new(AtomicU32::new(0));
+        let seen = Arc::clone(&requests);
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                // Ends with an error when the client is gone.
+                let _ = refuse_streams(stream, &seen);
+            }
+        });
+        let client = connection(&url, Duration::from_secs(20))
+            .http2_prior_knowledge()
+            .build()
+            .unwrap();
+        let sent = client.post(url).json(&json!({"a": 1})).send().await;
+        assert!(sent.is_err());
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
+    }
 
     #[test]
     fn a_key_is_hidden_however_it_is_written() {

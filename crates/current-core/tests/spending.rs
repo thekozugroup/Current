@@ -224,6 +224,15 @@ async fn failed_and_repeated_requests_count() {
     }
 }
 
+/// One request that keeps failing is sent four times, as the guide says.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failing_request_is_sent_four_times() {
+    let lab = Lab::new("openai", Fault::Down, 0).await;
+    let body = json!({"providerId": lab.provider, "question": "Why?"});
+    lab.fail("population/suggest", body).await;
+    assert_eq!(received(&lab).await, 4);
+}
+
 /// The first reply was paid for, even when the run stops during the second question.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_first_reply_keeps_its_tokens_when_the_run_stops_during_the_second() {

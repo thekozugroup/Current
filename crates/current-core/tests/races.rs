@@ -546,6 +546,28 @@ fn a_draft_that_another_process_got_by_its_key_stays() {
 }
 
 /// The caller can go on saving after its own start.
+/// Somebody renames the simulation right after it started. The caller has not seen that, so
+/// the reply has the revision of the start. A trigger stands in for the other person,
+/// because no pause is long enough to be sure of the moment.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_does_not_answer_with_the_revision_of_a_later_change() {
+    let lab = Lab::new("openai", Fault::None, 0).await;
+    let id = lab.create(lab.config()).await;
+    let db = rusqlite::Connection::open(lab.dir.path().join("current.db")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER rename AFTER UPDATE OF status ON simulations WHEN NEW.status = 'running'
+         BEGIN UPDATE simulations SET name = 'Theirs', revision = revision + 1 WHERE id = NEW.id; END",
+    )
+    .unwrap();
+    let started = lab.call("simulations/run", json!({"id": id})).await;
+    assert_eq!(started["revision"], 2);
+    assert_eq!(lab.core.simulation(&id).unwrap().revision, 3);
+    let mine = json!({"id": id, "name": "Mine", "expectedRevision": started["revision"]});
+    let error = lab.fail("simulations/update", mine).await;
+    assert_eq!(error.code, ErrorCode::Conflict);
+    lab.core.close();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_start_answers_with_the_new_revision() {
     let lab = Lab::new("openai", Fault::None, 100).await;

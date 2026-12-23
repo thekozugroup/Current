@@ -328,9 +328,9 @@ pub struct Lab {
 pub fn options() -> CoreOptions {
     CoreOptions {
         retry: RetryPolicy {
-            attempts: 4,
             base_delay: Duration::from_millis(5),
             max_delay: Duration::from_millis(20),
+            ..RetryPolicy::default()
         },
     }
 }
