@@ -13,8 +13,25 @@ in the other.
 
 ## Get the binary
 
-There are no release downloads yet, so for now you build the server from source with a
-recent Rust toolchain:
+Every release on the [Releases page](https://github.com/thekozugroup/Current/releases) has
+the server on its own:
+
+| System | Download |
+|---|---|
+| macOS, Apple silicon and Intel | `current-mcp-<version>-macos-universal.tar.gz` |
+| Windows, 64-bit | `current-mcp-<version>-windows-x64.zip` |
+| Linux, 64-bit Intel and AMD | `current-mcp-<version>-linux-x86_64.tar.gz` |
+
+The app's downloads have it too, so with the app installed you need nothing else:
+
+- macOS: `/Applications/Current.app/Contents/MacOS/current-mcp`
+- Windows: `current-mcp.exe` beside `Current.exe`
+- Linux archive: `current-mcp` beside the app
+- Flatpak: `/app/bin/current-mcp` inside the sandbox, see
+  [With the Flatpak app](#with-the-flatpak-app)
+
+Until the first release is out, or if you prefer to, build it from source with a recent
+Rust toolchain:
 
 ```sh
 git clone https://github.com/thekozugroup/Current.git
@@ -22,10 +39,8 @@ cd Current
 cargo build --release -p current-mcp
 ```
 
-The binary is `target/release/current-mcp` (`current-mcp.exe` on Windows). The examples
-below use `/path/to/current-mcp`; replace it with the full path to your copy. From the
-first release on, the server will also ship inside the desktop app and as a separate
-release download.
+That puts it at `target/release/current-mcp` (`current-mcp.exe` on Windows). The examples
+below use `/path/to/current-mcp`; replace it with the full path to your copy.
 
 ## Set up a model endpoint
 
@@ -163,9 +178,9 @@ running it.
 
 ### With the Flatpak app
 
-The Flatpak app keeps its data in its own folder. Once a Flatpak with the server in it is
-installed, start the server inside the same sandbox, and both use one database. As command
-and arguments:
+The Flatpak bundle contains the server at `/app/bin/current-mcp`. Start it inside the
+sandbox, and the app and the server use one database. The command is `flatpak`, and the
+rest are its arguments:
 
 ```json
 {
@@ -182,8 +197,13 @@ The same prefix works in a terminal:
 `flatpak run --command=current-mcp io.github.thekozugroup.Current providers list`. To pass
 a variable into the sandbox, add `--env=NAME=value` before the app's id.
 
-The options were checked against `flatpak run --help`. The whole command could not be run,
-because there is no published Flatpak yet.
+The sandbox has no access to your files outside its own data folder,
+`~/.var/app/io.github.thekozugroup.Current/data/current/`. A `--data-dir` elsewhere does
+not work there, and a `current-mcp` from another download uses another database unless
+you point its `--data-dir` at that folder.
+
+Not tried by us as a client's command. The options were checked against
+`flatpak run --help`.
 
 ### Options
 
@@ -399,7 +419,8 @@ The server and the desktop app use the same folder:
 
 It holds `current.db` (SQLite) and `secrets.json`. `--data-dir` or `CURRENT_DATA_DIR`
 selects another folder; use the same one for the app and the server. The Flatpak app keeps
-its data under `~/.var/app/`: [run the server inside it](#with-the-flatpak-app).
+its data in `~/.var/app/io.github.thekozugroup.Current/data/current/`:
+[run the server inside it](#with-the-flatpak-app).
 
 ## How keys are handled
 

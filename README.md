@@ -120,13 +120,13 @@ A run makes many model calls, and a paid endpoint charges for them. The form for
 
 An agent cannot add or change an endpoint or a key: you add endpoints in the app's Settings or with `/path/to/current-mcp providers add`. The server also caps how many runs an agent has going at once and how many model calls it can use, for one run and in total, until you raise the limits.
 
-There are no release downloads yet, so build the server from a copy of this repository:
+Every release has the server as a download of its own (`current-mcp-<version>-...`), and the app's downloads contain it. Until the first release is out, build it from a copy of this repository:
 
 ```sh
 cargo build --release -p current-mcp
 ```
 
-Then point your MCP client at the binary in `target/release`:
+Then point your MCP client at the binary, which `cargo` puts in `target/release`:
 
 ```json
 {
