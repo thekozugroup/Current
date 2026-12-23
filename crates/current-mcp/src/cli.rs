@@ -462,7 +462,7 @@ fn test(core: &Core, provider: &Provider) -> Result<Answer, String> {
         }))
         .map_err(words)?;
     // The endpoint's own words can hold control codes that a terminal would obey.
-    let error = tested.error.as_deref().map(crate::render::endpoint_error);
+    let error = crate::render::full_error(tested.error.as_deref(), tested.remote_text.as_deref());
     let mut text = match &error {
         None => format!(
             "\"{}\" replied in {} ms with model {}.",

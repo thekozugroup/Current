@@ -82,27 +82,40 @@ async fn spaces_and_simulations_can_be_managed() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_new_question_drops_the_old_statement() {
+async fn only_a_statement_nobody_wrote_goes_with_its_question() {
     let lab = Lab::new("openai", Fault::None, 0).await;
-    let id = lab
-        .create(json!({"question": "Old?", "proposition": "The old thing is good."}))
-        .await;
-    let update = |config: Value| json!({"id": id, "config": config});
-    let kept = lab
-        .call(
-            "simulations/update",
-            update(
-                json!({"question": "Old?", "proposition": "The old thing is good.", "rounds": 2}),
-            ),
-        )
-        .await;
+    let mine = json!({"question": "Old?", "proposition": "The old thing is good."});
+    let id = lab.create(mine).await;
+    let config = json!({"question": "New?", "proposition": "The old thing is good."});
+    let ask = json!({"id": id, "config": config});
+    let warnings = |estimate: &Value| estimate["warnings"].as_array().unwrap().clone();
+    // The estimate says that the words may no longer fit, before saving and after.
+    let before = lab.call("simulations/estimate", ask.clone()).await;
+    let kept = lab.call("simulations/update", ask).await;
     assert_eq!(kept["config"]["proposition"], "The old thing is good.");
-    let dropped = lab
-        .call(
-            "simulations/update",
-            update(json!({"question": "New?", "proposition": "The old thing is good."})),
-        )
+    let after = lab.call("simulations/estimate", json!({"id": id})).await;
+    for estimate in [before, after] {
+        let list = warnings(&estimate);
+        assert_eq!(list.len(), 1, "{list:?}");
+        assert!(list[0].as_str().unwrap().contains("another question"));
+    }
+    // New words are for the new question.
+    let config = json!({"question": "New?", "proposition": "The new thing is good."});
+    lab.call("simulations/update", json!({"id": id, "config": config}))
         .await;
+    let settled = lab.call("simulations/estimate", json!({"id": id})).await;
+    assert!(warnings(&settled).is_empty());
+
+    // A copy carries the statement that the model wrote for the first run.
+    let (first, ..) = lab.run(lab.config()).await;
+    let copy = lab
+        .call("simulations/duplicate", json!({"id": first}))
+        .await;
+    let mut config = copy["config"].clone();
+    assert_eq!(config["proposition"], "The cafe should raise prices.");
+    config["question"] = json!("Something else?");
+    let update = json!({"id": copy["id"], "config": config});
+    let dropped = lab.call("simulations/update", update).await;
     assert_eq!(dropped["config"]["proposition"], "");
 }
 

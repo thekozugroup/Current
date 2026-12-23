@@ -98,7 +98,7 @@ fn parse_reply(reply: &Value) -> Result<ChatReply, ProviderError> {
     let message = &choice["message"];
     if let Some(refusal) = message["refusal"].as_str().filter(|text| !text.is_empty()) {
         return Err(ProviderError::Refused {
-            detail: crate::util::clip(refusal, 200),
+            remote: crate::util::one_line(refusal),
         });
     }
     if message.is_null() && choice["text"].is_null() {

@@ -126,10 +126,15 @@ export type AnswerGroup = {
 export type ApiError = {
   /** Category for code to branch on. */
   code: ErrorCode;
-  /** Sentence for a person to read. */
+  /** Sentence for a person to read, in Current's words only. Complete on its own. */
   message: string;
   /** Field-level problems. Empty unless `code` is `invalid`. */
   fields: Array<FieldError>;
+  /**
+   * What the model endpoint said, in its own words, up to 300 characters. Null when it
+   * said nothing. Show it as a quote: anyone who runs an endpoint decides what is in it.
+   */
+  remoteText: string | null;
 };
 
 /** About this installation. */
@@ -153,8 +158,8 @@ export type Bands = {
   neutral: Share;
   /** Stance below -0.2. */
   oppose: Share;
-  /** Mean stance, -1 to 1. */
-  meanStance: number;
+  /** Mean stance, -1 to 1. Null when there is no one. */
+  meanStance: number | null;
 };
 
 /** Column of a histogram. */
@@ -319,12 +324,28 @@ export type Engagement = {
 };
 
 /** Stable, machine-readable error categories. */
-export type ErrorCode = "invalid" | "not_found" | "conflict" | "provider" | "storage" | "internal";
+export type ErrorCode = "invalid" | "not_found" | "conflict" | "provider" | "busy" | "over_limit" | "storage" | "internal";
 
-/** Expected cost of a run. Retries come on top. */
+/** Expected cost of a run. */
 export type Estimate = {
-  /** Model calls in total. */
+  /**
+   * Model calls planned in total: one for each step. Second questions come on top, see
+   * `secondQuestionCalls`.
+   */
   calls: number;
+  /**
+   * Most calls that second questions can add. Someone whose answer is missing something
+   * or is unclear is asked once more, so this is one for each person in each poll, one
+   * for each person online in a round and one for the brief. 0 in the best case.
+   */
+  secondQuestionCalls: number;
+  /**
+   * Calls the run cannot pass, whatever the model replies: every step asked twice, all
+   * personas written twice and everyone online posting in every round. This is the
+   * figure `maxCalls` of `simulations/run` is compared with. Requests the endpoint
+   * refuses or never answers are not calls.
+   */
+  maxCalls: number;
   /** Calls by step. */
   breakdown: CallBreakdown;
   /** Rough number of tokens sent. */
@@ -337,17 +358,21 @@ export type Estimate = {
   segments: Array<SegmentSize>;
   /** Things to consider before running, such as very small segments. */
   warnings: Array<string>;
+  /** Everything `simulations/run` would refuse this setup for. Empty when it can run. */
+  problems: Array<FieldError>;
+  /** Whether there are no problems. */
+  ready: boolean;
 };
 
-/** Setup to estimate. */
+/** Setup to estimate: a saved simulation, a setup, or changes to a saved one. */
 export type EstimateRequest = {
   /**
-   * Simulation the setup belongs to, if it is saved. Adds a warning when the user's
-   * statement mentions a factor value that changed since it was written.
+   * Simulation the setup belongs to, if it is saved. Adds a warning when the question or
+   * a factor value changed since the user's statement was written.
    */
   id?: string | null;
-  /** Setup. It does not have to be complete. */
-  config: ConfigDraft;
+  /** Setup. It does not have to be complete. Without it, the setup saved under `id` counts. */
+  config?: ConfigDraft | null;
 };
 
 /** News that reaches every agent at the start of a round. */
@@ -514,10 +539,10 @@ export type Headline = {
   support: Share;
   /** Change since the first answers. Null without a discussion. */
   supportChange: number | null;
-  /** Mean sentiment. */
-  sentiment: number;
-  /** Sentiment in words. */
-  sentimentLabel: string;
+  /** Mean sentiment. Null when no one gave a clear answer. */
+  sentiment: number | null;
+  /** Sentiment in words. Null without a mean. */
+  sentimentLabel: string | null;
   /** Most chosen option of the first `choice` outcome. */
   topDecision: TopDecision | null;
   /** The report's headline, once written. */
@@ -555,6 +580,11 @@ export type Issue = {
   agentId: string | null;
   /** What went wrong. */
   message: string;
+  /**
+   * What the endpoint said about it, in its own words, up to 300 characters. Null when
+   * it said nothing.
+   */
+  remoteText: string | null;
 };
 
 /** Where a provider's API key comes from. */
@@ -593,8 +623,8 @@ export type OpinionPoint = {
   label: string;
   /** Agents by band. Agents who were not active keep their last view. */
   bands: Bands;
-  /** Mean sentiment, -1 to 1. */
-  meanSentiment: number;
+  /** Mean sentiment, -1 to 1. Null when no one gave a clear one. */
+  meanSentiment: number | null;
   /** News that arrived at the start of this round. */
   events: Array<string>;
 };
@@ -793,7 +823,9 @@ export type Provider = {
   keySource: KeySource;
   /**
    * Something about these settings the user should know, such as a key that is sent
-   * unencrypted. Null when there is nothing. It does not keep the provider from working.
+   * unencrypted. The reply to a change of host also says that the stored key goes to the
+   * new one from now on. Null when there is nothing. It does not keep the provider from
+   * working.
    */
   warning: string | null;
   /** Seconds to wait for one reply before trying again. */
@@ -879,11 +911,16 @@ export type ProviderTestResult = {
   model: string;
   /** Time to the reply. */
   latencyMs: number;
-  /** What went wrong. Null when it worked. */
+  /** What went wrong, in Current's words. Null when it worked. */
   error: string | null;
   /**
-   * Something to know even when it worked, such as a key that is sent unencrypted.
-   * Null when there is nothing.
+   * What the endpoint said about it, in its own words, up to 300 characters. Null when
+   * it said nothing.
+   */
+  remoteText: string | null;
+  /**
+   * Something to know even when it worked, such as a key that is sent unencrypted
+   * or a stored key that goes to another host than before. Null when there is nothing.
    */
   warning: string | null;
 };
@@ -942,10 +979,19 @@ export type Reliability = {
   answered: number;
   /** `answered / planned`. */
   coverage: number;
-  /** `failed / (replies + failed)`, counting model calls. */
+  /**
+   * Steps that failed after every retry, among all steps tried. A step is one answer of
+   * one person, one batch of personas and so on, however many calls it took.
+   */
   failedCallRate: number;
-  /** Mean confidence in the final answers that state one, 0 to 1. */
-  meanConfidence: number;
+  /**
+   * People whose answer failed in the poll that gives the result, among those asked: the
+   * final poll, or the first answers without a discussion. Null when that poll was not
+   * taken.
+   */
+  failedPollRate: number | null;
+  /** Mean confidence in the final answers that state one, 0 to 1. Null when none does. */
+  meanConfidence: number | null;
   /** Spread of the first answers (standard deviation of stance, 0 to 1). */
   baselineSpread: number;
   /** Share of posts that nearly repeat an earlier one. */
@@ -1043,6 +1089,23 @@ export type RoundActivity = {
   disagrees: number;
 };
 
+/** Starts a run. */
+export type RunRequest = {
+  /** Simulation id. */
+  id: string;
+  /**
+   * The `revision` to run. When the simulation has another one by now, the request fails
+   * with `conflict` and nothing starts.
+   */
+  expectedRevision?: number | null;
+  /**
+   * Most model calls this run may take. Compared with `maxCalls` of the estimate, which
+   * a run cannot pass, for the setup that would run. Above it, the request fails with
+   * `over_limit` and nothing starts.
+   */
+  maxCalls?: number | null;
+};
+
 /** State of a run, cheap enough to poll every second. */
 export type RunState = {
   /** Simulation id. */
@@ -1057,6 +1120,8 @@ export type RunState = {
   headline: Headline | null;
   /** Why it failed. Null otherwise. */
   error: string | null;
+  /** What the endpoint said about it, in its own words. Null when it said nothing. */
+  remoteText: string | null;
 };
 
 /** Where the sample is. */
@@ -1128,8 +1193,8 @@ export type SegmentResult = {
   bands: Bands;
   /** Change in support. Null without a discussion. */
   supportChange: number | null;
-  /** Final mean sentiment. */
-  sentiment: number;
+  /** Final mean sentiment. Null when no one gave a clear answer. */
+  sentiment: number | null;
   /** Most chosen option of the first `choice` outcome. */
   topDecision: TopDecision | null;
   /** Fewer than 10 people: show counts, not percentages. */
@@ -1148,12 +1213,15 @@ export type SegmentSize = {
 
 /** Mood of the population. */
 export type Sentiment = {
-  /** Final mean, -1 to 1. */
-  mean: number;
-  /** First mean. */
-  baselineMean: number;
-  /** `Very negative`, `Negative`, `Mixed`, `Positive` or `Very positive`. */
-  label: string;
+  /** Final mean, -1 to 1. Null when no one gave a clear answer. */
+  mean: number | null;
+  /** First mean. Null when no one gave a clear answer. */
+  baselineMean: number | null;
+  /**
+   * `Very negative`, `Negative`, `Mixed`, `Positive` or `Very positive`. Null without a
+   * mean.
+   */
+  label: string | null;
   /** All eight emotions, from most positive to most negative. */
   emotions: Array<EmotionShare>;
 };
@@ -1202,6 +1270,11 @@ export type Simulation = {
   spaceId: string;
   /** Display name. */
   name: string;
+  /**
+   * Goes up with every change to the name or the setup. Send it back as
+   * `expectedRevision` to make sure that nothing changed in between.
+   */
+  revision: number;
   /** Where it is in its life. */
   status: SimulationStatus;
   /** What the user defined. */
@@ -1210,6 +1283,8 @@ export type Simulation = {
   progress: Progress;
   /** Why it failed. Null otherwise. */
   error: string | null;
+  /** What the endpoint said about it, in its own words. Null when it said nothing. */
+  remoteText: string | null;
   /** What the run cost so far. */
   usage: Usage;
   /** Key numbers so far. Null until the first answers are in. */
@@ -1320,6 +1395,8 @@ export type SimulationSummary = {
   spaceId: string;
   /** Display name. */
   name: string;
+  /** Goes up with every change to the name or the setup. */
+  revision: number;
   /** Where it is in its life. */
   status: SimulationStatus;
   /** What it asks. */
@@ -1332,6 +1409,8 @@ export type SimulationSummary = {
   populationSize: number;
   /** Why it failed. Null otherwise. */
   error: string | null;
+  /** What the endpoint said about it, in its own words. Null when it said nothing. */
+  remoteText: string | null;
   /** Key numbers so far. */
   headline: Headline | null;
   /** Whether this is the bundled example. */
@@ -1360,6 +1439,11 @@ export type SimulationUpdate = {
   spaceId?: string | null;
   /** Whole new setup. Fields left out go back to their defaults. */
   config?: ConfigDraft | null;
+  /**
+   * The `revision` this change was made for. When the simulation has another one by
+   * now, the request fails with `conflict` and nothing is written.
+   */
+  expectedRevision?: number | null;
 };
 
 /** A project that holds simulations. */
@@ -1430,10 +1514,16 @@ export type ThemeResult = {
   authors: Share;
   /** Number of posts. */
   posts: number;
-  /** Mean stance of those authors. Shows whether it is a reason for or against. */
-  lean: number;
-  /** Mean sentiment of its posts, from the authors' mood when they wrote. */
-  sentiment: number;
+  /**
+   * Mean stance of those authors. Shows whether it is a reason for or against. Null
+   * when none of them has a final view.
+   */
+  lean: number | null;
+  /**
+   * Mean sentiment of its posts, from the authors' mood when they wrote. Null when none
+   * of them gave a clear one.
+   */
+  sentiment: number | null;
   /** Up to three posts, from different people. */
   quotes: Array<Quote>;
 };
@@ -1462,8 +1552,16 @@ export type Usage = {
   promptTokens: number;
   /** Tokens received, as counted by the endpoint. */
   completionTokens: number;
-  /** Requests that got a reply. */
+  /**
+   * Requests that got a reply. A step can take two: the answer, and a second question
+   * when something in it was unclear.
+   */
   calls: number;
+  /**
+   * Steps that were tried: one answer of one person, one batch of personas and so on.
+   * 0 for runs from before this was counted.
+   */
+  steps: number;
   /** Steps that failed after every retry. */
   failedCalls: number;
   /** Wall-clock time. */
@@ -1562,7 +1660,7 @@ export interface Routes {
   /** Deletes a simulation. Stops it first when it is running. */
   "simulations/delete": { request: IdRequest; response: Deleted };
   /** Starts a draft, or a failed or cancelled simulation again from the beginning. Returns at once. */
-  "simulations/run": { request: IdRequest; response: RunState };
+  "simulations/run": { request: RunRequest; response: RunState };
   /** Asks a run to stop. What was collected is kept. The status changes within seconds. */
   "simulations/cancel": { request: IdRequest; response: RunState };
   /** Status, progress and cost of a run. Cheap to poll. */
@@ -1575,7 +1673,7 @@ export interface Routes {
   "simulations/posts": { request: PostsRequest; response: PostList };
   /** One agent with their views over time, posts and connections. */
   "simulations/agent": { request: AgentRequest; response: AgentDetail };
-  /** Model calls and tokens a setup will need, head counts per segment, and warnings. */
+  /** Model calls and tokens a setup will need, head counts per segment, warnings, and what keeps it from running. */
   "simulations/estimate": { request: EstimateRequest; response: Estimate };
   /** Differences between two simulations, with intervals. */
   "simulations/compare": { request: CompareRequest; response: Comparison };

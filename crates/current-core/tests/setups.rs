@@ -235,9 +235,8 @@ async fn long_texts_are_refused_by_routes_and_typed_methods() {
         assert_eq!(created.unwrap_err().fields[0].field, field);
         let updated = lab.core.update_simulation(SimulationUpdate {
             id: id.clone(),
-            name: None,
-            space_id: None,
             config: Some(config.clone()),
+            ..SimulationUpdate::default()
         });
         assert_eq!(updated.unwrap_err().fields[0].field, field);
         assert_eq!(
@@ -390,4 +389,159 @@ async fn the_graph_says_where_everyone_stands() {
         .await
         .unwrap();
     assert_eq!(again["layout"], graph["layout"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_estimate_says_what_a_run_would_refuse() {
+    let lab = Lab::new("openai", Fault::None, 0).await;
+    let bare = lab
+        .call(
+            "providers/create",
+            json!({"name": "Bare", "kind": "openai", "baseUrl": "http://localhost:1/v1"}),
+        )
+        .await;
+    let broken = lab
+        .call(
+            "providers/create",
+            json!({"name": "Broken", "kind": "openai", "baseUrl": "http://localhost:1/v1",
+                   "defaultModel": "m", "headers": {"X-Gateway": "abcd"}}),
+        )
+        .await;
+    let gone = lab
+        .call(
+            "providers/create",
+            json!({"name": "Gone", "kind": "openai", "baseUrl": "http://localhost:1/v1", "defaultModel": "m"}),
+        )
+        .await;
+    lab.call("providers/delete", json!({"id": gone["id"]}))
+        .await;
+    // The value of a header disappears, as after a restore from a copy.
+    let secrets = lab.dir.path().join("secrets.json");
+    let text = std::fs::read_to_string(&secrets).unwrap();
+    std::fs::write(&secrets, text.replace("\"X-Gateway\"", "\"X-Else\"")).unwrap();
+
+    let with = |changes: Value| {
+        let mut config = lab.config();
+        for (key, value) in changes.as_object().unwrap() {
+            config[key] = value.clone();
+        }
+        config
+    };
+    for (config, fields) in [
+        (with(json!({})), vec![]),
+        (with(json!({"question": ""})), vec!["config.question"]),
+        (json!({}), vec!["config.question", "config.providerId"]),
+        (
+            with(json!({"question": " ", "providerId": bare["id"]})),
+            vec!["config.question", "config.model"],
+        ),
+        (
+            with(json!({"providerId": bare["id"], "model": "m"})),
+            vec![],
+        ),
+        (
+            with(json!({"providerId": gone["id"]})),
+            vec!["config.providerId"],
+        ),
+        (
+            with(json!({"providerId": broken["id"], "rounds": 1})),
+            vec!["config.providerId", "config.events[0].round"],
+        ),
+    ] {
+        let sorted = |problems: &Value| -> Vec<Value> {
+            let mut list = problems.as_array().unwrap().clone();
+            list.sort_by_key(|problem| problem["field"].to_string());
+            list
+        };
+        let id = lab.create(config.clone()).await;
+        let typed: SimulationConfig = serde_json::from_value(config.clone()).unwrap();
+        let checked = serde_json::to_value(lab.core.check_setup(&typed).unwrap()).unwrap();
+        let mut names: Vec<_> = checked
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["field"].as_str().unwrap().to_owned())
+            .collect();
+        names.sort();
+        let mut fields = fields;
+        fields.sort_unstable();
+        assert_eq!(names, fields);
+        for request in [
+            json!({"id": id}),
+            json!({"config": config}),
+            json!({"id": id, "config": config}),
+        ] {
+            let estimate = lab.call("simulations/estimate", request).await;
+            assert_eq!(sorted(&estimate["problems"]), sorted(&checked));
+            assert_eq!(estimate["ready"], json!(fields.is_empty()));
+            assert!(estimate["calls"].as_u64() > Some(0));
+        }
+        if fields.is_empty() {
+            lab.call("simulations/run", json!({"id": id})).await;
+            lab.call("simulations/cancel", json!({"id": id})).await;
+        } else {
+            let error = lab.fail("simulations/run", json!({"id": id})).await;
+            assert_eq!(error.code, ErrorCode::Invalid);
+            let refused = serde_json::to_value(&error.fields).unwrap();
+            assert_eq!(sorted(&refused), sorted(&checked));
+        }
+    }
+    let error = lab.fail("simulations/estimate", json!({})).await;
+    assert_eq!(error.fields[0].field, "config");
+
+    // A damaged keys file is a problem of the endpoint, not of the estimate.
+    let id = lab.create(lab.config()).await;
+    std::fs::write(&secrets, "{").unwrap();
+    let estimate = lab.call("simulations/estimate", json!({"id": id})).await;
+    assert_eq!(estimate["problems"][0]["field"], "config.providerId");
+    let error = lab.fail("simulations/run", json!({"id": id})).await;
+    assert_eq!(error.code, ErrorCode::Storage);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn texts_around_a_setup_have_limits_too() {
+    let lab = Lab::new("openai", Fault::None, 0).await;
+    let long = |n: usize| "é".repeat(n);
+    for (route, base, field, limit) in [
+        ("spaces/create", json!({"name": "x"}), "description", 2_000),
+        ("spaces/create", json!({}), "name", 80),
+        ("spaces/update", json!({"id": lab.space}), "name", 80),
+        (
+            "spaces/update",
+            json!({"id": lab.space}),
+            "description",
+            2_000,
+        ),
+        (
+            "population/suggest",
+            json!({"providerId": lab.provider}),
+            "question",
+            2_000,
+        ),
+        (
+            "population/suggest",
+            json!({"providerId": lab.provider, "question": "Why?"}),
+            "context",
+            200_000,
+        ),
+        (
+            "population/suggest",
+            json!({"providerId": lab.provider, "question": "Why?"}),
+            "audience",
+            1_000,
+        ),
+        (
+            "population/suggest",
+            json!({"providerId": lab.provider, "question": "Why?"}),
+            "model",
+            200,
+        ),
+    ] {
+        let mut body = base;
+        body[field] = json!(long(limit + 1));
+        let error = lab.fail(route, body.clone()).await;
+        assert_eq!(error.fields[0].field, field, "{route}");
+        body[field] = json!(long(limit));
+        lab.call(route, body).await;
+    }
 }

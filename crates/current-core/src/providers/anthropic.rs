@@ -84,7 +84,7 @@ fn parse_reply(reply: &Value) -> Result<ChatReply, ProviderError> {
             .as_str()
             .unwrap_or_default();
         return Err(ProviderError::Refused {
-            detail: crate::util::clip(detail, 200),
+            remote: crate::util::one_line(detail),
         });
     }
     let Some(blocks) = reply["content"].as_array() else {

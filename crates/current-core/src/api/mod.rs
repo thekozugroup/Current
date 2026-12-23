@@ -73,11 +73,11 @@ routes! {
     /// Every configured provider, oldest first.
     "providers/list": Empty => Vec<Provider> = |core, _body| core.providers()?;
     /// Adds a provider.
-    "providers/create": ProviderDraft => Provider = |core, body| core.create_provider(body)?;
+    "providers/create": ProviderDraft => Provider = |core, body| off_worker(core, move |core| core.create_provider(body)).await?;
     /// Changes a provider.
-    "providers/update": ProviderUpdate => Provider = |core, body| core.update_provider(body)?;
+    "providers/update": ProviderUpdate => Provider = |core, body| off_worker(core, move |core| core.update_provider(body)).await?;
     /// Deletes a provider and its saved key. Results of past runs stay.
-    "providers/delete": IdRequest => Deleted = |core, body| core.delete_provider(&body.id)?;
+    "providers/delete": IdRequest => Deleted = |core, body| off_worker(core, move |core| core.delete_provider(&body.id)).await?;
     /// Sends one small request. Reports the time it took or the endpoint's error.
     "providers/test": ProviderProbe => ProviderTestResult = |core, body| core.test_provider(body).await?;
     /// Asks an endpoint which models it offers. Does not save them.
@@ -96,7 +96,7 @@ routes! {
     /// Deletes a simulation. Stops it first when it is running.
     "simulations/delete": IdRequest => Deleted = |core, body| core.delete_simulation(&body.id)?;
     /// Starts a draft, or a failed or cancelled simulation again from the beginning. Returns at once.
-    "simulations/run": IdRequest => RunState = |core, body| core.run_simulation(&body.id)?;
+    "simulations/run": RunRequest => RunState = |core, body| core.start_run(&body)?;
     /// Asks a run to stop. What was collected is kept. The status changes within seconds.
     "simulations/cancel": IdRequest => RunState = |core, body| core.cancel_simulation(&body.id)?;
     /// Status, progress and cost of a run. Cheap to poll.
@@ -109,10 +109,15 @@ routes! {
     "simulations/posts": PostsRequest => PostList = |core, body| core.posts(&body)?;
     /// One agent with their views over time, posts and connections.
     "simulations/agent": AgentRequest => AgentDetail = |core, body| core.agent(&body.id, &body.agent_id)?;
-    /// Model calls and tokens a setup will need, head counts per segment, and warnings.
-    "simulations/estimate": EstimateRequest => Estimate = |core, body| match &body.id {
-        Some(id) => core.estimate_for(id, body.config)?,
-        None => core.estimate(body.config)?,
+    /// Model calls and tokens a setup will need, head counts per segment, warnings, and what keeps it from running.
+    "simulations/estimate": EstimateRequest => Estimate = |core, body| match (&body.id, body.config) {
+        (Some(id), Some(config)) => core.estimate_for(id, config)?,
+        (Some(id), None) => core.estimate_saved(id)?,
+        (None, Some(config)) => core.estimate(config)?,
+        (None, None) => return Err(ApiError::invalid_field(
+            "config",
+            "Send a setup, or the id of a simulation.",
+        )),
     };
     /// Differences between two simulations, with intervals.
     "simulations/compare": CompareRequest => Comparison = |core, body| core.compare(&body.a, &body.b)?;
@@ -128,21 +133,39 @@ routes! {
 /// Can be awaited from any thread and any executor: the work happens on a runtime this
 /// crate owns. Never waits for a simulation to finish.
 pub async fn dispatch(route: &str, body: &str) -> Result<String, ApiError> {
-    Core::global()?.dispatch(route, body).await
+    // Opening the data folder can wait for another program.
+    let core = join(runtime()?.spawn_blocking(Core::global).await)?;
+    core.dispatch(route, body).await
+}
+
+/// Runs work that can wait for another program on a thread of its own, so a slow neighbour
+/// does not hold up every other request.
+async fn off_worker<T: Send + 'static>(
+    core: &Arc<Core>,
+    work: impl FnOnce(&Core) -> Result<T, ApiError> + Send + 'static,
+) -> Result<T, ApiError> {
+    let core = Arc::clone(core);
+    join(tokio::task::spawn_blocking(move || work(&core)).await)
+}
+
+/// The result of a task. One that panicked is an error like any other.
+fn join<T>(ended: Result<Result<T, ApiError>, tokio::task::JoinError>) -> Result<T, ApiError> {
+    ended.unwrap_or_else(|_| {
+        Err(ApiError::internal(
+            "Something went wrong inside Current. Try again.",
+        ))
+    })
 }
 
 impl Core {
     /// Like [`dispatch`], for a particular data folder.
     pub async fn dispatch(self: &Arc<Self>, route: &str, body: &str) -> Result<String, ApiError> {
         let (core, route, body) = (Arc::clone(self), route.to_owned(), body.to_owned());
-        runtime()?
-            .spawn(async move { handle(core, &route, &body).await })
-            .await
-            .unwrap_or_else(|_| {
-                Err(ApiError::internal(
-                    "Something went wrong inside Current. Try again.",
-                ))
-            })
+        join(
+            runtime()?
+                .spawn(async move { handle(core, &route, &body).await })
+                .await,
+        )
     }
 }
 

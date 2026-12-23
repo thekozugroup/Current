@@ -20,7 +20,7 @@ use crate::{
     error::ToolError,
     input::{self, DEFAULT_WAIT, MAX_WAIT},
     output,
-    render::{self, endpoint_error, line, quoted},
+    render::{self, full_error, line, quoted},
     server::Server,
 };
 
@@ -162,7 +162,10 @@ fn run_reply(server: &Server, followed: &Followed) -> Result<Reply, ToolError> {
             .results(&state.id)?
             .map(|results| render::summary(&simulation, &results))
     };
-    let error = simulation.error.as_deref().map(endpoint_error);
+    let error = full_error(
+        simulation.error.as_deref(),
+        simulation.remote_text.as_deref(),
+    );
     let mut untrusted_text = summary
         .as_ref()
         .map(|_| render::untrusted("summary."))
@@ -473,7 +476,10 @@ fn detail(server: &Server, state: &RunState) -> Result<Reply, ToolError> {
     };
     let progress = progress_out(state);
     let config = config_out(&simulation);
-    let error = simulation.error.as_deref().map(endpoint_error);
+    let error = full_error(
+        simulation.error.as_deref(),
+        simulation.remote_text.as_deref(),
+    );
     let mut untrusted_text = Vec::new();
     // A copy carries the statement a model wrote for the original.
     if !config.proposition.is_empty() {

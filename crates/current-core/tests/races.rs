@@ -1,0 +1,449 @@
+//! Two callers at once: starting while somebody saves, saving over each other, limits on
+//! what a run may cost, and making a space once.
+#![allow(missing_docs, clippy::unwrap_used, clippy::expect_used)]
+
+mod common;
+
+use std::{
+    collections::HashSet,
+    sync::{
+        Arc, Barrier,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+use common::{Fault, Lab, options, send};
+use current_core::{
+    Core, ErrorCode, RunRequest, SimulationConfig, SimulationStatus, SimulationUpdate, SpaceCreate,
+};
+use serde_json::{Value, json};
+
+fn change(id: &str, config: &SimulationConfig, expected: Option<u32>) -> SimulationUpdate {
+    SimulationUpdate {
+        id: id.to_owned(),
+        config: Some(config.clone()),
+        expected_revision: expected,
+        ..SimulationUpdate::default()
+    }
+}
+
+/// Runs both at about the same time. The first three attempts save first and the last three
+/// run first, so both orders are always covered; between them the save comes ever later.
+fn race<A: Send, B: Send>(
+    (attempt, attempts): (u32, u32),
+    step: Duration,
+    run: impl FnOnce() -> A + Send,
+    save: impl FnOnce() -> B + Send,
+) -> (A, B) {
+    let start = Barrier::new(2);
+    let (ran, saved) = (AtomicBool::new(false), AtomicBool::new(false));
+    let wait = |flag: &AtomicBool| {
+        while !flag.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_micros(200));
+        }
+    };
+    std::thread::scope(|scope| {
+        let run = scope.spawn(|| {
+            start.wait();
+            if attempt < 3 {
+                wait(&saved);
+            }
+            let result = run();
+            ran.store(true, Ordering::SeqCst);
+            result
+        });
+        let save = scope.spawn(|| {
+            start.wait();
+            if attempt + 3 >= attempts {
+                wait(&ran);
+            } else {
+                std::thread::sleep(step * attempt);
+            }
+            let result = save();
+            saved.store(true, Ordering::SeqCst);
+            result
+        });
+        (run.join().unwrap(), save.join().unwrap())
+    })
+}
+
+/// The app starts a run while another process saves a new setup. Whoever comes first, a
+/// save that was accepted is what is stored and what runs.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_save_during_the_start_is_never_lost() {
+    let lab = Lab::new("openai", Fault::None, 40).await;
+    let other = Core::open(lab.dir.path(), options()).unwrap();
+    let (mut saved, mut ran) = (0, 0);
+    for attempt in 0..40 {
+        let id = lab.create(lab.config()).await;
+        let mut config = lab.core.simulation(&id).unwrap().config;
+        config.question = "Would guests accept lower prices?".into();
+        config.seed = None;
+        let (run, save) = race(
+            (attempt, 40),
+            Duration::from_millis(2),
+            || lab.core.run_simulation(&id),
+            || other.update_simulation(change(&id, &config, None)),
+        );
+        let now = lab.core.simulation(&id).unwrap();
+        for error in [run.as_ref().err(), save.as_ref().err()]
+            .into_iter()
+            .flatten()
+        {
+            assert_eq!(error.code, ErrorCode::Conflict, "{error}");
+        }
+        assert!(run.is_ok() || save.is_ok());
+        ran += u32::from(run.is_ok());
+        if save.is_ok() {
+            saved += 1;
+            assert_eq!(now.config.question, config.question, "attempt {attempt}");
+        }
+        let _ = lab.core.cancel_simulation(&id);
+    }
+    assert!(saved > 0 && ran > 0, "{saved} saves, {ran} runs");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn parallel_changes_of_one_revision_lose_nothing() {
+    let lab = Lab::new("openai", Fault::None, 0).await;
+    let cores: Vec<Arc<Core>> = (0..3)
+        .map(|_| Core::open(lab.dir.path(), options()).unwrap())
+        .collect();
+    for _ in 0..10 {
+        let id = lab.create(lab.config()).await;
+        let before = lab.core.simulation(&id).unwrap();
+        // Each caller changes a part of its own.
+        let edit = |config: &mut SimulationConfig, who: usize| match who {
+            0 => config.context = "Changed by the first.".into(),
+            1 => config.rounds = 5,
+            _ => config.temperature = 0.4,
+        };
+        let start = Barrier::new(3);
+        let (start, before, id) = (&start, &before, id.as_str());
+        let failed: Vec<usize> = std::thread::scope(|scope| {
+            let threads: Vec<_> = cores
+                .iter()
+                .enumerate()
+                .map(|(who, core)| {
+                    scope.spawn(move || {
+                        let mut config = before.config.clone();
+                        edit(&mut config, who);
+                        start.wait();
+                        let saved =
+                            core.update_simulation(change(id, &config, Some(before.revision)));
+                        match saved {
+                            Ok(after) => {
+                                assert_eq!(after.revision, before.revision + 1);
+                                None
+                            }
+                            Err(error) => {
+                                assert_eq!(error.code, ErrorCode::Conflict, "{error}");
+                                assert!(error.message.contains("changed since it was read"));
+                                Some(who)
+                            }
+                        }
+                    })
+                })
+                .collect();
+            threads
+                .into_iter()
+                .filter_map(|t| t.join().unwrap())
+                .collect()
+        });
+        assert_eq!(failed.len(), 2, "exactly one change goes through");
+        for who in failed {
+            let fresh = lab.core.simulation(id).unwrap();
+            let mut config = fresh.config;
+            edit(&mut config, who);
+            lab.core
+                .update_simulation(change(id, &config, Some(fresh.revision)))
+                .unwrap();
+        }
+        let now = lab.core.simulation(id).unwrap();
+        assert_eq!(now.revision, before.revision + 3);
+        assert_eq!(
+            (now.config.context.as_str(), now.config.rounds),
+            ("Changed by the first.", 5)
+        );
+        assert_eq!(now.config.temperature, 0.4);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_revision_counts_changes_to_name_and_setup() {
+    let lab = Lab::new("openai", Fault::None, 0).await;
+    let id = lab.create(lab.config()).await;
+    let revision = |value: &Value| value["revision"].as_u64().unwrap();
+    let get = async || lab.call("simulations/get", json!({"id": id})).await;
+    let first = get().await;
+    assert_eq!(revision(&first), 1);
+    let update = async |body: Value| {
+        let mut body = body;
+        body["id"] = json!(id);
+        revision(&lab.call("simulations/update", body).await)
+    };
+    assert_eq!(update(json!({"name": "Prices"})).await, 1, "the same name");
+    assert_eq!(update(json!({"config": first["config"]})).await, 1);
+    let space = lab.call("spaces/create", json!({"name": "Else"})).await;
+    assert_eq!(update(json!({"spaceId": space["id"]})).await, 1, "a move");
+    assert_eq!(update(json!({"name": "Other"})).await, 2);
+    let mut config = first["config"].clone();
+    config["rounds"] = json!(1);
+    config["events"] = json!([]);
+    let both = json!({"name": "Third", "config": config, "expectedRevision": 2});
+    let now = update(both.clone()).await;
+    assert!(now > 2);
+    let mut stale = both;
+    stale["id"] = json!(id);
+    stale["name"] = json!("Never");
+    let error = lab.fail("simulations/update", stale).await;
+    assert_eq!(error.code, ErrorCode::Conflict);
+    assert_eq!(get().await["name"], "Third");
+    let list = lab.call("simulations/list", json!({})).await;
+    assert_eq!(revision(&list[0]), now);
+
+    // A run for an older revision does not start.
+    let old = json!({"id": id, "expectedRevision": now - 1});
+    let error = lab.fail("simulations/run", old).await;
+    assert_eq!(error.code, ErrorCode::Conflict);
+    assert_eq!(get().await["status"], "draft");
+    let current = json!({"id": id, "expectedRevision": now});
+    assert_eq!(
+        lab.call("simulations/run", current).await["status"],
+        "running"
+    );
+    assert_eq!(lab.wait(&id).await["status"], "completed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_above_the_limit_does_not_start() {
+    let lab = Lab::new("openai", Fault::Messy, 0).await;
+    let id = lab.create(lab.config()).await;
+    let estimate = lab.call("simulations/estimate", json!({"id": id})).await;
+    let most = estimate["maxCalls"].as_u64().unwrap();
+    let error = lab
+        .fail("simulations/run", json!({"id": id, "maxCalls": most - 1}))
+        .await;
+    assert_eq!(error.code, ErrorCode::OverLimit);
+    for number in [
+        most.to_string(),
+        (most - 1).to_string(),
+        estimate["calls"].to_string(),
+    ] {
+        assert!(error.message.contains(&number), "{number}: {error}");
+    }
+    let state = lab.call("simulations/progress", json!({"id": id})).await;
+    assert_eq!(state["status"], "draft");
+    assert!(lab.server.received_requests().await.unwrap().is_empty());
+    lab.call("simulations/run", json!({"id": id, "maxCalls": most}))
+        .await;
+    let state = lab.wait(&id).await;
+    assert_eq!(state["status"], "completed");
+    assert!(state["usage"]["calls"].as_u64().unwrap() <= most);
+}
+
+/// However bad the replies are, a run stays within the limit it was started with.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_limit_holds_when_nothing_is_ever_clear() {
+    let lab = Lab::scripted(|ask, mut reply| {
+        if ask.user.contains("Do the one thing") {
+            // Everyone writes in every round, and never says how they feel.
+            reply["action"] = json!("post");
+            reply["text"] = json!(format!("A point of its own, {}.", ask.user.len()));
+        }
+        if let Some(people) = reply["people"].as_array_mut()
+            && people.len() > 1
+        {
+            people.truncate(1);
+        }
+        for key in ["emotion", "q1", "confidence"] {
+            if reply.get(key).is_some() {
+                reply[key] = json!("who knows");
+            }
+        }
+        reply
+    })
+    .await;
+    let mut config = lab.config();
+    config["activeShare"] = json!(1.0);
+    config["population"]["size"] = json!(4);
+    let estimate = lab
+        .call("simulations/estimate", json!({"config": config}))
+        .await;
+    let (_, state, _) = lab.run(config).await;
+    let used = state["usage"]["calls"].as_u64().unwrap();
+    let planned = estimate["calls"].as_u64().unwrap();
+    assert!(used > planned, "{used} calls, {planned} planned: {state}");
+    assert!(used <= estimate["maxCalls"].as_u64().unwrap(), "{used}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_growing_setup_never_slips_past_the_limit() {
+    const LIMIT: u32 = 1500;
+    let lab = Lab::new("openai", Fault::None, 200).await;
+    let other = Core::open(lab.dir.path(), options()).unwrap();
+    let (mut ran, mut refused) = (0, 0);
+    for attempt in 0..200 {
+        let id = lab.create(lab.config()).await;
+        let mut large = lab.core.simulation(&id).unwrap().config;
+        large.population.size = 200;
+        large.rounds = 20;
+        let (run, _) = race(
+            (attempt, 200),
+            Duration::from_micros(400),
+            || {
+                lab.core.start_run(&RunRequest {
+                    id: id.clone(),
+                    max_calls: Some(LIMIT),
+                    ..RunRequest::default()
+                })
+            },
+            || other.update_simulation(change(&id, &large, None)),
+        );
+        let now = lab.core.simulation(&id).unwrap();
+        let most = lab.core.estimate(now.config).unwrap().max_calls;
+        match run {
+            Ok(_) => {
+                ran += 1;
+                assert!(most <= LIMIT, "a run of up to {most} calls started");
+            }
+            Err(error) => {
+                refused += 1;
+                assert!(
+                    matches!(error.code, ErrorCode::Conflict | ErrorCode::OverLimit),
+                    "{error}"
+                );
+                assert_eq!(now.status, SimulationStatus::Draft);
+            }
+        }
+        let _ = lab.core.cancel_simulation(&id);
+        let _ = lab.core.delete_simulation(&id);
+    }
+    assert!(ran > 0 && refused > 0, "{ran} ran, {refused} were refused");
+}
+
+#[test]
+fn a_space_is_made_once_however_many_ask() {
+    let dir = tempfile::tempdir().unwrap();
+    let cores: Vec<Arc<Core>> = (0..2)
+        .map(|_| Core::open(dir.path(), options()).unwrap())
+        .collect();
+    for round in 0..10 {
+        let start = Barrier::new(8);
+        let name = format!(" Space {round} ");
+        let found: Vec<_> = std::thread::scope(|scope| {
+            let threads: Vec<_> = (0..8)
+                .map(|i| {
+                    let (core, start, name) = (&cores[i % 2], &start, name.as_str());
+                    scope.spawn(move || {
+                        start.wait();
+                        core.find_or_create_space(name).unwrap()
+                    })
+                })
+                .collect();
+            threads.into_iter().map(|t| t.join().unwrap()).collect()
+        });
+        let ids: HashSet<&str> = found.iter().map(|f| f.space.id.as_str()).collect();
+        assert_eq!(ids.len(), 1);
+        assert_eq!(found.iter().filter(|f| f.created).count(), 1);
+        assert_eq!(found[0].space.name, name.trim());
+    }
+    assert_eq!(cores[0].spaces().unwrap().len(), 10);
+
+    // Two spaces of one name are allowed, and then the name is no answer.
+    let twin = SpaceCreate {
+        name: "Space 0".into(),
+        description: None,
+    };
+    cores[1].create_space(twin).unwrap();
+    let error = cores[0].find_or_create_space("Space 0").unwrap_err();
+    assert_eq!(error.code, ErrorCode::Conflict);
+    assert!(error.message.contains("Several spaces"), "{error}");
+    // Capitals make another name.
+    assert!(cores[0].find_or_create_space("space 1").unwrap().created);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_keyed_simulation_says_whether_it_is_new() {
+    let lab = Lab::new("openai", Fault::None, 0).await;
+    let request = |key: Option<&str>| current_core::SimulationCreate {
+        space_id: lab.space.clone(),
+        name: "x".into(),
+        config: None,
+        external_key: key.map(str::to_owned),
+    };
+    let make = |key| lab.core.find_or_create_simulation(request(key)).unwrap();
+    let first = make(Some("job"));
+    let again = make(Some("job"));
+    assert!(first.created && !again.created);
+    assert_eq!(first.simulation.id, again.simulation.id);
+    assert!(make(None).created && make(None).created);
+
+    let cores: Vec<Arc<Core>> = (0..2)
+        .map(|_| Core::open(lab.dir.path(), options()).unwrap())
+        .collect();
+    for round in 0..10 {
+        let start = Barrier::new(8);
+        let key = format!("race-{round}");
+        let made: Vec<_> = std::thread::scope(|scope| {
+            let threads: Vec<_> = (0..8)
+                .map(|i| {
+                    let (core, start, request) = (&cores[i % 2], &start, request(Some(&key)));
+                    scope.spawn(move || {
+                        start.wait();
+                        core.find_or_create_simulation(request).unwrap()
+                    })
+                })
+                .collect();
+            threads.into_iter().map(|t| t.join().unwrap()).collect()
+        });
+        assert_eq!(made.iter().filter(|m| m.created).count(), 1);
+    }
+}
+
+/// Another program holds the lock of the data folder and does not let go.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stuck_neighbour_does_not_stop_everything() {
+    let lab = Lab::new("openai", Fault::None, 0).await;
+    let id = lab.create(lab.config()).await;
+    let path = lab.dir.path().join("current.lock");
+    let held = std::fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    held.lock().unwrap();
+    // More savers than worker threads, so a blocked worker would show.
+    let savers: Vec<_> = (0..8)
+        .map(|i| {
+            let (core, provider) = (Arc::clone(&lab.core), lab.provider.clone());
+            tokio::spawn(async move {
+                let began = std::time::Instant::now();
+                let body = json!({"id": provider, "name": format!("P{i}")});
+                (send(&core, "providers/update", body).await, began.elapsed())
+            })
+        })
+        .collect();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let began = std::time::Instant::now();
+    lab.call("providers/list", json!({})).await;
+    lab.call("providers/test", json!({"id": lab.provider}))
+        .await;
+    assert_eq!(lab.finish(&id).await["status"], "completed");
+    assert!(began.elapsed() < Duration::from_secs(8), "readers waited");
+    for saver in savers {
+        let (reply, waited) = saver.await.unwrap();
+        let error = reply.unwrap_err();
+        assert_eq!(error.code, ErrorCode::Busy);
+        assert!(error.message.contains("current.lock"), "{error}");
+        assert!(waited > Duration::from_secs(9) && waited < Duration::from_secs(20));
+    }
+    drop(held);
+    let body = json!({"id": lab.provider, "name": "Free again"});
+    assert_eq!(
+        lab.call("providers/update", body).await["name"],
+        "Free again"
+    );
+}

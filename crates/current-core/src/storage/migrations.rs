@@ -179,6 +179,15 @@ pub(super) const MIGRATIONS: &[&str] = &[
     CREATE UNIQUE INDEX simulations_by_external_key ON simulations(external_key)
         WHERE external_key IS NOT NULL;
     ",
+    // 4: a revision for each simulation, the question a statement was written for, and
+    // what an endpoint said, apart from Current's own words.
+    r"
+    ALTER TABLE simulations ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE simulations ADD COLUMN statement_question TEXT NOT NULL DEFAULT '';
+    UPDATE simulations SET statement_question = coalesce(json_extract(config, '$.question'), '');
+    ALTER TABLE simulations ADD COLUMN remote_text TEXT;
+    ALTER TABLE issues ADD COLUMN remote_text TEXT;
+    ",
 ];
 
 /// Brings a database up to the newest schema. Each step commits on its own, and a copy

@@ -9,6 +9,20 @@ use crate::{
     util::new_id,
 };
 
+/// Longest texts that callers may send, in characters. `docs/api.md` lists them.
+pub(crate) const QUESTION: usize = 2_000;
+pub(crate) const BACKGROUND: usize = 200_000;
+pub(crate) const DESCRIPTION: usize = 2_000;
+pub(crate) const AUDIENCE: usize = 1_000;
+pub(crate) const MODEL: usize = 200;
+pub(crate) const MODELS: usize = 2_000;
+pub(crate) const URL: usize = 2_000;
+pub(crate) const HEADERS: usize = 32;
+pub(crate) const HEADER_NAME: usize = 100;
+/// Also the limit for a key. Tokens that carry claims can be long.
+pub(crate) const HEADER_VALUE: usize = 8_000;
+pub(crate) const VARIABLE: usize = 64;
+
 /// Collects field problems.
 #[derive(Default)]
 pub(crate) struct Checker(Vec<FieldError>);
@@ -28,12 +42,38 @@ impl Checker {
         }
     }
 
+    /// Refuses a text that is too long. `what` names it, as in "the description".
+    pub(crate) fn limit(&mut self, text: &str, max: usize, field: impl Into<String>, what: &str) {
+        self.require(
+            fits(text, max),
+            field,
+            format!("Shorten {what} to {} characters.", grouped(max)),
+        );
+    }
+
+    pub(crate) fn problems(self) -> Vec<FieldError> {
+        self.0
+    }
+
     pub(crate) fn finish(self) -> Result<(), ApiError> {
         if self.0.is_empty() {
             Ok(())
         } else {
             Err(ApiError::invalid(self.0))
         }
+    }
+}
+
+fn fits(text: &str, max: usize) -> bool {
+    // A character takes at least one byte, so most texts need no counting.
+    text.len() <= max || text.chars().count() <= max
+}
+
+/// `2000` as `2,000`.
+fn grouped(number: usize) -> String {
+    match number {
+        0..1000 => number.to_string(),
+        _ => format!("{},{:03}", number / 1000, number % 1000),
     }
 }
 
@@ -129,25 +169,20 @@ pub(crate) fn normalize(config: &mut SimulationConfig) {
 /// Checks a setup. A draft may be unfinished, but not out of range. `complete` adds
 /// everything a run needs.
 pub(crate) fn config(config: &SimulationConfig, complete: bool) -> Result<(), ApiError> {
+    match problems(config, complete) {
+        fields if fields.is_empty() => Ok(()),
+        fields => Err(ApiError::invalid(fields)),
+    }
+}
+
+/// Everything wrong with a setup, see [`config`].
+pub(crate) fn problems(config: &SimulationConfig, complete: bool) -> Vec<FieldError> {
     let c = config;
     let mut check = Checker::default();
-    let short = |text: &str, max: usize| text.chars().count() <= max;
 
-    check.require(
-        short(&c.question, 2000),
-        "config.question",
-        "Shorten the question to 2,000 characters.",
-    );
-    check.require(
-        short(&c.proposition, 240),
-        "config.proposition",
-        "Shorten the statement to 240 characters.",
-    );
-    check.require(
-        short(&c.context, 200_000),
-        "config.context",
-        "Shorten the background to 200,000 characters.",
-    );
+    check.limit(&c.question, QUESTION, "config.question", "the question");
+    check.limit(&c.proposition, 240, "config.proposition", "the statement");
+    check.limit(&c.context, BACKGROUND, "config.context", "the background");
     check.require(
         (4..=200).contains(&c.population.size),
         "config.population.size",
@@ -194,13 +229,8 @@ pub(crate) fn config(config: &SimulationConfig, complete: bool) -> Result<(), Ap
         "Use at most 20 events.",
     );
     // These go into every prompt, so a pasted document would cost more than the run.
-    let mut limit = |text: &str, max: usize, field: String, what: &str| {
-        check.require(
-            short(text, max),
-            field,
-            format!("Shorten {what} to {max} characters."),
-        );
-    };
+    let mut limit =
+        |text: &str, max: usize, field: String, what: &str| check.limit(text, max, field, what);
     for (i, factor) in c.factors.iter().enumerate() {
         let field = |name: &str| format!("config.factors[{i}].{name}");
         limit(&factor.name, 120, field("name"), "the factor's name");
@@ -232,7 +262,7 @@ pub(crate) fn config(config: &SimulationConfig, complete: bool) -> Result<(), Ap
         let field = format!("config.events[{i}].content");
         limit(&event.content, 2000, field, "the event");
     }
-    limit(&c.model, 200, "config.model".to_owned(), "the model name");
+    limit(&c.model, MODEL, "config.model".to_owned(), "the model name");
     for (i, segment) in c.population.segments.iter().enumerate() {
         check.require(
             segment.share.is_finite() && (0.0..=100.0).contains(&segment.share),
@@ -250,7 +280,7 @@ pub(crate) fn config(config: &SimulationConfig, complete: bool) -> Result<(), Ap
         check.require(
             c.provider_id.is_some(),
             "config.providerId",
-            "Choose a provider to run on.",
+            "Choose an endpoint to run on.",
         );
         for (i, factor) in c.factors.iter().enumerate() {
             check.require(
@@ -341,7 +371,7 @@ pub(crate) fn config(config: &SimulationConfig, complete: bool) -> Result<(), Ap
             );
         }
     }
-    check.finish()
+    check.problems()
 }
 
 #[cfg(test)]

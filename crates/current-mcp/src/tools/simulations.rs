@@ -426,6 +426,7 @@ pub(super) fn update(
         name: target.name,
         space_id: space.map(|space| space.id),
         config: new_setup.then_some(config),
+        ..SimulationUpdate::default()
     })?;
     if changes.proposition.is_none()
         && !before.config.proposition.is_empty()
@@ -480,9 +481,8 @@ pub(super) fn duplicate(server: &Server, args: input::Duplicate) -> Result<Reply
     let updated = apply(server, &mut config, &changes).and_then(|changed| {
         let copy = server.core.update_simulation(SimulationUpdate {
             id: copy.id.clone(),
-            name: None,
-            space_id: None,
             config: Some(config),
+            ..SimulationUpdate::default()
         })?;
         Ok((copy, changed))
     });

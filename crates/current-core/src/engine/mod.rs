@@ -30,7 +30,7 @@ use self::{
     prompts::{Asked, Example, FeedItem, Memory, Prompt, Scene, Turn},
 };
 use crate::{
-    error::ApiError,
+    error::{ApiError, Failure},
     matching, metrics,
     model::{
         Action, Agent, AgentState, Answer, Emotion, Event, Issue, OpenAnswer, Phase, Post,
@@ -46,7 +46,8 @@ use crate::{
     util::{Rng, clip, new_id, one_line},
 };
 
-pub use estimate::{CallBreakdown, Estimate, SegmentSize, estimate};
+pub(crate) use estimate::estimate;
+pub use estimate::{CallBreakdown, Estimate, SegmentSize};
 pub(crate) use network::follow_network;
 
 /// Temperature for preparation, themes and the report.
@@ -81,11 +82,11 @@ pub(crate) struct Live {
     done: u32,
     expected: u32,
     failures_in_a_row: u32,
-    fatal: Option<String>,
+    fatal: Option<Failure>,
     /// All answers are in. From here on a broken endpoint costs the write-up, not the run.
     answered: bool,
     /// Why the endpoint is no longer asked, once all answers are in.
-    given_up: Option<String>,
+    given_up: Option<Failure>,
     /// The simulation is no longer ours to write to.
     lost: bool,
 }
@@ -101,7 +102,7 @@ impl Live {
             },
             written: None,
             done: 0,
-            expected: estimate(config).calls,
+            expected: estimate(config, Vec::new()).calls,
             failures_in_a_row: 0,
             fatal: None,
             answered: false,
@@ -117,12 +118,15 @@ pub(crate) enum Stop {
     /// Cancelled, or lost to another process.
     Cancelled,
     /// Cannot go on.
-    Failed(String),
+    Failed(Failure),
 }
 
 impl From<ApiError> for Stop {
     fn from(error: ApiError) -> Self {
-        Self::Failed(error.message)
+        Self::Failed(Failure {
+            message: error.message,
+            remote: error.remote_text,
+        })
     }
 }
 
@@ -133,7 +137,7 @@ pub(crate) enum CallError {
     /// The run is stopping, so the call was dropped.
     Stopped,
     /// The call failed for good.
-    Failed(String),
+    Failed(Failure),
 }
 
 impl Run {
@@ -157,9 +161,8 @@ impl Run {
             async move { run.pipeline().await }
         });
         let ended = pipeline.await.unwrap_or_else(|_| {
-            Err(Stop::Failed(
-                "Something went wrong inside Current. Run the simulation again.".to_owned(),
-            ))
+            let message = "Something went wrong inside Current. Run the simulation again.";
+            Err(Stop::Failed(message.to_owned().into()))
         });
         heart.abort();
 
@@ -172,7 +175,7 @@ impl Run {
                 (Ok(()), _) => (SimulationStatus::Completed, None),
                 (Err(_), Some(fatal)) => (SimulationStatus::Failed, Some(fatal.clone())),
                 (Err(Stop::Cancelled), None) => (SimulationStatus::Cancelled, None),
-                (Err(Stop::Failed(message)), None) => (SimulationStatus::Failed, Some(message)),
+                (Err(Stop::Failed(failure)), None) => (SimulationStatus::Failed, Some(failure)),
             }
         };
         // When even this fails, the missing heartbeat marks the run as interrupted.
@@ -189,7 +192,7 @@ impl Run {
         };
         let _ = self
             .writer()
-            .finish(status, error.as_deref(), &progress, &usage);
+            .finish(status, error.as_ref(), &progress, &usage);
     }
 
     /// Shows that the run is alive, and notices a cancel request from another process.
@@ -278,6 +281,7 @@ impl Run {
         let Some((result, usage)) = result else {
             return Err(CallError::Stopped);
         };
+        live.usage.steps += 1;
         live.usage.calls += usage.calls;
         live.usage.prompt_tokens += usage.prompt_tokens;
         live.usage.completion_tokens += usage.completion_tokens;
@@ -299,15 +303,16 @@ impl Run {
         } else {
             (self.config.concurrency * 2).max(8)
         };
+        let failure = Failure::from(&error);
         if live.failures_in_a_row >= patience {
             if live.answered {
-                live.given_up = Some(error.to_string());
+                live.given_up = Some(failure.clone());
             } else if live.fatal.is_none() {
-                live.fatal = Some(error.to_string());
+                live.fatal = Some(failure.clone());
                 self.stop.cancel();
             }
         }
-        Err(CallError::Failed(error.to_string()))
+        Err(CallError::Failed(failure))
     }
 
     /// Runs one future per item, `concurrency` at a time, and returns the results in the
@@ -386,13 +391,14 @@ impl Run {
         }
     }
 
-    pub(crate) fn note(&self, phase: Phase, message: String) -> Result<(), ApiError> {
+    pub(crate) fn note(&self, phase: Phase, failure: Failure) -> Result<(), ApiError> {
         self.writer().step(&StepRecord {
             issues: vec![Issue {
                 phase,
                 round: None,
                 agent_id: None,
-                message,
+                message: failure.message,
+                remote_text: failure.remote,
             }],
             ..StepRecord::default()
         })
@@ -470,10 +476,12 @@ impl Run {
         } = match written {
             Ok(scenario) => scenario,
             // With a statement of their own, the user's words are enough to go on.
-            Err(CallError::Failed(message)) if !own.is_empty() => {
+            Err(CallError::Failed(failure)) if !own.is_empty() => {
                 self.note(
                     Phase::Preparing,
-                    format!("The summary could not be written, so everyone read your own text instead. {message}"),
+                    failure.after(
+                        "The summary could not be written, so everyone read your own text instead.",
+                    ),
                 )?;
                 let background = [&self.config.context, &self.config.question]
                     .into_iter()
@@ -490,7 +498,7 @@ impl Run {
         if let Some(value) = value {
             self.note(
                 Phase::Preparing,
-                format!("The statement contains \"{}\", the value of a factor. Write your own statement before you compare runs with other values.", clip(&value, 80)),
+                format!("The statement contains \"{}\", the value of a factor. Write your own statement before you compare runs with other values.", clip(&value, 80)).into(),
             )?;
         }
         self.writer().brief(&proposition, &brief)?;
@@ -508,7 +516,7 @@ impl Run {
         };
         let mut open: Vec<(usize, Skeleton)> = skeletons.into_iter().enumerate().collect();
         let mut done = Vec::new();
-        let mut last_error = String::new();
+        let mut last_error = Failure::default();
         // The second pass asks again for people the first one left out.
         for pass in 0..2 {
             let batches = batch(std::mem::take(&mut open));
@@ -544,17 +552,17 @@ impl Run {
                         }
                     }
                     Err(CallError::Stopped) => return Err(Stop::Cancelled),
-                    Err(CallError::Failed(message)) => {
-                        last_error = message;
+                    Err(CallError::Failed(failure)) => {
+                        last_error = failure;
                         open.extend(people);
                     }
                 }
             }
         }
         if done.len() < 2 {
-            return Err(Stop::Failed(format!(
-                "The model could not write the personas. {last_error}"
-            )));
+            return Err(Stop::Failed(
+                last_error.after("The model could not write the personas."),
+            ));
         }
         done.sort_by_key(|((index, _), _)| *index);
         let people = done
@@ -565,17 +573,17 @@ impl Run {
         let issues = if open.is_empty() {
             Vec::new()
         } else {
+            let failure = last_error.after(&format!(
+                "{} of {} people could not be written.",
+                open.len(),
+                self.config.population.size
+            ));
             vec![Issue {
                 phase: Phase::Population,
                 round: None,
                 agent_id: None,
-                message: format!(
-                    "{} of {} people could not be written. {last_error}",
-                    open.len(),
-                    self.config.population.size
-                )
-                .trim_end()
-                .to_owned(),
+                message: failure.message,
+                remote_text: failure.remote,
             }]
         };
         Ok((agents, issues))
@@ -666,13 +674,14 @@ impl Run {
             let (answer, copied_example) = match result {
                 Ok(answer) => answer,
                 Err(CallError::Stopped) => continue,
-                Err(CallError::Failed(message)) => {
-                    last_error = Some(message.clone());
+                Err(CallError::Failed(failure)) => {
+                    last_error = Some(failure.clone());
                     record.issues.push(Issue {
                         phase,
                         round: None,
                         agent_id: Some(agent_id),
-                        message,
+                        message: failure.message,
+                        remote_text: failure.remote,
                     });
                     continue;
                 }
@@ -721,12 +730,12 @@ impl Run {
             });
         }
         self.writer().step(&record)?;
-        if stage == Stage::Final {
-            self.require_majority(
-                record.states.len(),
-                society.agents.len(),
-                last_error.as_deref(),
-            )?;
+        let answered = record.states.len();
+        // Without a discussion the first answers are the result, so the same rule holds.
+        if stage == Stage::Final
+            || (stage == Stage::Baseline && self.config.rounds == 0 && answered > 0)
+        {
+            self.require_majority(stage, answered, society.agents.len(), last_error.as_ref())?;
         }
         let nobody = record.states.is_empty();
         if stage == Stage::Baseline {
@@ -740,9 +749,15 @@ impl Run {
         }
     }
 
-    /// Ends the run when too few people answered the final poll for it to stand for the
-    /// group. A user who cancels gets a cancelled run instead.
-    fn require_majority(&self, answered: usize, people: usize, error: Option<&str>) -> Step<()> {
+    /// Ends the run when too few people answered the poll that gives the result for it to
+    /// stand for the group. A user who cancels gets a cancelled run instead.
+    fn require_majority(
+        &self,
+        stage: Stage,
+        answered: usize,
+        people: usize,
+        error: Option<&Failure>,
+    ) -> Step<()> {
         let mut live = self.live();
         if metrics::enough(answered, people) || (self.stop.is_cancelled() && live.fatal.is_none()) {
             return Ok(());
@@ -751,17 +766,20 @@ impl Run {
             0 => format!("None of the {people} people"),
             _ => format!("Only {answered} of {people} people"),
         };
-        let reason = live
-            .fatal
-            .as_deref()
-            .or(error)
-            .map(|error| format!(" Reason: {}", error.trim()))
-            .unwrap_or_default();
-        let message = format!(
-            "{who} answered the final poll, so there is no final result. The numbers below come from the last round of discussion.{reason}"
-        );
-        live.fatal = Some(message.clone());
-        Err(Stop::Failed(message))
+        let what = if stage == Stage::Final {
+            "answered the final poll, so there is no final result. The numbers below come from the last round of discussion."
+        } else {
+            "gave an answer, so there is no result for the group. The numbers below stand only for those who did."
+        };
+        let cause = live.fatal.as_ref().or(error).cloned().unwrap_or_default();
+        let reason = if cause.message.is_empty() {
+            ""
+        } else {
+            " Reason:"
+        };
+        let failure = cause.after(&format!("{who} {what}{reason}"));
+        live.fatal = Some(failure.clone());
+        Err(Stop::Failed(failure))
     }
 
     /// One discussion round. Everyone acts on the same snapshot.
@@ -828,12 +846,13 @@ impl Run {
             let (turn, copied_example) = match result {
                 Ok(turn) => turn,
                 Err(CallError::Stopped) => continue,
-                Err(CallError::Failed(message)) => {
+                Err(CallError::Failed(failure)) => {
                     record.issues.push(Issue {
                         phase: Phase::Rounds,
                         round: Some(round),
                         agent_id: Some(agent_id),
-                        message,
+                        message: failure.message,
+                        remote_text: failure.remote,
                     });
                     if let Some(previous) = previous {
                         record.states.push(carried(previous, round, Action::Failed));
@@ -943,7 +962,7 @@ impl CallError {
     fn into_stop(self) -> Stop {
         match self {
             Self::Stopped => Stop::Cancelled,
-            Self::Failed(message) => Stop::Failed(message),
+            Self::Failed(failure) => Stop::Failed(failure),
         }
     }
 }

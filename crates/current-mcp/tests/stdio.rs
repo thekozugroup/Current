@@ -940,7 +940,7 @@ async fn simulate_passes_on_warnings_about_the_setup() {
     let finished = client.call("simulate", args);
     for call in [running, finished] {
         let warnings = call["structuredContent"]["setup_warnings"].to_string();
-        for part in ["\\\"b\\\" gets 0 people", "characters are used"] {
+        for part in ["“b” gets 0 people", "characters are used"] {
             assert!(warnings.contains(part), "{part} missing in {warnings}");
             let part = part.replace('\\', "");
             assert!(

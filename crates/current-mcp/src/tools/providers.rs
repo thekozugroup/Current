@@ -7,7 +7,7 @@ use super::{Context, Reply, blocking, reply, word};
 use crate::{
     error::ToolError,
     input, output,
-    render::{endpoint_error, line, quoted},
+    render::{full_error, line, quoted},
     server::Server,
 };
 
@@ -98,7 +98,7 @@ pub(super) async fn test_provider(
         ok: tested.ok,
         latency_ms: tested.latency_ms,
         untrusted_text: tested.error.iter().map(|_| "error".to_owned()).collect(),
-        error: tested.error.as_deref().map(endpoint_error),
+        error: full_error(tested.error.as_deref(), tested.remote_text.as_deref()),
         warning: tested.warning,
     };
     let mut text = format!(

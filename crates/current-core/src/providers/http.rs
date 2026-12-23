@@ -12,7 +12,7 @@ use reqwest::{
 };
 use serde_json::Value;
 
-use super::{Endpoint, ProviderError};
+use super::{Endpoint, MAX_REMOTE, ProviderError};
 use crate::{
     model::ProviderKind,
     util::{Rng, clip, one_line},
@@ -20,8 +20,6 @@ use crate::{
 
 /// Largest reply read, errors and model lists included. A long chat reply is well under 1 MB.
 const MAX_REPLY: usize = 4 * 1024 * 1024;
-/// Longest piece of an endpoint's error text to pass on.
-const MAX_DETAIL: usize = 300;
 
 /// Optional parameters found not to work. Shared by all calls of one client, so the
 /// cost of finding out is one extra request per run.
@@ -160,20 +158,17 @@ impl Http {
         let parsed: Option<Value> = serde_json::from_slice(&bytes).ok();
 
         if !status.is_success() {
-            let detail = self.detail(parsed.as_ref(), &bytes);
             let error = if status == StatusCode::FORBIDDEN && is_web_page(&bytes) {
-                ProviderError::Rejected {
-                    status: 403,
-                    detail: "It sent a web page instead of an API reply. A firewall, a proxy or a sign-in page may be in the way.".to_owned(),
-                }
+                ProviderError::Blocked { status: 403 }
             } else {
-                self.hinted(status_error(status, detail))
+                let remote = self.remote(parsed.as_ref(), &bytes);
+                self.hinted(status_error(status, remote))
             };
             return Err((error, retry_after));
         }
         match parsed {
             Some(value) if reports_error(&value) => {
-                let detail = self.detail(Some(&value), &bytes);
+                let remote = self.remote(Some(&value), &bytes);
                 let code = value
                     .pointer("/error/code")
                     .and_then(Value::as_u64)
@@ -181,12 +176,15 @@ impl Http {
                     .and_then(|code| StatusCode::from_u16(code).ok())
                     .filter(|code| code.as_u16() >= 400);
                 let error = match code {
-                    Some(code) => status_error(code, detail),
+                    Some(code) => status_error(code, remote),
                     // LM Studio answers 200 to a path it does not have.
-                    None if detail.to_lowercase().contains("unexpected endpoint") => {
-                        ProviderError::NotFound { detail }
+                    None if remote.to_lowercase().contains("unexpected endpoint") => {
+                        ProviderError::NotFound {
+                            hint: String::new(),
+                            remote,
+                        }
                     }
-                    None => ProviderError::Reported { detail },
+                    None => ProviderError::Reported { remote },
                 };
                 Err((self.hinted(error), retry_after))
             }
@@ -225,8 +223,9 @@ impl Http {
 
     fn hinted(&self, error: ProviderError) -> ProviderError {
         match (error, self.missing_version()) {
-            (ProviderError::NotFound { detail }, Some(hint)) => ProviderError::NotFound {
-                detail: format!("{hint} {detail}").trim_end().to_owned(),
+            (ProviderError::NotFound { remote, .. }, Some(hint)) => ProviderError::NotFound {
+                hint: format!(" {hint}"),
+                remote,
             },
             (error, _) => error,
         }
@@ -243,13 +242,20 @@ impl Http {
         while let Some(next) = cause.source() {
             cause = next;
         }
+        let cause = cause.to_string();
+        // The full text names what the certificate says, which is for its owner to write.
+        let reason = if cause.contains("certificate") {
+            "its security certificate was not accepted".to_owned()
+        } else {
+            self.redact(&cause)
+        };
         ProviderError::Unreachable {
-            detail: self.redact(&format!("Reason: {cause}.")),
+            detail: format!("Reason: {reason}."),
         }
     }
 
     /// The endpoint's own error text, shortened and without secrets.
-    fn detail(&self, parsed: Option<&Value>, bytes: &[u8]) -> String {
+    fn remote(&self, parsed: Option<&Value>, bytes: &[u8]) -> String {
         let from_json = parsed.and_then(|value| {
             let error = value.get("error").unwrap_or(value);
             let error = error.get(0).unwrap_or(error);
@@ -274,12 +280,7 @@ impl Http {
                 body.into_owned()
             }
         });
-        let text = clip(&self.redact(&one_line(&text)), MAX_DETAIL);
-        if text.is_empty() {
-            text
-        } else {
-            format!("It said: {text}")
-        }
+        clip(&self.redact(&one_line(&text)), MAX_REMOTE)
     }
 
     fn redact(&self, text: &str) -> String {
@@ -323,11 +324,11 @@ impl Http {
             let next = match &error {
                 ProviderError::Rejected {
                     status: 400 | 413 | 422,
-                    detail,
-                } => adapt(quirks, &body, limit, detail),
+                    remote,
+                } => adapt(quirks, &body, limit, remote),
                 // Some local servers answer 500 to parameters they do not know.
-                ProviderError::Server { detail, .. } if mentions_json_mode(detail) => {
-                    adapt(quirks, &body, limit, detail)
+                ProviderError::Server { remote, .. } if mentions_json_mode(remote) => {
+                    adapt(quirks, &body, limit, remote)
                 }
                 _ => None,
             };
@@ -441,9 +442,9 @@ fn adapt(quirks: Quirks, body: &Value, limit: u32, detail: &str) -> Option<Quirk
     Some(next)
 }
 
-fn status_error(status: StatusCode, detail: String) -> ProviderError {
+fn status_error(status: StatusCode, remote: String) -> ProviderError {
     let code = status.as_u16();
-    let lower = detail.to_lowercase();
+    let lower = remote.to_lowercase();
     let no_credit = [
         "insufficient_quota",
         "exceeded your current quota",
@@ -451,25 +452,27 @@ fn status_error(status: StatusCode, detail: String) -> ProviderError {
     ]
     .iter()
     .any(|text| lower.contains(text));
+    let not_found = |remote| ProviderError::NotFound {
+        hint: String::new(),
+        remote,
+    };
     match code {
         401 | 403 => ProviderError::Auth {
             status: code,
-            detail,
+            remote,
         },
-        402 => ProviderError::Quota { detail },
-        400 | 429 if no_credit => ProviderError::Quota { detail },
-        404 => ProviderError::NotFound { detail },
-        400 if lower.contains("model") && lower.contains("not found") => {
-            ProviderError::NotFound { detail }
-        }
-        429 => ProviderError::RateLimited { detail },
+        402 => ProviderError::Quota { remote },
+        400 | 429 if no_credit => ProviderError::Quota { remote },
+        404 => not_found(remote),
+        400 if lower.contains("model") && lower.contains("not found") => not_found(remote),
+        429 => ProviderError::RateLimited { remote },
         408 | 409 | 425 | 500.. => ProviderError::Server {
             status: code,
-            detail,
+            remote,
         },
         _ => ProviderError::Rejected {
             status: code,
-            detail,
+            remote,
         },
     }
 }
@@ -489,11 +492,15 @@ fn retry_after(headers: &HeaderMap) -> Option<Duration> {
 /// Whether a URL points to this machine.
 pub(crate) fn is_loopback(url: &reqwest::Url) -> bool {
     url.host_str().is_some_and(|host| {
-        host == "localhost"
-            || host.ends_with(".localhost")
+        // A dot at the end only says that the name is complete.
+        let name = host.strip_suffix('.').unwrap_or(host);
+        name == "localhost"
+            || name.ends_with(".localhost")
             || host
                 .trim_matches(['[', ']'])
                 .parse::<std::net::IpAddr>()
+                // `::ffff:127.0.0.1` is 127.0.0.1 written as an IPv6 address.
+                .map(|ip| ip.to_canonical())
                 .is_ok_and(|ip| ip.is_loopback() || ip.is_unspecified())
     })
 }
@@ -570,5 +577,33 @@ mod tests {
             ProviderError::Server { .. }
         ));
         assert!(!map(400, "bad").is_fatal());
+    }
+
+    #[test]
+    fn every_way_to_write_this_machine_is_local() {
+        let local = |url: &str| is_loopback(&reqwest::Url::parse(url).unwrap());
+        for host in [
+            "localhost",
+            "localhost.",
+            "LOCALHOST",
+            "models.localhost",
+            "127.0.0.1",
+            "127.8.9.1",
+            "0.0.0.0",
+            "[::1]",
+            "[::]",
+            "[::ffff:127.0.0.1]",
+        ] {
+            assert!(local(&format!("http://{host}:1/v1")), "{host}");
+        }
+        for host in [
+            "192.168.0.2",
+            "[::ffff:192.0.2.1]",
+            "localhost.example.com",
+            "notlocalhost",
+            "10.0.0.1",
+        ] {
+            assert!(!local(&format!("http://{host}/v1")), "{host}");
+        }
     }
 }

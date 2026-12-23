@@ -151,6 +151,28 @@ impl Store {
         insert_space(&self.lock(), id, name, description)
     }
 
+    /// The space with this name, created when there is none, and whether it is new. One
+    /// write transaction, so callers that ask at the same time get the same space.
+    pub(crate) fn find_or_insert_space(
+        &self,
+        id: &str,
+        name: &str,
+    ) -> Result<(String, bool), ApiError> {
+        self.write(|t| {
+            let known: Vec<String> = t
+                .prepare_cached("SELECT id FROM spaces WHERE name = ?1 LIMIT 2")?
+                .query_map([name], |row| row.get(0))?
+                .collect::<Result<_, _>>()?;
+            match known.as_slice() {
+                [] => insert_space(t, id, name, "").map(|()| (id.to_owned(), true)),
+                [only] => Ok((only.clone(), false)),
+                _ => Err(ApiError::conflict(format!(
+                    "Several spaces are named \"{name}\". Use the id of the one you mean."
+                ))),
+            }
+        })
+    }
+
     pub(crate) fn update_space(
         &self,
         id: &str,
@@ -185,7 +207,7 @@ impl Store {
         self.lock()
             .query_row("SELECT * FROM providers WHERE id = ?1", [id], provider_row)
             .optional()?
-            .ok_or_else(|| ApiError::not_found("provider"))
+            .ok_or_else(|| ApiError::not_found("endpoint"))
     }
 
     /// Inserts a provider or replaces the one with the same id.
@@ -217,7 +239,7 @@ impl Store {
         let changed = self
             .lock()
             .execute("DELETE FROM providers WHERE id = ?1", [id])?;
-        found(changed, "provider")
+        found(changed, "endpoint")
     }
 
     // Simulations
@@ -261,24 +283,24 @@ impl Store {
 
     /// Adds a draft under a key of the caller's choice, or finds the simulation that has
     /// it. One write transaction, so of two processes that try at once one creates it and
-    /// the other finds it. Returns the id.
+    /// the other finds it. Returns the id and whether it is new.
     pub(crate) fn insert_keyed_simulation(
         &self,
         key: &str,
         (id, space_id, name): (&str, &str, &str),
         config: &SimulationConfig,
         origin: &Origin,
-    ) -> Result<String, ApiError> {
+    ) -> Result<(String, bool), ApiError> {
         self.write(|t| {
             if let Some(existing) = find_key(t, key)? {
-                return Ok(existing);
+                return Ok((existing, false));
             }
             insert_simulation(t, id, space_id, name, config, origin)?;
             t.execute(
                 "UPDATE simulations SET external_key = ?2 WHERE id = ?1",
                 [id, key],
             )?;
-            Ok(id.to_owned())
+            Ok((id.to_owned(), true))
         })
     }
 
@@ -291,7 +313,7 @@ impl Store {
     pub(crate) fn statement_origin(&self, id: &str) -> Result<Origin, ApiError> {
         self.lock()
             .query_row(
-                "SELECT statement_generated, statement_factors FROM simulations WHERE id = ?1",
+                "SELECT statement_generated, statement_factors, statement_question FROM simulations WHERE id = ?1",
                 [id],
                 origin_row,
             )
@@ -301,13 +323,15 @@ impl Store {
 
     /// Changes a simulation. A new setup needs a simulation that can still be edited.
     /// When it differs from the one of a failed or cancelled run, everything that run
-    /// collected goes, because it answers another question now.
+    /// collected goes, because it answers another question now. With `expected`, nothing is
+    /// written unless the simulation still has that revision.
     pub(crate) fn update_simulation(
         &self,
         id: &str,
         name: Option<&str>,
         space_id: Option<&str>,
         config: Option<SimulationConfig>,
+        expected: Option<u32>,
     ) -> Result<(), ApiError> {
         if let Some(space_id) = space_id {
             self.space(space_id)?;
@@ -321,10 +345,12 @@ impl Store {
                 )
                 .optional()?;
             let (simulation, origin) = before.ok_or_else(|| ApiError::not_found("simulation"))?;
+            same_revision(expected, simulation.revision)?;
+            let renamed = name.is_some_and(|name| name != simulation.name);
             t.execute(
                 "UPDATE simulations SET name = coalesce(?2, name), space_id = coalesce(?3, space_id),
-                    updated_at = ?4 WHERE id = ?1",
-                params![id, name, space_id, now()],
+                    updated_at = ?4, revision = revision + ?5 WHERE id = ?1",
+                params![id, name, space_id, now(), renamed],
             )?;
             let Some(mut config) = config else {
                 return Ok(());
@@ -352,16 +378,24 @@ impl Store {
                 clear_run(t, id)?;
                 t.execute(
                     "UPDATE simulations SET status = 'draft', progress = ?2, usage = ?3,
-                        error = NULL, headline = NULL, report = NULL, proposition = '', brief = '',
-                        provider_name = NULL, model = NULL, run_token = NULL, heartbeat_at = NULL,
+                        error = NULL, remote_text = NULL, headline = NULL, report = NULL,
+                        proposition = '', brief = '', provider_name = NULL, model = NULL, run_token = NULL, heartbeat_at = NULL,
                         cancel_requested = 0, started_at = NULL, finished_at = NULL
                      WHERE id = ?1",
                     params![id, json(&Progress::default())?, json(&Usage::default())?],
                 )?;
             }
             t.execute(
-                "UPDATE simulations SET config = ?2, statement_generated = ?3, statement_factors = ?4 WHERE id = ?1",
-                params![id, json(&config)?, origin.generated, json(&origin.factors)?],
+                "UPDATE simulations SET config = ?2, statement_generated = ?3, statement_factors = ?4,
+                    statement_question = ?5, revision = ?6 WHERE id = ?1",
+                params![
+                    id,
+                    json(&config)?,
+                    origin.generated,
+                    json(&origin.factors)?,
+                    origin.question,
+                    simulation.revision + 1
+                ],
             )?;
             Ok(())
         })
@@ -444,8 +478,8 @@ fn insert_simulation(
 ) -> Result<(), ApiError> {
     let changed = t.execute(
         "INSERT INTO simulations (id, space_id, name, status, config, progress, usage, statement_generated,
-            statement_factors, created_at, updated_at)
-         SELECT ?1, id, ?3, 'draft', ?4, ?5, ?6, ?7, ?8, ?9, ?9 FROM spaces WHERE id = ?2",
+            statement_factors, statement_question, created_at, updated_at)
+         SELECT ?1, id, ?3, 'draft', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10 FROM spaces WHERE id = ?2",
         params![
             id,
             space_id,
@@ -455,6 +489,7 @@ fn insert_simulation(
             json(&Usage::default())?,
             origin.generated,
             json(&origin.factors)?,
+            origin.question,
             now()
         ],
     )?;
@@ -498,7 +533,18 @@ fn origin_row(row: &Row<'_>) -> rusqlite::Result<Origin> {
     Ok(Origin {
         generated: row.get("statement_generated")?,
         factors: from_json(row, "statement_factors")?,
+        question: row.get("statement_question")?,
     })
+}
+
+/// Refuses a change that was made for an earlier state of a simulation.
+pub(crate) fn same_revision(expected: Option<u32>, stored: u32) -> Result<(), ApiError> {
+    if expected.is_none_or(|expected| expected == stored) {
+        return Ok(());
+    }
+    Err(ApiError::conflict(
+        "This simulation changed since it was read, so nothing was done. Load it again and repeat your change.",
+    ))
 }
 
 fn found(changed: usize, what: &str) -> Result<(), ApiError> {
@@ -568,10 +614,12 @@ fn simulation_row(row: &Row<'_>) -> rusqlite::Result<Simulation> {
         id: row.get("id")?,
         space_id: row.get("space_id")?,
         name: row.get("name")?,
+        revision: row.get("revision")?,
         status: SimulationStatus::parse(&status).unwrap_or(SimulationStatus::Failed),
         config: from_json(row, "config")?,
         progress: from_json(row, "progress")?,
         error: row.get("error")?,
+        remote_text: row.get("remote_text")?,
         usage: from_json(row, "usage")?,
         // A cached summary: when its shape changes, it is simply absent until the next run.
         headline: headline.and_then(|text| serde_json::from_str::<Headline>(&text).ok()),
@@ -636,6 +684,130 @@ mod tests {
         // Opening again changes nothing.
         drop(store);
         assert_eq!(Store::open(dir.path()).unwrap().spaces().unwrap().len(), 1);
+    }
+
+    /// A database as an earlier version left it, with a row in every table that matters.
+    fn database_of_version(path: &Path, version: usize) {
+        let old = Connection::open(path).unwrap();
+        old.execute_batch(migrations::MIGRATIONS[0]).unwrap();
+        old.execute_batch(include_str!("../../tests/fixtures/schema-v1.sql"))
+            .unwrap();
+        for step in &migrations::MIGRATIONS[1..version] {
+            old.execute_batch(step).unwrap();
+        }
+        if version > 1 {
+            old.execute(
+                "INSERT INTO issues (simulation_id, phase, message) VALUES ('sim1', 'rounds', 'Old trouble')",
+                [],
+            )
+            .unwrap();
+        }
+        old.pragma_update(None, "user_version", version as i64)
+            .unwrap();
+    }
+
+    #[test]
+    fn every_earlier_version_is_copied_before_it_is_upgraded() {
+        for version in 1..migrations::MIGRATIONS.len() {
+            let dir = tempfile::tempdir().unwrap();
+            database_of_version(&dir.path().join("current.db"), version);
+            let store = Store::open(dir.path()).unwrap();
+            let simulation = store.simulation("sim1").unwrap();
+            assert_eq!(
+                (simulation.revision, simulation.remote_text),
+                (1, None),
+                "{version}"
+            );
+            assert_eq!(simulation.config.question, "Will it land?");
+            let data = store.run_data("sim1").unwrap();
+            assert_eq!((data.agents.len(), data.states.len()), (2, 2));
+            assert_eq!(data.issues.len(), usize::from(version > 1));
+            assert!(data.issues.iter().all(|issue| issue.remote_text.is_none()));
+            // A statement from before counts as written for the question it was saved with.
+            let origin = store.statement_origin("sim1").unwrap();
+            assert!(!origin.asks_something_else("Will it land?"));
+
+            let copies: Vec<String> = fs::read_dir(dir.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .filter(|name| name.contains("backup"))
+                .collect();
+            assert_eq!(copies, [format!("current.backup-v{version}.db")]);
+            let copy = Connection::open(dir.path().join(&copies[0])).unwrap();
+            let number = |sql: &str| -> i64 { copy.query_row(sql, [], |r| r.get(0)).unwrap() };
+            assert_eq!(number("PRAGMA user_version"), version as i64);
+            assert_eq!(number("SELECT count(*) FROM agent_states"), 2);
+            let columns = "SELECT count(*) FROM pragma_table_info('simulations') WHERE name = ";
+            assert_eq!(number(&format!("{columns}'revision'")), 0);
+            assert_eq!(
+                number(&format!("{columns}'external_key'")),
+                i64::from(version > 2)
+            );
+        }
+    }
+
+    #[test]
+    fn a_run_starts_only_on_the_setup_that_was_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        store.insert_space("s", "Space", "").unwrap();
+        let checked = SimulationConfig {
+            question: "Old?".into(),
+            ..SimulationConfig::default()
+        };
+        store
+            .insert_simulation("a", "s", "One", &checked, &Origin::default())
+            .unwrap();
+        let start = |config: &SimulationConfig, revision, max_calls| {
+            store.start_run(&RunStart {
+                id: "a",
+                token: "t",
+                config,
+                seed: 7,
+                revision,
+                calls: (100, 200),
+                max_calls,
+                provider_name: "P",
+                model: "m",
+            })
+        };
+        // Another process saves between the check and the start.
+        let newer = SimulationConfig {
+            question: "New?".into(),
+            ..checked.clone()
+        };
+        store
+            .update_simulation("a", None, None, Some(newer.clone()), Some(1))
+            .unwrap();
+        let untouched = |code| {
+            let now = store.simulation("a").unwrap();
+            assert_eq!(now.status, SimulationStatus::Draft);
+            assert_eq!((now.revision, &now.config), (2, &newer));
+            code
+        };
+        let error = start(&checked, None, None).unwrap_err();
+        assert_eq!(untouched(error.code), ErrorCode::Conflict);
+        assert!(error.message.contains("changed while the run was starting"));
+        let error = start(&newer, Some(1), None).unwrap_err();
+        assert_eq!(untouched(error.code), ErrorCode::Conflict);
+        let error = start(&newer, Some(2), Some(199)).unwrap_err();
+        assert_eq!(untouched(error.code), ErrorCode::OverLimit);
+        assert!(
+            error.message.contains("200") && error.message.contains("199"),
+            "{error}"
+        );
+        start(&newer, Some(2), Some(200)).unwrap();
+        let now = store.simulation("a").unwrap();
+        assert_eq!(now.status, SimulationStatus::Running);
+        // Only the seed is new, and that is a change to the setup.
+        assert_eq!(now.revision, 3);
+        assert_eq!(
+            now.config,
+            SimulationConfig {
+                seed: Some(7),
+                ..newer
+            }
+        );
     }
 
     #[test]
@@ -736,7 +908,11 @@ mod tests {
             store.start_run(&RunStart {
                 id: "a",
                 token,
-                config: &config,
+                config: &store.simulation("a").unwrap().config,
+                seed: 1,
+                revision: None,
+                calls: (1, 2),
+                max_calls: None,
                 provider_name: "P",
                 model: "m",
             })

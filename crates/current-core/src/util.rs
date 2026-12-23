@@ -1,8 +1,14 @@
 //! Small helpers shared across modules: ids, time, text and a seeded generator.
 
-use std::{fs::File, path::Path};
+use std::{
+    fs::{File, TryLockError},
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use chrono::{DateTime, SecondsFormat, Utc};
+
+use crate::error::{ApiError, ErrorCode};
 
 /// A new random record id.
 pub(crate) fn new_id() -> String {
@@ -47,18 +53,48 @@ pub(crate) fn one_line(text: &str) -> String {
 pub(crate) struct FolderLock(#[allow(dead_code, reason = "held for its drop")] Option<File>);
 
 impl FolderLock {
-    /// Waits for the lock file of a folder.
-    pub(crate) fn acquire(folder: &Path) -> std::io::Result<Self> {
+    /// Longest wait for another program to finish. Saving a key takes milliseconds.
+    const PATIENCE: Duration = Duration::from_secs(10);
+
+    /// Waits for the lock file of a folder, and fails when it stays taken. Blocks, so it
+    /// must not run on a thread that serves other work, nor while a lock is held that
+    /// readers need.
+    pub(crate) fn acquire(folder: &Path) -> Result<Self, ApiError> {
+        Self::within(folder, Self::PATIENCE)
+    }
+
+    fn within(folder: &Path, patience: Duration) -> Result<Self, ApiError> {
+        let path = folder.join("current.lock");
         let file = File::options()
             .create(true)
             .truncate(false)
             .write(true)
-            .open(folder.join("current.lock"))?;
-        match file.lock() {
-            Ok(()) => Ok(Self(Some(file))),
-            // Some network folders have no locks. Working without one beats not working.
-            Err(error) if error.kind() == std::io::ErrorKind::Unsupported => Ok(Self(None)),
-            Err(error) => Err(error),
+            .open(&path)?;
+        let started = Instant::now();
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(Self(Some(file))),
+                Err(TryLockError::WouldBlock) if started.elapsed() < patience => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(TryLockError::WouldBlock) => {
+                    return Err(ApiError::new(
+                        ErrorCode::Busy,
+                        format!(
+                            "Another program has held the lock file {} for {} seconds, so nothing was changed. Close other copies of Current, then try again.",
+                            path.display(),
+                            patience.as_secs()
+                        ),
+                    ));
+                }
+                // Some network folders have no locks. Working without one beats not working.
+                Err(TryLockError::Error(error))
+                    if error.kind() == std::io::ErrorKind::Unsupported =>
+                {
+                    return Ok(Self(None));
+                }
+                Err(TryLockError::Error(error)) => return Err(error.into()),
+            }
         }
     }
 }

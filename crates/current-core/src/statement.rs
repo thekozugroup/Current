@@ -26,6 +26,8 @@ pub(crate) struct Origin {
     pub generated: bool,
     /// The factors as they were then.
     pub factors: Vec<KnownFactor>,
+    /// The question as it was then.
+    pub question: String,
 }
 
 impl Origin {
@@ -42,7 +44,13 @@ impl Origin {
                     value: factor.value.clone(),
                 })
                 .collect(),
+            question: config.question.clone(),
         }
+    }
+
+    /// Whether the statement was set for another question than the one asked now.
+    pub(crate) fn asks_something_else(&self, question: &str) -> bool {
+        one_line(&self.question) != one_line(question)
     }
 
     /// Factors whose old value the statement states, although it is another one now.
@@ -66,7 +74,8 @@ impl Origin {
 }
 
 /// Settles the statement of a setup that replaces another one, and says where it comes
-/// from now.
+/// from now. Words a person wrote always stay. The estimate warns when they may no longer
+/// fit.
 pub(crate) fn carry_over(
     before: &SimulationConfig,
     origin: &Origin,
@@ -75,11 +84,11 @@ pub(crate) fn carry_over(
     if after.proposition != before.proposition {
         return Origin::of(after, false);
     }
-    // A statement carried over from another question would measure the wrong thing, and
-    // nobody would notice.
-    let stale = after.question != before.question
-        || (origin.generated
-            && !origin
+    // A generated statement carried over from another question would measure the wrong
+    // thing, and nobody would notice.
+    let stale = origin.generated
+        && (one_line(&after.question) != one_line(&before.question)
+            || !origin
                 .outdated(&after.proposition, &after.factors)
                 .is_empty());
     if stale {
@@ -142,7 +151,10 @@ mod tests {
         let before = config("Charge 4.50.", "$4.50");
         let mut after = before.clone();
         after.question = "Other".into();
-        carry_over(&before, &Origin::of(&before, false), &mut after);
+        let kept = carry_over(&before, &Origin::of(&before, false), &mut after);
+        assert_eq!(after.proposition, "Charge 4.50.", "a person wrote this");
+        assert!(kept.asks_something_else("Other") && !kept.asks_something_else(" Q "));
+        carry_over(&before, &Origin::of(&before, true), &mut after);
         assert!(after.proposition.is_empty());
 
         let origin = Origin::of(&before, false);

@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::providers::ProviderError;
+use crate::providers::{ProviderError, json::AskError};
 
 /// Stable, machine-readable error categories.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -17,6 +17,10 @@ pub enum ErrorCode {
     Conflict,
     /// The model endpoint returned an error or could not be reached.
     Provider,
+    /// Another program holds the data folder. Trying again later helps.
+    Busy,
+    /// The run could take more model calls than the caller allows.
+    OverLimit,
     /// Reading or writing local data failed.
     Storage,
     /// Anything else. A bug in Current rather than a user error.
@@ -40,11 +44,53 @@ pub struct FieldError {
 pub struct ApiError {
     /// Category for code to branch on.
     pub code: ErrorCode,
-    /// Sentence for a person to read.
+    /// Sentence for a person to read, in Current's words only. Complete on its own.
     pub message: String,
     /// Field-level problems. Empty unless `code` is `invalid`.
     #[serde(default)]
     pub fields: Vec<FieldError>,
+    /// What the model endpoint said, in its own words, up to 300 characters. Null when it
+    /// said nothing. Show it as a quote: anyone who runs an endpoint decides what is in it.
+    #[serde(default)]
+    pub remote_text: Option<String>,
+}
+
+/// Why something went wrong: Current's words, and the endpoint's own apart from them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Failure {
+    pub message: String,
+    pub remote: Option<String>,
+}
+
+impl Failure {
+    /// Puts a sentence in front, to say what the failure led to.
+    pub(crate) fn after(self, sentence: &str) -> Self {
+        Self {
+            message: format!("{sentence} {}", self.message).trim().to_owned(),
+            remote: self.remote,
+        }
+    }
+}
+
+impl From<String> for Failure {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            remote: None,
+        }
+    }
+}
+
+impl From<&AskError> for Failure {
+    fn from(error: &AskError) -> Self {
+        Self {
+            message: error.to_string(),
+            remote: match error {
+                AskError::Provider(error) => error.remote_text(),
+                AskError::Unusable { .. } => None,
+            },
+        }
+    }
 }
 
 impl ApiError {
@@ -54,6 +100,7 @@ impl ApiError {
             code,
             message: message.into(),
             fields: Vec::new(),
+            remote_text: None,
         }
     }
 
@@ -90,6 +137,7 @@ impl ApiError {
             code: ErrorCode::Invalid,
             message,
             fields,
+            remote_text: None,
         }
     }
 
@@ -109,6 +157,15 @@ impl ApiError {
 
 impl From<rusqlite::Error> for ApiError {
     fn from(error: rusqlite::Error) -> Self {
+        if matches!(
+            error.sqlite_error_code(),
+            Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+        ) {
+            return Self::new(
+                ErrorCode::Busy,
+                "The database is busy: another program has been writing to it for more than 10 seconds. Try again in a moment.",
+            );
+        }
         Self::new(
             ErrorCode::Storage,
             format!("Current could not read or write its database: {error}."),
@@ -133,6 +190,19 @@ impl From<serde_json::Error> for ApiError {
 
 impl From<ProviderError> for ApiError {
     fn from(error: ProviderError) -> Self {
-        Self::new(ErrorCode::Provider, error.to_string())
+        Self {
+            remote_text: error.remote_text(),
+            ..Self::new(ErrorCode::Provider, error.to_string())
+        }
+    }
+}
+
+impl From<AskError> for ApiError {
+    fn from(error: AskError) -> Self {
+        let failure = Failure::from(&error);
+        Self {
+            remote_text: failure.remote,
+            ..Self::new(ErrorCode::Provider, failure.message)
+        }
     }
 }

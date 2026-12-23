@@ -74,7 +74,9 @@ pub struct Provider {
     /// Where the key comes from right now.
     pub key_source: KeySource,
     /// Something about these settings the user should know, such as a key that is sent
-    /// unencrypted. Null when there is nothing. It does not keep the provider from working.
+    /// unencrypted. The reply to a change of host also says that the stored key goes to the
+    /// new one from now on. Null when there is nothing. It does not keep the provider from
+    /// working.
     pub warning: Option<String>,
     /// Seconds to wait for one reply before trying again.
     pub timeout_secs: u32,
@@ -343,8 +345,12 @@ pub struct Usage {
     pub prompt_tokens: u64,
     /// Tokens received, as counted by the endpoint.
     pub completion_tokens: u64,
-    /// Requests that got a reply.
+    /// Requests that got a reply. A step can take two: the answer, and a second question
+    /// when something in it was unclear.
     pub calls: u32,
+    /// Steps that were tried: one answer of one person, one batch of personas and so on.
+    /// 0 for runs from before this was counted.
+    pub steps: u32,
     /// Steps that failed after every retry.
     pub failed_calls: u32,
     /// Wall-clock time.
@@ -361,6 +367,9 @@ pub struct Simulation {
     pub space_id: String,
     /// Display name.
     pub name: String,
+    /// Goes up with every change to the name or the setup. Send it back as
+    /// `expectedRevision` to make sure that nothing changed in between.
+    pub revision: u32,
     /// Where it is in its life.
     pub status: SimulationStatus,
     /// What the user defined.
@@ -369,6 +378,8 @@ pub struct Simulation {
     pub progress: Progress,
     /// Why it failed. Null otherwise.
     pub error: Option<String>,
+    /// What the endpoint said about it, in its own words. Null when it said nothing.
+    pub remote_text: Option<String>,
     /// What the run cost so far.
     pub usage: Usage,
     /// Key numbers so far. Null until the first answers are in.
@@ -743,6 +754,9 @@ pub struct Issue {
     pub agent_id: Option<String>,
     /// What went wrong.
     pub message: String,
+    /// What the endpoint said about it, in its own words, up to 300 characters. Null when
+    /// it said nothing.
+    pub remote_text: Option<String>,
 }
 
 /// A finished simulation with nothing in it.
@@ -752,10 +766,12 @@ pub(crate) fn test_simulation() -> Simulation {
         id: "s".into(),
         space_id: "sp".into(),
         name: String::new(),
+        revision: 1,
         status: SimulationStatus::Completed,
         config: SimulationConfig::default(),
         progress: Progress::default(),
         error: None,
+        remote_text: None,
         usage: Usage::default(),
         headline: None,
         proposition: String::new(),

@@ -127,7 +127,7 @@ fn support_bands_and_change() {
         (2, 1, 1)
     );
     assert_eq!(r.support.change, Some(0.5));
-    assert_eq!(latest.mean_stance, 0.115);
+    assert_eq!(latest.mean_stance, Some(0.115));
     assert_eq!(r.final_source, FinalSource::Poll);
     let labels: Vec<_> = r.opinion.iter().map(|p| p.label.as_str()).collect();
     assert_eq!(labels, ["Start", "Round 1", "Final poll"]);
@@ -341,7 +341,10 @@ fn themes_count_people_not_posts() {
         (themes.items[0].authors.count, themes.items[0].authors.total),
         (2, 4)
     );
-    assert_eq!((themes.items[0].lean, themes.items[1].lean), (-0.5, 1.0));
+    assert_eq!(
+        (themes.items[0].lean, themes.items[1].lean),
+        (Some(-0.5), Some(1.0))
+    );
     assert_eq!(
         (themes.items[1].posts, themes.items[1].quotes.len()),
         (3, 1)
@@ -413,7 +416,10 @@ fn everyone_neutral_and_silent() {
     let r = run(&data(&[0.0; 5], &[0.0; 5]));
     assert_eq!(r.support.latest.neutral.share, 1.0);
     assert_eq!(
-        (r.sentiment.label.as_str(), r.support.change),
+        (
+            r.sentiment.label.as_deref().unwrap_or("none"),
+            r.support.change
+        ),
         ("Mixed", Some(0.0))
     );
     assert!(r.themes.items.is_empty() && r.voices.top.is_empty() && r.voices.gap.is_none());
@@ -493,6 +499,15 @@ fn a_poll_needs_half_of_the_people() {
         });
         assert_eq!(run(&d).final_source, source, "{answered}");
     }
+    // In an odd group, two of five are fewer than half and three are not.
+    for (answered, enough) in [(2, false), (3, true)] {
+        assert_eq!(super::enough(answered, 5), enough);
+        let mut d = data(&[0.0; 5], &[1.0; 5]);
+        d.states.retain(|s| {
+            s.stage != Stage::Final || s.agent_id[1..].parse::<usize>().unwrap() < answered
+        });
+        assert_eq!(run(&d).final_source == FinalSource::Poll, enough);
+    }
     // Half of the people, not half of those who answered at the start.
     let mut d = data(&[0.0; 6], &[1.0; 6]);
     d.states.retain(|s| match s.stage {
@@ -520,7 +535,7 @@ fn values_no_one_gave_are_left_out() {
     let r = run(&d);
     assert_eq!(
         (r.sentiment.mean, r.reliability.mean_confidence),
-        (-1.0, 0.9)
+        (Some(-1.0), Some(0.9))
     );
     let angry = r
         .sentiment
@@ -543,6 +558,190 @@ fn values_no_one_gave_are_left_out() {
         .for_each(|s| s.unclear.clear());
     d.states.iter_mut().for_each(|s| s.unclear.truncate(2));
     assert!(!kinds(&run(&d)).contains(&WarningKind::UnclearAnswers));
+}
+
+#[test]
+fn no_data_is_never_a_number() {
+    let mut d = with_outcomes();
+    for s in &mut d.states {
+        (s.sentiment, s.confidence) = (None, None);
+    }
+    d.posts = vec![post("p1", 0, 1, None, Some("t1"))];
+    d.themes = vec![Theme {
+        id: "t1".into(),
+        title: "T".into(),
+        summary: String::new(),
+    }];
+    let r = run(&d);
+    assert_eq!(
+        (
+            r.sentiment.mean,
+            r.sentiment.baseline_mean,
+            &r.sentiment.label
+        ),
+        (None, None, &None)
+    );
+    assert_eq!(r.reliability.mean_confidence, None);
+    assert!(r.opinion.iter().all(|point| point.mean_sentiment.is_none()));
+    assert!(r.segments.iter().all(|segment| segment.sentiment.is_none()));
+    assert_eq!(r.themes.items[0].sentiment, None);
+    assert!(r.themes.items[0].lean.is_some());
+    let short = headline(&r);
+    assert_eq!((short.sentiment, short.sentiment_label), (None, None));
+
+    let export = crate::report::export::markdown(&crate::model::test_simulation(), &r);
+    assert!(export.contains("| Sentiment | no data | |"), "{export}");
+    assert!(export.contains("Mean confidence no data"), "{export}");
+    assert!(!export.contains("Mixed (0.00)"), "{export}");
+
+    // A segment nobody is left in has no mean stance either.
+    let mut d = data(&[0.5; 2], &[0.5; 2]);
+    d.config.population.segments = vec![Segment {
+        id: "empty".into(),
+        ..Segment::default()
+    }];
+    assert_eq!(run(&d).segments[0].bands.mean_stance, None);
+}
+
+#[test]
+fn asking_twice_is_called_noise_only_when_it_changed_something() {
+    let note = |again: &[f64]| {
+        let mut d = data(&[1.0; 4], &[-1.0; 4]);
+        for (i, stance) in again.iter().enumerate() {
+            d.states.push(state(i, Stage::Stability, 0, *stance));
+        }
+        run(&d).minds_changed.unwrap().note
+    };
+    let quiet = note(&[1.0; 4]);
+    assert!(quiet.contains("changed none of 4 views"), "{quiet}");
+    assert!(!quiet.contains("noise"), "{quiet}");
+    let loud = note(&[1.0, 1.0, 1.0, 0.0]);
+    assert!(loud.contains("changed 1 of 4 views, so part"), "{loud}");
+}
+
+#[test]
+fn a_failed_poll_is_not_lost_among_the_steps_that_worked() {
+    let mut d = data(&[0.0; 12], &[0.5; 12]);
+    d.states.retain(|s| s.stage != Stage::Final);
+    d.usage = Usage {
+        calls: 104,
+        steps: 80,
+        failed_calls: 12,
+        ..Usage::default()
+    };
+    d.issues = (0..12)
+        .map(|i| Issue {
+            phase: Phase::Final,
+            round: None,
+            agent_id: Some(format!("a{i}")),
+            message: "x".into(),
+            remote_text: None,
+        })
+        .collect();
+    let r = compute("s", SimulationStatus::Failed, &d).unwrap();
+    assert_eq!(
+        (
+            r.reliability.failed_call_rate,
+            r.reliability.failed_poll_rate
+        ),
+        (0.15, Some(1.0))
+    );
+    let warning = r.reliability.warnings.iter();
+    let warning = warning.clone().find(|w| w.kind == WarningKind::FailedCalls);
+    assert!(
+        warning.unwrap().message.starts_with(
+            "15% of steps got no usable reply from the model, and 100% in the final poll."
+        ),
+        "{warning:?}"
+    );
+    // A small poll can fail in a long run without moving the overall rate.
+    d.usage.steps = 1000;
+    let r = compute("s", SimulationStatus::Failed, &d).unwrap();
+    assert!(kinds(&r).contains(&WarningKind::FailedCalls));
+    // When every reply is unusable, that is all of them, however many calls it took.
+    d.usage = Usage {
+        calls: 24,
+        steps: 12,
+        failed_calls: 12,
+        ..Usage::default()
+    };
+    assert_eq!(run(&d).reliability.failed_call_rate, 1.0);
+    // Without a discussion the first answers are the poll.
+    let mut d = data(&[0.0; 4], &[]);
+    assert_eq!(run(&d).reliability.failed_poll_rate, Some(0.0));
+    d.config.rounds = 1;
+    assert_eq!(run(&d).reliability.failed_poll_rate, None);
+}
+
+#[test]
+fn compare_names_what_each_side_measured() {
+    use FinalSource::{Baseline, LastRound, Poll};
+    use SimulationStatus::{Cancelled, Completed, Failed};
+    let setup = crate::model::test_simulation();
+    let note = |a: (FinalSource, SimulationStatus), b: (FinalSource, SimulationStatus)| {
+        let side = |(source, status)| {
+            let mut r = run(&data(&[0.0; 4], &[1.0; 4]));
+            (r.final_source, r.status) = (source, status);
+            r
+        };
+        compare((&setup, &side(a)), (&setup, &side(b))).note
+    };
+    let varies = "any difference shows how much results vary";
+    assert_eq!(
+        note((Poll, Completed), (Poll, Completed)),
+        "The setups are the same, so any difference shows how much results vary between runs."
+    );
+    let runs = [
+        (Poll, Completed),
+        (Poll, Cancelled),
+        (LastRound, Failed),
+        (Baseline, Cancelled),
+        (Baseline, Completed),
+    ];
+    let name = |source| match source {
+        Poll => "its final poll",
+        LastRound => "the last round of discussion",
+        Baseline => "the first answers",
+    };
+    for a in runs {
+        for b in runs {
+            let text = note(a, b);
+            let both_final = a == (Poll, Completed) && b == (Poll, Completed);
+            assert_eq!(text.contains(varies), both_final, "{text}");
+            let named = a.0 != b.0 || a.0 != Poll;
+            assert_eq!(text.contains("numbers come from"), named, "{text}");
+            if named {
+                assert!(
+                    text.contains(name(a.0)) && text.contains(name(b.0)),
+                    "{text}"
+                );
+            }
+            if a.0 != b.0 {
+                let (first, second) = text.split_once("the second run's from").unwrap();
+                assert!(
+                    first.contains(name(a.0)) && second.contains(name(b.0)),
+                    "{text}"
+                );
+            }
+            let incomplete = a.1 != Completed || b.1 != Completed;
+            assert_eq!(
+                text.contains("not completed") || text.contains("Neither run was"),
+                incomplete,
+                "{text}"
+            );
+        }
+    }
+    // A factor is no explanation when the sides were measured at different points.
+    let mut other = setup.clone();
+    other.config.factors = vec![crate::model::Factor {
+        name: "Price".into(),
+        value: "5".into(),
+        ..Default::default()
+    }];
+    let polled = run(&data(&[0.0; 4], &[1.0; 4]));
+    let first = run(&data(&[0.0; 4], &[]));
+    let text = compare((&setup, &polled), (&other, &first)).note;
+    assert!(text.contains("measured at different points"), "{text}");
 }
 
 #[test]
@@ -636,6 +835,7 @@ fn reliability_warns_about_weak_runs() {
             round: None,
             agent_id: None,
             message: "x".into(),
+            remote_text: None,
         };
         30
     ];

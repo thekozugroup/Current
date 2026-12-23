@@ -155,8 +155,9 @@ impl SecretStore {
         work: impl FnOnce(ProviderSecrets) -> Result<(ProviderSecrets, T), ApiError>,
         commit: impl FnOnce(&T) -> Result<(), ApiError>,
     ) -> Result<T, ApiError> {
-        let _guard = self.guard();
+        // Waiting for another program comes first, so readers in this one are not held up.
         let _lock = FolderLock::acquire(self.path.parent().unwrap_or(Path::new(".")))?;
+        let _guard = self.guard();
         let before = self
             .read()?
             .providers

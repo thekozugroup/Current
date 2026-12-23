@@ -9,7 +9,6 @@ use crate::{
         CallError, Run, STEADY, Stop,
         prompts::{Prompt, QUOTED},
     },
-    error::ApiError,
     model::{OpenAnswer, OutcomeKind, Phase, Post, Theme},
     util::{Rng, clip, new_id, one_line, quoted},
 };
@@ -75,9 +74,7 @@ pub(crate) async fn run(run: &Run, proposition: &str) -> Result<(), Stop> {
 pub(super) fn note(run: &Run, phase: Phase, what: &str, error: CallError) -> Result<(), Stop> {
     match error {
         CallError::Stopped => Err(Stop::Cancelled),
-        CallError::Failed(message) => run
-            .note(phase, format!("{what} {message}"))
-            .map_err(|e: ApiError| Stop::Failed(e.message)),
+        CallError::Failed(failure) => run.note(phase, failure.after(what)).map_err(Stop::from),
     }
 }
 

@@ -93,9 +93,16 @@ fn digest(proposition: &str, r: &Results) -> String {
     }
     let _ = writeln!(
         text,
-        "Mood: {} ({:.2} on a scale from -1 to 1). Agreement: {}. Two camps: {}.",
-        r.sentiment.label.to_lowercase(),
-        r.sentiment.mean,
+        "Mood: {}. Agreement: {}. Two camps: {}.",
+        match (&r.sentiment.label, r.sentiment.mean) {
+            (Some(label), Some(mean)) => {
+                format!(
+                    "{} ({mean:.2} on a scale from -1 to 1)",
+                    label.to_lowercase()
+                )
+            }
+            _ => "unknown".to_owned(),
+        },
         r.consensus.label.to_lowercase(),
         r.polarization.label.to_lowercase()
     );
@@ -168,19 +175,24 @@ fn digest(proposition: &str, r: &Results) -> String {
     for segment in &r.segments {
         let _ = writeln!(
             text,
-            "Group {}: {} support it, mood {:.2}.",
+            "Group {}: {} support it, mood {}.",
             quoted(&segment.name, 200),
             of(&segment.bands.support),
-            segment.sentiment
+            segment
+                .sentiment
+                .map_or_else(|| "unknown".to_owned(), |mood| format!("{mood:.2}"))
         );
     }
     for theme in &r.themes.items {
         let _ = writeln!(
             text,
-            "Topic {}: raised by {} writers, who lean {:+.2}. {}",
+            "Topic {}: raised by {} writers{}. {}",
             quoted(&theme.title, 100),
             of(&theme.authors),
-            theme.lean,
+            theme
+                .lean
+                .map(|lean| format!(", who lean {lean:+.2}"))
+                .unwrap_or_default(),
             quoted(&theme.summary, 400)
         );
     }

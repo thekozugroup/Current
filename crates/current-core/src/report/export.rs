@@ -35,6 +35,11 @@ fn interval(share: &Share) -> String {
     format!("{} to {}", percent(share.low), percent(share.high))
 }
 
+/// A mean with two decimals, or words when there is nothing to average.
+fn mean(value: Option<f64>) -> String {
+    value.map_or_else(|| "no data".to_owned(), |value| format!("{value:.2}"))
+}
+
 /// Text that is safe inside a table cell.
 fn cell(text: &str) -> String {
     one_line(text).replace('|', "\\|")
@@ -97,8 +102,11 @@ pub(crate) fn markdown(simulation: &Simulation, results: &Results) -> String {
     );
     let _ = writeln!(
         out,
-        "| Sentiment | {} ({:.2}) | |",
-        results.sentiment.label, results.sentiment.mean
+        "| Sentiment | {} | |",
+        match &results.sentiment.label {
+            Some(label) => format!("{label} ({})", mean(results.sentiment.mean)),
+            None => mean(None),
+        }
     );
     let _ = writeln!(
         out,
@@ -155,11 +163,14 @@ pub(crate) fn markdown(simulation: &Simulation, results: &Results) -> String {
         for theme in &results.themes.items {
             let _ = writeln!(
                 out,
-                "### {}\n\n{} Raised by {} writers. Their mean stance is {:+.2}.\n",
+                "### {}\n\n{} Raised by {} writers.{}\n",
                 theme.title,
                 theme.summary,
                 of(&theme.authors),
-                theme.lean
+                theme
+                    .lean
+                    .map(|lean| format!(" Their mean stance is {lean:+.2}."))
+                    .unwrap_or_default()
             );
             for item in &theme.quotes {
                 quote(&mut out, item);
@@ -175,7 +186,7 @@ pub(crate) fn markdown(simulation: &Simulation, results: &Results) -> String {
             let support = &segment.bands.support;
             let _ = writeln!(
                 out,
-                "| {} | {} | {} | {:.2} | {} |",
+                "| {} | {} | {} | {} | {} |",
                 cell(&segment.name),
                 segment.size,
                 if segment.counts_only {
@@ -183,7 +194,7 @@ pub(crate) fn markdown(simulation: &Simulation, results: &Results) -> String {
                 } else {
                     of(support)
                 },
-                segment.sentiment,
+                mean(segment.sentiment),
                 segment
                     .top_decision
                     .as_ref()
@@ -205,14 +216,21 @@ pub(crate) fn markdown(simulation: &Simulation, results: &Results) -> String {
     }
 
     let reliability = &results.reliability;
+    let usage = &reliability.usage;
+    let failed = match usage.steps {
+        // From before steps were counted.
+        0 => format!("{} steps failed", usage.failed_calls),
+        steps => format!("{} of {steps} steps failed", usage.failed_calls),
+    };
     let _ = writeln!(
         out,
-        "## Reliability\n\n- {} of {} people answered\n- {} model calls, {} failed\n- Mean confidence {}",
+        "## Reliability\n\n- {} of {} people answered\n- {} model calls, {failed}\n- Mean confidence {}",
         reliability.answered,
         reliability.planned,
-        reliability.usage.calls,
-        reliability.usage.failed_calls,
-        percent(reliability.mean_confidence)
+        usage.calls,
+        reliability
+            .mean_confidence
+            .map_or_else(|| mean(None), percent)
     );
     for warning in &reliability.warnings {
         let _ = writeln!(out, "- {}", warning.message);

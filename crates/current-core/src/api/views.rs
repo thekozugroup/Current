@@ -19,12 +19,14 @@ pub(crate) fn summary(simulation: Simulation) -> SimulationSummary {
         id: simulation.id,
         space_id: simulation.space_id,
         name: simulation.name,
+        revision: simulation.revision,
         status: simulation.status,
         question: simulation.config.question,
         progress: simulation.progress,
         rounds: simulation.config.rounds,
         population_size: simulation.config.population.size,
         error: simulation.error,
+        remote_text: simulation.remote_text,
         headline: simulation.headline,
         sample: simulation.sample,
         created_at: simulation.created_at,
@@ -42,6 +44,7 @@ pub(crate) fn run_state(simulation: Simulation) -> RunState {
         usage: simulation.usage,
         headline: simulation.headline,
         error: simulation.error,
+        remote_text: simulation.remote_text,
     }
 }
 

@@ -222,9 +222,10 @@ async fn a_dead_endpoint_fails_the_run_with_a_reason() {
     assert_eq!(state["status"], "failed");
     let error = state["error"].as_str().unwrap();
     assert!(
-        error.contains("server error (500)") && error.contains("The model crashed"),
+        error.contains("server error (500)") && !error.contains("crashed"),
         "{error}"
     );
+    assert_eq!(state["remoteText"], "The model crashed");
     assert_eq!(
         lab.call("simulations/results", json!({"id": id})).await,
         Value::Null

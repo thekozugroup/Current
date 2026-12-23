@@ -298,9 +298,9 @@ pub(crate) struct Support {
 #[derive(Debug, Serialize)]
 pub(crate) struct Sentiment {
     /// -1 to 1.
-    pub mean: f64,
-    pub baseline_mean: f64,
-    pub label: String,
+    pub mean: Option<f64>,
+    pub baseline_mean: Option<f64>,
+    pub label: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -371,7 +371,7 @@ pub(crate) struct Theme {
     /// Share of the people who wrote.
     pub share: f64,
     /// Mean stance of those authors, -1 to 1.
-    pub lean: f64,
+    pub lean: Option<f64>,
     pub quote: Option<Quote>,
 }
 
@@ -381,7 +381,7 @@ pub(crate) struct SegmentResult {
     pub size: u32,
     pub support: Share,
     pub support_change: Option<f64>,
-    pub sentiment: f64,
+    pub sentiment: Option<f64>,
     pub top_decision: Option<String>,
     /// Too few people for percentages to mean much.
     pub counts_only: bool,

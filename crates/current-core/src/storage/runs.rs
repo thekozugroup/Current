@@ -5,7 +5,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use super::{STALE_AFTER_SECS, Store, found, from_json, from_word, json, word};
 use crate::{
-    error::ApiError,
+    error::{ApiError, ErrorCode, Failure},
     metrics::Headline,
     model::{
         Action, Agent, AgentState, Emotion, Follow, Issue, OpenAnswer, Phase, Post, Progress,
@@ -52,7 +52,16 @@ pub(crate) struct StepRecord {
 pub(crate) struct RunStart<'a> {
     pub id: &'a str,
     pub token: &'a str,
+    /// The stored setup, as it was when it was checked.
     pub config: &'a SimulationConfig,
+    /// The seed to run with.
+    pub seed: u32,
+    /// The revision the caller wants to run, if it says.
+    pub revision: Option<u32>,
+    /// Model calls this setup is planned to take, and cannot pass.
+    pub calls: (u32, u32),
+    /// Most calls the caller allows.
+    pub max_calls: Option<u32>,
     pub provider_name: &'a str,
     pub model: &'a str,
 }
@@ -76,27 +85,47 @@ pub(crate) enum Pulse {
 }
 
 impl Store {
-    /// Moves a simulation to `running` and clears whatever an earlier run left.
+    /// Moves a simulation to `running` and clears whatever an earlier run left. The setup
+    /// has to be the one that was checked: another process may have changed it since. Only
+    /// the seed is written to it.
     pub(crate) fn start_run(&self, start: &RunStart<'_>) -> Result<(), ApiError> {
         self.write(|t| {
-            let status: Option<String> = t
+            let stored: Option<(String, SimulationConfig, u32)> = t
                 .query_row(
-                    "SELECT status FROM simulations WHERE id = ?1",
+                    "SELECT status, config, revision FROM simulations WHERE id = ?1",
                     [start.id],
-                    |row| row.get(0),
+                    |row| Ok((row.get(0)?, from_json(row, "config")?, row.get(2)?)),
                 )
                 .optional()?;
-            match status.as_deref() {
-                None => return Err(ApiError::not_found("simulation")),
-                Some("running") => {
+            let (status, config, revision) =
+                stored.ok_or_else(|| ApiError::not_found("simulation"))?;
+            match status.as_str() {
+                "running" => {
                     return Err(ApiError::conflict("This simulation is already running."));
                 }
-                Some("completed") => {
+                "completed" => {
                     return Err(ApiError::conflict(
                         "This simulation is finished. Duplicate it to run it again.",
                     ));
                 }
-                Some(_) => {}
+                _ => {}
+            }
+            super::same_revision(start.revision, revision)?;
+            if config != *start.config {
+                return Err(ApiError::conflict(
+                    "The setup changed while the run was starting, so it did not start. Check the setup and run it again.",
+                ));
+            }
+            let (planned, most) = start.calls;
+            if let Some(limit) = start.max_calls
+                && most > limit
+            {
+                return Err(ApiError::new(
+                    ErrorCode::OverLimit,
+                    format!(
+                        "This run could take up to {most} model calls ({planned} planned), more than the limit of {limit}, so it did not start. Use fewer people or rounds, or raise the limit."
+                    ),
+                ));
             }
             super::clear_run(t, start.id)?;
             let progress = Progress {
@@ -106,14 +135,15 @@ impl Store {
                 ..Progress::default()
             };
             t.execute(
-                "UPDATE simulations SET status = 'running', config = ?2, progress = ?3, usage = ?4,
-                    error = NULL, headline = NULL, report = NULL, proposition = '', brief = '',
+                "UPDATE simulations SET status = 'running', config = json_set(config, '$.seed', ?2),
+                    revision = revision + ?10, progress = ?3, usage = ?4,
+                    error = NULL, remote_text = NULL, headline = NULL, report = NULL, proposition = '', brief = '',
                     provider_name = ?5, model = ?6, run_token = ?7, heartbeat_at = ?8,
                     cancel_requested = 0, started_at = ?9, finished_at = NULL, updated_at = ?9
                  WHERE id = ?1",
                 params![
                     start.id,
-                    json(start.config)?,
+                    start.seed,
                     json(&progress)?,
                     json(&Usage::default())?,
                     start.provider_name,
@@ -121,6 +151,7 @@ impl Store {
                     start.token,
                     Utc::now().timestamp(),
                     now(),
+                    config.seed != Some(start.seed),
                 ],
             )?;
             Ok(())
@@ -360,15 +391,23 @@ impl Writer<'_> {
     pub(crate) fn finish(
         &self,
         status: SimulationStatus,
-        error: Option<&str>,
+        error: Option<&Failure>,
         progress: &Progress,
         usage: &Usage,
     ) -> Result<(), ApiError> {
         self.write(|t| {
             t.execute(
-                "UPDATE simulations SET status = ?2, error = ?3, progress = ?4, usage = ?5,
+                "UPDATE simulations SET status = ?2, error = ?3, remote_text = ?7, progress = ?4, usage = ?5,
                     run_token = NULL, cancel_requested = 0, finished_at = ?6, updated_at = ?6 WHERE id = ?1",
-                params![self.id, status.as_str(), error, json(progress)?, json(usage)?, now()],
+                params![
+                    self.id,
+                    status.as_str(),
+                    error.map(|error| &error.message),
+                    json(progress)?,
+                    json(usage)?,
+                    now(),
+                    error.and_then(|error| error.remote.as_ref())
+                ],
             )?;
             Ok(())
         })
@@ -481,7 +520,7 @@ fn insert_step(t: &Transaction<'_>, id: &str, record: &StepRecord) -> Result<(),
         ])?;
     }
     let mut issue = t.prepare_cached(
-        "INSERT INTO issues (simulation_id, phase, round, agent_id, message) VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO issues (simulation_id, phase, round, agent_id, message, remote_text) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
     )?;
     for item in &record.issues {
         issue.execute(params![
@@ -489,7 +528,8 @@ fn insert_step(t: &Transaction<'_>, id: &str, record: &StepRecord) -> Result<(),
             word(&item.phase)?,
             item.round,
             item.agent_id,
-            item.message
+            item.message,
+            item.remote_text
         ])?;
     }
     Ok(())
@@ -629,6 +669,7 @@ fn load(c: &Connection, id: &str) -> Result<RunData, ApiError> {
                 round: row.get("round")?,
                 agent_id: row.get("agent_id")?,
                 message: row.get("message")?,
+                remote_text: row.get("remote_text")?,
             })
         })?
         .collect::<Result<_, _>>()?;

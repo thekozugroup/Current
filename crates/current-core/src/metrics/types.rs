@@ -47,8 +47,8 @@ pub struct Bands {
     pub neutral: Share,
     /// Stance below -0.2.
     pub oppose: Share,
-    /// Mean stance, -1 to 1.
-    pub mean_stance: f64,
+    /// Mean stance, -1 to 1. Null when there is no one.
+    pub mean_stance: Option<f64>,
 }
 
 /// How the population stands on the proposition.
@@ -76,8 +76,8 @@ pub struct OpinionPoint {
     pub label: String,
     /// Agents by band. Agents who were not active keep their last view.
     pub bands: Bands,
-    /// Mean sentiment, -1 to 1.
-    pub mean_sentiment: f64,
+    /// Mean sentiment, -1 to 1. Null when no one gave a clear one.
+    pub mean_sentiment: Option<f64>,
     /// News that arrived at the start of this round.
     pub events: Vec<String>,
 }
@@ -237,12 +237,13 @@ pub struct EmotionShare {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Sentiment {
-    /// Final mean, -1 to 1.
-    pub mean: f64,
-    /// First mean.
-    pub baseline_mean: f64,
-    /// `Very negative`, `Negative`, `Mixed`, `Positive` or `Very positive`.
-    pub label: String,
+    /// Final mean, -1 to 1. Null when no one gave a clear answer.
+    pub mean: Option<f64>,
+    /// First mean. Null when no one gave a clear answer.
+    pub baseline_mean: Option<f64>,
+    /// `Very negative`, `Negative`, `Mixed`, `Positive` or `Very positive`. Null without a
+    /// mean.
+    pub label: Option<String>,
     /// All eight emotions, from most positive to most negative.
     pub emotions: Vec<EmotionShare>,
 }
@@ -302,10 +303,12 @@ pub struct ThemeResult {
     pub authors: Share,
     /// Number of posts.
     pub posts: u32,
-    /// Mean stance of those authors. Shows whether it is a reason for or against.
-    pub lean: f64,
-    /// Mean sentiment of its posts, from the authors' mood when they wrote.
-    pub sentiment: f64,
+    /// Mean stance of those authors. Shows whether it is a reason for or against. Null
+    /// when none of them has a final view.
+    pub lean: Option<f64>,
+    /// Mean sentiment of its posts, from the authors' mood when they wrote. Null when none
+    /// of them gave a clear one.
+    pub sentiment: Option<f64>,
     /// Up to three posts, from different people.
     pub quotes: Vec<Quote>,
 }
@@ -346,8 +349,8 @@ pub struct SegmentResult {
     pub bands: Bands,
     /// Change in support. Null without a discussion.
     pub support_change: Option<f64>,
-    /// Final mean sentiment.
-    pub sentiment: f64,
+    /// Final mean sentiment. Null when no one gave a clear answer.
+    pub sentiment: Option<f64>,
     /// Most chosen option of the first `choice` outcome.
     pub top_decision: Option<TopDecision>,
     /// Fewer than 10 people: show counts, not percentages.
@@ -484,10 +487,15 @@ pub struct Reliability {
     pub answered: u32,
     /// `answered / planned`.
     pub coverage: f64,
-    /// `failed / (replies + failed)`, counting model calls.
+    /// Steps that failed after every retry, among all steps tried. A step is one answer of
+    /// one person, one batch of personas and so on, however many calls it took.
     pub failed_call_rate: f64,
-    /// Mean confidence in the final answers that state one, 0 to 1.
-    pub mean_confidence: f64,
+    /// People whose answer failed in the poll that gives the result, among those asked: the
+    /// final poll, or the first answers without a discussion. Null when that poll was not
+    /// taken.
+    pub failed_poll_rate: Option<f64>,
+    /// Mean confidence in the final answers that state one, 0 to 1. Null when none does.
+    pub mean_confidence: Option<f64>,
     /// Spread of the first answers (standard deviation of stance, 0 to 1).
     pub baseline_spread: f64,
     /// Share of posts that nearly repeat an earlier one.
@@ -557,10 +565,10 @@ pub struct Headline {
     pub support: Share,
     /// Change since the first answers. Null without a discussion.
     pub support_change: Option<f64>,
-    /// Mean sentiment.
-    pub sentiment: f64,
-    /// Sentiment in words.
-    pub sentiment_label: String,
+    /// Mean sentiment. Null when no one gave a clear answer.
+    pub sentiment: Option<f64>,
+    /// Sentiment in words. Null without a mean.
+    pub sentiment_label: Option<String>,
     /// Most chosen option of the first `choice` outcome.
     pub top_decision: Option<TopDecision>,
     /// The report's headline, once written.

@@ -8,16 +8,18 @@ use crate::util::round_to;
 /// 97.5th percentile of the normal distribution, for 95% intervals.
 pub(super) const Z: f64 = 1.959_964;
 
-/// Mean, or 0 for no values.
-pub(super) fn mean(values: impl Iterator<Item = f64>) -> f64 {
+/// Mean. `None` for no values, which is not the same as a mean of 0.
+pub(super) fn mean(values: impl Iterator<Item = f64>) -> Option<f64> {
     let (sum, n) = values.fold((0.0, 0u32), |(sum, n), value| (sum + value, n + 1));
-    if n == 0 { 0.0 } else { sum / f64::from(n) }
+    (n > 0).then(|| sum / f64::from(n))
 }
 
 /// Population standard deviation, or 0 for no values.
 pub(super) fn stdev(values: impl Iterator<Item = f64> + Clone) -> f64 {
-    let average = mean(values.clone());
-    mean(values.map(|value| (value - average).powi(2))).sqrt()
+    let Some(average) = mean(values.clone()) else {
+        return 0.0;
+    };
+    mean(values.map(|value| (value - average).powi(2))).map_or(0.0, f64::sqrt)
 }
 
 pub(super) fn median(values: &[f64]) -> Option<f64> {

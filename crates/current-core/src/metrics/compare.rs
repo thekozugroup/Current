@@ -8,7 +8,7 @@ use super::{
     },
 };
 use crate::{
-    model::{Factor, Outcome, Simulation},
+    model::{Factor, Outcome, Simulation, SimulationStatus},
     util::{one_line, round_to},
 };
 
@@ -58,30 +58,47 @@ pub fn compare(a: (&Simulation, &Results), b: (&Simulation, &Results)) -> Compar
                 })
             })
             .collect();
+    let (mine, theirs) = (a.1, b.1);
+    let polled = [mine, theirs].map(|results| results.final_source == FinalSource::Poll);
+    let finished = [mine, theirs].map(|results| results.status == SimulationStatus::Completed);
     let mut note = if !other_differences.is_empty() {
         "The setups differ in more than their factors, so the difference cannot be put down to the factors alone."
     } else if factors.is_empty() {
-        "The setups are the same, so any difference shows how much results vary between runs."
+        if polled == [true, true] && finished == [true, true] {
+            "The setups are the same, so any difference shows how much results vary between runs."
+        } else {
+            "The setups are the same, but these are not the final polls of two completed runs, so the difference does not show how much results vary between runs."
+        }
     } else if factors.len() > 1 {
         "Several factors differ. Change one at a time to see what each does."
+    } else if mine.final_source != theirs.final_source {
+        "One factor differs, but the two sides were measured at different points, so the difference cannot be put down to it."
     } else if support.clear {
         "One factor differs, and the difference in support is larger than chance alone would explain."
     } else {
         "One factor differs, and the difference in support is small enough to be chance."
     }
     .to_owned();
-    let unpolled = |results: &Results| results.final_source == FinalSource::LastRound;
-    match (unpolled(a.1), unpolled(b.1)) {
-        (false, false) => {}
-        (true, true) => note.push_str(
-            " Neither run has a final poll, so the numbers come from the last round of discussion.",
-        ),
-        (first, _) => {
-            note.push_str(if first { " The first" } else { " The second" });
-            note.push_str(
-                " run has no final poll, so its numbers come from the last round of discussion.",
-            );
-        }
+    if mine.final_source != theirs.final_source {
+        note.push_str(&format!(
+            " The first run's numbers come from {}, the second run's from {}.",
+            measured(mine),
+            measured(theirs)
+        ));
+    } else if polled != [true, true] {
+        note.push_str(&format!(
+            " Both runs' numbers come from {}.",
+            measured(mine)
+        ));
+    }
+    match finished {
+        [true, true] => {}
+        [false, false] => note.push_str(" Neither run was completed."),
+        [first, _] => note.push_str(if first {
+            " The second run was not completed."
+        } else {
+            " The first run was not completed."
+        }),
     }
     Comparison {
         a: a.0.id.clone(),
@@ -95,6 +112,15 @@ pub fn compare(a: (&Simulation, &Results), b: (&Simulation, &Results)) -> Compar
         support,
         decisions,
         note,
+    }
+}
+
+/// What the final numbers of a run are.
+fn measured(results: &Results) -> &'static str {
+    match results.final_source {
+        FinalSource::Poll => "its final poll",
+        FinalSource::LastRound => "the last round of discussion",
+        FinalSource::Baseline => "the first answers",
     }
 }
 
@@ -217,7 +243,7 @@ fn other_differences(a: &Simulation, b: &Simulation) -> Vec<String> {
         ("Temperature", x.temperature == y.temperature),
         ("Stability check", x.stability_check == y.stability_check),
         (
-            "Provider",
+            "Endpoint",
             x.provider_id == y.provider_id && a.provider_name == b.provider_name,
         ),
         ("Model", model(a) == model(b)),
@@ -374,8 +400,8 @@ mod tests {
             ("Stability check", |s| {
                 s.config.stability_check = !s.config.stability_check
             }),
-            ("Provider", |s| s.config.provider_id = Some("other".into())),
-            ("Provider", |s| s.provider_name = Some("Other".into())),
+            ("Endpoint", |s| s.config.provider_id = Some("other".into())),
+            ("Endpoint", |s| s.provider_name = Some("Other".into())),
             ("Model", |s| s.model = Some("n".into())),
             ("Model", |s| s.model = None),
             ("Statement", |s| s.proposition.clear()),

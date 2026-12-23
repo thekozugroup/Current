@@ -19,29 +19,36 @@ use futures_util::future::BoxFuture;
 use crate::{
     model::{ProviderKind, Usage},
     secrets::Secret,
+    util::clip,
 };
 
 pub(crate) use http::is_loopback;
 pub use presets::{ProviderPreset, presets};
 
-/// Why a call to an endpoint failed. Messages are safe to show: secrets are removed.
+/// Longest piece of an endpoint's own text to pass on.
+pub(crate) const MAX_REMOTE: usize = 300;
+
+/// Why a call to an endpoint failed. The message holds only Current's own words;
+/// [`ProviderError::remote_text`] has the endpoint's. Secrets are removed from both.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum ProviderError {
     /// 401 or 403.
-    #[error("The endpoint rejected the API key ({status}). Check the key in Settings. {detail}")]
+    #[error("The endpoint rejected the API key ({status}). Check the key in Settings.")]
     Auth {
         /// HTTP status.
         status: u16,
         /// The endpoint's own words.
-        detail: String,
+        remote: String,
     },
     /// 404: wrong URL or unknown model.
     #[error(
-        "The endpoint did not find the URL or the model. Check the base URL and model name. {detail}"
+        "The endpoint did not find the URL or the model. Check the base URL and model name.{hint}"
     )]
     NotFound {
+        /// Advice that fits this URL, after a space. Empty when there is none.
+        hint: String,
         /// The endpoint's own words.
-        detail: String,
+        remote: String,
     },
     /// A 3xx. Following it could hand the credentials to another host.
     #[error(
@@ -52,42 +59,40 @@ pub enum ProviderError {
         target: String,
     },
     /// The endpoint answered with success and an error message inside.
-    #[error("The endpoint reported an error. {detail}")]
+    #[error("The endpoint reported an error.")]
     Reported {
         /// The endpoint's own words.
-        detail: String,
+        remote: String,
     },
     /// 429 after every retry.
-    #[error(
-        "The endpoint is limiting requests. Lower the concurrency or try again later. {detail}"
-    )]
+    #[error("The endpoint is limiting requests. Lower the concurrency or try again later.")]
     RateLimited {
         /// The endpoint's own words.
-        detail: String,
+        remote: String,
     },
     /// 402, or a 429 that waiting will not fix.
     #[error(
-        "The account behind this endpoint has no credit left. Add credit with the provider, then run again. {detail}"
+        "The account behind this endpoint has no credit left. Add credit to it, then run again."
     )]
     Quota {
         /// The endpoint's own words.
-        detail: String,
+        remote: String,
     },
     /// Any other 4xx.
-    #[error("The endpoint did not accept the request ({status}). {detail}")]
+    #[error("The endpoint did not accept the request ({status}).")]
     Rejected {
         /// HTTP status.
         status: u16,
         /// The endpoint's own words.
-        detail: String,
+        remote: String,
     },
     /// 5xx after every retry.
-    #[error("The endpoint had a server error ({status}). Try again in a moment. {detail}")]
+    #[error("The endpoint had a server error ({status}). Try again in a moment.")]
     Server {
         /// HTTP status.
         status: u16,
         /// The endpoint's own words.
-        detail: String,
+        remote: String,
     },
     /// No reply in time, after every retry.
     #[error(
@@ -105,11 +110,19 @@ pub enum ProviderError {
         /// Short reason.
         detail: String,
     },
+    /// 403 with a web page: something between Current and the endpoint answered.
+    #[error(
+        "Something answered with a web page instead of an API reply ({status}). A firewall, a proxy or a sign-in page may be in the way."
+    )]
+    Blocked {
+        /// HTTP status.
+        status: u16,
+    },
     /// The model declined to answer.
-    #[error("The model declined to answer. {detail}")]
+    #[error("The model declined to answer.")]
     Refused {
         /// Reason given, if any.
-        detail: String,
+        remote: String,
     },
     /// A reply that is not what the protocol promises.
     #[error("The endpoint sent a reply Current could not read. {detail}")]
@@ -133,6 +146,27 @@ impl ProviderError {
                 | Self::Quota { .. }
                 | Self::Setup(_)
         )
+    }
+
+    /// What the endpoint itself said, if anything. Not part of the message: a stranger may
+    /// have written it.
+    pub fn remote_text(&self) -> Option<String> {
+        match self {
+            Self::Auth { remote, .. }
+            | Self::NotFound { remote, .. }
+            | Self::Reported { remote }
+            | Self::RateLimited { remote }
+            | Self::Quota { remote }
+            | Self::Rejected { remote, .. }
+            | Self::Server { remote, .. }
+            | Self::Refused { remote } => (!remote.is_empty()).then(|| clip(remote, MAX_REMOTE)),
+            Self::Redirected { .. }
+            | Self::Timeout { .. }
+            | Self::Unreachable { .. }
+            | Self::Blocked { .. }
+            | Self::BadReply { .. }
+            | Self::Setup(_) => None,
+        }
     }
 }
 

@@ -39,14 +39,14 @@ maps each route name to `{ request, response }`.
 | `simulations/update` | `SimulationUpdate` | `Simulation` | Renames, moves or changes the setup of a simulation. New setup for a failed or cancelled one deletes its results and makes it a draft again. |
 | `simulations/duplicate` | `SimulationDuplicate` | `Simulation` | Copies a setup into a new draft, keeping the statement and seed so both can be compared. |
 | `simulations/delete` | `IdRequest` | `Deleted` | Deletes a simulation. Stops it first when it is running. |
-| `simulations/run` | `IdRequest` | `RunState` | Starts a draft, or a failed or cancelled simulation again from the beginning. Returns at once. |
+| `simulations/run` | `RunRequest` | `RunState` | Starts a draft, or a failed or cancelled simulation again from the beginning. Returns at once. |
 | `simulations/cancel` | `IdRequest` | `RunState` | Asks a run to stop. What was collected is kept. The status changes within seconds. |
 | `simulations/progress` | `IdRequest` | `RunState` | Status, progress and cost of a run. Cheap to poll. |
 | `simulations/results` | `IdRequest` | `Results \| null` | Every metric and the written report. Null until the first answers are in. |
 | `simulations/graph` | `IdRequest` | `Graph` | Agents with their position, follow links and the state of everyone at each point of the run. |
 | `simulations/posts` | `PostsRequest` | `PostList` | Posts, filtered by round, author, theme or kind. |
 | `simulations/agent` | `AgentRequest` | `AgentDetail` | One agent with their views over time, posts and connections. |
-| `simulations/estimate` | `EstimateRequest` | `Estimate` | Model calls and tokens a setup will need, head counts per segment, and warnings. |
+| `simulations/estimate` | `EstimateRequest` | `Estimate` | Model calls and tokens a setup will need, head counts per segment, warnings, and what keeps it from running. |
 | `simulations/compare` | `CompareRequest` | `Comparison` | Differences between two simulations, with intervals. |
 | `simulations/export` | `ExportRequest` | `ExportedFile` | A Markdown report or a JSON file, as text for the caller to save. |
 | `population/suggest` | `PopulationSuggest` | `SuggestedPopulation` | Segments that fit a question, suggested by the chosen model. |

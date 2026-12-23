@@ -9,7 +9,7 @@ use crate::{
     metrics::{Bands, Headline},
     model::{
         Action, Agent, AgentState, Emotion, Follow, Post, PostKind, Progress, ProviderKind,
-        Segment, SimulationConfig, SimulationStatus, Stage, Usage,
+        Segment, Simulation, SimulationConfig, SimulationStatus, Space, Stage, Usage,
     },
 };
 
@@ -162,10 +162,13 @@ pub struct ProviderTestResult {
     pub model: String,
     /// Time to the reply.
     pub latency_ms: u32,
-    /// What went wrong. Null when it worked.
+    /// What went wrong, in Current's words. Null when it worked.
     pub error: Option<String>,
-    /// Something to know even when it worked, such as a key that is sent unencrypted.
-    /// Null when there is nothing.
+    /// What the endpoint said about it, in its own words, up to 300 characters. Null when
+    /// it said nothing.
+    pub remote_text: Option<String>,
+    /// Something to know even when it worked, such as a key that is sent unencrypted
+    /// or a stored key that goes to another host than before. Null when there is nothing.
     pub warning: Option<String>,
 }
 
@@ -196,6 +199,8 @@ pub struct SimulationSummary {
     pub space_id: String,
     /// Display name.
     pub name: String,
+    /// Goes up with every change to the name or the setup.
+    pub revision: u32,
     /// Where it is in its life.
     pub status: SimulationStatus,
     /// What it asks.
@@ -208,6 +213,8 @@ pub struct SimulationSummary {
     pub population_size: u32,
     /// Why it failed. Null otherwise.
     pub error: Option<String>,
+    /// What the endpoint said about it, in its own words. Null when it said nothing.
+    pub remote_text: Option<String>,
     /// Key numbers so far.
     pub headline: Option<Headline>,
     /// Whether this is the bundled example.
@@ -243,7 +250,7 @@ pub struct SimulationCreate {
 /// Changes a simulation. Name and space can always change. The setup can change until
 /// the simulation has run to completion. Changing the setup of a failed or cancelled
 /// simulation deletes what that run collected and makes it a draft again.
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields = nullable)]
 pub struct SimulationUpdate {
@@ -256,6 +263,43 @@ pub struct SimulationUpdate {
     /// Whole new setup. Fields left out go back to their defaults.
     #[ts(as = "Option<ConfigDraft>")]
     pub config: Option<SimulationConfig>,
+    /// The `revision` this change was made for. When the simulation has another one by
+    /// now, the request fails with `conflict` and nothing is written.
+    pub expected_revision: Option<u32>,
+}
+
+/// Starts a run.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
+pub struct RunRequest {
+    /// Simulation id.
+    pub id: String,
+    /// The `revision` to run. When the simulation has another one by now, the request fails
+    /// with `conflict` and nothing starts.
+    pub expected_revision: Option<u32>,
+    /// Most model calls this run may take. Compared with `maxCalls` of the estimate, which
+    /// a run cannot pass, for the setup that would run. Above it, the request fails with
+    /// `over_limit` and nothing starts.
+    pub max_calls: Option<u32>,
+}
+
+/// A simulation, and whether the request created it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SimulationMade {
+    /// The new simulation, or the one that already had the external key.
+    pub simulation: Simulation,
+    /// False when it was there already.
+    pub created: bool,
+}
+
+/// A space, and whether the request created it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpaceFound {
+    /// The space.
+    pub space: Space,
+    /// False when it was there already.
+    pub created: bool,
 }
 
 /// Copies a setup into a new draft.
@@ -287,19 +331,21 @@ pub struct RunState {
     pub headline: Option<Headline>,
     /// Why it failed. Null otherwise.
     pub error: Option<String>,
+    /// What the endpoint said about it, in its own words. Null when it said nothing.
+    pub remote_text: Option<String>,
 }
 
-/// Setup to estimate.
+/// Setup to estimate: a saved simulation, a setup, or changes to a saved one.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields = nullable)]
 pub struct EstimateRequest {
-    /// Simulation the setup belongs to, if it is saved. Adds a warning when the user's
-    /// statement mentions a factor value that changed since it was written.
+    /// Simulation the setup belongs to, if it is saved. Adds a warning when the question or
+    /// a factor value changed since the user's statement was written.
     pub id: Option<String>,
-    /// Setup. It does not have to be complete.
-    #[ts(as = "ConfigDraft")]
-    pub config: SimulationConfig,
+    /// Setup. It does not have to be complete. Without it, the setup saved under `id` counts.
+    #[ts(as = "Option<ConfigDraft>")]
+    pub config: Option<SimulationConfig>,
 }
 
 /// An agent's view in a graph frame.

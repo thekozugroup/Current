@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     api::{types::*, validate, views},
     engine::{self, Estimate, Live, Run, prompts},
-    error::{ApiError, ErrorCode},
+    error::{ApiError, ErrorCode, FieldError},
     layout,
     metrics::{self, Comparison, Results},
     model::{
@@ -28,7 +28,7 @@ use crate::{
     sample,
     secrets::{HIDDEN, ProviderSecrets, Secret, SecretStore},
     statement::{self, Origin},
-    storage::{RunData, RunStart, Store},
+    storage::{RunData, RunStart, Store, same_revision},
     util::{clip, new_id, now, one_line, round_to},
 };
 
@@ -74,6 +74,15 @@ pub struct Core {
     /// Graph positions of the runs looked at last, by simulation id.
     layouts: Mutex<Vec<(String, Layout)>>,
 }
+
+/// What a run needs besides its setup.
+struct Prepared {
+    client: Arc<dyn ModelClient>,
+    provider_name: String,
+    model: String,
+}
+
+const NO_MODEL: &str = "Choose a model, or set a default model for the endpoint.";
 
 /// Graph positions, and the first agent of the run they belong to: a simulation that ran
 /// again has other people.
@@ -195,8 +204,21 @@ impl Core {
         let name = validate::name(&request.name, "name", 80)?;
         let id = new_id();
         let description = request.description.unwrap_or_default();
+        check_description(&description)?;
         self.store.insert_space(&id, &name, description.trim())?;
         self.store.space(&id)
+    }
+
+    /// The space with exactly this name, created when there is none. Two callers at the same
+    /// time, also in two processes, get the same space. Names are not unique: when several
+    /// spaces have this one, the call fails with `conflict`.
+    pub fn find_or_create_space(&self, name: &str) -> Result<SpaceFound, ApiError> {
+        let name = validate::name(name, "name", 80)?;
+        let (id, created) = self.store.find_or_insert_space(&new_id(), &name)?;
+        Ok(SpaceFound {
+            space: self.store.space(&id)?,
+            created,
+        })
     }
 
     /// Renames a space or changes its notes.
@@ -205,6 +227,7 @@ impl Core {
             .name
             .map(|name| validate::name(&name, "name", 80))
             .transpose()?;
+        check_description(request.description.as_deref().unwrap_or_default())?;
         self.store.update_space(
             &request.id,
             name.as_deref(),
@@ -285,18 +308,22 @@ impl Core {
     pub fn update_provider(&self, request: ProviderUpdate) -> Result<Provider, ApiError> {
         let id = request.id;
         // The row is read under the same lock, so two changes at once do not mix.
-        self.secrets.change(
+        let (_, moved) = self.secrets.change(
             &id,
-            |secrets| {
+            |before| {
                 let current = self.store.provider(&id)?;
-                let (mut provider, secrets) = apply(current, secrets, request.changes)?;
+                let old_url = current.base_url.clone();
+                let (mut provider, after) = apply(current, before.clone(), request.changes)?;
                 validate::name(&provider.name, "name", 80)?;
                 provider.updated_at = now();
-                Ok((secrets, provider))
+                let moved = moved_key(&old_url, &provider.base_url, &before, &after);
+                Ok((after, (provider, moved)))
             },
-            |provider| self.store.save_provider(provider),
+            |(provider, _)| self.store.save_provider(provider),
         )?;
-        self.provider(&id)
+        let mut provider = self.provider(&id)?;
+        provider.warning = both(moved, provider.warning);
+        Ok(provider)
     }
 
     /// Deletes a provider and its saved key.
@@ -309,8 +336,16 @@ impl Core {
         Ok(Deleted { id: id.to_owned() })
     }
 
-    /// Resolves a probe to the provider it describes.
-    fn probe(&self, probe: &ProviderProbe) -> Result<(Provider, ProviderSecrets), ApiError> {
+    /// Resolves a probe to the provider it describes, and a warning when the draft would
+    /// send a stored key somewhere else.
+    fn probe(
+        &self,
+        probe: &ProviderProbe,
+    ) -> Result<(Provider, ProviderSecrets, Option<String>), ApiError> {
+        let mut check = validate::Checker::default();
+        let model = probe.model.as_deref().unwrap_or_default();
+        check.limit(model, validate::MODEL, "model", "the model name");
+        check.finish()?;
         let (provider, secrets) = match &probe.id {
             Some(id) => (self.store.provider(id)?, self.secrets.get(id)?),
             None => {
@@ -336,7 +371,11 @@ impl Core {
                 (blank, ProviderSecrets::default())
             }
         };
-        apply(provider, secrets, probe.draft.clone().unwrap_or_default())
+        let (old_url, before) = (provider.base_url.clone(), secrets.clone());
+        let draft = probe.draft.clone().unwrap_or_default();
+        let (provider, after) = apply(provider, secrets, draft)?;
+        let moved = moved_key(&old_url, &provider.base_url, &before, &after);
+        Ok((provider, after, moved))
     }
 
     /// A client for a quick question: one attempt and a short wait.
@@ -355,7 +394,7 @@ impl Core {
         &self,
         request: ProviderProbe,
     ) -> Result<ProviderTestResult, ApiError> {
-        let (provider, secrets) = self.probe(&request)?;
+        let (provider, secrets, moved) = self.probe(&request)?;
         let named = request.model.as_deref().map(str::trim).unwrap_or_default();
         let mut model = [named, provider.default_model.as_str()]
             .into_iter()
@@ -390,23 +429,25 @@ impl Core {
             ok: outcome.is_ok(),
             latency_ms: u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX),
             model,
-            warning: unencrypted(&provider, &secrets),
-            error: outcome
-                .err()
-                .map(|error| error.to_string().trim().to_owned()),
+            warning: both(moved, unencrypted(&provider, &secrets)),
+            remote_text: outcome.as_ref().err().and_then(ProviderError::remote_text),
+            error: outcome.err().map(|error| error.to_string()),
         })
     }
 
     /// Asks an endpoint which models it offers.
     pub async fn list_models(&self, request: ProviderProbe) -> Result<ModelList, ApiError> {
-        let (provider, secrets) = self.probe(&request)?;
+        let (provider, secrets, _) = self.probe(&request)?;
         let client = Self::quick_client(&provider, &secrets)?;
         match client.models().await {
             Ok(models) => Ok(ModelList { models }),
-            Err(ProviderError::NotFound { .. }) => Err(ApiError::new(
-                ErrorCode::Provider,
-                "This endpoint does not list its models. Check the base URL, or type the model name.",
-            )),
+            Err(error @ ProviderError::NotFound { .. }) => Err(ApiError {
+                remote_text: error.remote_text(),
+                ..ApiError::new(
+                    ErrorCode::Provider,
+                    "This endpoint does not list its models. Check the base URL, or type the model name.",
+                )
+            }),
             Err(error) => Err(error.into()),
         }
     }
@@ -441,6 +482,16 @@ impl Core {
     /// Creates a draft. With an external key that is taken, returns the simulation that
     /// has it and creates nothing.
     pub fn create_simulation(&self, request: SimulationCreate) -> Result<Simulation, ApiError> {
+        Ok(self.find_or_create_simulation(request)?.simulation)
+    }
+
+    /// Like [`Core::create_simulation`], and says whether the simulation is new. Of several
+    /// callers with the same external key at the same time, also in other processes, one
+    /// creates it. Without a key it is always new.
+    pub fn find_or_create_simulation(
+        &self,
+        request: SimulationCreate,
+    ) -> Result<SimulationMade, ApiError> {
         let name = validate::name(&request.name, "name", 120)?;
         let key = request.external_key.as_deref().map(str::trim);
         if let Some(key) = key {
@@ -465,17 +516,24 @@ impl Core {
         let Some(key) = key else {
             self.store
                 .insert_simulation(&id, &request.space_id, &name, &config, &origin)?;
-            return self.store.simulation(&id);
+            return Ok(SimulationMade {
+                simulation: self.store.simulation(&id)?,
+                created: true,
+            });
         };
         let place = (id.as_str(), request.space_id.as_str(), name.as_str());
-        let id = self
+        let (id, created) = self
             .store
             .insert_keyed_simulation(key, place, &config, &origin)?;
-        self.simulation(&id)
+        Ok(SimulationMade {
+            simulation: self.simulation(&id)?,
+            created,
+        })
     }
 
     /// Renames, moves or changes the setup of a simulation. A failed or cancelled one
-    /// goes back to a draft without results when its setup changes.
+    /// goes back to a draft without results when its setup changes. With an expected
+    /// revision, nothing is written when somebody else changed it first.
     pub fn update_simulation(&self, request: SimulationUpdate) -> Result<Simulation, ApiError> {
         self.sweep()?;
         let name = request
@@ -495,6 +553,7 @@ impl Core {
             name.as_deref(),
             request.space_id.as_deref(),
             config,
+            request.expected_revision,
         )?;
         self.store.simulation(&request.id)
     }
@@ -538,42 +597,101 @@ impl Core {
         Ok(Deleted { id: id.to_owned() })
     }
 
+    /// Everything `simulations/run` would refuse this setup for, by field. Empty when it
+    /// can run. Asks no endpoint, so a wrong key only shows when the run starts.
+    pub fn check_setup(&self, config: &SimulationConfig) -> Result<Vec<FieldError>, ApiError> {
+        let mut config = config.clone();
+        validate::normalize(&mut config);
+        match self.prepare(&config) {
+            Ok(_) => Ok(Vec::new()),
+            Err(error) if !error.fields.is_empty() => Ok(error.fields),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Checks a tidy setup and connects it to its endpoint, without a request.
+    fn prepare(&self, config: &SimulationConfig) -> Result<Prepared, ApiError> {
+        let mut fields = validate::problems(config, true);
+        let mut problem = |field: &str, message: String| {
+            fields.push(FieldError {
+                field: field.to_owned(),
+                message,
+            });
+        };
+        let mut prepared = None;
+        if let Some(id) = &config.provider_id {
+            match self.store.provider(id) {
+                Ok(provider) => {
+                    let model = if config.model.is_empty() {
+                        provider.default_model.clone()
+                    } else {
+                        config.model.clone()
+                    };
+                    if model.is_empty() {
+                        problem("config.model", NO_MODEL.to_owned());
+                    }
+                    let client = endpoint(&provider, &self.secrets.get(id)?, self.options.retry)
+                        .and_then(providers::connect);
+                    match client {
+                        Ok(client) => {
+                            prepared = Some(Prepared {
+                                client,
+                                provider_name: provider.name,
+                                model,
+                            });
+                        }
+                        Err(error) => problem("config.providerId", error.to_string()),
+                    }
+                }
+                Err(error) if error.code == ErrorCode::NotFound => problem(
+                    "config.providerId",
+                    "The endpoint for this simulation was deleted. Choose another one.".to_owned(),
+                ),
+                Err(error) => return Err(error),
+            }
+        }
+        match prepared {
+            Some(prepared) if fields.is_empty() => Ok(prepared),
+            _ => Err(ApiError::invalid(fields)),
+        }
+    }
+
     /// Starts a run in the background and returns at once.
     pub fn run_simulation(self: &Arc<Self>, id: &str) -> Result<RunState, ApiError> {
-        let simulation = self.simulation(id)?;
-        let mut config = simulation.config;
-        validate::normalize(&mut config);
-        validate::config(&config, true)?;
-        let provider_id = config.provider_id.clone().unwrap_or_default();
-        let provider = self.store.provider(&provider_id).map_err(|error| {
-            if error.code == ErrorCode::NotFound {
-                ApiError::invalid_field(
-                    "config.providerId",
-                    "The provider for this simulation was deleted. Choose another one.",
-                )
-            } else {
-                error
-            }
-        })?;
-        let model = if config.model.is_empty() {
-            provider.default_model.clone()
-        } else {
-            config.model.clone()
-        };
-        if model.is_empty() {
-            return Err(ApiError::invalid_field(
-                "config.model",
-                "Choose a model, or set a default model for the provider.",
-            ));
+        self.start_run(&RunRequest {
+            id: id.to_owned(),
+            ..RunRequest::default()
+        })
+    }
+
+    /// Like [`Core::run_simulation`], and starts nothing when the simulation has another
+    /// revision or its run could take more calls than allowed.
+    pub fn start_run(self: &Arc<Self>, request: &RunRequest) -> Result<RunState, ApiError> {
+        let id = request.id.as_str();
+        let mut simulation = self.simulation(id)?;
+        let mut revision = request.expected_revision;
+        same_revision(revision, simulation.revision)?;
+        let mut tidy = simulation.config.clone();
+        validate::normalize(&mut tidy);
+        let Prepared {
+            client,
+            provider_name,
+            model,
+        } = self.prepare(&tidy)?;
+        if tidy != simulation.config {
+            // Saved before setups were tidied. The run goes by what is stored, so store it
+            // first, unless somebody changed it meanwhile.
+            let known = Some(simulation.revision);
+            self.store
+                .update_simulation(id, None, None, Some(tidy), known)?;
+            simulation = self.store.simulation(id)?;
+            revision = Some(simulation.revision);
         }
+        let mut config = simulation.config.clone();
         let seed = *config
             .seed
             .get_or_insert_with(|| uuid::Uuid::new_v4().as_u128() as u32);
-        let client = providers::connect(endpoint(
-            &provider,
-            &self.secrets.get(&provider_id)?,
-            self.options.retry,
-        )?)?;
+        let estimate = engine::estimate(&config, Vec::new());
         let runtime = runtime()?;
 
         let token = new_id();
@@ -583,8 +701,12 @@ impl Core {
             self.store.start_run(&RunStart {
                 id,
                 token: &token,
-                config: &config,
-                provider_name: &provider.name,
+                config: &simulation.config,
+                seed,
+                revision,
+                calls: (estimate.calls, estimate.max_calls),
+                max_calls: request.max_calls,
+                provider_name: &provider_name,
                 model: &model,
             })?;
             runs.insert(
@@ -713,15 +835,32 @@ impl Core {
         views::agent(&self.store.run_data(id)?, agent_id)
     }
 
-    /// What a setup will cost.
+    /// What a setup will cost, and what keeps it from running. Values out of range fail,
+    /// because their cost means nothing.
     pub fn estimate(&self, mut config: SimulationConfig) -> Result<Estimate, ApiError> {
         validate::normalize(&mut config);
         validate::config(&config, false)?;
-        Ok(engine::estimate(&config))
+        let problems = self
+            .check_setup(&config)
+            .or_else(|error| match error.code {
+                // The cost is known without the keys. A run would stop at this.
+                ErrorCode::Storage => Ok(vec![FieldError {
+                    field: "config.providerId".to_owned(),
+                    message: error.message,
+                }]),
+                _ => Err(error),
+            })?;
+        Ok(engine::estimate(&config, problems))
+    }
+
+    /// [`Core::estimate_for`] with the setup as it is saved.
+    pub fn estimate_saved(&self, id: &str) -> Result<Estimate, ApiError> {
+        self.estimate_for(id, self.store.simulation(id)?.config)
     }
 
     /// Like [`Core::estimate`] for changes to an existing simulation. Also warns when the
-    /// user's own statement states a factor value that is another one now.
+    /// user's own statement was written for another question or states a factor value that is
+    /// another one now.
     pub fn estimate_for(&self, id: &str, config: SimulationConfig) -> Result<Estimate, ApiError> {
         let mut config = config;
         validate::normalize(&mut config);
@@ -729,6 +868,12 @@ impl Core {
         let before = self.store.simulation(id)?.config;
         let origin = self.store.statement_origin(id)?;
         let origin = statement::carry_over(&before, &origin, &mut config);
+        if !config.proposition.is_empty() && origin.asks_something_else(&config.question) {
+            estimate.warnings.push(
+                "Your statement was written for another question. Check that it still fits, or clear it to have a new one written."
+                    .to_owned(),
+            );
+        }
         for factor in origin.outdated(&config.proposition, &config.factors) {
             estimate.warnings.push(format!(
                 "Your statement mentions \"{}\", but \"{}\" has another value now. Change the statement, or clear it to have a new one written.",
@@ -809,6 +954,31 @@ impl Core {
             "count",
             "Choose between 2 and 8 segments.",
         );
+        let text = |text: &Option<String>| text.clone().unwrap_or_default();
+        check.limit(
+            &request.question,
+            validate::QUESTION,
+            "question",
+            "the question",
+        );
+        check.limit(
+            &text(&request.context),
+            validate::BACKGROUND,
+            "context",
+            "the background",
+        );
+        check.limit(
+            &text(&request.audience),
+            validate::AUDIENCE,
+            "audience",
+            "the audience",
+        );
+        check.limit(
+            &text(&request.model),
+            validate::MODEL,
+            "model",
+            "the model name",
+        );
         check.finish()?;
         let provider = self.store.provider(&request.provider_id)?;
         let secrets = self.secrets.get(&provider.id)?;
@@ -817,10 +987,7 @@ impl Core {
             .filter(|model| !model.trim().is_empty())
             .unwrap_or(provider.default_model.clone());
         if model.is_empty() {
-            return Err(ApiError::invalid_field(
-                "model",
-                "Choose a model, or set a default model for the provider.",
-            ));
+            return Err(ApiError::invalid_field("model", NO_MODEL));
         }
         let client = providers::connect(endpoint(&provider, &secrets, self.options.retry)?)?;
         let (system, user) = prompts::suggest_segments(
@@ -840,8 +1007,19 @@ impl Core {
         json::ask(client.as_ref(), chat, &mut Usage::default(), read_segments)
             .await
             .map(|segments| SuggestedPopulation { segments })
-            .map_err(|error| ApiError::new(ErrorCode::Provider, error.to_string()))
+            .map_err(ApiError::from)
     }
+}
+
+fn check_description(description: &str) -> Result<(), ApiError> {
+    let mut check = validate::Checker::default();
+    check.limit(
+        description.trim(),
+        validate::DESCRIPTION,
+        "description",
+        "the description",
+    );
+    check.finish()
 }
 
 fn read_segments(value: &serde_json::Value) -> Result<Vec<Segment>, String> {
@@ -908,6 +1086,87 @@ fn is_placeholder(value: &str) -> bool {
         || between("%", "%").is_some_and(is_name)
 }
 
+/// Two warnings as one text.
+fn both(first: Option<String>, second: Option<String>) -> Option<String> {
+    match (first, second) {
+        (Some(first), Some(second)) => Some(format!("{first} {second}")),
+        (first, second) => first.or(second),
+    }
+}
+
+/// A warning when a key saved for one host goes to another one from now on. Allowed,
+/// because servers do move, but nobody should do it by accident.
+fn moved_key(
+    old_url: &str,
+    new_url: &str,
+    before: &ProviderSecrets,
+    after: &ProviderSecrets,
+) -> Option<String> {
+    let host = |url: &str| {
+        let url = reqwest::Url::parse(url).ok()?;
+        let port = url.port().map(|port| format!(":{port}"));
+        Some(format!("{}{}", url.host_str()?, port.unwrap_or_default()))
+    };
+    let (old, new) = (host(old_url)?, host(new_url)?);
+    let kept = (before.api_key.is_some() && before.api_key == after.api_key)
+        || (before.headers.iter()).any(|(name, value)| after.headers.get(name) == Some(value));
+    (old != new && kept).then(|| {
+        format!(
+            "The stored key will now be sent to {new}. Enter another key if it belongs to {old}."
+        )
+    })
+}
+
+/// Whether a text is a key rather than the name of a variable that holds one.
+fn looks_like_key(text: &str) -> bool {
+    const PREFIXES: [&str; 20] = [
+        "sk",
+        "gsk_",
+        "csk-",
+        "hf_",
+        "r8_",
+        "AIza",
+        "xai",
+        "pk_",
+        "rk_",
+        "ghp_",
+        "gho_",
+        "github_pat_",
+        "glpat-",
+        "nvapi-",
+        "pplx-",
+        "fw_",
+        "tgp_",
+        "AKIA",
+        "eyJ",
+        "ya29.",
+    ];
+    if PREFIXES.iter().any(|prefix| text.starts_with(prefix)) {
+        return true;
+    }
+    let hex = text.chars().filter(|c| *c != '-');
+    if hex.clone().count() >= 32 && hex.clone().all(|c| c.is_ascii_hexdigit()) {
+        return true;
+    }
+    if text.chars().count() < 24 {
+        return false;
+    }
+    // Names are words with a few numbers. A key changes between capitals, small letters and
+    // digits all the time.
+    let longest = text.split(['_', '-', '.']).max_by_key(|part| part.len());
+    let letters: Vec<char> = longest.unwrap_or_default().chars().collect();
+    let class = |c: char| (c.is_ascii_digit(), c.is_ascii_uppercase());
+    let changes = letters
+        .windows(2)
+        .filter(|pair| class(pair[0]) != class(pair[1]))
+        .count();
+    let numbers = letters
+        .chunk_by(|a, b| a.is_ascii_digit() == b.is_ascii_digit())
+        .filter(|run| run[0].is_ascii_digit())
+        .count();
+    letters.len() >= 16 && (numbers >= 3 || changes * 2 >= letters.len())
+}
+
 /// A warning when a key or a secret header goes over the network in the clear. Allowed,
 /// because model servers on a local network rarely have a certificate.
 fn unencrypted(provider: &Provider, secrets: &ProviderSecrets) -> Option<String> {
@@ -961,7 +1220,7 @@ fn endpoint(
                 // earn a confusing answer.
                 None if value == HIDDEN => {
                     return Err(ProviderError::Setup(format!(
-                        "The saved value of the header \"{name}\" is missing. Enter it again in the provider's settings."
+                        "The saved value of the header \"{name}\" is missing. Enter it again in the endpoint's settings."
                     )));
                 }
                 None => Secret::new(value.clone()),
@@ -996,6 +1255,7 @@ fn apply(
     if let Some(url) = draft.base_url {
         provider.base_url = url;
     }
+    check.limit(&provider.base_url, validate::URL, "baseUrl", "the base URL");
     provider.base_url = normalize_base_url(provider.kind, &provider.base_url);
     let url = reqwest::Url::parse(&provider.base_url).ok();
     check.require(
@@ -1024,7 +1284,26 @@ fn apply(
             .map(|model| model.trim().to_owned())
             .filter(|model| !model.is_empty() && seen.insert(model.clone()))
             .collect();
+        check.require(
+            provider.models.len() <= validate::MODELS,
+            "models",
+            "Keep at most 2,000 models.",
+        );
+        for (index, model) in provider.models.iter().enumerate() {
+            check.limit(
+                model,
+                validate::MODEL,
+                format!("models[{index}]"),
+                "the model name",
+            );
+        }
     }
+    check.limit(
+        &provider.default_model,
+        validate::MODEL,
+        "defaultModel",
+        "the model name",
+    );
     // Values from before every header counted as a secret, when they could not move.
     for (name, value) in &mut provider.headers {
         if is_secret_header(name) && value != HIDDEN {
@@ -1035,17 +1314,36 @@ fn apply(
     if let Some(headers) = draft.headers {
         let mut kept = std::mem::take(&mut secrets.headers);
         provider.headers.clear();
+        check.require(
+            headers.len() <= validate::HEADERS,
+            "headers",
+            format!("Use at most {} headers.", validate::HEADERS),
+        );
+        let mut names = std::collections::HashSet::new();
         for (name, value) in headers {
             let name = name.trim().to_owned();
             let value = value.trim();
             if name.is_empty() {
                 continue;
             }
+            let shown = clip(&name, 60);
+            check.limit(&name, validate::HEADER_NAME, "headers", "the header's name");
+            check.limit(
+                value,
+                validate::HEADER_VALUE,
+                "headers",
+                &format!("the value of the header \"{shown}\""),
+            );
+            check.require(
+                names.insert(name.to_lowercase()),
+                "headers",
+                format!("The header \"{shown}\" is there twice. Capitals make no difference in a header's name. Keep one of them."),
+            );
             check.require(
                 reqwest::header::HeaderName::from_bytes(name.as_bytes()).is_ok()
                     && reqwest::header::HeaderValue::from_str(value).is_ok(),
                 "headers",
-                format!("\"{name}\" is not a valid header."),
+                format!("\"{shown}\" is not a valid header."),
             );
             if !is_secret_header(&name) {
                 provider.headers.insert(name, value.to_owned());
@@ -1059,7 +1357,7 @@ fn apply(
             check.require(
                 secret.is_some(),
                 "headers",
-                format!("Enter a value for the header \"{name}\"."),
+                format!("Enter a value for the header \"{shown}\"."),
             );
             if let Some(secret) = secret {
                 secrets.headers.insert(name.clone(), secret);
@@ -1074,15 +1372,28 @@ fn apply(
             "apiKey",
             "The key has characters that cannot be sent. Paste it again.",
         );
+        check.limit(key, validate::HEADER_VALUE, "apiKey", "the key");
         secrets.api_key = (!key.is_empty()).then(|| Secret::new(key));
     }
     if let Some(name) = draft.api_key_env {
         let name = name.trim();
-        check.require(
-            name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'),
-            "apiKeyEnv",
-            "Enter the name of an environment variable, such as OPENAI_API_KEY, not the key itself.",
-        );
+        let is_name = !name.starts_with(|c: char| c.is_ascii_digit())
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        // What was typed is never repeated, because it may be the key.
+        if looks_like_key(name) {
+            check.require(
+                false,
+                "apiKeyEnv",
+                "This looks like a key, not the name of a variable. Enter it in the API key field instead, where it is kept out of the database.",
+            );
+        } else {
+            check.require(
+                is_name,
+                "apiKeyEnv",
+                "Enter the name of an environment variable, such as OPENAI_API_KEY: letters, digits and underscores, not starting with a digit.",
+            );
+            check.limit(name, validate::VARIABLE, "apiKeyEnv", "the variable's name");
+        }
         provider.api_key_env = (!name.is_empty()).then(|| name.to_owned());
     }
     if let Some(secs) = draft.timeout_secs {
@@ -1147,6 +1458,44 @@ mod tests {
             "{KEY}",
         ] {
             assert!(!is_placeholder(value), "{value}");
+        }
+    }
+
+    #[test]
+    fn keys_are_told_from_the_names_of_variables() {
+        for key in [
+            "sk-very-secret",
+            "sk_live_abc",
+            "gsk_4fj29dkfj",
+            "hf_abcdef",
+            "r8_abcdef",
+            "AIzaSyA-123",
+            "xai-abc",
+            "pk_live_1",
+            "AKIAIOSFODNN7EXAMPLE",
+            "ghp_abc",
+            "0123456789abcdef0123456789abcdef",
+            "deadbeefDEADBEEFdeadbeefDEADBEEF",
+            "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+            "Zx81kQ02mVb7LpR4tYw9Nc3J",
+            "a8f3k2m9x4q7z1w6e5r0t8y3",
+            "K7QX2M9PL4VN8RT3WY6ZB1CD",
+            "AbCdEfGhIjKlMnOpQrStUvWx",
+        ] {
+            assert!(looks_like_key(key), "{key}");
+        }
+        for name in [
+            "OPENAI_API_KEY",
+            "OPENAI_API_KEY_2",
+            "AWS_BEDROCK_EU_WEST_1_LONG_LIVED_KEY_2",
+            "MY_COMPANY_INTERNAL_GATEWAY_TOKEN_FOR_MODELS",
+            "MyCompanyOpenAiProductionKey",
+            "my_long_lowercase_variable_name",
+            "SKYNET_KEY",
+            "key",
+            "",
+        ] {
+            assert!(!looks_like_key(name), "{name}");
         }
     }
 

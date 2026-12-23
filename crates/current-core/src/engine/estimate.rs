@@ -8,6 +8,7 @@ use super::{
     prompts::MAX_CONTEXT,
 };
 use crate::{
+    error::FieldError,
     model::{OutcomeKind, SimulationConfig},
     report::themes::CHUNK,
 };
@@ -49,12 +50,22 @@ pub struct SegmentSize {
     pub size: u32,
 }
 
-/// Expected cost of a run. Retries come on top.
+/// Expected cost of a run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Estimate {
-    /// Model calls in total.
+    /// Model calls planned in total: one for each step. Second questions come on top, see
+    /// `secondQuestionCalls`.
     pub calls: u32,
+    /// Most calls that second questions can add. Someone whose answer is missing something
+    /// or is unclear is asked once more, so this is one for each person in each poll, one
+    /// for each person online in a round and one for the brief. 0 in the best case.
+    pub second_question_calls: u32,
+    /// Calls the run cannot pass, whatever the model replies: every step asked twice, all
+    /// personas written twice and everyone online posting in every round. This is the
+    /// figure `maxCalls` of `simulations/run` is compared with. Requests the endpoint
+    /// refuses or never answers are not calls.
+    pub max_calls: u32,
     /// Calls by step.
     pub breakdown: CallBreakdown,
     /// Rough number of tokens sent.
@@ -67,6 +78,10 @@ pub struct Estimate {
     pub segments: Vec<SegmentSize>,
     /// Things to consider before running, such as very small segments.
     pub warnings: Vec<String>,
+    /// Everything `simulations/run` would refuse this setup for. Empty when it can run.
+    pub problems: Vec<FieldError>,
+    /// Whether there are no problems.
+    pub ready: bool,
 }
 
 /// Agents active in a round: everyone when there is news, a fixed share otherwise.
@@ -78,8 +93,8 @@ pub(super) fn active_in_round(config: &SimulationConfig, round: u32, agents: usi
     }
 }
 
-/// Counts the calls a run will make.
-pub fn estimate(config: &SimulationConfig) -> Estimate {
+/// Counts the calls a run will make. `problems` are what keeps the setup from running.
+pub(crate) fn estimate(config: &SimulationConfig, problems: Vec<FieldError>) -> Estimate {
     let n = config.population.size;
     let sizes = segment_sizes(n, &config.population.segments);
     let per = |items: u32, size: usize| items.div_ceil(size as u32);
@@ -111,6 +126,12 @@ pub fn estimate(config: &SimulationConfig) -> Estimate {
         + b.final_poll
         + b.themes
         + b.report;
+    let second_question_calls = b.prepare + b.baseline + b.stability + b.rounds + b.final_poll;
+    // People the first pass left out are written in a second one, themes are made from every
+    // post, and each of these steps can ask twice.
+    let most_steps =
+        calls - b.themes + b.population + 1 + per(n + rounds, CHUNK) + open * per(n, CHUNK);
+    let max_calls = 2 * most_steps;
 
     // Typical sizes of each prompt and reply, plus the parts the user wrote.
     let shared = (config.factors.iter())
@@ -147,18 +168,7 @@ pub fn estimate(config: &SimulationConfig) -> Estimate {
             size: *size,
         })
         .collect();
-    let mut warnings: Vec<String> = segments
-        .iter()
-        .filter(|segment| segment.size < 3)
-        .map(|segment| {
-            format!(
-                "\"{}\" gets {} {}. Results for fewer than 3 people say very little. Raise its share or the population size.",
-                segment.name,
-                segment.size,
-                if segment.size == 1 { "person" } else { "people" }
-            )
-        })
-        .collect();
+    let mut warnings: Vec<String> = small_segments(&segments).into_iter().collect();
     if config.context.chars().count() > MAX_CONTEXT {
         warnings.push(format!(
             "The background is long. Only its first {MAX_CONTEXT} characters are used."
@@ -166,18 +176,54 @@ pub fn estimate(config: &SimulationConfig) -> Estimate {
     }
     Estimate {
         calls,
+        second_question_calls,
+        max_calls,
         prompt_tokens: parts.iter().map(|part| part.0).sum(),
         completion_tokens: parts.iter().map(|part| part.1).sum(),
         active_per_round: active_in_round(config, u32::MAX, n as usize) as u32,
         breakdown,
         segments,
         warnings,
+        ready: problems.is_empty(),
+        problems,
+    }
+}
+
+/// One warning for all segments that are too small to say much.
+fn small_segments(segments: &[SegmentSize]) -> Option<String> {
+    let small: Vec<(usize, &SegmentSize)> = segments
+        .iter()
+        .enumerate()
+        .filter(|(_, segment)| segment.size < 3)
+        .collect();
+    match small.as_slice() {
+        [] => None,
+        [(index, only)] => {
+            let name = if only.name.is_empty() {
+                format!("Segment {}", index + 1)
+            } else {
+                format!("“{}”", only.name)
+            };
+            let people = if only.size == 1 { "person" } else { "people" };
+            Some(format!(
+                "{name} gets {} {people}. Results for fewer than 3 people say very little. Raise its share or the number of people.",
+                only.size
+            ))
+        }
+        several => Some(format!(
+            "{} segments get fewer than 3 people each, which says very little. Add people or use fewer segments.",
+            several.len()
+        )),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn estimate(config: &SimulationConfig) -> Estimate {
+        super::estimate(config, Vec::new())
+    }
     use crate::model::{Event, Outcome, Segment};
 
     #[test]
@@ -224,7 +270,45 @@ mod tests {
             .to_vec();
         let estimate = estimate(&config);
         assert_eq!(estimate.segments[1].size, 1);
-        assert_eq!(estimate.warnings.len(), 1);
-        assert!(estimate.warnings[0].contains("\"Small\" gets 1 person"));
+        let says_little = "Results for fewer than 3 people say very little. Raise its share or the number of people.";
+        assert_eq!(
+            estimate.warnings,
+            [format!("“Small” gets 1 person. {says_little}")]
+        );
+
+        config.population.segments[1].name.clear();
+        config.population.segments[1].share = 10.0;
+        assert_eq!(
+            super::estimate(&config, Vec::new()).warnings,
+            [format!("Segment 2 gets 2 people. {says_little}")]
+        );
+
+        config.population.segments = vec![
+            Segment {
+                share: 1.0,
+                ..Segment::default()
+            };
+            12
+        ];
+        config.population.size = 24;
+        assert_eq!(
+            super::estimate(&config, Vec::new()).warnings,
+            [
+                "12 segments get fewer than 3 people each, which says very little. Add people or use fewer segments."
+            ]
+        );
+    }
+
+    #[test]
+    fn the_most_a_run_can_take_counts_every_second_question() {
+        let config = SimulationConfig {
+            stability_check: true,
+            ..SimulationConfig::default()
+        };
+        let estimate = estimate(&config);
+        // 1 + 24 + 24 + 84 + 24
+        assert_eq!(estimate.second_question_calls, 157);
+        // 2 x (1 + 2 x 3 + 24 + 24 + 84 + 24 + (1 + 3) + 1)
+        assert_eq!(estimate.max_calls, 336);
     }
 }

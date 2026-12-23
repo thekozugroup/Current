@@ -13,8 +13,8 @@ pub use types::*;
 use self::stats::{mean, median, repeated_share, share, stdev};
 use crate::{
     model::{
-        Action, Agent, AgentState, Answer, Band, Emotion, Outcome, OutcomeKind, Post, PostKind,
-        ReactionKind, SimulationStatus, Stage,
+        Action, Agent, AgentState, Answer, Band, Emotion, Outcome, OutcomeKind, Phase, Post,
+        PostKind, ReactionKind, SimulationStatus, Stage,
     },
     storage::RunData,
     util::{clip, round_to},
@@ -212,7 +212,8 @@ pub(crate) fn compute(
             answered: count(views.len()),
             coverage: 0.0,
             failed_call_rate: 0.0,
-            mean_confidence: round_to(mean(views.iter().filter_map(|v| v.state.confidence)), 4),
+            failed_poll_rate: failed_poll_rate(data),
+            mean_confidence: average(views.iter().filter_map(|v| v.state.confidence), 4),
             baseline_spread: round_to(stdev(first.iter().map(|v| v.state.stance)), 4),
             repeated_posts: round_to(
                 repeated_share(data.posts.iter().map(|post| post.content.as_str())),
@@ -264,6 +265,11 @@ pub(crate) fn headline(results: &Results) -> Headline {
     }
 }
 
+/// A mean rounded for showing. `None` when there is nothing to average.
+fn average(values: impl Iterator<Item = f64>, places: i32) -> Option<f64> {
+    mean(values).map(|mean| round_to(mean, places))
+}
+
 fn count(value: usize) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
 }
@@ -280,7 +286,7 @@ fn bands<'a>(states: impl Iterator<Item = &'a AgentState>) -> Bands {
         support: of(Band::Support),
         neutral: of(Band::Neutral),
         oppose: of(Band::Oppose),
-        mean_stance: round_to(mean(stances.iter().copied()), 4),
+        mean_stance: average(stances.iter().copied(), 4),
     }
 }
 
@@ -290,7 +296,7 @@ fn opinion(index: &Index<'_>) -> Vec<OpinionPoint> {
         round,
         label,
         bands: bands(states.iter().copied()),
-        mean_sentiment: round_to(mean(states.iter().filter_map(|s| s.sentiment)), 4),
+        mean_sentiment: average(states.iter().filter_map(|s| s.sentiment), 4),
         events: if stage == Stage::Round {
             index
                 .data
@@ -437,9 +443,7 @@ fn decision(
                     .collect()
             };
             let (now, before) = (values(views), values(first));
-            let average = |values: &[f64]| {
-                (!values.is_empty()).then(|| round_to(mean(values.iter().copied()), 2))
-            };
+            let average = |values: &[f64]| average(values.iter().copied(), 2);
             Decision::Scale {
                 outcome_id,
                 prompt,
@@ -474,10 +478,13 @@ fn decision(
             }
         }
         OutcomeKind::Open => {
-            let stances: HashMap<&str, f64> = views
-                .iter()
-                .map(|view| (view.agent.id.as_str(), view.state.stance))
-                .collect();
+            // Whoever answered an open question also took a position in the same reply.
+            let stance = |agent: &str| {
+                let asked = index.finals.get(agent).copied();
+                asked
+                    .or_else(|| index.at(agent, u32::MAX))
+                    .map_or(0.0, |state| state.stance)
+            };
             let mut groups: Vec<(&str, Vec<Quote>)> = Vec::new();
             let mut ungrouped = Vec::new();
             let mut answered = 0;
@@ -492,10 +499,7 @@ fn decision(
                     text: answer.text.clone(),
                     post_id: None,
                     round: None,
-                    stance: stances
-                        .get(answer.agent_id.as_str())
-                        .copied()
-                        .unwrap_or_default(),
+                    stance: stance(&answer.agent_id),
                 };
                 match answer.group.as_deref() {
                     None => ungrouped.push(quote),
@@ -574,14 +578,13 @@ pub(crate) fn sentiment_label(value: f64) -> &'static str {
 }
 
 fn sentiment(views: &[View<'_>], first: &[View<'_>]) -> Sentiment {
-    let average =
-        |views: &[View<'_>]| round_to(mean(views.iter().filter_map(|v| v.state.sentiment)), 4);
-    let now = average(views);
+    let mood = |views: &[View<'_>]| average(views.iter().filter_map(|v| v.state.sentiment), 4);
+    let now = mood(views);
     let known: Vec<Emotion> = views.iter().filter_map(|v| v.state.emotion).collect();
     Sentiment {
         mean: now,
-        baseline_mean: average(first),
-        label: sentiment_label(now).to_owned(),
+        baseline_mean: mood(first),
+        label: now.map(|mean| sentiment_label(mean).to_owned()),
         emotions: Emotion::ALL
             .into_iter()
             .map(|emotion| EmotionShare {
@@ -627,10 +630,12 @@ fn polarization(bands: &Bands, views: &[View<'_>]) -> Score {
         )
     };
     let (support, oppose) = (bands.support.share, bands.oppose.share);
-    let score = if bands.support.count == 0 || bands.oppose.count == 0 {
-        0.0
-    } else {
-        (2.0 * support * oppose * (camp(Band::Support) - camp(Band::Oppose))).clamp(0.0, 1.0)
+    let score = match (camp(Band::Support), camp(Band::Oppose)) {
+        (Some(for_it), Some(against)) => {
+            (2.0 * support * oppose * (for_it - against)).clamp(0.0, 1.0)
+        }
+        // One camp alone is no split.
+        _ => 0.0,
     };
     let label = match score {
         s if s < 0.1 => "Low",
@@ -671,6 +676,10 @@ fn minds_changed(index: &Index<'_>, views: &[View<'_>]) -> MindsChanged {
             "Discussion had no detectable effect: views changed no more than when the same question was asked twice."
                 .to_owned()
         }
+        (Some(true), Some(noise)) if noise.count == 0 => format!(
+            "Asking the same question twice changed none of {} views, so this change is more than the model varying its answers.",
+            noise.total
+        ),
         (Some(true), Some(noise)) => format!(
             "Asking the same question twice changed {} of {} views, so part of this change is noise.",
             noise.count, noise.total
@@ -718,12 +727,12 @@ fn themes(index: &Index<'_>, views: &[View<'_>]) -> Themes {
                 return None;
             }
             let authors: HashSet<&str> = posts.iter().map(|p| p.agent_id.as_str()).collect();
-            let lean = mean(authors.iter().filter_map(|id| stances.get(id).copied()));
-            let sentiment = mean(posts.iter().filter_map(|post| {
-                index
-                    .at(&post.agent_id, post.round)
-                    .and_then(|state| state.sentiment)
-            }));
+            let lean = average(authors.iter().filter_map(|id| stances.get(id).copied()), 4);
+            let moods = posts.iter().filter_map(|post| {
+                let state = index.at(&post.agent_id, post.round)?;
+                state.sentiment
+            });
+            let sentiment = average(moods, 4);
             let total = posts.len();
             // Most engaged first, then the fuller post, then the earlier one.
             posts.sort_by(|a, b| {
@@ -746,8 +755,8 @@ fn themes(index: &Index<'_>, views: &[View<'_>]) -> Themes {
                 summary: theme.summary.clone(),
                 authors: share(authors.len(), writers.len()),
                 posts: count(total),
-                lean: round_to(lean, 4),
-                sentiment: round_to(sentiment, 4),
+                lean,
+                sentiment,
                 quotes,
             })
         })
@@ -789,7 +798,7 @@ fn segments(
                 bands: now,
                 support_change: (discussed && !members.is_empty())
                     .then(|| round_to(now.support.share - before.support.share, 4)),
-                sentiment: round_to(mean(members.iter().filter_map(|v| v.state.sentiment)), 4),
+                sentiment: average(members.iter().filter_map(|v| v.state.sentiment), 4),
                 top_decision: choice.and_then(|outcome| {
                     let counts = tally(&members, outcome);
                     let top = leader(&counts)?;
@@ -971,6 +980,23 @@ fn ratio(part: u32, whole: u32) -> f64 {
     }
 }
 
+/// Share of people whose answer failed in the poll that gives the result: the final poll,
+/// or the first answers without a discussion. `None` when that poll was not taken.
+fn failed_poll_rate(data: &RunData) -> Option<f64> {
+    let (stage, phase) = if data.config.rounds > 0 {
+        (Stage::Final, Phase::Final)
+    } else {
+        (Stage::Baseline, Phase::Baseline)
+    };
+    let answered = data.states.iter().filter(|s| s.stage == stage).count();
+    let failed = data
+        .issues
+        .iter()
+        .filter(|issue| issue.phase == phase && issue.agent_id.is_some())
+        .count();
+    (answered + failed > 0).then(|| ratio(count(failed), count(answered + failed)))
+}
+
 /// How much was asked, to weigh what went wrong.
 struct Asked {
     /// Answers that came back.
@@ -979,6 +1005,8 @@ struct Asked {
     points: usize,
     /// People who answered the final poll.
     polled: usize,
+    /// Whether the setup has a discussion.
+    discussion: bool,
 }
 
 impl Asked {
@@ -993,6 +1021,7 @@ impl Asked {
             replies: 0,
             points: 0,
             polled: 0,
+            discussion: data.config.rounds > 0,
         };
         for state in &data.states {
             if matches!(state.action, Action::Idle | Action::Failed) {
@@ -1016,24 +1045,27 @@ fn finish_reliability(results: &mut Results, baseline_answers: usize, asked: &As
     let mut warn = |kind, message: String| warnings.push(Warning { kind, message });
     let r = &mut results.reliability;
     r.coverage = ratio(r.answered, r.planned).min(1.0);
-    r.failed_call_rate = ratio(r.usage.failed_calls, r.usage.calls + r.usage.failed_calls);
+    // Runs from before steps were counted have only the replies to go by.
+    let tried = match r.usage.steps {
+        0 => r.usage.calls + r.usage.failed_calls,
+        steps => steps,
+    };
+    r.failed_call_rate = ratio(r.usage.failed_calls, tried);
 
     let over = matches!(
         results.status,
         SimulationStatus::Failed | SimulationStatus::Cancelled
     );
     if over && results.final_source != FinalSource::Poll {
-        let reason = if asked.polled > 0 {
-            "Too few people answered the final poll"
+        const LAST_VIEWS: &str = "so these are the last views collected. Questions that only the final poll asks have no final result.";
+        let message = if asked.polled > 0 {
+            format!("Too few people answered the final poll, {LAST_VIEWS}")
+        } else if asked.discussion {
+            format!("The run ended without a final poll, {LAST_VIEWS}")
         } else {
-            "The run ended without a final poll"
+            "The run ended early. These numbers stand only for the people who answered.".to_owned()
         };
-        warn(
-            WarningKind::Incomplete,
-            format!(
-                "{reason}, so these are the last views collected. Questions that only the final poll asks have no final result."
-            ),
-        );
+        warn(WarningKind::Incomplete, message);
     }
     // Two answers can match the example by chance.
     if r.copied_examples >= 2 && r.copied_examples as usize * 10 >= asked.replies {
@@ -1063,11 +1095,22 @@ fn finish_reliability(results: &mut Results, baseline_answers: usize, asked: &As
             ),
         );
     }
-    if r.failed_call_rate > 0.1 {
+    let failed_in_poll = r.failed_poll_rate.unwrap_or_default();
+    if r.failed_call_rate > 0.1 || failed_in_poll > 0.1 {
+        let poll = if failed_in_poll == 0.0 {
+            String::new()
+        } else {
+            let poll = if asked.discussion {
+                "final poll"
+            } else {
+                "first answers"
+            };
+            format!(", and {:.0}% in the {poll}", failed_in_poll * 100.0)
+        };
         warn(
             WarningKind::FailedCalls,
             format!(
-                "{:.0}% of model calls failed. A larger model or lower concurrency may help.",
+                "{:.0}% of steps got no usable reply from the model{poll}. A larger model or lower concurrency may help.",
                 r.failed_call_rate * 100.0
             ),
         );

@@ -10,7 +10,7 @@ fn script() -> Script {
 #[test]
 fn matches_what_the_engine_would_have_asked() {
     let data = build(script()).unwrap();
-    let estimate = engine::estimate(&data.config);
+    let estimate = engine::estimate(&data.config, Vec::new());
     for segment in &estimate.segments {
         let members = data
             .agents
@@ -143,7 +143,7 @@ fn metrics_have_something_to_show() {
         .themes
         .items
         .iter()
-        .map(|theme| theme.lean)
+        .map(|theme| theme.lean.unwrap())
         .collect();
     assert!(
         leans.iter().any(|l| *l > 0.2) && leans.iter().any(|l| *l < 0.0),

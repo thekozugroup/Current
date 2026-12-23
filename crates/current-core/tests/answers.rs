@@ -168,7 +168,7 @@ async fn what_stays_unclear_is_missing_and_counted() {
 async fn an_answer_without_a_position_does_not_count() {
     let lab = Lab::scripted(|ask, mut reply| {
         // Two sorts of people: one never says where they stand.
-        if private(ask) && ask.system.contains("Test") && ask.system.len() % 2 == 0 {
+        if private(ask) && ask.system.contains("Test") && ask.system.len() % 3 == 0 {
             reply["stance"] = json!("7");
         }
         reply
@@ -235,6 +235,105 @@ async fn a_failed_final_poll_fails_the_run_and_says_so() {
         assert!(text.contains("| Stay | No final poll |"), "{text}");
         assert!(text.contains("no final result, first mean"), "{text}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_a_discussion_the_first_answers_need_a_majority_too() {
+    for (allowed, status) in [(2, "failed"), (3, "completed"), (0, "failed")] {
+        let good = Arc::new(AtomicUsize::new(0));
+        let lab = Lab::scripted(move |ask, reply| {
+            if private(ask) && good.fetch_add(1, Ordering::SeqCst) >= allowed {
+                return json!({"status": 400});
+            }
+            reply
+        })
+        .await;
+        let mut config = small(&lab);
+        config["concurrency"] = json!(1);
+        config["rounds"] = json!(0);
+        config["events"] = json!([]);
+        let (_, state, results) = lab.run(config).await;
+        assert_eq!(state["status"], status, "{state}");
+        match allowed {
+            0 => assert_eq!(results, Value::Null),
+            2 => {
+                let error = state["error"].as_str().unwrap();
+                assert!(
+                    error.starts_with(
+                        "Only 2 of 6 people gave an answer, so there is no result for the group."
+                    ),
+                    "{error}"
+                );
+                assert_eq!(state["remoteText"], "Scripted failure");
+                assert_eq!(warnings(&results)[0], "incomplete");
+                assert_eq!(results["answered"], 2);
+                assert_eq!(results["reliability"]["failedPollRate"], 0.6667);
+            }
+            _ => assert!(!warnings(&results).contains(&"incomplete")),
+        }
+    }
+}
+
+/// Everyone's reply to the final poll is unusable. That is 100% of the poll, not the 13%
+/// that counting calls against people made of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_poll_in_which_everything_failed_reads_as_such() {
+    let lab = Lab::scripted(|ask, reply| {
+        if final_poll(ask) {
+            json!("I would rather not.")
+        } else {
+            reply
+        }
+    })
+    .await;
+    let (_, state, results) = lab.run(lab.config()).await;
+    assert_eq!(state["status"], "failed");
+    let reliability = &results["reliability"];
+    assert_eq!(reliability["failedPollRate"], 1.0, "{reliability}");
+    let list = reliability["warnings"].as_array().unwrap();
+    let text = list.iter().find(|w| w["kind"] == "failedCalls").unwrap();
+    assert!(
+        text["message"]
+            .as_str()
+            .unwrap()
+            .contains("100% in the final poll"),
+        "{text}"
+    );
+    let usage = &state["usage"];
+    let (steps, failed) = (&usage["steps"], &usage["failedCalls"]);
+    let rate = failed.as_f64().unwrap() / steps.as_f64().unwrap();
+    assert!((reliability["failedCallRate"].as_f64().unwrap() - rate).abs() < 0.0001);
+    assert!(usage["calls"].as_u64() > steps.as_u64());
+}
+
+/// Somebody who cancels during the final poll gets a cancelled run with what there is, not
+/// a failed one, although only a few people had answered.
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_during_the_final_poll_is_no_failure() {
+    let polled = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&polled);
+    let lab = Lab::scripted(move |ask, reply| {
+        if final_poll(ask) && counted.fetch_add(1, Ordering::SeqCst) > 0 {
+            // The endpoint takes its time, so the others are still waiting.
+            std::thread::sleep(std::time::Duration::from_millis(700));
+        }
+        reply
+    })
+    .await;
+    let mut config = small(&lab);
+    config["concurrency"] = json!(1);
+    let id = lab.create(config).await;
+    lab.call("simulations/run", json!({"id": id})).await;
+    while polled.load(Ordering::SeqCst) < 2 {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    lab.call("simulations/cancel", json!({"id": id})).await;
+    let state = lab.wait(&id).await;
+    assert_eq!(state["status"], "cancelled", "{state}");
+    assert_eq!(state["error"], Value::Null);
+    let results = lab.call("simulations/results", json!({"id": id})).await;
+    assert_eq!(results["finalSource"], "lastRound");
+    assert_eq!(results["answered"], 6);
 }
 
 #[tokio::test(flavor = "multi_thread")]

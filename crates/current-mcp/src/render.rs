@@ -63,6 +63,20 @@ pub(crate) fn endpoint_error(error: &str) -> String {
     clip(&line(error), ERROR)
 }
 
+/// An error of the core with what the endpoint said about it.
+pub(crate) fn full_error(error: Option<&str>, remote: Option<&str>) -> Option<String> {
+    let error = error?;
+    Some(match remote {
+        Some(remote) => endpoint_error(&format!("{error} It said: {remote}")),
+        None => endpoint_error(error),
+    })
+}
+
+/// A mean with its sign.
+fn signed(value: Option<f64>) -> String {
+    value.map_or_else(|| "no data".to_owned(), |value| format!("{value:+.2}"))
+}
+
 /// Fields of a summary that hold words of a model.
 pub(crate) fn untrusted(prefix: &str) -> Vec<String> {
     [
@@ -431,9 +445,15 @@ pub(crate) fn summary_text(name: &str, state: SimulationStatus, summary: &Summar
         percent(summary.support.oppose_share),
     ));
     text.push_str(&format!(
-        "- Sentiment: {} ({:+.2}). Consensus: {} ({:.2}). Polarization: {} ({:.2}).\n",
-        summary.sentiment.label.to_lowercase(),
-        summary.sentiment.mean,
+        "- Sentiment: {}. Consensus: {} ({:.2}). Polarization: {} ({:.2}).\n",
+        match &summary.sentiment.label {
+            Some(label) => format!(
+                "{} ({})",
+                label.to_lowercase(),
+                signed(summary.sentiment.mean)
+            ),
+            None => signed(None),
+        },
         summary.consensus.label.to_lowercase(),
         summary.consensus.score,
         summary.polarization.label.to_lowercase(),
@@ -463,9 +483,9 @@ pub(crate) fn summary_text(name: &str, state: SimulationStatus, summary: &Summar
                 .map(|quote| format!(": \"{}\" ({})", quote.text, quote.name))
                 .unwrap_or_default();
             format!(
-                "- {} of writers, lean {:+.2}: {}{quote}",
+                "- {} of writers, lean {}: {}{quote}",
                 percent(theme.share),
-                theme.lean,
+                signed(theme.lean),
                 theme.title
             )
         });
@@ -485,10 +505,10 @@ pub(crate) fn summary_text(name: &str, state: SimulationStatus, summary: &Summar
                 .map(|top| format!(", mostly \"{}\"", line(top)))
                 .unwrap_or_default();
             text.push_str(&format!(
-                "- {} (n={}): support {support}, sentiment {:+.2}{top}\n",
+                "- {} (n={}): support {support}, sentiment {}{top}\n",
                 line(&segment.name),
                 segment.size,
-                segment.sentiment
+                signed(segment.sentiment)
             ));
         }
     }
@@ -510,13 +530,13 @@ pub(crate) fn full_text(results: &Results) -> String {
     let mut text = String::from("\n### Opinion over the run\n");
     for point in &results.opinion {
         text.push_str(&format!(
-            "- {}: support {}, neutral {}, oppose {}, mean stance {:+.2}, sentiment {:+.2}\n",
+            "- {}: support {}, neutral {}, oppose {}, mean stance {}, sentiment {}\n",
             line(&point.label),
             percent(point.bands.support.share),
             percent(point.bands.neutral.share),
             percent(point.bands.oppose.share),
-            point.bands.mean_stance,
-            point.mean_sentiment,
+            signed(point.bands.mean_stance),
+            signed(point.mean_sentiment),
         ));
     }
     if let Some(minds) = &results.minds_changed {
@@ -620,11 +640,12 @@ pub(crate) fn full_text(results: &Results) -> String {
     }
     let r = &results.reliability;
     text.push_str(&format!(
-        "\nReliability: {} of {} people answered, {} of model calls failed, mean confidence {:.2}, spread of first answers {:.2}, repeated posts {}, unclear answers {}.\n",
+        "\nReliability: {} of {} people answered, {} of steps failed, mean confidence {}, spread of first answers {:.2}, repeated posts {}, unclear answers {}.\n",
         r.answered,
         r.planned,
         percent(r.failed_call_rate),
-        r.mean_confidence,
+        r.mean_confidence
+            .map_or_else(|| "no data".to_owned(), |mean| format!("{mean:.2}")),
         r.baseline_spread,
         percent(r.repeated_posts),
         r.unclear_answers
