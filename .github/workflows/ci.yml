@@ -171,6 +171,16 @@ jobs:
             echo "::endgroup::"
           done
           exit "$status"
+      # The tests above answer the interface from a stand-in for the core. These use the real one, each file with a data
+      # folder of its own.
+      - name: Test on the real core
+        if: (success() || failure()) && matrix.part == 'rest'
+        run: |
+          status=0
+          for file in tests/.live/*.test.tsx; do
+            CURRENT_DATA_DIR=$(mktemp -d) nsh test "$file" --target linux --headless || status=1
+          done
+          exit "$status"
       # The screens.test.tsx files draw the main states of the interface. The Screens workflow does so on macOS.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: success() || failure()
