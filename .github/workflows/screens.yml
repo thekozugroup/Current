@@ -1,7 +1,7 @@
 name: Screens
 
-# Draws the main states of the interface on macOS and Linux and keeps the pictures, to review the look without either
-# system. The macOS pictures come from the window server, so they include the real window buttons.
+# Draws the main states of the interface on macOS and keeps the pictures, to review the look without a Mac. They come
+# from the window server, so they include the real window buttons. The CI workflow does the same on Linux.
 on:
   push:
     branches: [main]
@@ -44,9 +44,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: Linux, os: ubuntu-24.04, target: linux --headless }
-          - { name: macOS 15, os: macos-15, target: macos --foreground }
-          - { name: macOS 26, os: macos-26, target: macos --foreground }
+          - { name: macOS 15, os: macos-15 }
+          - { name: macOS 26, os: macos-26 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
@@ -55,11 +54,6 @@ jobs:
           persist-credentials: false
       - name: Install Rust
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
-      - name: Install the system libraries
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang libgtk-4-dev libwebkitgtk-6.0-dev xvfb
       - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
         with:
           version: "0.10.1"
@@ -77,10 +71,9 @@ jobs:
           restore-keys: screens-${{ matrix.os }}-${{ env.RUSTUP_TOOLCHAIN }}-
       # The screen of a runner is smaller than the window. A Retina mode also gives sharper pictures.
       - name: Choose a larger screen
-        if: runner.os == 'macOS'
         run: swift packaging/macos/screen-mode.swift
       - name: Build the app
-        run: nsh test tests/client.test.ts --target ${{ matrix.target }}
+        run: nsh test tests/client.test.ts --target macos --foreground
       - name: Save the build
         if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -92,11 +85,11 @@ jobs:
         run: |
           status=0
           for file in $(git ls-files 'tests/screens.test.tsx' 'tests/**/screens.test.tsx'); do
-            nsh test "$file" --target ${{ matrix.target }} || status=1
+            nsh test "$file" --target macos --foreground || status=1
           done
           exit "$status"
       - name: Measure the window buttons
-        if: (success() || failure()) && runner.os == 'macOS'
+        if: success() || failure()
         run: |
           {
             echo "### Window buttons on macOS $(sw_vers -productVersion)"

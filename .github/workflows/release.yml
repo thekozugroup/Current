@@ -1,11 +1,26 @@
 name: Release
 
 # Builds everything a release contains. A tag such as v1.2.3 ends in a draft release to review and publish by hand.
-# A manual run is a dry run: it builds and checks the same files and keeps them with the workflow run.
+# Any other run is a dry run: it builds and checks the same files and keeps them with the workflow run. A change to the
+# packaging starts one, so that a break shows before the tag.
 # docs/releasing.md describes the steps.
 on:
   push:
     tags: ["v*"]
+    branches: [main]
+    # GitHub does not look at the paths for a tag.
+    paths: &paths
+      - "packaging/**"
+      # These two serve the Screens workflow.
+      - "!packaging/macos/screen-mode.swift"
+      - "!packaging/macos/window-buttons.py"
+      - "assets/icon/**"
+      - "nsh.json"
+      - "nsh.lock"
+      - ".github/workflows/release.yml"
+  pull_request:
+    branches: [main]
+    paths: *paths
   workflow_dispatch:
     inputs:
       dry_run:
@@ -16,8 +31,9 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request replaces the run before it. On main every commit keeps its result.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 env:
@@ -41,6 +57,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # With the tags, to compare the build number with the last release's.
+          fetch-depth: 0
       - name: Check the version
         id: version
         env:
@@ -48,7 +66,7 @@ jobs:
         run: |
           version=$(packaging/version.sh ${TAG:+"$TAG"})
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Take the notes from the changelog
+      - name: Write the notes
         env:
           VERSION: ${{ steps.version.outputs.version }}
           TAGGED: ${{ startsWith(github.ref, 'refs/tags/') }}
@@ -79,7 +97,7 @@ jobs:
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal \
             --target aarch64-apple-darwin,x86_64-apple-darwin
-      - uses: native-shell/setup-nsh@5ce16dbf260bdee02389660fe5a33ada1b82eac6 # v1.0.0
+      - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
         with:
           version: "0.10.1"
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
@@ -93,22 +111,38 @@ jobs:
           path: .nsh/dist/*
           include-hidden-files: true
           if-no-files-found: error
+
+  # On the oldest macOS that GitHub still offers, on the newest, and on an Intel Mac for the other half of the programs.
+  macos-start:
+    name: Start on ${{ matrix.name }}
+    needs: [version, macos]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS 26, os: macos-26 }
+          - { name: macOS 15, os: macos-15 }
+          - { name: macOS 15 (Intel), os: macos-15-intel }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: downloads-macos
+          path: downloads
       - name: Start what is on the disk image
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           volume=$RUNNER_TEMP/volume
-          hdiutil attach ".nsh/dist/Current-$VERSION-macos-universal.dmg" -nobrowse -readonly -mountpoint "$volume"
+          hdiutil attach "downloads/Current-$VERSION-macos-universal.dmg" -nobrowse -readonly -mountpoint "$volume"
           ls -la "$volume"
           codesign --verify --deep --strict --verbose=2 "$volume/Current.app"
           python3 packaging/smoke.py --version "$VERSION" --mcp "$volume/Current.app/Contents/MacOS/current-mcp" \
             --app "$volume/Current.app/Contents/MacOS/Current"
-          # The other half of the universal programs, where the machine has Rosetta.
-          if arch -x86_64 /usr/bin/true 2>/dev/null; then
-            arch -x86_64 "$volume/Current.app/Contents/MacOS/current-mcp" --version
-          else
-            echo "::notice::The Intel half was built and checked with lipo, but not started: there is no Rosetta here"
-          fi
           hdiutil detach "$volume" -force
 
   windows:
@@ -124,7 +158,7 @@ jobs:
           persist-credentials: false
       - name: Install Rust
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
-      - uses: native-shell/setup-nsh@5ce16dbf260bdee02389660fe5a33ada1b82eac6 # v1.0.0
+      - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
         with:
           version: "0.10.1"
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
@@ -171,7 +205,7 @@ jobs:
           sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
           flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak --user install -y --noninteractive flathub org.gnome.Platform//50 org.gnome.Sdk//50
-      - uses: native-shell/setup-nsh@5ce16dbf260bdee02389660fe5a33ada1b82eac6 # v1.0.0
+      - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
         with:
           version: "0.10.1"
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
@@ -209,7 +243,7 @@ jobs:
 
   files:
     name: Files and checksums
-    needs: [version, macos, windows, linux]
+    needs: [version, macos, macos-start, windows, linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -257,6 +291,9 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      # For the attestation: a certificate from Sigstore for this run, and a place to keep the result.
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -265,6 +302,10 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: notes
+      # A signed statement that this workflow built these files from this tag. `gh attestation verify` checks it.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release/*
       - name: Create the draft
         env:
           GH_TOKEN: ${{ github.token }}

@@ -122,12 +122,12 @@ jobs:
         run: nsh test
 
   # A window opens for every test, one after the other, so the files are shared out over several machines.
-  windows-on-linux:
+  gtk:
     name: GTK windows (${{ matrix.part }})
     strategy:
       fail-fast: false
       matrix:
-        part: [setup, setup screens, results, the rest]
+        part: [setup, setup-screens, results, rest]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -135,14 +135,13 @@ jobs:
       - *rust
       - *libraries
       - *nsh
-      # The Screens workflow builds the same on Linux and uses the same key.
       - name: Restore the build
         id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: *build
-          key: screens-ubuntu-24.04-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('nsh.lock', 'ext/current-native/Cargo.lock') }}
-          restore-keys: screens-ubuntu-24.04-${{ env.RUSTUP_TOOLCHAIN }}-
+          key: gtk-Linux-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('nsh.lock', 'ext/current-native/Cargo.lock') }}
+          restore-keys: gtk-Linux-${{ env.RUSTUP_TOOLCHAIN }}-
       - name: Build the app
         run: nsh test tests/client.test.ts --target linux --headless
       # The first of the four to get here saves it. The others say that they could not.
@@ -158,13 +157,13 @@ jobs:
         run: |
           status=0
           for file in $(git ls-files 'tests/*.test.ts' 'tests/*.test.tsx' ':!tests/.live'); do
-            # A new file is in one part without a change here: whatever no line names is in "the rest".
+            # A new file is in one part without a change here: whatever no line names is in "rest".
             case $file in
-              tests/setup/screens.test.tsx) part="setup screens" ;;
-              tests/setup/*) part="setup" ;;
-              tests/results/screens.test.tsx) part="the rest" ;;
-              tests/results/*) part="results" ;;
-              *) part="the rest" ;;
+              tests/setup/screens.test.tsx) part=setup-screens ;;
+              tests/setup/*) part=setup ;;
+              tests/results/screens.test.tsx) part=rest ;;
+              tests/results/*) part=results ;;
+              *) part=rest ;;
             esac
             [ "$part" = "$PART" ] || continue
             echo "::group::$file"
@@ -172,6 +171,15 @@ jobs:
             echo "::endgroup::"
           done
           exit "$status"
+      # The screens.test.tsx files draw the main states of the interface. The Screens workflow does so on macOS.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: success() || failure()
+        with:
+          name: screens-linux-${{ matrix.part }}
+          path: .nsh/shot-*.png
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 30
 
   # The engine, the server and the bridge are tested on Windows above. This is the app around them, as it is shipped.
   windows-app:
