@@ -257,6 +257,50 @@ async fn an_export_says_first_that_a_result_cannot_be_used() {
     assert_eq!(second, format!("**{}**", messages[0]), "{text}");
 }
 
+/// The list says it too, without the results.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_row_of_the_list_says_whether_the_result_can_be_used() {
+    let lab = Lab::scripted(|ask, reply| {
+        // Of the second run, only one person says anything.
+        let silent = ask.user.contains("Nobody answers") && ask.user.contains("in private");
+        if silent && !ask.system.contains("Test1") {
+            return json!("No.");
+        }
+        reply
+    })
+    .await;
+    let mut config = lab.config();
+    config["rounds"] = json!(0);
+    config["events"] = json!([]);
+    let (good, ..) = lab.run(config.clone()).await;
+    let draft = lab.create(config.clone()).await;
+    config["factors"] = json!([{"id": "f", "name": "Note", "value": "Nobody answers"}]);
+    let (bad, _, results) = lab.run(config).await;
+    assert_eq!(warnings(&results, "lowCoverage").len(), 1, "{results}");
+
+    let list = lab.call("simulations/list", json!({})).await;
+    let row = |list: &Value, id: &str| {
+        let rows = list.as_array().unwrap();
+        rows.iter().find(|row| row["id"] == id).unwrap().clone()
+    };
+    assert_eq!(row(&list, &good)["headline"]["unusable"], false);
+    assert_eq!(row(&list, &bad)["headline"]["unusable"], true);
+    assert_eq!(row(&list, &draft)["headline"], Value::Null);
+
+    // A row from before this was stored does not claim that the result can be used.
+    rusqlite::Connection::open(lab.dir.path().join("current.db"))
+        .unwrap()
+        .execute(
+            "UPDATE simulations SET headline = json_remove(headline, '$.unusable') WHERE id = ?1",
+            [&bad],
+        )
+        .unwrap();
+    let list = lab.call("simulations/list", json!({})).await;
+    let old = &row(&list, &bad)["headline"];
+    assert_eq!(old["unusable"], Value::Null);
+    assert!(old["support"].is_object());
+}
+
 /// Each row of the table has the number that belongs to its name.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_export_puts_every_number_in_its_own_row() {

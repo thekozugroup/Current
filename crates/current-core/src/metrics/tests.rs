@@ -538,6 +538,8 @@ fn an_unusable_result_is_marked_and_never_clear() {
     d.config.population.size = 60;
     let few = run(&d);
     assert_eq!(marked(&few), [WarningKind::LowCoverage]);
+    let verdicts = [&good, &copied, &few].map(|results| headline(results).unusable);
+    assert_eq!(verdicts, [Some(false), Some(true), Some(true)]);
     for bad in [&copied, &few] {
         for (a, b, start) in [
             (
@@ -2409,6 +2411,14 @@ fn stored_headlines_without_a_verdict_lose_their_counts_only() {
         support_responses: None,
         top_decision_responses: None,
         ..now
+    };
+    assert_eq!(Headline::stored(&old.to_string()).as_ref(), Some(&expected));
+    // From before the row said whether the result can be used: not known, which is not "yes".
+    assert_eq!(expected.unusable, Some(false));
+    old.as_object_mut().unwrap().remove("unusable").unwrap();
+    let expected = Headline {
+        unusable: None,
+        ..expected
     };
     assert_eq!(Headline::stored(&old.to_string()).as_ref(), Some(&expected));
     // From before anything was counted.

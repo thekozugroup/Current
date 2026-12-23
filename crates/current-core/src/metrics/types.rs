@@ -819,6 +819,11 @@ pub struct Results {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Headline {
+    /// Whether the result should not be used at all, see [`Warning::unusable`]. Show it before
+    /// the numbers. Null when that is not known, in runs from before this was stored.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub unusable: Option<bool>,
     /// Support share so far.
     pub support: Share,
     /// How many of the people asked are behind `support`. Null in runs from before this was
@@ -845,6 +850,14 @@ pub struct Headline {
     pub top_decision_responses: Option<Responses>,
     /// The report's headline, once written.
     pub text: Option<String>,
+}
+
+impl Results {
+    /// Whether a warning says that the whole result should not be used.
+    pub fn unusable(&self) -> bool {
+        let warnings = &self.reliability.warnings;
+        warnings.iter().any(|warning| warning.unusable)
+    }
 }
 
 impl Headline {

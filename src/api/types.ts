@@ -691,6 +691,11 @@ export type GraphState = {
 
 /** Key numbers for lists. */
 export type Headline = {
+  /**
+   * Whether the result should not be used at all, see [`Warning::unusable`]. Show it before
+   * the numbers. Null when that is not known, in runs from before this was stored.
+   */
+  unusable?: boolean | null;
   /** Support share so far. */
   support: Share;
   /**

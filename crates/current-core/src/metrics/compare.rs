@@ -36,8 +36,8 @@ pub fn compare(a: (&Simulation, &Results), b: (&Simulation, &Results)) -> Compar
             || results.final_source == FinalSource::LastRound
     });
     let unusable = SidePair {
-        a: cannot_be_used(a.1),
-        b: cannot_be_used(b.1),
+        a: a.1.unusable(),
+        b: b.1.unusable(),
     };
     let sides = Sides {
         partial,
@@ -120,11 +120,6 @@ fn chance_note(differences: usize) -> String {
         ));
     }
     text
-}
-
-fn cannot_be_used(results: &Results) -> bool {
-    let warnings = &results.reliability.warnings;
-    warnings.iter().any(|warning| warning.unusable)
 }
 
 /// What holds for every difference between two runs.

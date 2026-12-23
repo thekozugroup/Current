@@ -306,6 +306,10 @@ the list of simulations. It is `null` without a change or when first answers wer
 twice. How both are calculated is in
 [What Current measures](metrics.md#change-and-noise).
 
+**Unusable.** `unusable` in the `headline` of a simulation says, also in lists, what the warnings
+of its results say: `true` means that the result should not be used at all. It is `null` when
+that is not known, in runs from before it was stored.
+
 **Scales.** `decimals` of a scale is 2 when its range is 2 or less, otherwise 1. `mean`,
 `median`, `baselineMean`, `change` and the means of the segments have that many. `change` is
 rounded once, so show it as it is and do not subtract the two means. 0 is no change.

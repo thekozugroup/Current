@@ -158,6 +158,7 @@ pub(crate) fn headline(results: &Results) -> Headline {
         });
     let (top_decision, top_decision_responses) = top.unzip();
     Headline {
+        unusable: Some(results.unusable()),
         support: results.support.latest.support,
         support_responses: Some(results.support.responses),
         support_change: results.support.change,
