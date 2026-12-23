@@ -32,7 +32,7 @@ mod util;
 pub use api::{dispatch, types::*};
 pub use core::{Core, CoreOptions};
 pub use engine::{CallBreakdown, Estimate, SegmentSize};
-pub use error::{ApiError, ErrorCode, ErrorReason, FieldError};
+pub use error::{ApiError, ErrorCode, ErrorReason, FieldError, HeldBack};
 pub use metrics::*;
 pub use model::*;
 pub use report::{Finding, Report};

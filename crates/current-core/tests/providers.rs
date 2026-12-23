@@ -644,6 +644,65 @@ async fn a_stored_key_stays_with_its_host_until_the_new_one_is_confirmed() {
     assert_eq!(sent[1].headers["authorization"], format!("Bearer {KEY}"));
 }
 
+/// The refusal names what would be sent, and nothing else.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refusal_for_a_new_host_says_what_is_held_back() {
+    let (_dir, core) = core();
+    let (key, headers) = (json!(KEY), json!({"X-Token": "second-secret"}));
+    // What is saved, what comes with the new address, and what is held back then.
+    for (saved_key, saved_headers, entered, held, words) in [
+        (
+            &key,
+            &json!({}),
+            json!({}),
+            "key",
+            "The saved key belongs to one.test. Enter the key for two.test, or confirm that the saved one may be sent there.",
+        ),
+        (
+            &json!(""),
+            &headers,
+            json!({}),
+            "headers",
+            "The saved header values belong to one.test. Enter those for two.test, or confirm that the saved ones may be sent there.",
+        ),
+        (
+            &key,
+            &headers,
+            json!({}),
+            "both",
+            "The saved key and header values belong to one.test. Enter those for two.test, or confirm that the saved ones may be sent there.",
+        ),
+        (
+            &key,
+            &headers,
+            json!({"apiKey": KEY}),
+            "headers",
+            "The saved header values belong to one.test. Enter those for two.test, or confirm that the saved ones may be sent there.",
+        ),
+        (
+            &key,
+            &headers,
+            json!({"headers": headers}),
+            "key",
+            "The saved key belongs to one.test. Enter the key for two.test, or confirm that the saved one may be sent there.",
+        ),
+    ] {
+        let draft = json!({"name": "E", "kind": "openai", "baseUrl": "https://one.test/v1",
+                           "apiKey": saved_key, "headers": saved_headers});
+        let saved = send(&core, "providers/create", draft).await.unwrap();
+        let mut change = entered;
+        change["id"] = saved["id"].clone();
+        change["baseUrl"] = json!("https://two.test/v1");
+        let error = send(&core, "providers/update", change).await.unwrap_err();
+        assert_eq!(error.message, words);
+        let error = serde_json::to_value(&error).unwrap();
+        assert_eq!(
+            (&error["heldBack"], &error["host"]),
+            (&json!(held), &json!("two.test"))
+        );
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn only_a_stored_key_on_a_new_host_needs_a_confirmation() {
     let lab = Lab::new("openai", Fault::None, 0).await;

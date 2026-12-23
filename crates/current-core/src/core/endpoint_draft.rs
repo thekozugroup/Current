@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use crate::{
     api::{types::ProviderDraft, validate},
-    error::{ApiError, ErrorReason, FieldError},
+    error::{ApiError, ErrorReason, FieldError, HeldBack},
     keys::{self, Look},
     model::{Provider, ProviderKind},
     providers::{is_secret_header, normalize_base_url},
@@ -42,21 +42,31 @@ pub(super) fn change(
     let (old, new) = (host(&old_url), host(&provider.base_url).unwrap_or_default());
     let known = old.as_ref() == Some(&new)
         || confirmed.is_some_and(|host| host.trim().eq_ignore_ascii_case(&new));
-    if known || !(key || headers) {
+    let held_back = match (key, headers) {
+        _ if known => None,
+        (true, true) => Some(HeldBack::Both),
+        (true, false) => Some(HeldBack::Key),
+        (false, true) => Some(HeldBack::Headers),
+        (false, false) => None,
+    };
+    let Some(held_back) = held_back else {
         return Ok((provider, secrets));
-    }
+    };
     let old = old.unwrap_or_else(|| "another address".to_owned());
-    let message = if key {
-        format!(
+    let message = match held_back {
+        HeldBack::Key => format!(
             "The saved key belongs to {old}. Enter the key for {new}, or confirm that the saved one may be sent there."
-        )
-    } else {
-        format!(
+        ),
+        HeldBack::Headers => format!(
             "The saved header values belong to {old}. Enter those for {new}, or confirm that the saved ones may be sent there."
-        )
+        ),
+        HeldBack::Both => format!(
+            "The saved key and header values belong to {old}. Enter those for {new}, or confirm that the saved ones may be sent there."
+        ),
     };
     Err(ApiError {
         host: Some(new),
+        held_back: Some(held_back),
         ..ApiError::invalid(vec![FieldError {
             field: "baseUrl".to_owned(),
             message,

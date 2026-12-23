@@ -89,7 +89,7 @@ maps each route name to `{ request, response }`.
 | `database_busy` | Another program wrote to the database for more than 10 seconds |
 | `looks_like_key` | The field has a text that looks like a key |
 | `parts_in_url` | The base URL has a user name, a password, a query or a fragment |
-| `stored_key_new_host` | A stored key would go to another host, named in `host` |
+| `stored_key_new_host` | A stored key or header value would go to another host. `host` names it, `heldBack` what would go |
 | `key_rejected` | The endpoint rejected the key |
 | `timeout` | The endpoint did not reply in time |
 | `interrupted` | The program stopped before its run was finished, for example in a crash |
@@ -392,7 +392,8 @@ what is sent to another machine unencrypted: the key, secret headers or only the
 `warnings` has its parts, each with a `reason`: `unencrypted` or `looks_like_key`. A stored
 key does not follow a new base URL to another host. `providers/update`, `providers/test` and
 `providers/models` then fail with the reason `stored_key_new_host`, and nothing is saved or
-sent. To allow it, send the request again with `sendKeyTo` set to the `host` of the error. A
+sent. To allow it, send the request again with `sendKeyTo` set to the `host` of the error.
+`heldBack` says what that sends: `key`, `headers` or `both`. A
 reply larger than 4 MB is refused.
 
 **Connection tests.** `providers/test` and `providers/models` take a saved endpoint

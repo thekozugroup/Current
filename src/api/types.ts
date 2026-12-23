@@ -137,10 +137,12 @@ export type ApiError = {
    */
   reason?: ErrorReason | null;
   /**
-   * With `stored_key_new_host`, the host that would get the key, with its port if it has
+   * With `stored_key_new_host`, the host that would get what is saved, with its port if it has
    * one. Send it back as `sendKeyTo` to allow that. Null otherwise.
    */
   host?: string | null;
+  /** With `host`, what `sendKeyTo` would send there. Null otherwise. */
+  heldBack?: HeldBack | null;
   /** Field-level problems. Empty unless `code` is `invalid`. */
   fields: Array<FieldError>;
   /**
@@ -716,6 +718,9 @@ export type Headline = {
   /** The report's headline, once written. */
   text: string | null;
 };
+
+/** What was saved for one host and is kept from another one. */
+export type HeldBack = "key" | "headers" | "both";
 
 /** Names one record. */
 export type IdRequest = {

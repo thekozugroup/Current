@@ -58,6 +58,18 @@ pub enum ErrorReason {
     AlreadyCompleted,
 }
 
+/// What was saved for one host and is kept from another one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum HeldBack {
+    /// The key.
+    Key,
+    /// Values of secret headers.
+    Headers,
+    /// The key and values of secret headers.
+    Both,
+}
+
 impl ErrorReason {
     /// The word that stands for it in the API and in the database.
     pub(crate) fn as_str(self) -> &'static str {
@@ -110,11 +122,15 @@ pub struct ApiError {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub reason: Option<ErrorReason>,
-    /// With `stored_key_new_host`, the host that would get the key, with its port if it has
+    /// With `stored_key_new_host`, the host that would get what is saved, with its port if it has
     /// one. Send it back as `sendKeyTo` to allow that. Null otherwise.
     #[serde(default)]
     #[ts(optional = nullable)]
     pub host: Option<String>,
+    /// With `host`, what `sendKeyTo` would send there. Null otherwise.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub held_back: Option<HeldBack>,
     /// Field-level problems. Empty unless `code` is `invalid`.
     #[serde(default)]
     pub fields: Vec<FieldError>,
@@ -190,6 +206,7 @@ impl ApiError {
             message: message.into(),
             reason: None,
             host: None,
+            held_back: None,
             fields: Vec::new(),
             remote_text: None,
             detail: None,
