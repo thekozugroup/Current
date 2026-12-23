@@ -1,0 +1,23 @@
+version: 2
+updates:
+  # One pull request a month for each group. Security updates still arrive when they are published.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # The engine and the MCP server, and the bridge crate, which has a lock file of its own.
+  - package-ecosystem: cargo
+    directories:
+      - /
+      - /ext/current-native
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 5
+    groups:
+      compatible:
+        patterns: ["*"]
+        update-types: [minor, patch]
