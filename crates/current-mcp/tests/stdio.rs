@@ -1694,9 +1694,11 @@ async fn a_summary_says_what_the_full_result_says() {
     }
     let low = |value: &Value| value.as_str().unwrap().to_lowercase();
     says(format!(
-        "- Sentiment: {} ({:+.2}). Consensus: {} ({:.2}). Polarization: {} ({:.2}).",
+        "- Sentiment: {} ({:+.2}; {:.0}% positive, {:.0}% negative). Consensus: {} ({:.2}). Polarization: {} ({:.2}).",
         low(&sentiment["label"]),
         number(&sentiment["mean"]),
+        number(&full["sentiment"]["positive"]["share"]) * 100.0,
+        number(&full["sentiment"]["negative"]["share"]) * 100.0,
         low(&summary["consensus"]["label"]),
         number(&summary["consensus"]["score"]),
         low(&summary["polarization"]["label"]),
