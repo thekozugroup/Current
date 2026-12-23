@@ -20,33 +20,52 @@ fn may_be_noise(change: Option<f64>, beyond_noise: Option<bool>) -> &'static str
 /// The numbers in words, for the model.
 pub(super) fn digest(proposition: &str, r: &Results) -> String {
     let mut text = String::new();
-    let of = |share: &metrics::Share| match share.total {
+    support(&mut text, proposition, r);
+    moods(&mut text, r);
+    for item in &r.decisions {
+        decision(&mut text, item);
+    }
+    parts(&mut text, r);
+    warnings(&mut text, r);
+    text
+}
+
+fn of(share: &metrics::Share) -> String {
+    match share.total {
         0 => "no clear answers".to_owned(),
         total => format!("{} of {total}", share.count),
-    };
-    let positions = |bands: &metrics::Bands, verbs: [&str; 3]| {
-        if bands.support.total == 0 {
-            return "no one took a clear position.".to_owned();
-        }
-        let [support, neutral, oppose] = verbs;
-        format!(
-            "{} {support} it, {} {neutral}, {} {oppose} it.",
-            of(&bands.support),
-            of(&bands.neutral),
-            of(&bands.oppose)
-        )
-    };
+    }
+}
+
+fn positions(bands: &metrics::Bands, verbs: [&str; 3]) -> String {
+    if bands.support.total == 0 {
+        return "no one took a clear position.".to_owned();
+    }
+    let [support, neutral, oppose] = verbs;
+    format!(
+        "{} {support} it, {} {neutral}, {} {oppose} it.",
+        of(&bands.support),
+        of(&bands.neutral),
+        of(&bands.oppose)
+    )
+}
+
+/// Who is behind a number. Only where it matters, so that a full poll does not cost words.
+fn behind(responses: &metrics::Responses) -> String {
+    match responses.left_out() {
+        0 => String::new(),
+        _ => format!(" People behind this: {}.", counts(responses)),
+    }
+}
+
+/// The statement, and who supported it at the end, at the start and around news.
+fn support(text: &mut String, proposition: &str, r: &Results) {
     let _ = writeln!(
         text,
         "Statement: {}\nAt the end: {}",
         quoted(proposition, 300),
         positions(&r.support.latest, ["support", "are neutral", "oppose"])
     );
-    // Only where it matters, so that a full poll does not cost words.
-    let behind = |responses: &metrics::Responses| match responses.left_out() {
-        0 => String::new(),
-        _ => format!(" People behind this: {}.", counts(responses)),
-    };
     if r.support.responses.left_out() > 0 {
         let _ = writeln!(text, "{}", behind(&r.support.responses).trim_start());
     }
@@ -57,24 +76,33 @@ pub(super) fn digest(proposition: &str, r: &Results) -> String {
             "At the start: {}",
             positions(first, ["supported", "were neutral", "opposed"])
         );
-        let mut before = &first.support;
-        for point in r.opinion.iter().filter(|p| p.stage == Stage::Round) {
-            if !point.events.is_empty() {
-                let _ = writeln!(
-                    text,
-                    "Round {}: news {}. Support went from {} to {} in that round.",
-                    point.round,
-                    quoted(&point.events.join(" "), 240),
-                    share(before),
-                    share(&point.bands.support)
-                );
-            }
-            before = &point.bands.support;
-        }
+        rounds(text, r);
     }
     if !may_be_noise(r.support.change, r.support.change_beyond_noise).is_empty() {
         let _ = writeln!(text, "The change in support since the start may be noise.");
     }
+}
+
+/// What each round with news did to the support.
+fn rounds(text: &mut String, r: &Results) {
+    let mut before = &r.support.baseline.support;
+    for point in r.opinion.iter().filter(|p| p.stage == Stage::Round) {
+        if !point.events.is_empty() {
+            let _ = writeln!(
+                text,
+                "Round {}: news {}. Support went from {} to {} in that round.",
+                point.round,
+                quoted(&point.events.join(" "), 240),
+                share(before),
+                share(&point.bands.support)
+            );
+        }
+        before = &point.bands.support;
+    }
+}
+
+/// The mood of the whole group, and how many changed their position.
+fn moods(text: &mut String, r: &Results) {
     let _ = writeln!(
         text,
         "Mood: {}. Agreement: {}. Two camps: {}.",
@@ -98,74 +126,79 @@ pub(super) fn digest(proposition: &str, r: &Results) -> String {
             minds.note
         );
     }
-    for decision in &r.decisions {
-        match decision {
-            Decision::Choice {
-                prompt,
-                options,
-                responses,
-                ..
-            } => {
-                let options: Vec<String> = options
-                    .iter()
-                    .filter_map(|o| {
-                        Some(format!(
-                            "{} {} (first {}{})",
-                            quoted(&o.option, 200),
-                            of(o.latest.as_ref()?),
-                            of(&o.baseline),
-                            may_be_noise(o.change, o.change_beyond_noise)
-                        ))
-                    })
-                    .collect();
-                if !options.is_empty() {
-                    let _ = writeln!(
-                        text,
-                        "Asked {}: {}.{}",
-                        quoted(prompt, 1000),
-                        options.join("; "),
-                        responses.as_ref().map(behind).unwrap_or_default()
-                    );
-                }
-            }
-            Decision::Scale {
-                prompt,
-                min,
-                max,
-                mean: Some(mean),
-                baseline_mean,
-                change,
-                change_beyond_noise,
-                responses,
-                ..
-            } => {
+}
+
+fn decision(text: &mut String, decision: &Decision) {
+    match decision {
+        Decision::Choice {
+            prompt,
+            options,
+            responses,
+            ..
+        } => {
+            let options: Vec<String> = options
+                .iter()
+                .filter_map(|o| {
+                    Some(format!(
+                        "{} {} (first {}{})",
+                        quoted(&o.option, 200),
+                        of(o.latest.as_ref()?),
+                        of(&o.baseline),
+                        may_be_noise(o.change, o.change_beyond_noise)
+                    ))
+                })
+                .collect();
+            if !options.is_empty() {
                 let _ = writeln!(
                     text,
-                    "Asked {} from {min} to {max}: mean {mean}, first {}{}.{}",
+                    "Asked {}: {}.{}",
                     quoted(prompt, 1000),
-                    baseline_mean.map_or_else(|| "unknown".to_owned(), |mean| mean.to_string()),
-                    may_be_noise(*change, *change_beyond_noise),
+                    options.join("; "),
                     responses.as_ref().map(behind).unwrap_or_default()
                 );
             }
-            Decision::Scale { .. } => {}
-            Decision::Open { prompt, groups, .. } => {
-                let groups: Vec<String> = groups
-                    .iter()
-                    .take(5)
-                    .map(|g| format!("{} ({})", quoted(&g.label, 100), g.share.count))
-                    .collect();
-                if !groups.is_empty() {
-                    let _ = writeln!(
-                        text,
-                        "Asked {}: {}.",
-                        quoted(prompt, 1000),
-                        groups.join("; ")
-                    );
-                }
+        }
+        Decision::Scale {
+            prompt,
+            min,
+            max,
+            mean: Some(mean),
+            baseline_mean,
+            change,
+            change_beyond_noise,
+            responses,
+            ..
+        } => {
+            let _ = writeln!(
+                text,
+                "Asked {} from {min} to {max}: mean {mean}, first {}{}.{}",
+                quoted(prompt, 1000),
+                baseline_mean.map_or_else(|| "unknown".to_owned(), |mean| mean.to_string()),
+                may_be_noise(*change, *change_beyond_noise),
+                responses.as_ref().map(behind).unwrap_or_default()
+            );
+        }
+        Decision::Scale { .. } => {}
+        Decision::Open { prompt, groups, .. } => {
+            let groups: Vec<String> = groups
+                .iter()
+                .take(5)
+                .map(|g| format!("{} ({})", quoted(&g.label, 100), g.share.count))
+                .collect();
+            if !groups.is_empty() {
+                let _ = writeln!(
+                    text,
+                    "Asked {}: {}.",
+                    quoted(prompt, 1000),
+                    groups.join("; ")
+                );
             }
         }
     }
+}
+
+/// The segments and the themes.
+fn parts(text: &mut String, r: &Results) {
     for segment in &r.segments {
         let _ = writeln!(
             text,
@@ -190,6 +223,9 @@ pub(super) fn digest(proposition: &str, r: &Results) -> String {
             quoted(&theme.summary, 400)
         );
     }
+}
+
+fn warnings(text: &mut String, r: &Results) {
     // The report is what is missing here, so that warning says nothing yet.
     let warnings: Vec<&str> = (r.reliability.warnings.iter())
         .filter(|warning| warning.kind != WarningKind::MissingAnalysis)
@@ -201,7 +237,6 @@ pub(super) fn digest(proposition: &str, r: &Results) -> String {
             let _ = writeln!(text, "- {}", quoted(warning, 400));
         }
     }
-    text
 }
 
 #[cfg(test)]

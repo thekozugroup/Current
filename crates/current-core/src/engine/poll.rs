@@ -33,124 +33,18 @@ impl Run {
         stage: Stage,
         ask_open: bool,
     ) -> Step<()> {
-        let (phase, message) = match stage {
-            Stage::Baseline => (Phase::Baseline, "Collecting first answers"),
-            Stage::Stability => (Phase::Stability, "Asking everyone again"),
-            Stage::Round | Stage::Final => (Phase::Final, "Taking the final poll"),
-        };
-        self.begin(phase, society.agents.len(), message)?;
-        let asked: Vec<usize> = (0..society.agents.len()).collect();
-        let people = &*society;
-        let results = self
-            .each(asked, |index| async move {
-                let agent = &people.agents[index];
-                let memory = (stage == Stage::Final).then(|| people.memory(index));
-                let events: Vec<&Event> = if stage == Stage::Final {
-                    self.config.events.iter().collect()
-                } else {
-                    Vec::new()
-                };
-                let Asked {
-                    prompt,
-                    example,
-                    allowed,
-                } = prompts::private(
-                    scene,
-                    (index, agent),
-                    self.segment(agent),
-                    self.seed,
-                    &events,
-                    memory.as_ref(),
-                    ask_open,
-                );
-                let read =
-                    |value: &Value, wanted| read_private(value, wanted, &self.config, &allowed);
-                self.call_until_clear(prompt, self.config.temperature, ANSWER, read)
-                    .await
-                    .map(|answer| {
-                        let copied = answer.repeats(&example);
-                        (answer, copied)
-                    })
-            })
-            .await;
-
-        let round = if stage == Stage::Final {
-            self.config.rounds
-        } else {
-            0
-        };
-        let mut record = StepRecord::default();
-        let mut last_error = None;
-        for (index, result) in results.into_iter().enumerate() {
-            let agent_id = society.agents[index].id.clone();
-            let (answer, copied_example) = match result {
-                Ok(answer) => answer,
-                Err(CallError::Stopped) => continue,
-                Err(CallError::Failed(failure)) => {
-                    last_error = Some(failure.clone());
-                    record.issues.push(Issue {
-                        phase,
-                        round: None,
-                        agent_id: Some(agent_id),
-                        message: failure.message,
-                        remote_text: failure.remote,
-                    });
-                    continue;
-                }
-            };
-            let unclear = answer.open_points();
-            let mut action = Action::Pass;
-            if stage == Stage::Baseline && !answer.opinion.is_empty() {
-                action = Action::Post;
-                record.posts.push(Post {
-                    id: new_id(),
-                    seq: (society.posts.len() + record.posts.len() + 1) as u32,
-                    round,
-                    agent_id: agent_id.clone(),
-                    kind: PostKind::Post,
-                    parent_id: None,
-                    content: answer.opinion.clone(),
-                    theme_id: None,
-                });
-            }
-            for (outcome_id, text) in answer.open {
-                record.open_answers.push(OpenAnswer {
-                    outcome_id,
-                    agent_id: agent_id.clone(),
-                    text,
-                    group: None,
-                });
-            }
-            record.states.push(AgentState {
-                agent_id,
-                stage,
-                round,
-                stance: answer.stance,
-                sentiment: answer.sentiment,
-                emotion: answer.emotion,
-                confidence: answer.confidence,
-                action,
-                answers: answer.answers,
-                reason: answer.opinion,
-                kept_stance: false,
-                unclear,
-                copied_example,
-            });
-        }
+        let people = society.agents.len();
+        let (phase, message) = phase(stage);
+        self.begin(phase, people, message)?;
+        let replies = self.ask_everyone(scene, society, stage, ask_open).await;
+        let Outcome { record, last_error } = self.read_poll(society, stage, replies);
         self.save(|writer| writer.step(&record)).await?;
-        let opened: HashSet<&str> = (record.open_answers.iter())
-            .map(|open| open.agent_id.as_str())
-            .collect();
-        let answered = (record.states.iter())
-            .filter(|state| metrics::usable(state, opened.contains(state.agent_id.as_str())))
-            .count();
-        // Without a discussion the first answers are the result, so the same rule holds.
-        if stage == Stage::Final
-            || (stage == Stage::Baseline && self.config.rounds == 0 && !record.states.is_empty())
-        {
-            self.require_majority(stage, answered, society.agents.len(), last_error.as_ref())?;
-        }
         let nobody = record.states.is_empty();
+        // Without a discussion the first answers are the result, so the same rule holds.
+        if stage == Stage::Final || (stage == Stage::Baseline && self.config.rounds == 0 && !nobody)
+        {
+            self.require_majority(stage, usable(&record), people, last_error.as_ref())?;
+        }
         if stage == Stage::Baseline {
             society.absorb(&record);
         }
@@ -160,6 +54,116 @@ impl Run {
             (true, Some(error), Stage::Baseline) => Err(Stop::Failed(error)),
             _ => Ok(()),
         }
+    }
+
+    /// One reply per agent, in their order.
+    async fn ask_everyone(
+        &self,
+        scene: &Scene<'_>,
+        society: &Society,
+        stage: Stage,
+        ask_open: bool,
+    ) -> Vec<Reply> {
+        let events: Vec<&Event> = if stage == Stage::Final {
+            self.config.events.iter().collect()
+        } else {
+            Vec::new()
+        };
+        let events = &events;
+        let everyone: Vec<usize> = (0..society.agents.len()).collect();
+        self.each(everyone, |index| async move {
+            let agent = &society.agents[index];
+            let memory = (stage == Stage::Final).then(|| society.memory(index));
+            let Asked {
+                prompt,
+                example,
+                allowed,
+            } = prompts::private(
+                scene,
+                (index, agent),
+                self.segment(agent),
+                self.seed,
+                events,
+                memory.as_ref(),
+                ask_open,
+            );
+            let read = |value: &Value, wanted| read_private(value, wanted, &self.config, &allowed);
+            let answer = self
+                .call_until_clear(prompt, self.config.temperature, ANSWER, read)
+                .await?;
+            let copied = answer.repeats(&example);
+            Ok((answer, copied))
+        })
+        .await
+    }
+
+    /// Turns the replies into what is stored. A run that is stopping leaves out those it did
+    /// not reach.
+    fn read_poll(&self, society: &Society, stage: Stage, replies: Vec<Reply>) -> Outcome {
+        let round = if stage == Stage::Final {
+            self.config.rounds
+        } else {
+            0
+        };
+        let mut record = StepRecord::default();
+        let mut last_error = None;
+        for (agent, reply) in society.agents.iter().zip(replies) {
+            let (answer, copied_example) = match reply {
+                Ok(answer) => answer,
+                Err(CallError::Stopped) => continue,
+                Err(CallError::Failed(failure)) => {
+                    last_error = Some(failure.clone());
+                    record.issues.push(Issue {
+                        phase: phase(stage).0,
+                        round: None,
+                        agent_id: Some(agent.id.clone()),
+                        message: failure.message,
+                        remote_text: failure.remote,
+                    });
+                    continue;
+                }
+            };
+            let posts = stage == Stage::Baseline && !answer.opinion.is_empty();
+            if posts {
+                record.posts.push(Post {
+                    id: new_id(),
+                    seq: (society.posts.len() + record.posts.len() + 1) as u32,
+                    round,
+                    agent_id: agent.id.clone(),
+                    kind: PostKind::Post,
+                    parent_id: None,
+                    content: answer.opinion.clone(),
+                    theme_id: None,
+                });
+            }
+            let unclear = answer.open_points();
+            let open = answer
+                .open
+                .into_iter()
+                .map(|(outcome_id, text)| OpenAnswer {
+                    outcome_id,
+                    agent_id: agent.id.clone(),
+                    text,
+                    group: None,
+                });
+            record.open_answers.extend(open);
+            record.states.push(AgentState {
+                agent_id: agent.id.clone(),
+                stage,
+                round,
+                stance: answer.stance,
+                sentiment: answer.sentiment,
+                emotion: answer.emotion,
+                confidence: answer.confidence,
+                action: if posts { Action::Post } else { Action::Pass },
+                answers: answer.answers,
+                reason: answer.opinion,
+                kept_stance: false,
+                unclear,
+                copied_example,
+            });
+        }
+        Outcome { record, last_error }
     }
 
     /// Ends the run when too few people answered the poll that gives the result for it to
@@ -196,6 +200,35 @@ impl Run {
         live.fatal = Some(failure.clone());
         Err(Stop::Failed(failure))
     }
+}
+
+/// What one person said, and whether it is the example from the prompt.
+type Reply = Result<(PrivateAnswer, bool), CallError>;
+
+/// A poll after reading.
+struct Outcome {
+    record: StepRecord,
+    /// Why the last of the failed calls failed.
+    last_error: Option<Failure>,
+}
+
+/// The phase of a poll and how it is announced.
+fn phase(stage: Stage) -> (Phase, &'static str) {
+    match stage {
+        Stage::Baseline => (Phase::Baseline, "Collecting first answers"),
+        Stage::Stability => (Phase::Stability, "Asking everyone again"),
+        Stage::Round | Stage::Final => (Phase::Final, "Taking the final poll"),
+    }
+}
+
+/// How many people gave an answer that counts.
+fn usable(record: &StepRecord) -> usize {
+    let opened: HashSet<&str> = (record.open_answers.iter())
+        .map(|open| open.agent_id.as_str())
+        .collect();
+    (record.states.iter())
+        .filter(|state| metrics::usable(state, opened.contains(state.agent_id.as_str())))
+        .count()
 }
 
 /// A private answer after reading. What could not be read is `None` or absent.

@@ -36,130 +36,12 @@ impl Run {
         let message = format!("Round {round} of {}", self.config.rounds);
         self.begin(Phase::Rounds, active.len(), &message)?;
 
-        let data = society.engagement();
-        let talk = feed::Conversation {
-            posts: &society.posts,
-            received: metrics::received(&data),
-            round,
-        };
-        let people = &*society;
-        let talk = &talk;
-        let results = self
-            .each(active.clone(), |index| async move {
-                let agent = &people.agents[index];
-                let mut rng = Rng::new(self.seed, &[6, u64::from(round), index as u64]);
-                let nobody = HashSet::new();
-                let posts = feed::build(
-                    talk,
-                    &feed::Reader {
-                        id: &agent.id,
-                        follows: people.follows.get(&agent.id).unwrap_or(&nobody),
-                        seen: &people.seen[index],
-                    },
-                    &mut rng,
-                );
-                let (known, news) = people.events(index, round, &self.config);
-                let turn = Turn {
-                    round,
-                    known,
-                    news,
-                    state: people.states[index].as_ref(),
-                    said: people.said(index, 2),
-                    feed: posts.iter().map(|post| people.item(index, post)).collect(),
-                };
-                let marked: Vec<bool> = turn.feed.iter().map(|item| item.marked).collect();
-                let Asked {
-                    prompt,
-                    example,
-                    allowed,
-                } = prompts::round(scene, (index, agent), self.segment(agent), self.seed, &turn);
-                let read = |value: &Value, wanted| read_turn(value, wanted, &marked, &allowed);
-                let result = self
-                    .call_until_clear(prompt, self.config.temperature, ANSWER, read)
-                    .await
-                    .map(|turn| {
-                        let copied = turn.repeats(&example);
-                        (turn, copied)
-                    });
-                let feed: Vec<String> = posts.iter().map(|post| post.id.clone()).collect();
-                (index, feed, result)
-            })
-            .await;
-
-        let mut record = StepRecord::default();
-        let mut heard = Vec::new();
-        for (index, feed, result) in results {
-            let agent_id = society.agents[index].id.clone();
-            let previous = society.states[index].as_ref();
-            let (turn, copied_example) = match result {
-                Ok(turn) => turn,
-                Err(CallError::Stopped) => continue,
-                Err(CallError::Failed(failure)) => {
-                    record.issues.push(Issue {
-                        phase: Phase::Rounds,
-                        round: Some(round),
-                        agent_id: Some(agent_id),
-                        message: failure.message,
-                        remote_text: failure.remote,
-                    });
-                    if let Some(previous) = previous {
-                        record.states.push(carried(previous, round, Action::Failed));
-                    }
-                    continue;
-                }
-            };
-            let target = turn.target.and_then(|at| feed.get(at)).cloned();
-            match turn.action {
-                Action::Post | Action::Reply => record.posts.push(Post {
-                    id: new_id(),
-                    seq: (society.posts.len() + record.posts.len() + 1) as u32,
-                    round,
-                    agent_id: agent_id.clone(),
-                    kind: if turn.action == Action::Reply {
-                        PostKind::Reply
-                    } else {
-                        PostKind::Post
-                    },
-                    parent_id: if turn.action == Action::Reply {
-                        target
-                    } else {
-                        None
-                    },
-                    content: turn.text.clone(),
-                    theme_id: None,
-                }),
-                Action::Agree | Action::Disagree => {
-                    if let Some(post_id) = target {
-                        record.reactions.push(Reaction {
-                            agent_id: agent_id.clone(),
-                            post_id,
-                            round,
-                            kind: if turn.action == Action::Agree {
-                                ReactionKind::Agree
-                            } else {
-                                ReactionKind::Disagree
-                            },
-                        });
-                    }
-                }
-                Action::Pass | Action::Idle | Action::Failed => {}
-            }
-            if let Some(state) = turn.into_state(agent_id, round, previous) {
-                record.states.push(AgentState {
-                    copied_example,
-                    ..state
-                });
-            }
-            heard.push((index, feed));
-        }
+        let turns = self.take_turns(scene, society, &active, round).await;
+        let (mut record, heard) = read_turns(society, round, turns);
         // People who were not online keep their view. When the run is stopping, agents
         // that were not reached are left out instead.
         if !self.stop.is_cancelled() {
-            for (index, previous) in society.states.iter().enumerate() {
-                if let (false, Some(previous)) = (active.contains(&index), previous) {
-                    record.states.push(carried(previous, round, Action::Idle));
-                }
-            }
+            record.states.extend(idle(society, &active, round));
         }
         self.save(|writer| writer.step(&record)).await?;
         society.absorb(&record);
@@ -172,6 +54,65 @@ impl Run {
         self.checkpoint()
     }
 
+    /// Shows everyone who is online their feed, and asks what they do.
+    async fn take_turns(
+        &self,
+        scene: &Scene<'_>,
+        society: &Society,
+        active: &[usize],
+        round: u32,
+    ) -> Vec<Taken> {
+        let data = society.engagement();
+        let talk = &feed::Conversation {
+            posts: &society.posts,
+            received: metrics::received(&data),
+            round,
+        };
+        self.each(active.to_vec(), |index| async move {
+            let agent = &society.agents[index];
+            let mut rng = Rng::new(self.seed, &[6, u64::from(round), index as u64]);
+            let nobody = HashSet::new();
+            let posts = feed::build(
+                talk,
+                &feed::Reader {
+                    id: &agent.id,
+                    follows: society.follows.get(&agent.id).unwrap_or(&nobody),
+                    seen: &society.seen[index],
+                },
+                &mut rng,
+            );
+            let (known, news) = society.events(index, round, &self.config);
+            let turn = Turn {
+                round,
+                known,
+                news,
+                state: society.states[index].as_ref(),
+                said: society.said(index, 2),
+                feed: posts.iter().map(|post| society.item(index, post)).collect(),
+            };
+            let marked: Vec<bool> = turn.feed.iter().map(|item| item.marked).collect();
+            let Asked {
+                prompt,
+                example,
+                allowed,
+            } = prompts::round(scene, (index, agent), self.segment(agent), self.seed, &turn);
+            let read = |value: &Value, wanted| read_turn(value, wanted, &marked, &allowed);
+            let answer = self
+                .call_until_clear(prompt, self.config.temperature, ANSWER, read)
+                .await
+                .map(|answer| {
+                    let copied = answer.repeats(&example);
+                    (answer, copied)
+                });
+            Taken {
+                index,
+                feed: posts.iter().map(|post| post.id.clone()).collect(),
+                answer,
+            }
+        })
+        .await
+    }
+
     /// Who is online: everyone when there is news, otherwise a fixed number drawn by
     /// talkativeness.
     fn active_agents(&self, agents: &[Agent], round: u32) -> Vec<usize> {
@@ -182,6 +123,116 @@ impl Run {
         let mut rng = Rng::new(self.seed, &[7, u64::from(round)]);
         draw_active(agents, count, &mut rng)
     }
+}
+
+/// The turn of one agent.
+struct Taken {
+    index: usize,
+    /// Ids of the posts shown, in their order.
+    feed: Vec<String>,
+    /// What the agent did, and whether it is the example from the prompt.
+    answer: Result<(TurnAnswer, bool), CallError>,
+}
+
+/// Turns what everyone did into what is stored, with the feeds that were read.
+fn read_turns(
+    society: &Society,
+    round: u32,
+    turns: Vec<Taken>,
+) -> (StepRecord, Vec<(usize, Vec<String>)>) {
+    let mut record = StepRecord::default();
+    let mut heard = Vec::new();
+    for Taken {
+        index,
+        feed,
+        answer,
+    } in turns
+    {
+        let agent_id = society.agents[index].id.clone();
+        let previous = society.states[index].as_ref();
+        let (turn, copied_example) = match answer {
+            Ok(turn) => turn,
+            Err(CallError::Stopped) => continue,
+            Err(CallError::Failed(failure)) => {
+                record.issues.push(Issue {
+                    phase: Phase::Rounds,
+                    round: Some(round),
+                    agent_id: Some(agent_id),
+                    message: failure.message,
+                    remote_text: failure.remote,
+                });
+                if let Some(previous) = previous {
+                    record.states.push(carried(previous, round, Action::Failed));
+                }
+                continue;
+            }
+        };
+        let target = turn.target.and_then(|at| feed.get(at)).cloned();
+        act(
+            &mut record,
+            society.posts.len(),
+            &agent_id,
+            round,
+            &turn,
+            target,
+        );
+        if let Some(state) = turn.into_state(agent_id, round, previous) {
+            record.states.push(AgentState {
+                copied_example,
+                ..state
+            });
+        }
+        heard.push((index, feed));
+    }
+    (record, heard)
+}
+
+/// Adds the post or the reaction of a turn. `before` is the number of posts before the
+/// round, and `target` the id of the post that the turn is about.
+fn act(
+    record: &mut StepRecord,
+    before: usize,
+    agent_id: &str,
+    round: u32,
+    turn: &TurnAnswer,
+    target: Option<String>,
+) {
+    let (kind, parent_id) = match turn.action {
+        Action::Post => (PostKind::Post, None),
+        Action::Reply => (PostKind::Reply, target),
+        Action::Agree | Action::Disagree => {
+            record.reactions.extend(target.map(|post_id| Reaction {
+                agent_id: agent_id.to_owned(),
+                post_id,
+                round,
+                kind: if turn.action == Action::Agree {
+                    ReactionKind::Agree
+                } else {
+                    ReactionKind::Disagree
+                },
+            }));
+            return;
+        }
+        Action::Pass | Action::Idle | Action::Failed => return,
+    };
+    record.posts.push(Post {
+        id: new_id(),
+        seq: (before + record.posts.len() + 1) as u32,
+        round,
+        agent_id: agent_id.to_owned(),
+        kind,
+        parent_id,
+        content: turn.text.clone(),
+        theme_id: None,
+    });
+}
+
+/// The unchanged views of everyone who was not online.
+fn idle(society: &Society, active: &[usize], round: u32) -> Vec<AgentState> {
+    (society.states.iter().enumerate())
+        .filter(|(index, _)| !active.contains(index))
+        .filter_map(|(_, previous)| Some(carried(previous.as_ref()?, round, Action::Idle)))
+        .collect()
 }
 
 /// Draws who is online. Talkative people come more often, quiet ones still turn up.

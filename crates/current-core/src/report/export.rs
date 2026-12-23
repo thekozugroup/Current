@@ -139,6 +139,23 @@ fn bullets(out: &mut String, title: &str, items: &[String]) {
 /// The whole result as a Markdown document.
 pub(crate) fn markdown(simulation: &Simulation, results: &Results) -> String {
     let mut out = format!("# {}\n\n", text(&simulation.name));
+    summary(&mut out, results);
+    inputs(&mut out, simulation);
+    measures(&mut out, simulation, results);
+    opinion(&mut out, results);
+    for item in &results.decisions {
+        decision(&mut out, item, results.final_source);
+    }
+    themes(&mut out, results);
+    segments(&mut out, results);
+    voices(&mut out, results);
+    findings(&mut out, results);
+    reliability(&mut out, results);
+    out
+}
+
+/// Warnings that forbid using the result, then the report in short.
+fn summary(out: &mut String, results: &Results) {
     // Above every number, the ones in the summary included.
     for warning in results.reliability.warnings.iter().filter(|w| w.unusable) {
         let _ = writeln!(out, "**{}**\n", text(&warning.message));
@@ -151,8 +168,10 @@ pub(crate) fn markdown(simulation: &Simulation, results: &Results) -> String {
             text(&report.summary)
         );
     }
-    inputs(&mut out, simulation);
+}
 
+/// The numbers for the whole group.
+fn measures(out: &mut String, simulation: &Simulation, results: &Results) {
     let _ = writeln!(out, "## Results\n");
     if !simulation.proposition.is_empty() {
         let _ = writeln!(out, "Statement: “{}”\n", text(&simulation.proposition));
@@ -175,6 +194,19 @@ pub(crate) fn markdown(simulation: &Simulation, results: &Results) -> String {
             results.final_source
         )
     );
+    mood(out, results);
+    minds_changed(out, results);
+    answers(
+        out,
+        results.final_source,
+        Some(&results.support.responses),
+        Some(&results.support.baseline_responses),
+    );
+    out.push('\n');
+}
+
+/// Rows for the mood, and for how much people agree.
+fn mood(out: &mut String, results: &Results) {
     let _ = writeln!(
         out,
         "| Sentiment | {} | |",
@@ -209,6 +241,10 @@ pub(crate) fn markdown(simulation: &Simulation, results: &Results) -> String {
             .unwrap_or_default();
         let _ = writeln!(out, "| {name} | {}{value} | |", score.label);
     }
+}
+
+/// Rows for how many changed their position, and what that means.
+fn minds_changed(out: &mut String, results: &Results) {
     if let Some(minds) = &results.minds_changed {
         let _ = writeln!(
             out,
@@ -228,37 +264,35 @@ pub(crate) fn markdown(simulation: &Simulation, results: &Results) -> String {
     } else if results.final_source != FinalSource::Baseline {
         let _ = writeln!(out, "| Minds changed | no answers | |");
     }
-    answers(
-        &mut out,
-        results.final_source,
-        Some(&results.support.responses),
-        Some(&results.support.baseline_responses),
-    );
-    out.push('\n');
+}
 
-    if results.opinion.len() > 1 {
+/// The positions after each step of the run.
+fn opinion(out: &mut String, results: &Results) {
+    if results.opinion.len() <= 1 {
+        return;
+    }
+    let _ = writeln!(
+        out,
+        "### Opinion over the run\n\n| Point | Support | Neutral | Oppose | Consensus | News |\n|---|---|---|---|---|---|"
+    );
+    for point in &results.opinion {
         let _ = writeln!(
             out,
-            "### Opinion over the run\n\n| Point | Support | Neutral | Oppose | Consensus | News |\n|---|---|---|---|---|---|"
+            "| {} | {} | {} | {} | {} | {} |",
+            text(&point.label),
+            share(&point.bands.support),
+            share(&point.bands.neutral),
+            share(&point.bands.oppose),
+            (point.consensus.score)
+                .map_or_else(|| "no answers".to_owned(), |score| format!("{score:.2}")),
+            text(&point.events.join(" "))
         );
-        for point in &results.opinion {
-            let _ = writeln!(
-                out,
-                "| {} | {} | {} | {} | {} | {} |",
-                text(&point.label),
-                share(&point.bands.support),
-                share(&point.bands.neutral),
-                share(&point.bands.oppose),
-                (point.consensus.score)
-                    .map_or_else(|| "no answers".to_owned(), |score| format!("{score:.2}")),
-                text(&point.events.join(" "))
-            );
-        }
-        out.push('\n');
     }
-    for decision in &results.decisions {
-        self::decision(&mut out, decision, results.final_source);
-    }
+    out.push('\n');
+}
+
+/// What people wrote about.
+fn themes(out: &mut String, results: &Results) {
     if !results.themes.items.is_empty() {
         let _ = writeln!(out, "## Themes\n");
         for theme in &results.themes.items {
@@ -274,60 +308,72 @@ pub(crate) fn markdown(simulation: &Simulation, results: &Results) -> String {
                     .unwrap_or_default()
             );
             for item in &theme.quotes {
-                quote(&mut out, item);
+                quote(out, item);
             }
         }
     }
     if results.themes.other_posts.is_none() {
         let _ = writeln!(out, "## Themes\n\nPosts were not sorted into themes.\n");
     }
-    if !results.segments.is_empty() {
+}
+
+/// The numbers for each segment.
+fn segments(out: &mut String, results: &Results) {
+    if results.segments.is_empty() {
+        return;
+    }
+    let _ = writeln!(
+        out,
+        "## Segments\n\n| Segment | People | Support | Sentiment | Top choice |\n|---|---|---|---|---|"
+    );
+    for segment in &results.segments {
+        let support = &segment.bands.support;
         let _ = writeln!(
             out,
-            "## Segments\n\n| Segment | People | Support | Sentiment | Top choice |\n|---|---|---|---|---|"
+            "| {} | {} | {} | {} | {} |",
+            text(&segment.name),
+            segment.size,
+            if segment.counts_only && support.total > 0 {
+                format!("{} of {}", support.count, support.total)
+            } else {
+                of(support)
+            },
+            mean(segment.sentiment),
+            segment
+                .top_decision
+                .as_ref()
+                .map_or_else(|| "No clear winner".to_owned(), |top| text(&top.option))
         );
-        for segment in &results.segments {
-            let support = &segment.bands.support;
-            let _ = writeln!(
-                out,
-                "| {} | {} | {} | {} | {} |",
-                text(&segment.name),
-                segment.size,
-                if segment.counts_only && support.total > 0 {
-                    format!("{} of {}", support.count, support.total)
-                } else {
-                    of(support)
-                },
-                mean(segment.sentiment),
-                segment
-                    .top_decision
-                    .as_ref()
-                    .map_or_else(|| "No clear winner".to_owned(), |top| text(&top.option))
-            );
-        }
-        out.push('\n');
     }
-    voices(&mut out, results);
-    if let Some(report) = &results.report {
-        let _ = writeln!(out, "## Findings\n");
-        for finding in &report.findings {
-            let _ = writeln!(
-                out,
-                "### {}\n\n{}\n",
-                text(&finding.title),
-                text(&finding.detail)
-            );
-            for item in &finding.evidence {
-                quote(&mut out, item);
-            }
-        }
-        bullets(&mut out, "Risks", &report.risks);
-        bullets(&mut out, "Recommendations", &report.recommendations);
-        if let Some(note) = report.left_out_note() {
-            let _ = writeln!(out, "{note}\n");
-        }
-    }
+    out.push('\n');
+}
 
+/// The rest of the report.
+fn findings(out: &mut String, results: &Results) {
+    let Some(report) = &results.report else {
+        return;
+    };
+    let _ = writeln!(out, "## Findings\n");
+    for finding in &report.findings {
+        let _ = writeln!(
+            out,
+            "### {}\n\n{}\n",
+            text(&finding.title),
+            text(&finding.detail)
+        );
+        for item in &finding.evidence {
+            quote(out, item);
+        }
+    }
+    bullets(out, "Risks", &report.risks);
+    bullets(out, "Recommendations", &report.recommendations);
+    if let Some(note) = report.left_out_note() {
+        let _ = writeln!(out, "{note}\n");
+    }
+}
+
+/// What the result rests on.
+fn reliability(out: &mut String, results: &Results) {
     let reliability = &results.reliability;
     let usage = &reliability.usage;
     let failed = match usage.steps {
@@ -354,7 +400,6 @@ pub(crate) fn markdown(simulation: &Simulation, results: &Results) -> String {
         let _ = writeln!(out, "\n{}", text(&report.confidence_note));
     }
     let _ = writeln!(out, "\n{}", reliability.caveat);
-    out
 }
 
 /// Whose posts and which posts drew the most responses.
