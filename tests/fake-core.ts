@@ -29,8 +29,8 @@ type Answers = { [R in RouteName]?: (body: Routes[R]["request"]) => unknown };
 const now = "2026-01-05T09:00:00Z";
 
 /** What the bridge rejects with. */
-const fail = (error: Omit<ApiError, "fields"> & { fields?: FieldError[] }): never => {
-  throw new Error(JSON.stringify({ fields: [], ...error }));
+const fail = (error: Omit<ApiError, "fields" | "remoteText"> & { fields?: FieldError[]; remoteText?: string }): never => {
+  throw new Error(JSON.stringify({ fields: [], remoteText: null, ...error }));
 };
 const invalid = (field: string, message: string): never =>
   fail({ code: "invalid", message, fields: [{ field, message }] });
@@ -66,7 +66,7 @@ export interface Scenario {
   library?: boolean;
 }
 
-const noUsage: Usage = { calls: 0, failedCalls: 0, promptTokens: 0, completionTokens: 0, durationMs: 0 };
+const noUsage: Usage = { calls: 0, failedCalls: 0, steps: 0, promptTokens: 0, completionTokens: 0, durationMs: 0 };
 
 const preset = (id: string, name: string, baseUrl: string, env: string | null, url: string): ProviderPreset => ({
   id,
@@ -144,6 +144,8 @@ export function fakeCore({ endpoints = 0, library = false }: Scenario = {}): Tra
       model: null,
       sample: false,
       externalKey: null,
+      revision: 1,
+      remoteText: null,
       createdAt: now,
       updatedAt: now,
       startedAt: null,
@@ -164,6 +166,8 @@ export function fakeCore({ endpoints = 0, library = false }: Scenario = {}): Tra
     error: rest.error,
     headline: rest.headline,
     sample: rest.sample,
+    revision: rest.revision,
+    remoteText: rest.remoteText,
     createdAt: rest.createdAt,
     updatedAt: rest.updatedAt,
     startedAt: rest.startedAt,
@@ -204,6 +208,7 @@ export function fakeCore({ endpoints = 0, library = false }: Scenario = {}): Tra
     usage,
     headline,
     error,
+    remoteText: null,
   });
   const put = (changed: Simulation): Simulation => {
     simulations = simulations.map((one) => (one.id === changed.id ? changed : one));
@@ -245,6 +250,10 @@ export function fakeCore({ endpoints = 0, library = false }: Scenario = {}): Tra
           (one) =>
             `"${one.name}" gets ${one.size} ${one.size === 1 ? "person" : "people"}. Results for fewer than 3 people say very little. Raise its share or the population size.`,
         ),
+      secondQuestionCalls: size * 2,
+      maxCalls: calls + size * 2,
+      problems: [],
+      ready: true,
     };
   };
 
@@ -375,7 +384,7 @@ export function fakeCore({ endpoints = 0, library = false }: Scenario = {}): Tra
       simulations = simulations.filter((one) => one.id !== id);
       return { id };
     },
-    "simulations/estimate": ({ config }) => estimate(config),
+    "simulations/estimate": ({ config }) => estimate(config ?? {}),
     "simulations/run": ({ id }) => {
       const before = found(simulations, id, "simulation");
       if (before.config.question === UNRUNNABLE) {

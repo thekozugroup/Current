@@ -8,12 +8,15 @@ import type { ApiError as ApiErrorBody, ErrorCode, FieldError, RouteName, Routes
 export class ApiError extends Error implements ApiErrorBody {
   readonly code: ErrorCode;
   readonly fields: FieldError[];
+  /** What the endpoint itself answered, when the failure came from one. Never part of `message`. */
+  readonly remoteText: string | null;
 
-  constructor({ code, message, fields }: ApiErrorBody) {
+  constructor({ code, message, fields, remoteText }: ApiErrorBody) {
     super(message);
     this.name = "ApiError";
     this.code = code;
     this.fields = fields;
+    this.remoteText = remoteText;
   }
 }
 
@@ -35,12 +38,13 @@ export function normalizeError(reason: unknown): ApiError {
         code: parsed.code,
         message: inWindowWords(parsed.message),
         fields: (parsed.fields ?? []).map(({ field, message }) => ({ field, message: inWindowWords(message) })),
+        remoteText: typeof parsed.remoteText === "string" ? parsed.remoteText : null,
       });
     }
   } catch {
     // Not the core's JSON: the text is the message.
   }
-  return new ApiError({ code: "internal", message: text || "The request failed. Try again.", fields: [] });
+  return new ApiError({ code: "internal", message: text || "The request failed. Try again.", fields: [], remoteText: null });
 }
 
 /** Carries a request: a route and a JSON body in, a JSON answer out, or a rejection with the error's JSON. */
