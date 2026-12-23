@@ -364,7 +364,7 @@ export function fakeCore({ endpoints = 0, library = false }: Scenario = {}): Tra
         ...smallSegments(sizes),
         ...outdated.map(
           ({ name, value }) =>
-            `Your statement mentions “${value}”, but “${name}” has another value now. Change the statement, or clear it to have a new one written.`,
+            `Your statement mentions “${value}” while “${name}” has another value now. Change the statement, or clear it to have a new one written.`,
         ),
       ],
       secondQuestionCalls: size * 2,
