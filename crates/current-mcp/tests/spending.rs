@@ -4,7 +4,10 @@
 
 mod common;
 
-use std::{thread, time::Duration};
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
 
 use common::{Behaviour, Client, Endpoint, id, small, text, with};
 use serde_json::{Value, json};
@@ -114,10 +117,17 @@ async fn the_server_counts_what_the_endpoint_receives() {
 
     // A run that is deleted while it is going on is stopped first, so it costs what it sent
     // and not all that was set aside.
+    till.behave(|now| now.delay = 400);
     let run = json!({"id": draft, "timeout_seconds": 0});
     till.client.ok("run_simulation", run);
-    thread::sleep(Duration::from_millis(300));
+    thread::sleep(Duration::from_millis(600));
+    let asked = Instant::now();
     till.client.ok("delete_simulation", json!({"id": draft}));
+    assert!(
+        asked.elapsed() < Duration::from_secs(3),
+        "it was waited for"
+    );
+    till.behave(|now| now.delay = 0);
     till.slack += AT_ONCE;
     let after = till.check("a run that was deleted");
     assert!(after > used);

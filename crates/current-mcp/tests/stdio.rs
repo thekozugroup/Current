@@ -2080,6 +2080,14 @@ async fn a_failed_duplicate_leaves_no_copy() {
     client.close();
 }
 
+/// Far from the total, a refusal is never about the total. It would be if the numbers of the
+/// setup that was read were compared with the setup that was about to run.
+fn assert_refused_for_what_happened(results: &[Value]) {
+    for message in results.iter().filter(|r| r["isError"] == true).map(text) {
+        assert!(!message.contains("--max-total-calls"), "{message}");
+    }
+}
+
 /// Checks and starts of a run are one step: a larger setup never slips in between.
 fn race_for_the_limit(one: &mut Client, mut other: Option<&mut Client>, attempts: usize) {
     let draft = |name: String| {
@@ -2099,7 +2107,7 @@ fn race_for_the_limit(one: &mut Client, mut other: Option<&mut Client>, attempts
         match &mut other {
             None => {
                 let calls = if i % 2 == 0 { [run, grow] } else { [grow, run] };
-                one.together(&calls);
+                assert_refused_for_what_happened(&one.together(&calls));
             }
             Some(other) => {
                 let running = one.post_all(&[run]);
@@ -2107,7 +2115,7 @@ fn race_for_the_limit(one: &mut Client, mut other: Option<&mut Client>, attempts
                 thread::sleep(Duration::from_millis(15 * (i as u64 % 10)));
                 let growing = other.post_all(&[grow]);
                 other.results(&growing);
-                one.results(&running);
+                assert_refused_for_what_happened(&one.results(&running));
             }
         }
         let now = one.ok("get_simulation", json!({"id": id, "wait_seconds": 0}));
@@ -2156,6 +2164,7 @@ async fn a_setup_that_grows_while_it_starts_never_passes_the_limit() {
         thread::sleep(Duration::from_millis(10 * (i % 10)));
         other.call("update_simulation", json!({"id": draft["id"], "rounds": 2}));
         let ran = client.results(&running);
+        assert_refused_for_what_happened(&ran);
         if ran[0]["isError"] != true {
             started += 1;
             let (after, most) = left(&mut client);

@@ -25,6 +25,17 @@ async fn counted(lab: &Lab, id: &str) -> u64 {
     state["usage"]["calls"].as_u64().unwrap()
 }
 
+/// Makes the run that is going on look as if it had sent so many requests more.
+fn pretend_sent(lab: &Lab, more: u64) {
+    let db = rusqlite::Connection::open(lab.dir.path().join("current.db")).unwrap();
+    db.busy_timeout(Duration::from_secs(10)).unwrap();
+    db.execute(
+        "UPDATE simulations SET usage = json_set(usage, '$.calls', json_extract(usage, '$.calls') + ?1)",
+        [i64::try_from(more).unwrap()],
+    )
+    .unwrap();
+}
+
 /// An endpoint on which every second request fails and no answer is ever clear, so that a
 /// run wants far more requests than its estimate allows for.
 async fn worst() -> Lab {
@@ -100,18 +111,27 @@ async fn a_run_held_back_at_its_very_last_request_has_failed() {
     lab.call("simulations/run", json!({"id": id, "maxCalls": most}))
         .await;
     // As if so many requests had been repeated that the first one for the report is the last.
-    let db = rusqlite::Connection::open(lab.dir.path().join("current.db")).unwrap();
-    db.busy_timeout(Duration::from_secs(10)).unwrap();
-    let add = most - needed;
-    db.execute(
-        "UPDATE simulations SET usage = json_set(usage, '$.calls', json_extract(usage, '$.calls') + ?1)",
-        [i64::try_from(add).unwrap()],
-    )
-    .unwrap();
+    pretend_sent(&lab, most - needed);
     let state = lab.wait(&id).await;
     assert_eq!(state["status"], "failed", "{state}");
     assert_eq!(state["usage"]["calls"], most);
     assert_eq!(received(&lab).await, needed);
+}
+
+/// It ends where it is, instead of going through the rest with people who say nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_at_its_limit_takes_no_further_step() {
+    let lab = Lab::new("openai", Fault::None, 20).await;
+    let id = lab.create(lab.config()).await;
+    let estimate = lab.call("simulations/estimate", json!({"id": id})).await;
+    let most = estimate["maxCalls"].as_u64().unwrap();
+    lab.call("simulations/run", json!({"id": id, "maxCalls": most}))
+        .await;
+    // Enough for the preparation, the people and half of the first answers.
+    pretend_sent(&lab, most - 10);
+    let state = lab.wait(&id).await;
+    assert_eq!(state["status"], "failed", "{state}");
+    assert_eq!(state["progress"]["phase"], "baseline", "{state}");
 }
 
 /// However a run ends, its number holds every request that arrived, and at most those that
