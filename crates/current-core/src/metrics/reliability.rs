@@ -2,7 +2,7 @@
 
 use super::{
     stats::{count, ratio},
-    types::{Decision, FinalSource, Responses, Results, Warning, WarningKind},
+    types::{Decision, FinalSource, Reliability, Responses, Results, Warning, WarningKind},
 };
 use crate::{
     model::{Action, OutcomeKind, Phase, SimulationStatus, Stage},
@@ -234,20 +234,39 @@ fn unsorted_text(results: &Results) -> Vec<Warning> {
     found
 }
 
+/// Fills in the rates and the warnings, which need the other results.
 pub(super) fn finish_reliability(results: &mut Results, asked: &Asked) {
-    let missing = missing_answers(results);
-    let unsorted = unsorted_text(results);
-    let first_in_doubt = results.support.baseline_responses.in_doubt;
-    let mut warnings = Vec::new();
-    let mut warn = |kind, message: String| {
-        warnings.push(Warning {
-            kind,
-            message,
-            outcome_id: None,
-            unusable: unusable(kind),
-        });
-    };
-    let r = &mut results.reliability;
+    set_rates(&mut results.reliability);
+    // What makes the whole result doubtful goes first, then the single questions.
+    let whole = [
+        ended_early(results, asked),
+        copied_example(results, asked),
+        low_coverage(results),
+    ];
+    let mut warnings: Vec<Warning> = whole.into_iter().flatten().collect();
+    warnings.extend(missing_answers(results));
+    warnings.extend(unclear_answers(asked));
+    warnings.extend(failed_calls(results, asked));
+    warnings.extend(low_spread(results));
+    warnings.extend(near_unanimous(results));
+    warnings.extend(repeated_posts(results));
+    warnings.extend(within_noise(results));
+    warnings.extend(missing_analysis(results));
+    warnings.extend(unsorted_text(results));
+    results.reliability.warnings = warnings;
+}
+
+/// A warning about the run as a whole.
+fn warning(kind: WarningKind, message: String) -> Warning {
+    Warning {
+        kind,
+        message,
+        outcome_id: None,
+        unusable: unusable(kind),
+    }
+}
+
+fn set_rates(r: &mut Reliability) {
     r.coverage = ratio(r.answered, r.planned).min(1.0);
     // Runs from before steps were counted have only the replies to go by.
     let tried = match r.usage.steps {
@@ -255,157 +274,181 @@ pub(super) fn finish_reliability(results: &mut Results, asked: &Asked) {
         steps => steps,
     };
     r.failed_call_rate = ratio(r.usage.failed_calls, tried);
+}
 
+fn ended_early(results: &Results, asked: &Asked) -> Option<Warning> {
+    const LAST_VIEWS: &str = "so these are the last views collected. Questions that only the final poll asks have no final result.";
     let over = matches!(
         results.status,
         SimulationStatus::Failed | SimulationStatus::Cancelled
     );
-    if over && results.final_source != FinalSource::Poll {
-        const LAST_VIEWS: &str = "so these are the last views collected. Questions that only the final poll asks have no final result.";
-        let message = if asked.polled > 0 {
-            format!("Too few people answered the final poll, {LAST_VIEWS}")
-        } else if asked.discussion {
-            format!("The run ended without a final poll, {LAST_VIEWS}")
-        } else {
-            "The run ended early. These numbers stand only for the people who answered.".to_owned()
-        };
-        warn(WarningKind::Incomplete, message);
+    if !over || results.final_source == FinalSource::Poll {
+        return None;
     }
+    let message = if asked.polled > 0 {
+        format!("Too few people answered the final poll, {LAST_VIEWS}")
+    } else if asked.discussion {
+        format!("The run ended without a final poll, {LAST_VIEWS}")
+    } else {
+        "The run ended early. These numbers stand only for the people who answered.".to_owned()
+    };
+    Some(warning(WarningKind::Incomplete, message))
+}
+
+fn copied_example(results: &Results, asked: &Asked) -> Option<Warning> {
+    let copied = results.reliability.copied_examples;
     // Two answers can match the example by chance.
-    if r.copied_examples >= 2 && r.copied_examples as usize * 10 >= asked.replies {
-        warn(
+    (copied >= 2 && copied as usize * 10 >= asked.replies).then(|| {
+        warning(
             WarningKind::CopiedExample,
             format!(
-                "{} of {} answers copy the example from the prompt. Do not use this result. Try a larger model.",
-                r.copied_examples, asked.replies
+                "{copied} of {} answers copy the example from the prompt. Do not use this result. Try a larger model.",
+                asked.replies
             ),
-        );
-    }
-    if results.status != SimulationStatus::Running && r.coverage < 0.8 {
-        warn(
-            WarningKind::LowCoverage,
-            match r.answered {
-                0 => format!(
-                    "None of the {} people gave a clear answer, so there are no final numbers.",
-                    r.planned
-                ),
-                _ => format!(
-                    "Only {} of {} people are behind the final numbers. Do not use this result.",
-                    r.answered, r.planned
-                ),
-            },
-        );
-    }
-    if asked.unclear * 20 > asked.points {
-        warn(
-            WarningKind::UnclearAnswers,
-            if asked.unclear >= asked.points {
-                format!(
-                    "None of the {} questions in the polls got a clear answer, even when asked twice, so there are no numbers for them.",
-                    asked.points
-                )
-            } else {
-                format!(
-                    "{} of {} questions in the polls got no clear answer, even when asked twice. They are left out of the numbers.",
-                    asked.unclear, asked.points
-                )
-            },
-        );
-    }
-    let failed_in_poll = r.failed_poll_rate.unwrap_or_default();
-    if r.failed_call_rate > 0.1 || failed_in_poll > 0.1 {
-        let poll = if failed_in_poll == 0.0 {
-            String::new()
-        } else {
-            let poll = if asked.discussion {
-                "final poll"
-            } else {
-                "first answers"
-            };
-            format!(", and {:.0}% in the {poll}", failed_in_poll * 100.0)
+        )
+    })
+}
+
+fn low_coverage(results: &Results) -> Option<Warning> {
+    let r = &results.reliability;
+    (results.status != SimulationStatus::Running && r.coverage < 0.8).then(|| {
+        let message = match r.answered {
+            0 => format!(
+                "None of the {} people gave a clear answer, so there are no final numbers.",
+                r.planned
+            ),
+            _ => format!(
+                "Only {} of {} people are behind the final numbers. Do not use this result.",
+                r.answered, r.planned
+            ),
         };
-        warn(
-            WarningKind::FailedCalls,
+        warning(WarningKind::LowCoverage, message)
+    })
+}
+
+fn unclear_answers(asked: &Asked) -> Option<Warning> {
+    (asked.unclear * 20 > asked.points).then(|| {
+        let message = if asked.unclear >= asked.points {
             format!(
-                "{:.0}% of steps got no usable reply from the model{poll}. A larger model or fewer requests at once may help.",
-                r.failed_call_rate * 100.0
-            ),
-        );
+                "None of the {} questions in the polls got a clear answer, even when asked twice, so there are no numbers for them.",
+                asked.points
+            )
+        } else {
+            format!(
+                "{} of {} questions in the polls got no clear answer, even when asked twice. They are left out of the numbers.",
+                asked.unclear, asked.points
+            )
+        };
+        warning(WarningKind::UnclearAnswers, message)
+    })
+}
+
+fn failed_calls(results: &Results, asked: &Asked) -> Option<Warning> {
+    let steps = results.reliability.failed_call_rate;
+    let in_poll = results.reliability.failed_poll_rate.unwrap_or_default();
+    if steps <= 0.1 && in_poll <= 0.1 {
+        return None;
     }
-    let nearly_same = r.baseline_spread.is_some_and(|spread| spread < 0.15);
-    if nearly_same && results.support.baseline_responses.clear >= 2 && !first_in_doubt {
-        warn(
+    let poll = if in_poll == 0.0 {
+        String::new()
+    } else {
+        let poll = if asked.discussion {
+            "final poll"
+        } else {
+            "first answers"
+        };
+        format!(", and {:.0}% in the {poll}", in_poll * 100.0)
+    };
+    let message = format!(
+        "{:.0}% of steps got no usable reply from the model{poll}. A larger model or fewer requests at once may help.",
+        steps * 100.0
+    );
+    Some(warning(WarningKind::FailedCalls, message))
+}
+
+fn low_spread(results: &Results) -> Option<Warning> {
+    let spread = results.reliability.baseline_spread;
+    let first = &results.support.baseline_responses;
+    let nearly_same = spread.is_some_and(|spread| spread < 0.15);
+    (nearly_same && first.clear >= 2 && !first.in_doubt).then(|| {
+        warning(
             WarningKind::LowSpread,
             "First answers were nearly the same. The model may be writing one opinion for everyone."
                 .to_owned(),
-        );
-    }
-    for decision in &results.decisions {
-        if let Decision::Choice {
+        )
+    })
+}
+
+/// One warning for each choice that nearly everyone answered the same way.
+fn near_unanimous(results: &Results) -> Vec<Warning> {
+    let agreed = |decision: &Decision| {
+        let Decision::Choice {
             prompt,
             options,
             responses,
             ..
         } = decision
-            && !responses.is_some_and(|responses| responses.in_doubt)
-            && let Some(top) = options
-                .iter()
-                .find(|o| o.latest.is_some_and(|s| s.total >= 2 && s.share >= 0.95))
-        {
-            warn(
-                WarningKind::NearUnanimous,
-                format!(
-                    "Nearly everyone answered “{}” to {} Real groups rarely agree this much.",
-                    clip(&top.option, 60),
-                    quoted_last(&clip(prompt, 80))
-                ),
-            );
+        else {
+            return None;
+        };
+        if responses.is_some_and(|responses| responses.in_doubt) {
+            return None;
         }
-    }
-    if r.repeated_posts > 0.2 {
-        warn(
+        let top = options
+            .iter()
+            .find(|o| o.latest.is_some_and(|s| s.total >= 2 && s.share >= 0.95))?;
+        let message = format!(
+            "Nearly everyone answered “{}” to {} Real groups rarely agree this much.",
+            clip(&top.option, 60),
+            quoted_last(&clip(prompt, 80))
+        );
+        Some(warning(WarningKind::NearUnanimous, message))
+    };
+    results.decisions.iter().filter_map(agreed).collect()
+}
+
+fn repeated_posts(results: &Results) -> Option<Warning> {
+    let repeated = results.reliability.repeated_posts;
+    (repeated > 0.2).then(|| {
+        warning(
             WarningKind::RepetitivePosts,
             format!(
                 "{:.0}% of posts nearly repeat an earlier one.",
-                r.repeated_posts * 100.0
+                repeated * 100.0
             ),
-        );
-    }
-    if results
-        .minds_changed
-        .as_ref()
-        .is_some_and(|minds| minds.detectable == Some(false) && minds.changed.count > 0)
-    {
-        warn(
+        )
+    })
+}
+
+fn within_noise(results: &Results) -> Option<Warning> {
+    let minds = results.minds_changed.as_ref()?;
+    (minds.detectable == Some(false) && minds.changed.count > 0).then(|| {
+        warning(
             WarningKind::WithinNoise,
             "The change in views cannot be told apart from the model varying its answers."
                 .to_owned(),
-        );
+        )
+    })
+}
+
+fn missing_analysis(results: &Results) -> Option<Warning> {
+    if results.status != SimulationStatus::Completed {
+        return None;
     }
-    if results.status == SimulationStatus::Completed {
-        let mut missing = Vec::new();
-        if results.themes.items.is_empty() {
-            missing.push("themes");
-        }
-        if results.report.is_none() {
-            missing.push("the written report");
-        }
-        if !missing.is_empty() {
-            warn(
-                WarningKind::MissingAnalysis,
-                format!(
-                    "The model could not produce {}. The numbers are not affected.",
-                    missing.join(" or ")
-                ),
-            );
-        }
+    let mut missing = Vec::new();
+    if results.themes.items.is_empty() {
+        missing.push("themes");
     }
-    // After what makes the whole result doubtful, before the rest.
-    let at = warnings
-        .iter()
-        .take_while(|warning| warning.kind == WarningKind::Incomplete || warning.unusable)
-        .count();
-    warnings.splice(at..at, missing);
-    warnings.extend(unsorted);
-    results.reliability.warnings = warnings;
+    if results.report.is_none() {
+        missing.push("the written report");
+    }
+    (!missing.is_empty()).then(|| {
+        warning(
+            WarningKind::MissingAnalysis,
+            format!(
+                "The model could not produce {}. The numbers are not affected.",
+                missing.join(" or ")
+            ),
+        )
+    })
 }
