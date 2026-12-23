@@ -74,7 +74,7 @@ Download the file for your system, and `SHA256SUMS`, from the [Releases page](ht
 
 ### Check the download
 
-The builds are not signed, so check the file against `SHA256SUMS` before you open it. Run the command in the folder that holds both files.
+The builds have no Apple or Windows certificate, so check the file against `SHA256SUMS` before you open it. Run the command in the folder that holds both files.
 
 | System | Command |
 | --- | --- |
@@ -89,6 +89,12 @@ Select-String "windows-x64-setup.exe" .\SHA256SUMS
 ```
 
 A match means the file is the one in the release. It does not show who built it.
+
+A release also carries a signed statement of where its files were built. To check it, run this with the [GitHub CLI](https://cli.github.com):
+
+```sh
+gh attestation verify <file> --repo thekozugroup/Current
+```
 
 ### macOS
 

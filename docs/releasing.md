@@ -1,6 +1,6 @@
 # Releasing
 
-A version tag starts the [Release workflow](../.github/workflows/release.yml). It builds every download, starts the programs in them and creates a draft release. Nothing is public until a maintainer publishes the draft.
+A version tag starts the [Release workflow](../.github/workflows/release.yml). It builds every download, starts the programs in them and creates a draft release. Nothing is public until a maintainer publishes the draft. Any other run of the workflow is a dry run, which creates no release.
 
 ## Cut a release
 
@@ -21,9 +21,9 @@ A version tag starts the [Release workflow](../.github/workflows/release.yml). I
    packaging/version.sh
    ```
 
-   `build` has to grow with every release: macOS shows it as the build number. The workflow does not check it.
+   `build` has to grow with every release: macOS shows it as the build number. `packaging/version.sh` fails if it has not grown since the releases whose tags are in your clone, so run `git fetch --tags` first. The workflow makes the same check.
 
-2. **Update `CHANGELOG.md`.** Rename the `Unreleased` section to `## [1.2.3] - 2027-01-31`, start a new empty `Unreleased` section above it and update the links at the end. The text of the section becomes the release notes. To see them:
+2. **Update `CHANGELOG.md`.** Rename the `Unreleased` section to `## [1.2.3] - 2027-01-31`, start a new empty `Unreleased` section above it and update the links at the end. `packaging/release-notes.sh` writes the text of the release page: which file to take, how to check it and, under **What is new**, this section. To see it:
 
    ```sh
    packaging/release-notes.sh 1.2.3
@@ -35,7 +35,7 @@ A version tag starts the [Release workflow](../.github/workflows/release.yml). I
    - remove the sentences that begin “Until the first release is out” in `README.md` and [mcp.md](mcp.md), and keep the build command where it still applies;
    - add `overview-light.png`, `overview-dark.png`, `new-simulation.png` and `simulation-graph.png` to `docs/screenshots/`, and uncomment the two picture blocks in `README.md`.
 
-3. **Do a dry run.** Merge the change into `main`. Open **Actions**, choose **Release** and **Run workflow**, and leave **dry run** selected. When it has passed, download the `release` artifact from the run and try the files for your own system.
+3. **Do a dry run.** Merge the change into `main`. A change to `nsh.json`, `nsh.lock`, `assets/icon/`, the release workflow or most of `packaging/` starts a dry run by itself, on a pull request and on `main`, so a new version starts one. To start one by hand, open **Actions**, choose **Release** and **Run workflow**, and leave **dry run** selected. When it has passed, download the `release` artifact from the run and try the files for your own system.
 
 4. **Tag it.** The tag is the version with a `v` in front. The workflow stops if it differs from the files.
 
@@ -64,7 +64,15 @@ A version with a suffix, such as `1.2.3-beta.1`, becomes a pre-release.
 | `current-mcp-<version>-linux-x86_64.tar.gz` | Only the MCP server, as a static program that runs on any distribution |
 | `SHA256SUMS` | Checksums of the other eight |
 
+Before these files are collected, the app on the disk image is started on macOS 26, on macOS 15 and on an Intel Mac.
+
 To check a download, put it in one folder with `SHA256SUMS` and run `sha256sum --check --ignore-missing SHA256SUMS`. On macOS the command is `shasum -a 256 --check --ignore-missing SHA256SUMS`.
+
+A tagged release also gets a signed statement that the Release workflow built its files from that tag. A dry run does not. To check a file, use the [GitHub CLI](https://cli.github.com):
+
+```sh
+gh attestation verify <file> --repo thekozugroup/Current
+```
 
 Every download has the licence and `THIRD-PARTY-LICENSES.txt`, which `cargo-about` writes from the crates that were compiled in. On Windows, Native Shell adds Microsoft’s shader compiler, `dxcompiler.dll`, with its own licence files beside it. The Windows programs have the C runtime inside and need no Visual C++ Redistributable. The app contains `current-mcp` as well:
 
@@ -91,7 +99,7 @@ There is no access to the home folder. The app keeps its data in `~/.var/app/io.
 
 ## What is not signed
 
-There is no Apple or Windows certificate yet. The checksums show that a file is the one from the release. They do not show who built it.
+There is no Apple or Windows certificate yet. The checksums show that a file is the one from the release. The signed statement shows that the Release workflow built it. Neither stops the warnings below.
 
 - **macOS.** The app has an ad hoc signature. Apple silicon needs one to run a program at all, but it names no developer, so Gatekeeper blocks the first start. People have to allow the app in **System Settings**, **Privacy & Security**.
 - **Windows.** The installer and the programs have no signature. SmartScreen shows “Windows protected your PC”, and people have to choose **More info** and **Run anyway**.
@@ -163,7 +171,7 @@ rustup target add aarch64-apple-darwin x86_64-apple-darwin
 packaging/macos/package.sh
 ```
 
-**Windows**, in PowerShell 7.4 or later, with Inno Setup 6 (`winget install JRSoftware.InnoSetup`). The script downloads `rcedit`, a tool that puts the icon in the app, and checks its checksum:
+**Windows**, in PowerShell 7.4 or later, with Git for Windows and Inno Setup 6 (`winget install JRSoftware.InnoSetup`). The script downloads `rcedit`, a tool that sets the icon and version details of the programs, and checks its checksum:
 
 ```powershell
 packaging/windows/package.ps1
@@ -185,10 +193,16 @@ packaging/linux/package.sh
 
 | Workflow | What it does |
 | --- | --- |
-| [CI](../.github/workflows/ci.yml) | Formatting, lints and tests on all three systems, the interface tests, and an audit of the dependencies |
-| [Screens](../.github/workflows/screens.yml) | Pictures of the interface on macOS 15, macOS 26 and Linux. It fails if the macOS window buttons are out of line with the sidebar |
+| [CI](../.github/workflows/ci.yml) | Lints and tests the Rust code on Linux, macOS and Windows. Tests the interface without a window and in GTK windows, also on the real core. Builds and starts the Windows app |
+| [Screens](../.github/workflows/screens.yml) | Draws the interface on macOS 15 and macOS 26. It fails if the macOS window buttons are out of line with the sidebar |
+| [Audit](../.github/workflows/audit.yml) | Checks the dependencies of everything that ships, on every change to `main`, every pull request and once a day. A failing daily run opens an issue |
+| [Retry](../.github/workflows/retry.yml) | Runs jobs on `main` again, once, when GitHub had no machine for them |
 | [Icon](../.github/workflows/icon.yml) | Compiles the Icon Composer document and draws previews of it |
 
-`deny.toml` holds the rules of the audit. A new dependency with a licence that is not on its list fails CI. Before you add a licence there, check that it fits an app under the MIT licence, and add it to `packaging/licenses/about.toml` too.
+Pictures of the interface are files of a run, kept for 30 days: `screens-macos-…` from Screens and `screens-linux-…` from the **GTK windows** jobs of CI.
+
+A newer push to `main` does not cancel the run of the one before, so each pushed commit keeps its result. Retry acts after a push, for CI, Screens, Release and Icon, and only when every job that failed had no machine. A run that is still red after that needs a person.
+
+`deny.toml` holds the rules of the audit. A new dependency with a licence that is not on its list fails the Audit workflow. Before you add a licence there, check that it fits an app under the MIT licence, and add it to `packaging/licenses/about.toml` too.
 
 The versions of Rust, `nsh`, `cargo-about` and `cargo-deny` are written in the workflows. Dependabot does not raise them.
