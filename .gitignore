@@ -1,0 +1,21 @@
+# Rust
+target/
+**/target/
+
+# Native Shell
+.nsh/
+
+# Local data and secrets
+*.db
+*.db-shm
+*.db-wal
+secrets.json
+.env
+.env.*
+
+# OS and editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

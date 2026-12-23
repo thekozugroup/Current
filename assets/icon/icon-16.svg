@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <title>Current</title>
+  <!-- For 16 and 20 px: the outer line is dropped so the dot and the parting stay open. -->
+  <rect width="16" height="16" fill="#0A5F69"/>
+  <g fill="none" stroke="#F4F8F8" stroke-width="2">
+    <path d="M1 17C4.5 12.5 3 10.5 3 8C3 4.5 8 3.5 9.5 -1"/>
+    <path d="M5.5 17C8 12 13 12 13 8C13 5 12.5 3 14.5 -1"/>
+  </g>
+  <circle cx="8" cy="8" r="2" fill="#F4F8F8"/>
+</svg>

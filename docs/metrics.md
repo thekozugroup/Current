@@ -1,0 +1,101 @@
+# What Current measures
+
+A simulation in Current produces three kinds of data: what each agent said, how each
+agent rated the scenario at fixed points, and how agents reacted to each other. Every
+number on the Overview is computed from that data in Rust. The model writes only two
+things: the names of the themes and the written report.
+
+This page defines each metric, gives its formula and says why it is there.
+
+## When agents are measured
+
+| Point | Who is asked | What is recorded |
+|---|---|---|
+| Baseline | Every agent, alone, before any discussion | First reaction, stance, sentiment, emotion, confidence, an answer to each choice and scale outcome |
+| Stability check (optional, on by default) | Every agent, alone, a second time | The same stance question again, with nothing changed |
+| Discussion rounds | The agents active in that round | One action (post, reply, agree, disagree or pass) with stance, sentiment and emotion |
+| Final poll | Every agent, alone, after the last round | Stance, sentiment, emotion, confidence and every outcome, open ones included |
+
+Baseline and final are asked the same way, privately, of everyone. That is what makes
+them comparable. Stance is always measured toward one sentence, the proposition, which
+Current derives from your question and shows at the top of the results.
+
+Stance runs from −1 (strongly oppose) to +1 (strongly support). Agents answer with
+labels such as "slightly oppose"; Current maps the labels to numbers. Three bands are
+used throughout:
+
+| Band | Stance |
+|---|---|
+| Support | above +0.2 |
+| Neutral | −0.2 to +0.2 |
+| Oppose | below −0.2 |
+
+## The metrics
+
+| Metric | Definition | Why it is there |
+|---|---|---|
+| Support | Share of agents in the support band in the final poll, with the count, the change from baseline and a 95% interval | The direct answer to "does this land" |
+| Opinion over rounds | Support, neutral and oppose shares after each round, with events marked. An agent that was not active in a round keeps its last stance | Shows when opinion moved and what it moved after |
+| Decisions | For each choice outcome, the share picking each option in the final poll and the change from baseline. For each scale outcome, the mean, median and distribution. For each open outcome, the answers grouped | These are the outputs you defined |
+| Sentiment | Mean sentiment from −1 to +1, labelled very negative (≤ −0.6), negative (≤ −0.2), mixed (< 0.2), positive (< 0.6) or very positive | How the scenario feels, which can differ from whether people accept it |
+| Tone | Share of agents reporting each emotion: enthusiastic, hopeful, curious, neutral, skeptical, anxious, frustrated, angry | Separates, for example, anxious opposition from angry opposition |
+| Consensus | 1 − standard deviation of stance, limited to 0–1 | Whether the population holds one view |
+| Polarization | 2 · p₊ · p₋ · (μ₊ − μ₋), where p₊ and p₋ are the support and oppose shares and μ₊ and μ₋ their mean stances. 0 when either side is empty | Tells "everyone is lukewarm" apart from "two camps" |
+| Minds changed | Agents whose band in the final poll differs from their baseline band, divided by agents with both answers | How far discussion moved people |
+| Answer noise | Agents whose band differs between the baseline and the stability check | The change you get with no discussion at all. Minds changed means little unless it exceeds this |
+| Core themes | Four to seven themes. Share is the number of distinct agents who wrote about the theme divided by the number who wrote anything. Lean is the mean stance of those agents | The reasons behind the numbers |
+| Segments | Size, support, sentiment and most chosen option for each segment. Segments under 10 agents show counts, not percentages | Who differs |
+| Most engaged voices | Agents ranked by 2 × replies received + agreements + 0.5 × disagreements | Who the conversation formed around. It measures attention, not persuasion |
+| Voice gap | Support among agents who posted during discussion minus support among all agents | Whether the loud part of the population differs from the whole |
+| Engagement | Posts, replies and reactions per round, and the share of agents who took part | How much the topic matters to this population |
+
+## Intervals
+
+Headline shares come with a 95% Wilson interval:
+
+```
+(p + z²/2n ± z · √(p(1 − p)/n + z²/4n²)) / (1 + z²/n),  z = 1.96
+```
+
+With 24 agents a share of 50% has an interval of about ±19 points. With 100 agents it is
+about ±10. The interval reflects the number of agents only. It says nothing about how
+closely simulated agents match real people.
+
+## Comparing two simulations
+
+To test a variable, duplicate a simulation, change one factor and run both. The
+comparison view reports the difference in support and in each shared choice option,
+`Δ = p_B − p_A`, with the interval
+`Δ ± 1.96 · √(p_A(1 − p_A)/n_A + p_B(1 − p_B)/n_B)`, and lists the factors that differ.
+
+## Reliability
+
+Each result carries a reliability section:
+
+- sample size, the share of agents who answered each poll, and the share of model calls
+  that failed;
+- mean confidence reported by agents;
+- stance changes that agents gave no reason for, which Current discards and counts;
+- variety warnings: a baseline with almost no spread in stance (standard deviation
+  under 0.15), 95% or more of agents picking the same option, or more than 20% of posts
+  being near copies of earlier posts.
+
+## Limits
+
+Current reports the reactions of simulated people. It does not forecast what real
+people will do.
+
+- Agents are built from short descriptions, not from interviews with real people.
+  Published work finds that such agents reproduce real survey answers less accurately
+  than agents built from long interviews, and that both fall short of how consistently
+  people repeat their own answers (Park et al., "Generative Agent Simulations of 1,000
+  People", arXiv:2411.10109).
+- Language models tend to produce less varied answers than real populations, to agree
+  with each other more readily than people do, and to be more polite. Current reduces
+  this (private polls, shuffled feeds with posts from outside an agent's network, no
+  visible tallies, randomised option order) but cannot remove it. High consensus is
+  flagged as a possible artefact for this reason.
+- Results depend on the model. The same simulation on two models can differ.
+
+Use a run to find reasons, objections and segments worth testing with real people, and
+to compare variants of a scenario under the same conditions.

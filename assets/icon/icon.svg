@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <title>Current</title>
+  <!-- Full-bleed master. build.mjs cuts it to each platform's shape. -->
+  <defs>
+    <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0B6670"/>
+      <stop offset="1" stop-color="#084C54"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#ground)"/>
+  <g fill="none" stroke="#F4F8F8" stroke-width="86">
+    <path d="M126 1087C150 1018 176 949 196 879C216 812 228 742 227 668C226 615 219 560 222 509C226 457 244 411 270 366C299 316 338 269 376 222C421 167 463 110 496 51C530 -8 556 -70 580 -132"/>
+    <path d="M271 1134C295 1065 319 996 349 928C378 864 415 803 467 746C503 705 547 667 580 625C613 583 631 536 641 487C653 431 655 372 658 314C661 245 666 176 678 110C691 44 710 -20 729 -84"/>
+    <path d="M416 1182C439 1113 464 1043 490 985C515 929 538 889 581 842C611 808 655 770 701 712C747 653 779 575 793 511C808 439 810 372 812 314C815 246 819 189 830 133C840 77 857 19 875 -41"/>
+  </g>
+  <circle cx="430" cy="492" r="100" fill="#F4F8F8"/>
+</svg>
