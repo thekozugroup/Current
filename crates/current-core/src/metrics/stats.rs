@@ -189,6 +189,23 @@ fn trigrams(text: &str) -> HashSet<String> {
     }
 }
 
+/// A mean rounded for showing. `None` when there is nothing to average.
+pub(super) fn average(values: impl Iterator<Item = f64>, places: i32) -> Option<f64> {
+    mean(values).map(|mean| round_to(mean, places))
+}
+
+pub(super) fn count(value: usize) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
+}
+
+pub(super) fn ratio(part: u32, whole: u32) -> f64 {
+    if whole == 0 {
+        0.0
+    } else {
+        round_to(f64::from(part) / f64::from(whole), 4)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

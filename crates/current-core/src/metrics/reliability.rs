@@ -1,0 +1,411 @@
+//! How far the results can be trusted: failed answers, and the warnings.
+
+use super::{
+    stats::{count, ratio},
+    types::{Decision, FinalSource, Responses, Results, Warning, WarningKind},
+};
+use crate::{
+    model::{Action, OutcomeKind, Phase, SimulationStatus, Stage},
+    storage::RunData,
+    util::{clip, quoted_last},
+};
+
+/// Share of people whose answer failed in the poll that gives the result: the final poll,
+/// or the first answers without a discussion. `None` when that poll was not taken.
+pub(super) fn failed_poll_rate(data: &RunData) -> Option<f64> {
+    let (stage, phase) = if data.config.rounds > 0 {
+        (Stage::Final, Phase::Final)
+    } else {
+        (Stage::Baseline, Phase::Baseline)
+    };
+    let answered = data.states.iter().filter(|s| s.stage == stage).count();
+    let failed = data
+        .issues
+        .iter()
+        .filter(|issue| issue.phase == phase && issue.agent_id.is_some())
+        .count();
+    (answered + failed > 0).then(|| ratio(count(failed), count(answered + failed)))
+}
+
+/// How much was asked, to weigh what went wrong.
+pub(super) struct Asked {
+    /// Answers that came back.
+    replies: usize,
+    /// Closed questions in the private polls: position, mood, emotion, confidence and
+    /// outcomes. Rounds would hide what the polls lack, the more the longer a run is.
+    points: usize,
+    /// Those that stayed open.
+    unclear: usize,
+    /// People who answered the final poll.
+    polled: usize,
+    /// Whether the setup has a discussion.
+    discussion: bool,
+}
+
+impl Asked {
+    pub(super) fn count(data: &RunData) -> Self {
+        let outcomes = data
+            .config
+            .outcomes
+            .iter()
+            .filter(|outcome| outcome.kind != OutcomeKind::Open)
+            .count();
+        let mut asked = Self {
+            replies: 0,
+            points: 0,
+            unclear: 0,
+            polled: 0,
+            discussion: data.config.rounds > 0,
+        };
+        for state in &data.states {
+            if matches!(state.action, Action::Idle | Action::Failed) {
+                continue;
+            }
+            asked.replies += 1;
+            if state.stage != Stage::Round {
+                asked.points += 4 + outcomes;
+                asked.unclear += state.unclear.len();
+            }
+            asked.polled += usize::from(state.stage == Stage::Final);
+        }
+        asked
+    }
+}
+
+/// Whether a warning means that the whole result should not be used.
+fn unusable(kind: WarningKind) -> bool {
+    matches!(kind, WarningKind::CopiedExample | WarningKind::LowCoverage)
+}
+
+/// Warnings for each question whose reading the people without a clear answer could change.
+fn missing_answers(results: &Results) -> Vec<Warning> {
+    let warning = |message: String, id: Option<&String>| Warning {
+        kind: WarningKind::MissingAnswers,
+        message,
+        outcome_id: id.cloned(),
+        unusable: false,
+    };
+    let some = |responses: &Responses, question: &str, left_out: &str| {
+        let who = match (responses.missing(), responses.not_reached) {
+            (0, late) => format!(
+                "The run ended before {late} of {} people gave an answer {question}",
+                responses.people()
+            ),
+            (missing, 0) => format!(
+                "{missing} of {} people gave no clear answer {question}",
+                responses.asked
+            ),
+            (missing, late) => format!(
+                "{missing} of {} people gave no clear answer {question} The run ended before it asked {late} more.",
+                responses.asked
+            ),
+        };
+        format!("{who} They are left out of the {left_out}.")
+    };
+    const SHARES: &str = "shares, so the real split may differ";
+    const MEAN: &str = "mean, so the real one may differ";
+    let support = &results.support;
+    let mut found = Vec::new();
+    if support.responses.in_doubt {
+        // Without a single clear answer there is no share, split or mean to speak of.
+        let message = if support.responses.clear == 0 {
+            "Nobody gave a clear answer on whether they support the statement, so there is no result for it.".to_owned()
+        } else {
+            let question = "on whether they support the statement.";
+            some(&support.responses, question, SHARES)
+        };
+        found.push(warning(message, None));
+    }
+    for decision in &results.decisions {
+        let (id, prompt, responses, left_out) = match decision {
+            Decision::Choice {
+                outcome_id,
+                prompt,
+                responses,
+                ..
+            } => (outcome_id, prompt, responses, SHARES),
+            Decision::Scale {
+                outcome_id,
+                prompt,
+                responses,
+                ..
+            } => (outcome_id, prompt, responses, MEAN),
+            Decision::Open {
+                outcome_id,
+                prompt,
+                responses,
+                ..
+            } => (outcome_id, prompt, responses, SHARES),
+        };
+        if let Some(responses) = responses
+            && responses.in_doubt
+        {
+            let prompt = quoted_last(&clip(prompt, 80));
+            let message = if responses.clear == 0 {
+                format!(
+                    "Nobody gave a clear answer to this question, so it has no result: {prompt}"
+                )
+            } else {
+                some(responses, &format!("to {prompt}"), left_out)
+            };
+            found.push(warning(message, Some(id)));
+        }
+    }
+    found.extend(missing_moods(results));
+    found
+}
+
+/// One warning for how people feel, their emotion and their confidence.
+fn missing_moods(results: &Results) -> Option<Warning> {
+    let asked = [
+        ("mood", Some(results.sentiment.responses)),
+        ("emotion", Some(results.sentiment.emotion_responses)),
+        ("confidence", results.reliability.confidence_responses),
+    ];
+    let doubted: Vec<(&str, Responses)> = (asked.into_iter())
+        .filter_map(|(name, responses)| Some((name, responses?)))
+        .filter(|(_, responses)| responses.in_doubt)
+        .collect();
+    let names: Vec<&str> = doubted.iter().map(|(name, _)| *name).collect();
+    let (last, others) = names.split_last()?;
+    let names = match others {
+        [] => (*last).to_owned(),
+        others => format!("{} or {last}", others.join(", ")),
+    };
+    let most = doubted.iter().map(|(_, responses)| responses);
+    let most = most.max_by_key(|responses| responses.left_out())?;
+    let message = if doubted.iter().all(|(_, responses)| responses.clear == 0) {
+        format!("Nobody gave a clear answer on their {names}, so there are no numbers for it.")
+    } else {
+        let up_to = if others.is_empty() { "" } else { "Up to " };
+        format!(
+            "{up_to}{} of {} people gave no clear answer on their {names}. They are left out of those numbers.",
+            most.left_out(),
+            most.people()
+        )
+    };
+    Some(Warning {
+        kind: WarningKind::MissingMood,
+        message,
+        outcome_id: None,
+        unusable: false,
+    })
+}
+
+/// Warnings for posts and answers that the shares of themes and groups leave out.
+fn unsorted_text(results: &Results) -> Vec<Warning> {
+    let warning = |message: String, id: Option<&String>| Warning {
+        kind: WarningKind::UnsortedText,
+        message,
+        outcome_id: id.cloned(),
+        unusable: false,
+    };
+    let mut found = Vec::new();
+    let unsorted = results.themes.unsorted_posts;
+    if unsorted > 0 {
+        let total = results.engagement.posts + results.engagement.replies;
+        found.push(warning(
+            format!(
+                "{unsorted} of {total} posts could not be sorted into themes. The shares of the themes leave them out."
+            ),
+            None,
+        ));
+    }
+    for decision in &results.decisions {
+        if let Decision::Open {
+            outcome_id,
+            prompt,
+            answered,
+            unsorted: unsorted @ 1..,
+            ..
+        } = decision
+        {
+            let prompt = quoted_last(&clip(prompt, 80));
+            let message = if unsorted == answered {
+                format!("The answers to this question could not be sorted into groups: {prompt}")
+            } else {
+                format!(
+                    "{unsorted} of {answered} answers could not be sorted into groups. The shares of the groups leave them out. The question is {prompt}"
+                )
+            };
+            found.push(warning(message, Some(outcome_id)));
+        }
+    }
+    found
+}
+
+pub(super) fn finish_reliability(results: &mut Results, asked: &Asked) {
+    let missing = missing_answers(results);
+    let unsorted = unsorted_text(results);
+    let first_in_doubt = results.support.baseline_responses.in_doubt;
+    let mut warnings = Vec::new();
+    let mut warn = |kind, message: String| {
+        warnings.push(Warning {
+            kind,
+            message,
+            outcome_id: None,
+            unusable: unusable(kind),
+        });
+    };
+    let r = &mut results.reliability;
+    r.coverage = ratio(r.answered, r.planned).min(1.0);
+    // Runs from before steps were counted have only the replies to go by.
+    let tried = match r.usage.steps {
+        0 => r.usage.calls + r.usage.failed_calls,
+        steps => steps,
+    };
+    r.failed_call_rate = ratio(r.usage.failed_calls, tried);
+
+    let over = matches!(
+        results.status,
+        SimulationStatus::Failed | SimulationStatus::Cancelled
+    );
+    if over && results.final_source != FinalSource::Poll {
+        const LAST_VIEWS: &str = "so these are the last views collected. Questions that only the final poll asks have no final result.";
+        let message = if asked.polled > 0 {
+            format!("Too few people answered the final poll, {LAST_VIEWS}")
+        } else if asked.discussion {
+            format!("The run ended without a final poll, {LAST_VIEWS}")
+        } else {
+            "The run ended early. These numbers stand only for the people who answered.".to_owned()
+        };
+        warn(WarningKind::Incomplete, message);
+    }
+    // Two answers can match the example by chance.
+    if r.copied_examples >= 2 && r.copied_examples as usize * 10 >= asked.replies {
+        warn(
+            WarningKind::CopiedExample,
+            format!(
+                "{} of {} answers copy the example from the prompt. Do not use this result. Try a larger model.",
+                r.copied_examples, asked.replies
+            ),
+        );
+    }
+    if results.status != SimulationStatus::Running && r.coverage < 0.8 {
+        warn(
+            WarningKind::LowCoverage,
+            match r.answered {
+                0 => format!(
+                    "None of the {} people gave a clear answer, so there are no final numbers.",
+                    r.planned
+                ),
+                _ => format!(
+                    "Only {} of {} people are behind the final numbers. Do not use this result.",
+                    r.answered, r.planned
+                ),
+            },
+        );
+    }
+    if asked.unclear * 20 > asked.points {
+        warn(
+            WarningKind::UnclearAnswers,
+            if asked.unclear >= asked.points {
+                format!(
+                    "None of the {} questions in the polls got a clear answer, even when asked twice, so there are no numbers for them.",
+                    asked.points
+                )
+            } else {
+                format!(
+                    "{} of {} questions in the polls got no clear answer, even when asked twice. They are left out of the numbers.",
+                    asked.unclear, asked.points
+                )
+            },
+        );
+    }
+    let failed_in_poll = r.failed_poll_rate.unwrap_or_default();
+    if r.failed_call_rate > 0.1 || failed_in_poll > 0.1 {
+        let poll = if failed_in_poll == 0.0 {
+            String::new()
+        } else {
+            let poll = if asked.discussion {
+                "final poll"
+            } else {
+                "first answers"
+            };
+            format!(", and {:.0}% in the {poll}", failed_in_poll * 100.0)
+        };
+        warn(
+            WarningKind::FailedCalls,
+            format!(
+                "{:.0}% of steps got no usable reply from the model{poll}. A larger model or fewer requests at once may help.",
+                r.failed_call_rate * 100.0
+            ),
+        );
+    }
+    let nearly_same = r.baseline_spread.is_some_and(|spread| spread < 0.15);
+    if nearly_same && results.support.baseline_responses.clear >= 2 && !first_in_doubt {
+        warn(
+            WarningKind::LowSpread,
+            "First answers were nearly the same. The model may be writing one opinion for everyone."
+                .to_owned(),
+        );
+    }
+    for decision in &results.decisions {
+        if let Decision::Choice {
+            prompt,
+            options,
+            responses,
+            ..
+        } = decision
+            && !responses.is_some_and(|responses| responses.in_doubt)
+            && let Some(top) = options
+                .iter()
+                .find(|o| o.latest.is_some_and(|s| s.total >= 2 && s.share >= 0.95))
+        {
+            warn(
+                WarningKind::NearUnanimous,
+                format!(
+                    "Nearly everyone answered “{}” to {} Real groups rarely agree this much.",
+                    clip(&top.option, 60),
+                    quoted_last(&clip(prompt, 80))
+                ),
+            );
+        }
+    }
+    if r.repeated_posts > 0.2 {
+        warn(
+            WarningKind::RepetitivePosts,
+            format!(
+                "{:.0}% of posts nearly repeat an earlier one.",
+                r.repeated_posts * 100.0
+            ),
+        );
+    }
+    if results
+        .minds_changed
+        .as_ref()
+        .is_some_and(|minds| minds.detectable == Some(false) && minds.changed.count > 0)
+    {
+        warn(
+            WarningKind::WithinNoise,
+            "The change in views cannot be told apart from the model varying its answers."
+                .to_owned(),
+        );
+    }
+    if results.status == SimulationStatus::Completed {
+        let mut missing = Vec::new();
+        if results.themes.items.is_empty() {
+            missing.push("themes");
+        }
+        if results.report.is_none() {
+            missing.push("the written report");
+        }
+        if !missing.is_empty() {
+            warn(
+                WarningKind::MissingAnalysis,
+                format!(
+                    "The model could not produce {}. The numbers are not affected.",
+                    missing.join(" or ")
+                ),
+            );
+        }
+    }
+    // After what makes the whole result doubtful, before the rest.
+    let at = warnings
+        .iter()
+        .take_while(|warning| warning.kind == WarningKind::Incomplete || warning.unusable)
+        .count();
+    warnings.splice(at..at, missing);
+    warnings.extend(unsorted);
+    results.reliability.warnings = warnings;
+}

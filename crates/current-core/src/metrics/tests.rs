@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
 
-use super::*;
+use super::{decisions::histogram, stats::share, *};
 use crate::model::{
-    Event, Follow, Issue, OpenAnswer, Phase, Population, Reaction, Segment, Simulation,
+    Action, Agent, Answer, Band, Emotion, Event, Follow, Issue, OpenAnswer, Outcome, OutcomeKind,
+    Phase, Population, Post, PostKind, Reaction, ReactionKind, Segment, Simulation,
     SimulationConfig, Theme, Usage,
 };
 
