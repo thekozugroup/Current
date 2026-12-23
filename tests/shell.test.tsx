@@ -16,12 +16,12 @@ const row = (name: string): string => `role:treeitem[${name}]`;
 const selected = (app: App, name: string): boolean | undefined => app.accessibility(row(name))?.selected;
 
 describe("a first run", () => {
-  test("offers a provider and the sample space", async () => {
+  test("offers an endpoint and the sample space", async () => {
     const app = await open("./FakeApp.tsx", desktop);
-    await app.waitFor("text:Add a provider to run a simulation");
+    await app.waitFor("role:button[Load sample space]");
     expect(app.shows("text:No spaces yet")).toBe(true);
-    await app.press("role:button[Add provider]");
-    expect(app.shows("role:header[Settings]")).toBe(true);
+    await app.press("role:button[Add endpoint]");
+    await app.waitFor("id:endpoint-preset");
   });
 
   test("creates a first space and shows it", async () => {
@@ -86,6 +86,7 @@ describe("the shell", () => {
   });
 
   test("hides and shows the sidebar, and keeps its actions in reach", async () => {
+    expect(app.shows("id:titlebar-new-simulation")).toBe(false);
     await app.press("label:Hide sidebar");
     expect(app.shows("role:tree")).toBe(false);
     expect(app.shows("id:titlebar-new-simulation")).toBe(true);
@@ -158,7 +159,9 @@ describe("the shell", () => {
 
   test("shows the core's version and data folder", async () => {
     await app.keyboard.press("mod+,");
-    await app.waitFor("text:0.1.0");
-    expect(app.shows("text:data/current")).toBe(true);
+    await app.press("role:tab[About]");
+    await app.waitFor("text:Version 0.1.0");
+    await app.press("role:tab[General]");
+    await app.waitFor("text:data/current");
   });
 });

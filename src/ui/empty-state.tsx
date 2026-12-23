@@ -11,7 +11,7 @@ export function EmptyState(props: { title: string; message: string; children?: J
           </Text>
           <Text class="text-center text-sm leading-5 text-muted-foreground">{props.message}</Text>
         </View>
-        {props.children}
+        <View class="flex-row justify-center">{props.children}</View>
       </View>
     </View>
   );

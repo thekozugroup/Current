@@ -1,4 +1,5 @@
 import { View } from "nsh";
+import { Tooltip } from "./tooltip";
 import type { Progress, SimulationStatus } from "../api/types";
 
 /** What each status is called. */
@@ -10,22 +11,36 @@ export const statusNames: Record<SimulationStatus, string> = {
   cancelled: "Cancelled",
 };
 
-const dots: Record<SimulationStatus, string> = {
-  draft: "border border-subtle-foreground",
-  running: "bg-primary",
-  completed: "bg-subtle-foreground",
-  failed: "bg-destructive",
-  cancelled: "border border-warning",
+const marks: Record<Exclude<SimulationStatus, "completed">, string> = {
+  draft: "size-[7px] rounded-full border border-subtle-foreground",
+  running: "size-[7px] rounded-full bg-primary",
+  failed: "size-[7px] rounded-full bg-destructive",
+  cancelled: "h-0.5 w-[7px] rounded-full bg-subtle-foreground",
 };
 
-/** A simulation's status as a dot: hollow before or without a result, filled once there is one. */
-export function StatusDot(props: { status: SimulationStatus }) {
+/**
+ * A simulation's status as a small mark: hollow before a run, filled for one that failed, a dash for one that
+ * was stopped. A completed simulation is the usual case and has none.
+ */
+export function StatusDot(props: {
+  status: SimulationStatus;
+  /** More about the status, on hover, such as why a run failed. */
+  detail?: string | null;
+}) {
+  const mark = () => (props.status === "completed" ? null : marks[props.status]);
   return (
-    <View
-      role="image"
-      accessibilityLabel={statusNames[props.status]}
-      class={`size-[7px] shrink-0 rounded-full ${dots[props.status]}`}
-    />
+    <View class="size-[7px] shrink-0 items-center justify-center">
+      <If when={mark()}>
+        {(look) => (
+          <View
+            role="image"
+            accessibilityLabel={props.detail ? `${statusNames[props.status]}: ${props.detail}` : statusNames[props.status]}
+            tooltip={props.detail ? <Tooltip label={props.detail} placement="top" /> : undefined}
+            class={look()}
+          />
+        )}
+      </If>
+    </View>
   );
 }
 

@@ -1,0 +1,54 @@
+import { resource, Text, View } from "nsh";
+import { mcpServerPath } from "../../api/native";
+import { WebLink } from "../../ui";
+import { Snippet } from "./parts";
+import { REPOSITORY } from "./links";
+
+/** Stands for the program's place until the person has it. */
+const PLACEHOLDER = "/path/to/current-mcp";
+
+const clientConfig = (command: string): string =>
+  JSON.stringify({ mcpServers: { current: { command } } }, null, 2);
+
+/** The path as one word of a shell command. */
+const quoted = (path: string): string => (/^[\w./-]+$/.test(path) ? path : `"${path.replace(/(["\\$`])/g, "\\$1")}"`);
+
+export function McpSettings() {
+  const found = resource(async () => ({ path: await mcpServerPath() }));
+  const command = () => found()?.path ?? PLACEHOLDER;
+  const missing = () => found() !== undefined && found()!.path === null;
+  return (
+    <View class="gap-6">
+      <View class="gap-2">
+        <Text class="text-sm leading-5 text-muted-foreground">
+          The MCP server lets an agent such as Claude create simulations, run them and read the results. It uses the same
+          data as this app, so what an agent makes appears in the sidebar.
+        </Text>
+        <Text class="text-sm leading-5 text-muted-foreground">
+          Agents can use the endpoints you added, but cannot add or change one. That happens only here in Settings.
+        </Text>
+      </View>
+      <If when={missing()}>
+        <Snippet
+          title="Build the server"
+          help="This copy of Current came without it. Run this in a copy of the source code, then put the path of target/release/current-mcp below."
+          text="cargo build --release -p current-mcp"
+        />
+      </If>
+      <If when={found()?.path}>{(path) => <Snippet title="Program" text={path()} />}</If>
+      <If when={found() !== undefined}>
+        <Snippet
+          title="Claude Code"
+          help="Run this once in a terminal."
+          text={`claude mcp add --transport stdio current -- ${quoted(command())}`}
+        />
+        <Snippet
+          title="Other clients"
+          help="Add this to the client's configuration file. Claude Desktop calls it claude_desktop_config.json."
+          text={clientConfig(command())}
+        />
+      </If>
+      <WebLink label="Read the MCP guide" url={`${REPOSITORY}/blob/main/docs/mcp.md`} />
+    </View>
+  );
+}

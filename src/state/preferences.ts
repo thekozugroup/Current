@@ -65,6 +65,12 @@ export const openSpaces = preference<string[]>(
   (stored): stored is string[] => Array.isArray(stored) && stored.every((id) => typeof id === "string"),
 );
 
+const isIdOrNull = (stored: unknown): stored is string | null => stored === null || typeof stored === "string";
+/** The simulation that was open last, which the next launch opens. */
+export const lastSimulation = preference<string | null>("simulation.last", null, isIdOrNull);
+/** The endpoint the last setup used, which the next one starts with. */
+export const lastEndpoint = preference<string | null>("endpoint.last", null, isIdOrNull);
+
 const ready = signal(false);
 
 /** Whether the kept values have been read. It takes one turn, as they are in memory by then. */

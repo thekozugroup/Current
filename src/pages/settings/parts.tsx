@@ -1,0 +1,48 @@
+import { Clipboard, signal, Text, View, type JSX } from "nsh";
+import { Button } from "../../ui";
+
+/** One setting: its name and what it does at the left, its control at the right. */
+export function SettingRow(props: { label: string; hint?: string; children: JSX.Element }) {
+  return (
+    <View class="min-h-11 flex-row items-center gap-6 border-b border-border py-2.5">
+      <View class="min-w-0 flex-1 gap-1">
+        <Text class="text-sm text-foreground">{props.label}</Text>
+        <If when={!!props.hint}>
+          <Text class="select-text text-xs text-subtle-foreground">{props.hint}</Text>
+        </If>
+      </View>
+      {props.children}
+    </View>
+  );
+}
+
+/** Copies `text` and says so for a moment. */
+export function CopyButton(props: { text: string; label?: string }) {
+  const copied = signal(false);
+  const copy = async (): Promise<void> => {
+    await Clipboard.writeText(props.text);
+    copied.set(true);
+    setTimeout(() => copied.set(false), 1500);
+  };
+  return <Button label={copied() ? "Copied" : (props.label ?? "Copy")} onPress={() => void copy()} />;
+}
+
+/** Text to paste somewhere else, such as a command, with a button that copies it. */
+export function Snippet(props: { title: string; help?: string; text: string }) {
+  return (
+    <View class="gap-2">
+      <View class="flex-row items-end gap-4">
+        <View class="min-w-0 flex-1 gap-1">
+          <Text class="text-sm font-medium text-foreground">{props.title}</Text>
+          <If when={!!props.help}>
+            <Text class="text-xs text-subtle-foreground">{props.help}</Text>
+          </If>
+        </View>
+        <CopyButton text={props.text} />
+      </View>
+      <View class="rounded-(--radius-control) border border-border bg-muted px-3 py-2.5">
+        <Text class="select-text font-mono text-[12px] leading-[18px] text-foreground">{props.text}</Text>
+      </View>
+    </View>
+  );
+}

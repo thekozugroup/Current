@@ -10,8 +10,11 @@ export type Route =
   | { page: "home" }
   | { page: "space"; spaceId: string }
   | { page: "simulation"; simulationId: string; tab: SimulationTab }
-  /** `spaceId` is the space chosen at first, `null` to let the person choose. */
-  | { page: "new-simulation"; spaceId: string | null }
+  /**
+   * The setup form. `spaceId` is the space chosen at first, `null` to let the person choose. With
+   * `simulationId` it is the setup of that simulation, whatever its status.
+   */
+  | { page: "new-simulation"; spaceId: string | null; simulationId?: string }
   | { page: "settings" };
 
 const current = signal<Route>({ page: "home" });
@@ -19,16 +22,33 @@ const current = signal<Route>({ page: "home" });
 /** The page shown now. */
 export const route = (): Route => current();
 
-/** Shows `next`. */
+/** Looks at where the app is about to go. Returns `false` to stay, and may go on later with `proceed`. */
+export type NavigationGuard = (next: Route, proceed: () => void) => boolean;
+let guard: NavigationGuard | null = null;
+
+/** Asks `next` before every change of page, until the function it returns is called. One at a time. */
+export function guardNavigation(next: NavigationGuard): () => void {
+  guard = next;
+  return () => {
+    if (guard === next) guard = null;
+  };
+}
+
+/** Shows `next`, unless the page on screen has unsaved work and the person decides to stay. */
 export function navigate(next: Route): void {
-  current.set(next);
+  const go = () => current.set(next);
+  if (guard === null || guard(next, go)) go();
+}
+
+function expandSpaceOf(simulationId: string): void {
+  const spaceId = simulations().find((s) => s.id === simulationId)?.spaceId;
+  if (spaceId && !openSpaces.get().includes(spaceId)) openSpaces.set([...openSpaces.get(), spaceId]);
 }
 
 /** Shows a simulation, on the tab the last one was on, with its space open in the sidebar. */
 export function openSimulation(simulationId: string): void {
   const now = current();
-  const spaceId = simulations().find((s) => s.id === simulationId)?.spaceId;
-  if (spaceId && !openSpaces.get().includes(spaceId)) openSpaces.set([...openSpaces.get(), spaceId]);
+  expandSpaceOf(simulationId);
   navigate({ page: "simulation", simulationId, tab: now.page === "simulation" ? now.tab : "overview" });
 }
 
@@ -41,6 +61,25 @@ export function openNewSimulation(spaceId?: string): void {
   navigate({ page: "new-simulation", spaceId: spaceId ?? selectedSpace()?.id ?? null });
 }
 
+/** Shows the setup of a simulation: to change it, or to read it when its run is complete. */
+export function openSetup(simulationId: string): void {
+  const spaceId = simulations().find((s) => s.id === simulationId)?.spaceId ?? null;
+  expandSpaceOf(simulationId);
+  navigate({ page: "new-simulation", spaceId, simulationId });
+}
+
+export type SettingsSection = "endpoints" | "general" | "mcp" | "about";
+const section = signal<SettingsSection>("endpoints");
+/** The part of the settings on screen, which stays until the app quits. */
+export const settingsSection = (): SettingsSection => section();
+export const setSettingsSection = (next: SettingsSection): void => section.set(next);
+
+/** Shows the settings, at `at` or where they were last. */
+export function openSettings(at?: SettingsSection): void {
+  if (at) section.set(at);
+  navigate({ page: "settings" });
+}
+
 export function setTab(tab: SimulationTab): void {
   const now = current();
   if (now.page === "simulation") navigate({ ...now, tab });
@@ -51,6 +90,13 @@ export const selectedSimulation = computed<SimulationSummary | null>(() => {
   const now = current();
   if (now.page !== "simulation") return null;
   return simulations().find((s) => s.id === now.simulationId) ?? null;
+});
+
+/** The simulation on screen, on its own page or in the setup form, or `null`. */
+export const currentSimulation = computed<SimulationSummary | null>(() => {
+  const now = current();
+  const id = now.page === "simulation" || now.page === "new-simulation" ? now.simulationId : undefined;
+  return simulations().find((s) => s.id === id) ?? null;
 });
 
 /** The space on screen, or the one the simulation on screen is in, or `null`. */

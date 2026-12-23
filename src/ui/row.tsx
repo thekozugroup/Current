@@ -15,6 +15,8 @@ export function Row(props: {
   shortcut?: string;
   /** Text at the end of the row, such as where a search result is. */
   detail?: string;
+  /** A second line, such as the question a search found. */
+  below?: string;
   onPress: () => void;
   testID?: string;
 }) {
@@ -24,14 +26,21 @@ export function Row(props: {
       selected={props.selected}
       onPress={() => props.onPress()}
       accessibilityLabel={props.label}
-      class={`h-7 flex-row items-center gap-2 self-stretch px-2 ${rowSurface}`}
+      class={`${props.below ? "h-11" : "h-7"} flex-row items-center gap-2 self-stretch px-2 ${rowSurface}`}
     >
       <If when={!!props.icon}>
         <Icon icon={props.icon!} class="text-muted-foreground group-selected:text-foreground" />
       </If>
-      <Text class="min-w-0 flex-1 text-sm text-foreground" style={{ numberOfLines: 1 }}>
-        {props.label}
-      </Text>
+      <View class="min-w-0 flex-1 gap-0.5">
+        <Text class="text-sm text-foreground" style={{ numberOfLines: 1 }}>
+          {props.label}
+        </Text>
+        <If when={!!props.below}>
+          <Text class="text-xs text-subtle-foreground group-selected:text-muted-foreground" style={{ numberOfLines: 1 }}>
+            {props.below}
+          </Text>
+        </If>
+      </View>
       <If when={!!props.detail}>
         <Text class="max-w-[45%] text-xs text-subtle-foreground group-selected:text-muted-foreground" style={{ numberOfLines: 1 }}>
           {props.detail}

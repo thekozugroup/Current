@@ -11,32 +11,35 @@ interface Result {
   id: string;
   name: string;
   detail: string;
+  /** The question, where the words are in it rather than in the name. */
+  question?: string;
   open: () => void;
 }
 
 const MOST_RESULTS = 50;
 
-const active = signal(0);
-
 const results = computed<Result[]>(() => {
   const words = searchText().trim().toLowerCase().split(/\s+/).filter(Boolean);
   const matches = (name: string) => words.every((word) => name.toLowerCase().includes(word));
   const spaceName = (id: string) => spaces().find((s) => s.id === id)?.name ?? "";
-  const simulationResult = (s: SimulationSummary): Result => ({
+  const simulationResult = (s: SimulationSummary, question?: string): Result => ({
     id: s.id,
     name: s.name,
     detail: spaceName(s.spaceId),
+    question,
     open: () => openSimulation(s.id),
   });
   const byName = simulations().filter((s) => matches(s.name));
+  const byQuestion = simulations().filter((s) => !byName.includes(s) && matches(`${s.name} ${s.question}`));
   // A space's name finds its simulations too, after those named so themselves.
-  const bySpace = simulations().filter((s) => !byName.includes(s) && matches(`${s.name} ${spaceName(s.spaceId)}`));
+  const bySpace = simulations().filter((s) => !byName.includes(s) && !byQuestion.includes(s) && matches(`${s.name} ${spaceName(s.spaceId)}`));
   return [
-    ...byName.map(simulationResult),
+    ...byName.map((s) => simulationResult(s)),
     ...spaces()
       .filter((s) => matches(s.name))
       .map((s) => ({ id: s.id, name: s.name, detail: "Space", open: () => openSpace(s.id) })),
-    ...bySpace.map(simulationResult),
+    ...byQuestion.map((s) => simulationResult(s, s.question)),
+    ...bySpace.map((s) => simulationResult(s)),
   ].slice(0, MOST_RESULTS);
 });
 
@@ -46,13 +49,12 @@ function choose(result: Result | undefined): void {
   result.open();
 }
 
-function step(by: number): void {
-  const count = results().length;
-  if (count > 0) active.set((active() + by + count) % count);
-}
-
 function SearchPanel() {
-  active.set(0);
+  const active = signal(0);
+  const step = (by: number): void => {
+    const count = results().length;
+    if (count > 0) active.set((active() + by + count) % count);
+  };
   keymap.bind({ down: () => step(1), up: () => step(-1) }, { when: "always", repeat: true });
   return (
     <>
@@ -79,7 +81,7 @@ function SearchPanel() {
         when={results().length > 0}
         else={
           <Text class="px-4 py-6 text-center text-sm text-muted-foreground">
-            {searchText().trim() ? `Nothing is named “${searchText().trim()}”` : "There is nothing to search yet"}
+            {searchText().trim() ? `Nothing matches “${searchText().trim()}”` : "There is nothing to search yet"}
           </Text>
         }
       >
@@ -90,6 +92,7 @@ function SearchPanel() {
                 <Row
                   label={result().name}
                   detail={result().detail}
+                  below={result().question}
                   selected={active() === index()}
                   onPress={() => choose(result())}
                 />
@@ -102,7 +105,7 @@ function SearchPanel() {
   );
 }
 
-/** Finds a space or a simulation by name. The arrows move through the results while the field keeps the focus. */
+/** Finds a space by its name, and a simulation by its name or its question. The arrows move through the results while the field keeps the focus. */
 export function SearchDialog() {
   return (
     <Dialog

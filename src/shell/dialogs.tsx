@@ -8,7 +8,8 @@ import {
   renameSpace,
   simulationsIn,
 } from "../state/library";
-import { navigate, openSpace, selectedSimulation, selectedSpace } from "../state/router";
+import { currentSimulation, navigate, openSpace, selectedSpace } from "../state/router";
+import { runSimulation } from "../state/simulation-actions";
 import { Dialog, Input } from "../ui";
 
 type Naming =
@@ -17,6 +18,7 @@ type Naming =
   | { kind: "rename-simulation"; simulation: SimulationSummary };
 type Removal = { kind: "space"; space: Space } | { kind: "simulation"; simulation: SimulationSummary };
 
+const rerun = signal<SimulationSummary | null>(null);
 const naming = signal<Naming | null>(null);
 const removal = signal<Removal | null>(null);
 const draft = signal("");
@@ -42,6 +44,12 @@ export function askToDeleteSpace(space: Space): void {
 
 export function askToDeleteSimulation(simulation: SimulationSummary): void {
   removal.set({ kind: "simulation", simulation });
+}
+
+/** Runs a simulation. When an earlier run left results, asks first, as they are deleted. */
+export function askToRun(simulation: SimulationSummary): void {
+  if (simulation.status === "draft") void runSimulation(simulation.id);
+  else rerun.set(simulation);
 }
 
 const namingCopy: Record<Naming["kind"], { title: string; label: string; action: string }> = {
@@ -74,28 +82,34 @@ async function finishRemoval(): Promise<void> {
     const onScreen = selectedSpace()?.id === task.space.id;
     if ((await deleteSpace(task.space.id)) && onScreen) navigate({ page: "home" });
   } else {
-    const onScreen = selectedSimulation()?.id === task.simulation.id;
+    const onScreen = currentSimulation()?.id === task.simulation.id;
     if ((await deleteSimulation(task.simulation.id)) && onScreen) openSpace(task.simulation.spaceId);
   }
 }
 
-function removalMessage(task: Removal): string {
-  if (task.kind === "simulation") return "Its setup and results are deleted with it. This cannot be undone.";
+/** What goes, in the words of the question. */
+function removalTitle(task: Removal | null): string {
+  if (task === null) return "";
+  if (task.kind === "simulation") return `Delete “${task.simulation.name}”?`;
   const count = simulationsIn(task.space.id).length;
-  if (count === 0) return "The space is empty. This cannot be undone.";
-  return count === 1
-    ? "Its simulation is deleted with it. This cannot be undone."
-    : `Its ${count} simulations are deleted with it. This cannot be undone.`;
+  if (count === 0) return `Delete “${task.space.name}”?`;
+  return `Delete “${task.space.name}” and its ${count === 1 ? "simulation" : `${count} simulations`}?`;
+}
+
+function removalMessage(task: Removal | null): string {
+  if (task?.kind === "simulation") {
+    return task.simulation.status === "running"
+      ? "The run stops. Its setup and what it collected are deleted. This cannot be undone."
+      : "Its setup and results are deleted with it. This cannot be undone.";
+  }
+  return task && simulationsIn(task.space.id).length > 0
+    ? "Their setups and results are deleted too. This cannot be undone."
+    : "The space is empty. This cannot be undone.";
 }
 
 /** The dialogs the sidebar, the menus and the page headers open. One of each for the window. */
 export function ShellDialogs() {
   const copy = () => namingCopy[naming()?.kind ?? "create-space"];
-  const removed = () => {
-    const task = removal();
-    if (!task) return "";
-    return task.kind === "space" ? task.space.name : task.simulation.name;
-  };
   return (
     <>
       <Dialog
@@ -119,11 +133,24 @@ export function ShellDialogs() {
       <Dialog
         open={removal() !== null}
         onClose={() => removal.set(null)}
-        title={`Delete “${removed()}”?`}
-        message={removal() ? removalMessage(removal()!) : undefined}
+        title={removalTitle(removal())}
+        message={removalMessage(removal())}
         action={removal()?.kind === "space" ? "Delete space" : "Delete simulation"}
         destructive
         onAction={() => void finishRemoval()}
+      />
+      <Dialog
+        open={rerun() !== null}
+        onClose={() => rerun.set(null)}
+        title={`Run “${rerun()?.name ?? ""}” again?`}
+        message="It starts over and deletes what the last run collected. To keep that, duplicate the simulation and run the copy."
+        action="Delete and run"
+        destructive
+        onAction={() => {
+          const simulation = rerun();
+          rerun.set(null);
+          if (simulation) void runSimulation(simulation.id);
+        }}
       />
     </>
   );

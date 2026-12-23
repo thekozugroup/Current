@@ -20,29 +20,28 @@ export function TitleBarRow(props: { children: JSX.Element; class?: string }) {
 }
 
 /**
- * The sidebar toggle and the plus. With no window buttons before them (Windows, Linux, full screen) the
- * toggle's icon starts at the content inset of 16: 10 and the 6 inside its 28 point box. `spread` puts the
- * plus at the end of the row.
+ * The sidebar toggle, and the plus while the sidebar and its "New simulation" row are hidden. With no window
+ * buttons before them (Windows, Linux, full screen) the toggle's icon starts at the content inset of 16: 10
+ * and the 6 inside its 28 point box.
  */
-export function WindowActions(props: { spread?: boolean }) {
+export function WindowActions(props: { inSidebar?: boolean }) {
   return (
-    <View
-      class={`flex-row items-center gap-0.5 ${props.spread ? "flex-1 justify-between pr-2" : ""}`}
-      style={{ paddingLeft: titleBar().left > 0 ? 0 : 10 }}
-    >
+    <View class="flex-row items-center gap-0.5" style={{ paddingLeft: titleBar().left > 0 ? 0 : 10 }}>
       <IconButton
         icon={PanelLeft}
         label={sidebarVisible.get() ? "Hide sidebar" : "Show sidebar"}
         shortcut={shortcuts.toggleSidebar}
         onPress={toggleSidebar}
       />
-      <IconButton
-        icon={Plus}
-        label="New simulation"
-        testID="titlebar-new-simulation"
-        shortcut={shortcuts.newSimulation}
-        onPress={() => openNewSimulation()}
-      />
+      <If when={!props.inSidebar}>
+        <IconButton
+          icon={Plus}
+          label="New simulation"
+          testID="titlebar-new-simulation"
+          shortcut={shortcuts.newSimulation}
+          onPress={() => openNewSimulation()}
+        />
+      </If>
     </View>
   );
 }

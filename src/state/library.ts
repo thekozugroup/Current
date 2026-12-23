@@ -30,28 +30,44 @@ export const isEmpty = computed(() => loadState() === "ready" && spaceList().len
 export const simulationsIn = (spaceId: string): SimulationSummary[] =>
   simulationList().filter((s) => s.spaceId === spaceId);
 
-/** How often the lists are read while something runs. */
-const RUNNING_INTERVAL = 1000;
+/** How often the lists are read, in milliseconds: the MCP server adds and runs simulations too. */
+const RUNNING_INTERVAL = 2_000;
+const IDLE_INTERVAL = 10_000;
 let nextRead: number | undefined;
+/** The lists as they came last. Reading the same again changes nothing on screen. */
+let lastRead = "";
+let readsSent = 0;
+/** The newest read whose answer is in. An older one that arrives after it is out of date. */
+let newestAnswer = 0;
 
-/** Reads every space and simulation again, and goes on reading while one of them runs. */
+function scheduleRead(running: boolean): void {
+  clearTimeout(nextRead);
+  nextRead = setTimeout(() => void refreshLibrary(), running ? RUNNING_INTERVAL : IDLE_INTERVAL);
+}
+
+/** Reads every space and simulation again, and goes on reading from time to time. */
 export async function refreshLibrary(): Promise<void> {
+  const number = ++readsSent;
   try {
     const [nextSpaces, nextSimulations] = await Promise.all([
       request("spaces/list"),
       request("simulations/list"),
     ]);
+    if (number < newestAnswer) return;
+    newestAnswer = number;
+    const read = JSON.stringify([nextSpaces, nextSimulations]);
     batch(() => {
-      spaceList.set(nextSpaces);
-      simulationList.set(nextSimulations);
+      if (read !== lastRead) {
+        spaceList.set(nextSpaces);
+        simulationList.set(nextSimulations);
+      }
       loadState.set("ready");
       readError.set(null);
     });
-    clearTimeout(nextRead);
-    if (nextSimulations.some((s) => s.status === "running")) {
-      nextRead = setTimeout(() => void refreshLibrary(), RUNNING_INTERVAL);
-    }
+    lastRead = read;
+    scheduleRead(nextSimulations.some((s) => s.status === "running"));
   } catch (reason) {
+    scheduleRead(false);
     batch(() => {
       readError.set(normalizeError(reason));
       if (loadState() === "loading") loadState.set("failed");
@@ -70,8 +86,11 @@ export function watchLibrary(): void {
   });
 }
 
+/** Shows why something the person asked for failed. */
+export const reportError = (error: ApiError): void => changeError.set(error);
+
 /** Waits for a change that was sent, then reads the lists again. Resolves with `null` when it failed, which `libraryError` tells. */
-async function change<T>(sent: Promise<T>): Promise<T | null> {
+export async function change<T>(sent: Promise<T>): Promise<T | null> {
   try {
     const answer = await sent;
     changeError.set(null);
@@ -88,6 +107,8 @@ export const renameSpace = (id: string, name: string): Promise<Space | null> => 
 export const deleteSpace = (id: string): Promise<Deleted | null> => change(request("spaces/delete", { id }));
 export const renameSimulation = (id: string, name: string): Promise<Simulation | null> =>
   change(request("simulations/update", { id, name }));
+export const moveSimulation = (id: string, spaceId: string): Promise<Simulation | null> =>
+  change(request("simulations/update", { id, spaceId }));
 export const duplicateSimulation = (id: string): Promise<Simulation | null> =>
   change(request("simulations/duplicate", { id }));
 export const deleteSimulation = (id: string): Promise<Deleted | null> => change(request("simulations/delete", { id }));

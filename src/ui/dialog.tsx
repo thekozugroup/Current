@@ -14,6 +14,10 @@ export function Dialog(props: {
   actionDisabled?: boolean;
   /** Set when the action removes something: the action is drawn as destructive. */
   destructive?: boolean;
+  /** What the button that changes nothing says. */
+  cancel?: string;
+  /** A second way to go on, apart from the other two, such as leaving without saving. */
+  alternative?: { label: string; onPress: () => void };
   children?: JSX.Element;
 }) {
   return (
@@ -37,7 +41,14 @@ export function Dialog(props: {
       </View>
       {props.children}
       <View class="flex-row justify-end gap-2">
-        <Button label="Cancel" onPress={() => props.onClose()} />
+        <If when={props.alternative}>
+          {(other) => (
+            <View class="flex-1">
+              <Button label={other().label} onPress={() => other().onPress()} />
+            </View>
+          )}
+        </If>
+        <Button label={props.cancel ?? "Cancel"} onPress={() => props.onClose()} />
         <Button
           label={props.action}
           look={props.destructive ? "destructive" : "primary"}

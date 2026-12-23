@@ -27,6 +27,10 @@ export function Button(props: {
   icon?: string;
   disabled?: boolean;
   busy?: boolean;
+  /** 28 points, or 32 for the action a whole page leads to. */
+  size?: "regular" | "large";
+  /** Shown on hover and keyboard focus, such as why the button is disabled. */
+  tooltip?: string;
   testID?: string;
 }) {
   const look = () => props.look ?? "secondary";
@@ -36,7 +40,8 @@ export function Button(props: {
       onPress={() => props.onPress()}
       disabled={props.disabled || props.busy}
       busy={props.busy}
-      class={`h-7 flex-row items-center justify-center gap-1.5 self-start rounded-(--radius-control) px-3 transition-all duration-[120ms] active:scale-[0.97] disabled:opacity-40 motion-reduce:transition-none motion-reduce:active:scale-100 ${focusRing} ${frames[look()]}`}
+      tooltip={props.tooltip ? <Tooltip label={props.tooltip} placement="top" /> : undefined}
+      class={`${props.size === "large" ? "h-8" : "h-7"} shrink-0 flex-row items-center justify-center gap-1.5 self-start rounded-(--radius-control) px-3 transition-all duration-[120ms] active:scale-[0.97] disabled:opacity-40 motion-reduce:transition-none motion-reduce:active:scale-100 ${focusRing} ${frames[look()]}`}
     >
       <If when={!!props.icon}>
         <Icon icon={props.icon!} class={inks[look()]} />

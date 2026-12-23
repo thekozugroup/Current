@@ -1,0 +1,137 @@
+import { describe, expect, test, type App } from "nsh/test";
+import { openFake } from "../open-fake";
+
+const row = (name: string): string => `role:treeitem[${name}]`;
+
+async function library(storage: Record<string, string> = {}): Promise<App> {
+  const app = await openFake("../FakeApp.tsx", { endpoints: 1, library: true }, { storage });
+  await app.waitFor(row("Pricing changes"));
+  await app.press("label:Expand Pricing changes");
+  await app.press("label:Expand City transit");
+  return app;
+}
+const menu = async (app: App, name: string, item: string): Promise<void> => {
+  await app.rightClick(`role:tree >> text:${name}`);
+  await app.press(`role:menuitem[${item}]`);
+};
+
+describe("a row", () => {
+  test("marks every status except completed", async () => {
+    const app = await library();
+    expect(app.count("label:Not run yet")).toBe(1);
+    expect(app.count("label:/^Failed: The endpoint refused/")).toBe(1);
+    expect(app.count("label:Cancelled")).toBe(1);
+    expect(app.count("label:Round 4 of 8")).toBe(1);
+    expect(app.count("label:Completed")).toBe(0);
+    expect(app.count("label:Running")).toBe(0);
+  });
+
+  test("takes a new name in place, and Escape keeps the old one", async () => {
+    const app = await library();
+    await menu(app, "City transit", "Rename");
+    await app.clear("id:rename-field");
+    await app.type("id:rename-field", "Harbour traffic");
+    await app.submit("id:rename-field");
+    await app.waitFor(row("Harbour traffic"));
+
+    await menu(app, "Remove the free tier", "Rename");
+    await app.type("id:rename-field", " for good");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:rename-field", { state: "gone" });
+    expect(app.shows(row("Remove the free tier"))).toBe(true);
+  });
+
+  test("is renamed with Return, and a space stays open", async () => {
+    const app = await library();
+    await app.press(row("City transit"));
+    const open = () => app.accessibility(row("City transit"))?.expanded;
+    const before = open();
+    await app.keyboard.press("enter");
+    await app.waitFor("id:rename-field");
+    expect(open()).toBe(before);
+    await app.keyboard.press("escape");
+    await app.waitFor("id:rename-field", { state: "gone" });
+  });
+
+  test("moves a simulation to another space", async () => {
+    const app = await library();
+    await menu(app, "Annual billing by default", "Move to Space");
+    await app.press("role:menuitem[City transit]");
+    await app.waitUntil(() => app.shows(row("Annual billing by default")));
+    await app.press("label:Collapse Pricing changes");
+    expect(app.shows(row("Annual billing by default"))).toBe(true);
+  });
+
+  test("names what goes with a space before deleting it", async () => {
+    const app = await library();
+    await menu(app, "City transit", "Delete…");
+    expect(app.shows("text:Delete “City transit” and its 3 simulations?")).toBe(true);
+    await app.press("role:button[Delete space]");
+    await app.waitFor(row("City transit"), { state: "gone" });
+  });
+});
+
+test("search finds a simulation by its question and shows it", async () => {
+  const app = await library();
+  await app.keyboard.press("mod+k");
+  await app.type("id:search-field", "leave the car");
+  await app.waitFor("text:/leave the car at home/");
+  await app.submit("id:search-field");
+  await app.waitFor("role:header[Night buses every 20 minutes]");
+});
+
+describe("the shortcuts", () => {
+  test("act on the simulation on screen, and only where they apply", async () => {
+    const app = await library();
+    await app.keyboard.press("mod+d");
+    expect(app.count("role:treeitem[/copy$/]")).toBe(0);
+    await app.press(row("Close Harbour Street to cars"));
+    await app.keyboard.press("mod+2");
+    expect(app.accessibility("role:tab[Simulation]")?.selected).toBe(true);
+    await app.keyboard.press("mod+1");
+    expect(app.accessibility("role:tab[Overview]")?.selected).toBe(true);
+    await app.keyboard.press("mod+d");
+    await app.waitFor(row("Close Harbour Street to cars copy"));
+
+    await app.press(row("Remove the free tier"));
+    await app.keyboard.press("mod+.");
+    await app.waitUntil(() => app.count("label:Cancelled") === 2);
+    await app.keyboard.press("mod+r");
+    await app.waitFor("text:Run “Remove the free tier” again?");
+    await app.press("role:button[Delete and run]");
+    await app.waitUntil(() => app.count("label:Cancelled") === 1);
+  });
+
+  test("delete after asking, and make a space", async () => {
+    const app = await library();
+    await app.press(row("Contactless fares only"));
+    await app.keyboard.press("mod+backspace");
+    await app.waitFor("text:Delete “Contactless fares only”?");
+    await app.press("role:button[Delete simulation]");
+    await app.waitFor(row("Contactless fares only"), { state: "gone" });
+    await app.keyboard.press("shift+mod+n");
+    await app.waitFor("role:button[Create space]");
+  });
+
+  test("run and save the form on screen, with what it holds", async () => {
+    const app = await library();
+    await app.keyboard.press("mod+n");
+    await app.waitFor("id:setup-question");
+    await app.type("id:setup-question", "Will members renew?");
+    await app.keyboard.press("mod+s");
+    await app.waitFor(row("Will members renew"));
+    await app.waitFor("id:setup-question");
+    await app.type("id:setup-question", " And why?");
+    await app.keyboard.press("mod+r");
+    await app.waitFor("role:tab[Overview]");
+  });
+});
+
+test("the app opens the simulation that was open last", async () => {
+  const first = await library();
+  await first.press(row("Close Harbour Street to cars"));
+  const last = first.storage()["simulation.last"];
+  expect(last).toBeTruthy();
+  const again = await openFake("../FakeApp.tsx", { endpoints: 1, library: true }, { storage: { "simulation.last": last! } });
+  await again.waitFor("role:header[Close Harbour Street to cars]");
+});

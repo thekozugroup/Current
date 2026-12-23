@@ -13,10 +13,14 @@ const surface = platform.os === "macos" ? "" : platform.os === "windows" ? "bg-s
 
 /** The navigation: the first commands, every space with its simulations, and the settings. */
 export function Sidebar() {
+  const isNew = () => {
+    const now = route();
+    return now.page === "new-simulation" && !now.simulationId;
+  };
   return (
     <View role="navigation" accessibilityLabel="Sidebar" class={`flex-1 ${surface}`}>
       <TitleBarRow>
-        <WindowActions spread />
+        <WindowActions inSidebar />
       </TitleBarRow>
       <View class="gap-0.5 px-2 pb-4">
         <Row
@@ -24,14 +28,14 @@ export function Sidebar() {
           label="New simulation"
           testID="sidebar-new-simulation"
           shortcut={shortcuts.newSimulation}
-          selected={route().page === "new-simulation"}
+          selected={isNew()}
           onPress={() => openNewSimulation()}
         />
         <Row icon={Search} label="Search" shortcut={shortcuts.search} onPress={openSearch} />
       </View>
       <View class="pb-1 pl-4 pr-2.5">
         <SectionHeader title="Spaces">
-          <IconButton size="row" icon={Plus} label="New space" onPress={askForNewSpace} />
+          <IconButton size="row" icon={Plus} label="New space" shortcut={shortcuts.newSpace} onPress={askForNewSpace} />
         </SectionHeader>
       </View>
       <View class="flex-1">
@@ -45,7 +49,7 @@ export function Sidebar() {
           label="Settings"
           shortcut={shortcuts.settings}
           selected={route().page === "settings"}
-          onPress={openSettings}
+          onPress={() => openSettings()}
         />
       </View>
     </View>

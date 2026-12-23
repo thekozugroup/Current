@@ -1,0 +1,405 @@
+import { batch, cleanup, computed, effect, signal, untracked, type ViewRef } from "nsh";
+import { type ApiError, normalizeError, request } from "../../api/client";
+import type { Estimate, Simulation, SimulationConfig } from "../../api/types";
+import { createSpace, refreshLibrary, reportError, simulations, spaces } from "../../state/library";
+import { lastEndpoint } from "../../state/preferences";
+import { fetchModels, providers } from "../../state/providers";
+import { navigate } from "../../state/router";
+import {
+  blankForm,
+  configFrom,
+  errorKey,
+  errorsFrom,
+  formFrom,
+  missingFor,
+  nameFrom,
+  sameSetup,
+  type EventRow,
+  type FactorRow,
+  type FormErrors,
+  type FormValues,
+  type OutcomeRow,
+  type SegmentRow,
+  withoutSegment,
+  withSegment,
+} from "./form";
+
+interface Rows {
+  factors: FactorRow;
+  segments: SegmentRow;
+  outcomes: OutcomeRow;
+  events: EventRow;
+}
+export type RowList = keyof Rows;
+
+/** How long the form rests after a change before the estimate is asked for again, in milliseconds. */
+const ESTIMATE_DELAY = 400;
+
+/** Where the reader was when saving a new draft moved it to its own page, which shows the same form. */
+let resumeAt: { id: string; scroll: number; advanced: boolean } | null = null;
+
+/** The space a new simulation starts in when none was asked for: the one used last. */
+const usualSpace = (): string | null => simulations()[0]?.spaceId ?? spaces().at(-1)?.id ?? null;
+
+/** Inputs that Advanced hides while it is closed. */
+const ADVANCED = ["proposition", "temperature", "activeShare", "concurrency", "seed"];
+
+/** The state of one setup form: what it holds, what is wrong with it, what it costs, and saving and running it. */
+export function createSetup(saved: Simulation | null, spaceId: string | null) {
+  const form = signal<FormValues>(saved ? formFrom(saved.config) : blankForm());
+  const name = signal(saved?.name ?? "");
+  const space = signal<string | null>(saved?.spaceId ?? spaceId ?? usualSpace());
+  /** The name of a space to create with the simulation, or `null` to use `space`. */
+  const newSpace = signal<string | null>(!saved && spaces().length === 0 ? "My simulations" : null);
+  const id = signal<string | null>(saved?.id ?? null);
+  const errors = signal<FormErrors>({});
+  /** What the core says about values as they are typed, such as a number out of range. */
+  const liveErrors = signal<FormErrors>({});
+  const estimate = signal<Estimate | null>(null);
+  const busy = signal<"save" | "run" | null>(null);
+  const justSaved = signal(false);
+  const resumed = saved && resumeAt?.id === saved.id ? resumeAt : null;
+  resumeAt = null;
+  const advancedOpen = signal(resumed?.advanced ?? false);
+
+  if (!saved) {
+    const usual = providers().find((one) => one.id === lastEndpoint.get()) ?? providers()[0];
+    if (usual) form.set({ ...form(), providerId: usual.id, model: usual.defaultModel });
+  }
+
+  const config = computed(() => configFrom(form()));
+  const configText = computed(() => JSON.stringify(config()));
+  const content = computed(() => JSON.stringify([space(), newSpace(), name(), configText()]));
+  const savedContent = signal(untracked(content));
+  /** The setup as the core has it. */
+  let savedConfig: SimulationConfig | null = saved ? untracked(config) : null;
+  const dirty = computed(() => content() !== savedContent());
+
+  const provider = computed(() => providers().find((one) => one.id === form().providerId) ?? null);
+  const hasResults = saved !== null && (saved.status === "failed" || saved.status === "cancelled");
+  /** The name a simulation nobody named was given, which follows its question while the form is open. */
+  let givenName: string | null = null;
+  /** Whether saving now deletes what the last run collected. */
+  let discards = hasResults;
+  const discardsResults = (): boolean => discards && savedConfig !== null && !sameSetup(config(), savedConfig);
+
+  // Errors and their inputs
+
+  const anchors = new Map<string, ViewRef>();
+  const error = (key: string): string | undefined => errors()[key] ?? liveErrors()[key];
+  const forget = (keys: string[]): void => {
+    justSaved.set(false);
+    if (keys.some((key) => key in errors())) {
+      errors.set(Object.fromEntries(Object.entries(errors()).filter(([key]) => !keys.includes(key))));
+    }
+  };
+  const inOrder = (): string[] => {
+    const rows = (list: RowList) => form()[list].map((row) => `${list}.${row.id}`);
+    return [
+      "space",
+      "name",
+      "question",
+      "context",
+      ...rows("factors"),
+      "size",
+      ...rows("segments"),
+      "shares",
+      ...rows("outcomes"),
+      "rounds",
+      ...rows("events"),
+      "providerId",
+      "model",
+      ...ADVANCED,
+    ];
+  };
+  const showErrors = (next: FormErrors): void => {
+    errors.set(next);
+    const keys = Object.keys(next);
+    const first = inOrder().find((place) => keys.some((key) => key === place || key.startsWith(`${place}.`)));
+    if (first === undefined) return;
+    if (ADVANCED.includes(first)) advancedOpen.set(true);
+    // Once the messages are laid out, as they push the inputs down.
+    setTimeout(() => anchors.get(first)?.reveal({ vertical: "center" }), 0);
+  };
+  /** Shows what went wrong with a request: at the inputs it names, else over the foot of the window. */
+  const showFailure = (reason: unknown, sent: SimulationConfig): void => {
+    const failure: ApiError = normalizeError(reason);
+    if (failure.fields.length > 0) showErrors(errorsFrom(failure.fields, sent));
+    else reportError(failure);
+  };
+
+  // Editing
+
+  const patch = (next: Partial<FormValues>): void => {
+    form.set({ ...form(), ...next });
+    forget("segments" in next ? [...Object.keys(next), "shares"] : Object.keys(next));
+  };
+  const editRow = <L extends RowList>(list: L, rowId: string, next: Partial<Rows[L]>): void => {
+    const rows = form()[list] as Rows[L][];
+    form.set({ ...form(), [list]: rows.map((row) => (row.id === rowId ? { ...row, ...next } : row)) });
+    forget([...Object.keys(next).map((input) => errorKey(list, rowId, input)), "shares"]);
+  };
+  /** The row added last, which takes the keyboard focus as it appears. */
+  let added: string | null = null;
+  const addRow = <L extends RowList>(list: L, row: Rows[L]): void => {
+    added = row.id;
+    if (list === "segments") {
+      patch({ segments: withSegment(form().segments, row as SegmentRow) });
+      return;
+    }
+    patch({ [list]: [...(form()[list] as Rows[L][]), row] } as Partial<FormValues>);
+  };
+  const removeRow = (list: RowList, rowId: string): void =>
+    list === "segments"
+      ? patch({ segments: withoutSegment(form().segments, rowId) })
+      : patch({ [list]: (form()[list] as { id: string }[]).filter((row) => row.id !== rowId) } as Partial<FormValues>);
+
+  // The estimate
+
+  let estimates = 0;
+  effect(() => {
+    const sent = JSON.parse(configText()) as SimulationConfig;
+    const simulation = id();
+    const wait = setTimeout(() => {
+      const number = ++estimates;
+      request("simulations/estimate", { id: simulation, config: sent })
+        .then((next) => {
+          if (number !== estimates) return;
+          batch(() => {
+            estimate.set(next);
+            liveErrors.set({});
+          });
+        })
+        .catch((reason: unknown) => {
+          if (number !== estimates) return;
+          batch(() => {
+            estimate.set(null);
+            liveErrors.set(errorsFrom(normalizeError(reason).fields, sent));
+          });
+        });
+    }, ESTIMATE_DELAY);
+    return () => clearTimeout(wait);
+  });
+  cleanup(() => (estimates = -1));
+
+  // A name or a space given in the sidebar meanwhile. What was typed here stays.
+  effect(() => {
+    const listed = simulations().find((one) => one.id === id());
+    if (!listed) return;
+    queueMicrotask(() => {
+      const [spaceWas, newWas, nameWas, setupWas] = JSON.parse(savedContent()) as [string, string | null, string, string];
+      const renamed = listed.name !== (givenName ?? nameWas);
+      if (!renamed && listed.spaceId === spaceWas) return;
+      const nameNow = renamed ? listed.name : nameWas;
+      if (renamed) givenName = null;
+      batch(() => {
+        if (name() === nameWas) name.set(nameNow);
+        if (space() === spaceWas) space.set(listed.spaceId);
+        savedContent.set(JSON.stringify([listed.spaceId, newWas, nameNow, setupWas]));
+      });
+    });
+  });
+
+  // Saving and running
+
+  /** Creates or updates the simulation. Resolves with its id, or `null` with the problems shown. */
+  const persist = async (): Promise<string | null> => {
+    const sent = config();
+    if (newSpace() !== null) {
+      const wanted = newSpace()!.trim();
+      if (!wanted) {
+        showErrors({ space: "Name the new space, or choose one you have." });
+        return null;
+      }
+      const made = await createSpace(wanted);
+      if (!made) return null;
+      batch(() => {
+        space.set(made.id);
+        newSpace.set(null);
+      });
+    }
+    const spaceNow = space();
+    if (spaceNow === null) {
+      showErrors({ space: "Choose a space for this simulation." });
+      return null;
+    }
+    const nameNow = name().trim() || nameFrom(sent.question);
+    const now = id();
+    try {
+      const unchanged = savedConfig !== null && sameSetup(sent, savedConfig);
+      const answer =
+        now === null
+          ? await request("simulations/create", { spaceId: spaceNow, name: nameNow, config: sent })
+          : await request("simulations/update", {
+              id: now,
+              spaceId: spaceNow,
+              name: nameNow,
+              ...(unchanged ? {} : { config: sent }),
+            });
+      if (!unchanged) discards = false;
+      savedConfig = sent;
+      const typedName = name().trim() ? answer.name : "";
+      givenName = typedName ? null : answer.name;
+      batch(() => {
+        id.set(answer.id);
+        name.set(typedName);
+        errors.set({});
+        // What was typed while the request ran is not saved yet.
+        savedContent.set(JSON.stringify([spaceNow, null, typedName, JSON.stringify(sent)]));
+      });
+      if (sent.providerId) lastEndpoint.set(sent.providerId);
+      await refreshLibrary();
+      return answer.id;
+    } catch (reason) {
+      showFailure(reason, sent);
+      return null;
+    }
+  };
+
+  const save = async (): Promise<boolean> => {
+    if (busy() !== null) return false;
+    busy.set("save");
+    const savedId = await persist();
+    batch(() => {
+      busy.set(null);
+      justSaved.set(savedId !== null);
+    });
+    return savedId !== null;
+  };
+
+  /** Saves, starts the run and shows its Overview. */
+  const run = async (): Promise<void> => {
+    if (busy() !== null) return;
+    const sent = config();
+    const missing = missingFor(sent, provider()?.defaultModel ?? "");
+    if (missing.length > 0) {
+      showErrors(errorsFrom(missing, sent));
+      return;
+    }
+    busy.set("run");
+    try {
+      const started = await persist();
+      if (started === null) return;
+      await request("simulations/run", { id: started });
+      await refreshLibrary();
+      navigate({ page: "simulation", simulationId: started, tab: "overview" });
+    } catch (reason) {
+      showFailure(reason, sent);
+    } finally {
+      busy.set(null);
+    }
+  };
+
+  // Help from the chosen model
+
+  const suggesting = signal(false);
+  const suggestError = signal<string | null>(null);
+  /** The segments a suggestion took the place of, to bring back. */
+  const replaced = signal<SegmentRow[] | null>(null);
+  /** Why segments cannot be suggested yet, or `null`. */
+  const suggestBlocked = (): string | null => {
+    if (!form().question.trim()) return "Write the question first, so the segments can fit it";
+    if (!provider()) return "Choose an endpoint under Model first";
+    if (!form().model.trim() && !provider()!.defaultModel) return "Choose a model under Model first";
+    return null;
+  };
+  const suggestSegments = async (): Promise<void> => {
+    const { question, context, providerId, model, segments: before } = form();
+    if (suggestBlocked() !== null || !providerId) return;
+    batch(() => {
+      suggesting.set(true);
+      suggestError.set(null);
+      replaced.set(null);
+    });
+    try {
+      const { segments } = await request("population/suggest", { question, context, providerId, model });
+      batch(() => {
+        patch({ segments });
+        if (before.some((segment) => segment.name.trim() || segment.description.trim())) replaced.set(before);
+      });
+    } catch (reason) {
+      suggestError.set(normalizeError(reason).message);
+    } finally {
+      suggesting.set(false);
+    }
+  };
+
+  const fetching = signal(false);
+  const modelsNote = signal<{ error: boolean; text: string } | null>(null);
+  const loadModels = async (): Promise<void> => {
+    const chosen = provider();
+    if (!chosen) return;
+    batch(() => {
+      fetching.set(true);
+      modelsNote.set(null);
+    });
+    try {
+      const found = await fetchModels(chosen.id);
+      const text = found.length === 1 ? "1 model found." : `${found.length} models found.`;
+      modelsNote.set({ error: false, text: found.length === 0 ? "The endpoint lists no models. Type a name." : text });
+    } catch (reason) {
+      modelsNote.set({ error: true, text: normalizeError(reason).message });
+    } finally {
+      fetching.set(false);
+    }
+  };
+  const chooseProvider = (providerId: string): void => {
+    modelsNote.set(null);
+    patch({ providerId, model: providers().find((one) => one.id === providerId)?.defaultModel ?? "" });
+  };
+
+  return {
+    form,
+    name,
+    space,
+    newSpace,
+    id,
+    estimate,
+    busy,
+    justSaved,
+    advancedOpen,
+    dirty,
+    provider,
+    hasResults: () => discards,
+    discardsResults,
+    startScroll: resumed?.scroll ?? 0,
+    /** Keeps the place in the form for the page that shows it next. */
+    rememberPlace: (scroll: number): void => {
+      const now = id();
+      if (now !== null) resumeAt = { id: now, scroll, advanced: advancedOpen() };
+    },
+    error,
+    errorCount: () => Object.keys({ ...liveErrors(), ...errors() }).length,
+    /** Names the view to scroll to for the input or row `key`. */
+    anchor: (key: string) => (view: ViewRef) => void anchors.set(key, view),
+    rename: (next: string): void => {
+      name.set(next);
+      forget(["name"]);
+    },
+    chooseSpace: (next: { id: string } | { newName: string }): void => {
+      batch(() => {
+        if ("id" in next) space.set(next.id);
+        newSpace.set("newName" in next ? next.newName : null);
+      });
+      forget(["space"]);
+    },
+    patch,
+    editRow,
+    addRow,
+    isAdded: (rowId: string): boolean => added === rowId,
+    removeRow,
+    save,
+    run,
+    suggesting,
+    suggestError,
+    suggestBlocked,
+    suggestSegments,
+    replaced,
+    fetching,
+    modelsNote,
+    loadModels,
+    chooseProvider,
+  };
+}
+
+export type Setup = ReturnType<typeof createSetup>;

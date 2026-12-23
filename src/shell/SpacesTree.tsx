@@ -1,12 +1,13 @@
-import { computed, effect, signal, Text, untracked, View } from "nsh";
-import { Button as BaseButton, Tree, type TreeItem, type TreeRef } from "nsh/base";
+import { cleanup, computed, effect, keymap, signal, Text, untracked, View } from "nsh";
+import { Button as BaseButton, Input, Tree, type TreeItem, type TreeRef } from "nsh/base";
 import { ChevronRight, Ellipsis, Plus } from "nsh-icon-lucide";
 import type { SimulationSummary, Space } from "../api/types";
-import { simulations, simulationsIn, spaces } from "../state/library";
+import { renameSimulation, renameSpace, simulations, simulationsIn, spaces } from "../state/library";
 import { openSpaces } from "../state/preferences";
-import { openNewSimulation, openSimulation, openSpace, route } from "../state/router";
+import { currentSimulation, openNewSimulation, openSimulation, openSpace, route } from "../state/router";
 import { ContextMenu, Icon, IconButton, Menu, rowSurface, RoundTicks, StatusDot } from "../ui";
 import { simulationMenu, spaceMenu } from "./entry-menus";
+import { renamingId, startRenaming, stopRenaming } from "./renaming";
 
 function toggleSpace(id: string): void {
   const open = openSpaces.get();
@@ -17,11 +18,66 @@ function toggleSpace(id: string): void {
 const actions = (menuOpen: boolean): string =>
   `flex-row items-center ${menuOpen ? "" : "hidden group-hover:flex group-focus-visible:flex"}`;
 
+/** The field that changes a name: Return and leaving the field keep the new name, Escape the old one. */
+function RenameField(props: { name: string; maxLength: number; onFinish: (name: string | null) => void }) {
+  const before = untracked(() => props.name);
+  const text = signal(before);
+  const finish = (keep: boolean): void => {
+    const next = text().trim();
+    props.onFinish(keep && next && next !== before ? next : null);
+  };
+  keymap.bind("escape", () => finish(false), { when: "always" });
+  return (
+    <Input
+      testID="rename-field"
+      accessibilityLabel={`New name for ${before}`}
+      value={text()}
+      onChange={({ value }) => text.set(value)}
+      onSubmit={() => finish(true)}
+      onBlur={() => finish(true)}
+      autoFocus
+      selectTextOnFocus
+      maxLength={props.maxLength}
+      class="-ml-1.5 mr-1 h-6 min-w-0 flex-1 rounded-(--radius-tick) border border-ring bg-background px-[5px] text-sm text-foreground"
+    />
+  );
+}
+
+/** A row's name, or the field that changes it. */
+function RowName(props: {
+  id: string;
+  name: string;
+  maxLength: number;
+  rename: (id: string, name: string) => Promise<unknown>;
+}) {
+  return (
+    <If
+      when={renamingId() === props.id}
+      else={
+        <Text class="mr-1.5 min-w-0 flex-1 text-sm text-foreground group-selected:font-medium" style={{ numberOfLines: 1 }}>
+          {props.name}
+        </Text>
+      }
+    >
+      <RenameField
+        name={props.name}
+        maxLength={props.maxLength}
+        onFinish={(name) => {
+          // Return also takes the focus away: only the first of the two counts.
+          if (renamingId() !== props.id) return;
+          stopRenaming();
+          if (name) void props.rename(props.id, name);
+        }}
+      />
+    </If>
+  );
+}
+
 function SpaceRow(props: { space: Space }) {
   const menuOpen = signal(false);
   return (
     <ContextMenu
-      entries={spaceMenu(props.space)}
+      entries={spaceMenu(props.space, "row")}
       trigger={
         <View class="h-7 flex-row items-center pl-2 pr-0.5">
           <BaseButton
@@ -34,9 +90,7 @@ function SpaceRow(props: { space: Space }) {
               <Icon icon={ChevronRight} size={14} />
             </View>
           </BaseButton>
-          <Text class="mr-1.5 min-w-0 flex-1 text-sm text-foreground group-selected:font-medium" style={{ numberOfLines: 1 }}>
-            {props.space.name}
-          </Text>
+          <RowName id={props.space.id} name={props.space.name} maxLength={80} rename={renameSpace} />
           <View class={actions(menuOpen())}>
             <IconButton
               size="row"
@@ -46,7 +100,7 @@ function SpaceRow(props: { space: Space }) {
             />
             <Menu
               align="end"
-              entries={spaceMenu(props.space)}
+              entries={spaceMenu(props.space, "row")}
               onOpenChange={(open) => menuOpen.set(open)}
               trigger={<IconButton size="row" icon={Ellipsis} label={`More for ${props.space.name}`} hasPopup />}
             />
@@ -58,19 +112,21 @@ function SpaceRow(props: { space: Space }) {
 }
 
 function SimulationRow(props: { simulation: SimulationSummary }) {
+  /** A run without rounds has no ticks, so it keeps a dot. */
+  const ticking = () => props.simulation.status === "running" && props.simulation.progress.totalRounds > 0;
   const menuOpen = signal(false);
   return (
     <ContextMenu
-      entries={simulationMenu(props.simulation)}
+      entries={simulationMenu(props.simulation, "row")}
       trigger={
         <View class="h-7 flex-row items-center pl-8 pr-0.5">
           <View class="mr-[7px]">
-            <StatusDot status={props.simulation.status} />
+            <If when={!ticking()} else={<View class="size-[7px]" />}>
+              <StatusDot status={props.simulation.status} detail={props.simulation.error} />
+            </If>
           </View>
-          <Text class="mr-1.5 min-w-0 flex-1 text-sm text-foreground group-selected:font-medium" style={{ numberOfLines: 1 }}>
-            {props.simulation.name}
-          </Text>
-          <If when={props.simulation.status === "running"}>
+          <RowName id={props.simulation.id} name={props.simulation.name} maxLength={120} rename={renameSimulation} />
+          <If when={ticking()}>
             <View class="pl-0.5 pr-1.5">
               <RoundTicks progress={props.simulation.progress} />
             </View>
@@ -78,7 +134,7 @@ function SimulationRow(props: { simulation: SimulationSummary }) {
           <View class={actions(menuOpen())}>
             <Menu
               align="end"
-              entries={simulationMenu(props.simulation)}
+              entries={simulationMenu(props.simulation, "row")}
               onOpenChange={(open) => menuOpen.set(open)}
               trigger={<IconButton size="row" icon={Ellipsis} label={`More for ${props.simulation.name}`} hasPopup />}
             />
@@ -93,6 +149,8 @@ function SimulationRow(props: { simulation: SimulationSummary }) {
 export function SpacesTree() {
   let tree: TreeRef | undefined;
   let justShown: string | null = null;
+  let releaseKeys = (): void => {};
+  cleanup(() => releaseKeys());
 
   const items = computed<TreeItem[]>(() =>
     spaces().map((space) => ({
@@ -105,7 +163,7 @@ export function SpacesTree() {
   const selected = computed<string | null>(() => {
     const now = route();
     if (now.page === "space") return now.spaceId;
-    return now.page === "simulation" ? now.simulationId : null;
+    return currentSimulation()?.id ?? null;
   });
 
   // Scroll to the simulation on screen when something else opened it: a search, a new one.
@@ -114,42 +172,60 @@ export function SpacesTree() {
     if (now.page === "simulation") untracked(() => tree?.revealItem(now.simulationId));
   });
 
+  const renameSelected = (): void => {
+    const id = selected();
+    if (id !== null) startRenaming(id);
+  };
+
   return (
-    <Tree
-      ref={(r: TreeRef) => (tree = r)}
-      items={items()}
-      expanded={openSpaces.get()}
-      selected={selected()}
-      onExpandedChange={({ expanded }) => {
-        // A press on a row also toggles it. The press that brings a space on screen only does that: closing
-        // it would hide what was asked for.
-        const closed = openSpaces.get().find((id) => !expanded.includes(id));
-        if (closed === undefined || (closed === selected() && closed !== justShown)) openSpaces.set(expanded);
-      }}
-      onSelectedChange={({ selected: id }) => {
-        justShown = id;
-        setTimeout(() => (justShown = null), 0);
-        if (spaces().some((space) => space.id === id)) openSpace(id);
-        else openSimulation(id);
-      }}
-      accessibilityLabel="Spaces"
+    <View
       class="flex-1 self-stretch"
-      listClass="px-2 pb-2"
-      itemClass={`mb-0.5 h-7 ${rowSurface}`}
-      renderItem={(entry) => {
-        const space = () => spaces().find((s) => s.id === entry.id);
-        const simulation = () => simulations().find((s) => s.id === entry.id);
-        return (
-          <>
-            <If when={!!space()}>
-              <SpaceRow space={space()!} />
-            </If>
-            <If when={!!simulation()}>
-              <SimulationRow simulation={simulation()!} />
-            </If>
-          </>
-        );
+      onFocusIn={() => {
+        releaseKeys();
+        // Return names a space as it does a simulation, where the tree would toggle it. Space and the arrows do.
+        releaseKeys = keymap.bind({ enter: renameSelected, f2: renameSelected }, { when: "notEditing", overFocused: true });
       }}
-    />
+      onFocusOut={() => releaseKeys()}
+    >
+      <Tree
+        ref={(r: TreeRef) => (tree = r)}
+        items={items()}
+        expanded={openSpaces.get()}
+        selected={selected()}
+        onExpandedChange={({ expanded }) => {
+          // A press on a row also toggles it. The press that brings a space on screen only does that: closing
+          // it would hide what was asked for.
+          const closed = openSpaces.get().find((id) => !expanded.includes(id));
+          if (closed === undefined || (closed === selected() && closed !== justShown)) openSpaces.set(expanded);
+        }}
+        onSelectedChange={({ selected: id }) => {
+          justShown = id;
+          setTimeout(() => (justShown = null), 0);
+          if (spaces().some((space) => space.id === id)) openSpace(id);
+          else openSimulation(id);
+        }}
+        onAction={({ id }) => {
+          if (renamingId() === null) startRenaming(id);
+        }}
+        accessibilityLabel="Spaces"
+        class="flex-1 self-stretch"
+        listClass="px-2 pb-2"
+        itemClass={`mb-0.5 h-7 ${rowSurface}`}
+        renderItem={(entry) => {
+          const space = () => spaces().find((s) => s.id === entry.id);
+          const simulation = () => simulations().find((s) => s.id === entry.id);
+          return (
+            <>
+              <If when={!!space()}>
+                <SpaceRow space={space()!} />
+              </If>
+              <If when={!!simulation()}>
+                <SimulationRow simulation={simulation()!} />
+              </If>
+            </>
+          );
+        }}
+      />
+    </View>
   );
 }

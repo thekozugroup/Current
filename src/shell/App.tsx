@@ -1,14 +1,26 @@
-import { Text, View } from "nsh";
+import { effect, Text, untracked, View } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { X } from "nsh-icon-lucide";
-import { dismissError, isReadError, libraryError, refreshLibrary, watchLibrary } from "../state/library";
 import {
+  dismissError,
+  isReadError,
+  libraryError,
+  libraryState,
+  refreshLibrary,
+  simulations,
+  watchLibrary,
+} from "../state/library";
+import {
+  lastSimulation,
   preferencesReady,
   SIDEBAR_MAX_WIDTH,
   SIDEBAR_MIN_WIDTH,
   sidebarVisible,
   sidebarWidth,
 } from "../state/preferences";
+import { refreshProviders } from "../state/providers";
+import { currentSimulation, openSimulation, route } from "../state/router";
+import { EndpointSheet } from "../pages/settings/EndpointSheet";
 import { Button, IconButton } from "../ui";
 import { installCommands } from "./commands";
 import { ContentPane } from "./ContentPane";
@@ -36,10 +48,30 @@ function ErrorNotice() {
   );
 }
 
+/** Opens the simulation that was open last once the lists are in, and keeps track of the one that is. */
+function resumeLastSimulation(): void {
+  let resumed = false;
+  effect(() => {
+    if (!preferencesReady() || libraryState() !== "ready") return;
+    const shown = currentSimulation()?.id;
+    untracked(() => {
+      const last = lastSimulation.get();
+      const first = !resumed;
+      resumed = true;
+      queueMicrotask(() => {
+        if (shown && shown !== last) lastSimulation.set(shown);
+        if (first && route().page === "home" && simulations().some((one) => one.id === last)) openSimulation(last!);
+      });
+    });
+  });
+}
+
 /** The window: the sidebar and the content pane, side by side, each up to the window's top edge. */
 export function App() {
   installCommands();
   watchLibrary();
+  void refreshProviders();
+  resumeLastSimulation();
   return (
     <View class="flex-1">
       <If when={preferencesReady()}>
@@ -59,6 +91,7 @@ export function App() {
           </ResizablePanel>
         </ResizablePanelGroup>
       </If>
+      <EndpointSheet />
       <ShellDialogs />
       <SearchDialog />
       <ErrorNotice />

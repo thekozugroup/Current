@@ -1,6 +1,7 @@
 import { Text, View } from "nsh";
 import { Select as BaseSelect } from "nsh/base";
 import { Check, ChevronsUpDown } from "nsh-icon-lucide";
+import { Field } from "./field";
 import { Icon } from "./icon";
 import { fieldFrame, focusRing, popupHidden, popupRow, popupSurface } from "./styles";
 
@@ -18,13 +19,16 @@ export function Select<K extends string>(props: {
   onChange: (value: K) => void;
   /** What the field says while nothing is chosen. */
   placeholder: string;
+  hint?: string;
+  error?: string;
+  /** Hides the label where a column's heading already says it. Screen readers still hear it. */
+  hideLabel?: boolean;
   disabled?: boolean;
   testID?: string;
 }) {
   const chosen = () => props.options.find((o) => o.value === props.value);
   return (
-    <View class="gap-1.5 self-stretch">
-      <Text class="text-sm font-medium text-foreground">{props.label}</Text>
+    <Field label={props.label} hint={props.hint} error={props.error} hideLabel={props.hideLabel}>
       <BaseSelect
         testID={props.testID}
         items={props.options.map((o) => ({ value: o.value, title: o.label, disabled: o.disabled }))}
@@ -54,7 +58,7 @@ export function Select<K extends string>(props: {
         )}
         trigger={
           <View
-            class={`h-7 flex-row items-center gap-2 pl-2.5 pr-1.5 hover:bg-secondary active:bg-secondary-hover ${fieldFrame} ${focusRing}`}
+            class={`h-7 flex-row items-center gap-2 pl-2.5 pr-1.5 hover:bg-secondary active:bg-secondary-hover ${fieldFrame} ${focusRing} ${props.error ? "border-destructive" : ""}`}
           >
             <Text
               class={`flex-1 text-sm ${chosen() ? "text-foreground" : "text-subtle-foreground"}`}
@@ -66,6 +70,6 @@ export function Select<K extends string>(props: {
           </View>
         }
       />
-    </View>
+    </Field>
   );
 }

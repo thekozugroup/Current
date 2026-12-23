@@ -1,11 +1,14 @@
 import { Text, type JSX } from "nsh";
-import { ContextMenu as BaseContextMenu, Menu as BaseMenu, MenuItem, MenuSeparator } from "nsh/base";
+import { ContextMenu as BaseContextMenu, Menu as BaseMenu, MenuItem, MenuSeparator, Submenu } from "nsh/base";
+import { ChevronRight } from "nsh-icon-lucide";
+import { Icon } from "./icon";
 import { Keycap } from "./keycap";
 import { popupHidden, popupRow, popupSurface } from "./styles";
 
 /** An action of a menu, or a line between groups of them. */
 export type MenuEntry =
   | { label: string; onSelect: () => void; shortcut?: string; destructive?: boolean; disabled?: boolean }
+  | { label: string; submenu: MenuEntry[]; disabled?: boolean }
   | "separator";
 
 function Entries(props: { entries: MenuEntry[] }) {
@@ -14,6 +17,22 @@ function Entries(props: { entries: MenuEntry[] }) {
       {(entry) => {
         const item = entry();
         if (item === "separator") return <MenuSeparator class="mx-2 my-1 h-px bg-border" />;
+        if ("submenu" in item) {
+          return (
+            <Submenu
+              offset={4}
+              disabled={item.disabled}
+              trigger={
+                <MenuItem disabled={item.disabled} class={popupRow}>
+                  <Text class="flex-1 text-sm text-popover-foreground">{item.label}</Text>
+                  <Icon icon={ChevronRight} size={14} />
+                </MenuItem>
+              }
+            >
+              <Entries entries={item.submenu} />
+            </Submenu>
+          );
+        }
         return (
           <MenuItem
             destructive={item.destructive}
