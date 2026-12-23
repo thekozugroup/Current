@@ -228,7 +228,7 @@
     "choice": "Keep shopping there",
     "trust": 6
    },
-   "again": 0.33,
+   "again": 0.0,
    "first": {
     "text": "I would like to see the numbers. What do the machines cost, what do they save, and where does that money go?",
     "theme": "savings"
@@ -707,13 +707,13 @@
     "theme": "savings"
    },
    "final": {
-    "stance": 0.0,
+    "stance": 0.33,
     "sentiment": 0.0,
     "emotion": "curious",
     "confidence": 0.6,
     "choice": "Keep shopping there",
     "trust": 5,
-    "reason": "Good for the staff, but nobody has said my shop gets cheaper."
+    "reason": "The staff keep their jobs, so I can back it. Nobody has said my shop gets cheaper yet."
    },
    "open": {
     "group": "Savings that show up in prices",
@@ -965,13 +965,13 @@
     "theme": "queues"
    },
    "final": {
-    "stance": 0.0,
+    "stance": 0.33,
     "sentiment": 0.0,
     "emotion": "curious",
     "confidence": 0.6,
     "choice": "Keep shopping there",
     "trust": 5,
-    "reason": "I like the speed, but I still think of what Ellen wrote."
+    "reason": "The staff keep their pay, so I can want the speed again. I still think of what Ellen wrote."
    },
    "open": {
     "group": "The job promise in writing",
@@ -2015,7 +2015,7 @@
  ],
  "report": {
   "headline": "Support recovered once the staff’s jobs were safe",
-  "summary": "The simulated members began doubtful: 10 of 28 supported replacing most staffed checkouts. Support fell to 7 of 28 after two rounds, mostly because no one had said what would happen to the checkout staff. When the board promised no layoffs in round 3, support rose to 13 of 28 in that round and stood at 14 of 28 in the private final poll. The remaining opposition came mainly from older members who rely on a person at the till and from staff who want the promise in writing.",
+  "summary": "The simulated members began doubtful: 10 of 28 supported replacing most staffed checkouts. Support fell to 7 of 28 after two rounds, mostly because no one had said what would happen to the checkout staff. When the board promised no layoffs in round 3, support rose to 13 of 28 in that round and stood at 16 of 28 in the private final poll. The remaining opposition came mainly from older members who rely on a person at the till and from staff who want the promise in writing.",
   "findings": [
    {
     "title": "Silence about jobs cost more support than the machines did",
@@ -2037,7 +2037,7 @@
    },
    {
     "title": "Parents came round, older members mostly did not",
-    "detail": "At the end 6 of 8 busy parents supported the plan, against 2 of 8 long-time older members. The parents spoke of queues and opening hours. The older members spoke of hands, screens and company.",
+    "detail": "At the end 7 of 8 busy parents supported the plan, against 2 of 8 long-time older members. The parents spoke of queues and opening hours. The older members spoke of hands, screens and company.",
     "evidence": [
      "hannah4",
      "bernard0",

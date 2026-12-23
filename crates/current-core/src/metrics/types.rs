@@ -121,9 +121,9 @@ pub struct Support {
     /// a discussion, or when no one gave a clear answer at the start or at the end.
     pub change: Option<f64>,
     /// Whether the change is more than answers that vary when a question is asked twice:
-    /// measured on the same people, it has to go the same way from the first answers and from
-    /// the repeated ones, each beyond what their number allows for. False when either poll is
-    /// in doubt. Null when first answers were not asked twice, or without a change.
+    /// compared with the first answers and with the repeated ones, more of those who moved went
+    /// this way than a fair coin would explain. False when either poll is in doubt. Null when
+    /// first answers were not asked twice, or without a change.
     pub change_beyond_noise: Option<bool>,
     /// How many of the people asked are behind `latest`. After a discussion without a
     /// final poll, someone counts as clear when they ever took a clear position.
@@ -174,9 +174,9 @@ pub struct OptionResult {
     /// answer on one side.
     pub change: Option<f64>,
     /// Whether the change is more than answers that vary when a question is asked twice:
-    /// measured on the same people, it has to go the same way from the first answers and from
-    /// the repeated ones, each beyond what their number allows for. False when either poll is
-    /// in doubt. Null when first answers were not asked twice, or without a change.
+    /// compared with the first answers and with the repeated ones, more of those who moved went
+    /// this way than a fair coin would explain. False when either poll is in doubt. Null when
+    /// first answers were not asked twice, or without a change.
     pub change_beyond_noise: Option<bool>,
 }
 
@@ -302,9 +302,9 @@ pub enum Decision {
         /// mean.
         change: Option<f64>,
         /// Whether the change is more than answers that vary when a question is asked twice:
-        /// measured on the same people, it has to go the same way from the first answers and from
-        /// the repeated ones, each beyond what their number allows for. False when either poll is
-        /// in doubt. Null when first answers were not asked twice, or without a change.
+        /// compared with the first answers and with the repeated ones, more of those who moved went
+        /// this way than a fair coin would explain. False when either poll is in doubt. Null when
+        /// first answers were not asked twice, or without a change.
         change_beyond_noise: Option<bool>,
         /// Final answers by value.
         distribution: Vec<Bin>,

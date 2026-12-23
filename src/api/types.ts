@@ -317,9 +317,9 @@ export type Decision = { kind: "choice";
   change: number | null;
   /**
    * Whether the change is more than answers that vary when a question is asked twice:
-   * measured on the same people, it has to go the same way from the first answers and from
-   * the repeated ones, each beyond what their number allows for. False when either poll is
-   * in doubt. Null when first answers were not asked twice, or without a change.
+   * compared with the first answers and with the repeated ones, more of those who moved went
+   * this way than a fair coin would explain. False when either poll is in doubt. Null when
+   * first answers were not asked twice, or without a change.
    */
   changeBeyondNoise: boolean | null;
   /** Final answers by value. */
@@ -843,9 +843,9 @@ export type OptionResult = {
   change: number | null;
   /**
    * Whether the change is more than answers that vary when a question is asked twice:
-   * measured on the same people, it has to go the same way from the first answers and from
-   * the repeated ones, each beyond what their number allows for. False when either poll is
-   * in doubt. Null when first answers were not asked twice, or without a change.
+   * compared with the first answers and with the repeated ones, more of those who moved went
+   * this way than a fair coin would explain. False when either poll is in doubt. Null when
+   * first answers were not asked twice, or without a change.
    */
   changeBeyondNoise: boolean | null;
 };
@@ -1853,9 +1853,9 @@ export type Support = {
   change: number | null;
   /**
    * Whether the change is more than answers that vary when a question is asked twice:
-   * measured on the same people, it has to go the same way from the first answers and from
-   * the repeated ones, each beyond what their number allows for. False when either poll is
-   * in doubt. Null when first answers were not asked twice, or without a change.
+   * compared with the first answers and with the repeated ones, more of those who moved went
+   * this way than a fair coin would explain. False when either poll is in doubt. Null when
+   * first answers were not asked twice, or without a change.
    */
   changeBeyondNoise: boolean | null;
   /**

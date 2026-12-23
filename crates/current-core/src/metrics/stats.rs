@@ -52,14 +52,6 @@ pub(super) struct Mean {
 }
 
 impl Mean {
-    pub(super) fn of(values: &[f64]) -> Option<Self> {
-        Some(Self {
-            mean: mean(values.iter().copied())?,
-            variance: stdev(values.iter().copied())?.powi(2),
-            n: values.len() as f64,
-        })
-    }
-
     /// Wilson's interval with the variance of the values in the place of `p(1 - p)`. For
     /// values that are all 0 or 1 it is Wilson's own. Like that one it has a width also when
     /// everyone gives the same answer.
@@ -86,15 +78,26 @@ impl Mean {
     }
 }
 
-/// Which way people moved, from one difference of -1 to 1 for each person: 1 or -1 when the
-/// 95% interval of the mean leaves out 0, otherwise 0. Answers that only vary go both ways and
-/// cancel out, so this is what is left beyond them.
+/// Which way people moved, from one difference for each person: 1 or -1 when more of those who
+/// moved went one way than a fair coin would explain (an exact two-sided sign test at 5%),
+/// otherwise 0. Answers that only vary go both ways alike, so this is what is left beyond them.
 pub(super) fn direction(moves: &[f64]) -> i8 {
-    let halves: Vec<f64> = moves.iter().map(|by| f64::midpoint(*by, 1.0)).collect();
-    let Some((low, high)) = Mean::of(&halves).map(|mean| mean.interval()) else {
-        return 0;
-    };
-    i8::from(low > 0.5) - i8::from(high < 0.5)
+    let count = |way: f64| moves.iter().filter(|by| **by * way > 1e-9).count();
+    let (up, down) = (count(1.0), count(-1.0));
+    let (few, all) = (up.min(down), (up + down) as f64);
+    // The chance of at most `few` heads in `all` throws. In logarithms, because the first
+    // terms are too small to store when many people moved.
+    let mut term = -all * std::f64::consts::LN_2;
+    let mut chance = 0.0;
+    for heads in 0..=few {
+        chance += term.exp();
+        term += ((all - heads as f64) / (heads as f64 + 1.0)).ln();
+    }
+    if 2.0 * chance < 0.05 {
+        if up > down { 1 } else { -1 }
+    } else {
+        0
+    }
 }
 
 fn score_interval(p: f64, variance: f64, n: f64) -> (f64, f64) {
@@ -233,12 +236,20 @@ mod tests {
         assert_eq!(newcombe((0.0, 0.0), (1.0, 2.0)), (-1.0, 1.0));
     }
 
+    fn mean_of(values: &[f64]) -> Mean {
+        Mean {
+            mean: mean(values.iter().copied()).unwrap(),
+            variance: stdev(values.iter().copied()).unwrap().powi(2),
+            n: values.len() as f64,
+        }
+    }
+
     /// For answers of 0 and 1 the interval of a mean is that of a share.
     #[test]
     fn a_mean_has_the_interval_of_a_share() {
         for (count, n) in [(0, 4), (3, 10), (12, 24), (24, 24)] {
             let values: Vec<f64> = (0..n).map(|i| f64::from(u8::from(i < count))).collect();
-            let (low, high) = Mean::of(&values).unwrap().interval();
+            let (low, high) = mean_of(&values).interval();
             let known = share(count, n);
             assert!((low - known.low).abs() < 1e-4 && (high - known.high).abs() < 1e-4);
         }
@@ -263,7 +274,7 @@ mod tests {
                 let (mut apart, mut moved) = (0, 0);
                 for _ in 0..RUNS {
                     let (a, b) = (draw(), draw());
-                    let (low, high) = Mean::of(&a).unwrap().minus(&Mean::of(&b).unwrap());
+                    let (low, high) = mean_of(&a).minus(&mean_of(&b));
                     apart += usize::from(low > 0.0 || high < 0.0);
                     let moves: Vec<f64> = a.iter().zip(&b).map(|(a, b)| a - b).collect();
                     moved += usize::from(direction(&moves) != 0);
@@ -290,6 +301,12 @@ mod tests {
         assert_eq!(moves(7, 6, 11), 0);
         assert_eq!(moves(10, 1, 13), 1);
         assert_eq!(moves(1, 10, 13), -1);
+        // The last ones that are not enough, and the first that are.
+        assert_eq!((moves(5, 0, 23), moves(6, 0, 22)), (0, 1));
+        assert_eq!((moves(7, 1, 20), moves(8, 1, 19)), (0, 1));
+        assert_eq!((moves(531, 469, 0), moves(532, 468, 0)), (0, 1));
+        // It is about how many moved, not how far.
+        assert_eq!(direction(&[0.05; 24]), 1);
     }
 
     #[test]

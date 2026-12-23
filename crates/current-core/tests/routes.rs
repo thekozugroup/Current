@@ -268,7 +268,7 @@ async fn the_sample_works_everywhere_a_run_does() {
         file["content"]
             .as_str()
             .unwrap()
-            .contains("| Support | 14 of 28 (50%) |")
+            .contains("| Support | 16 of 28 (57%) |")
     );
 
     // The copy is a draft that needs a provider before it can run.

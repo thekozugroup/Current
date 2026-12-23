@@ -79,24 +79,24 @@ fn the_report_matches_the_numbers() {
         .iter()
         .map(|p| p.bands.support.count)
         .collect();
-    assert_eq!(support, [10, 9, 7, 13, 14, 15, 15, 14]);
+    assert_eq!(support, [10, 9, 7, 13, 14, 15, 15, 16]);
     let of = |id: &str| {
         let segment = results.segments.iter().find(|s| s.id == id).unwrap();
         (segment.bands.support.count, segment.size)
     };
-    assert_eq!((of("parents"), of("older")), ((6, 8), (2, 8)));
+    assert_eq!((of("parents"), of("older")), ((7, 8), (2, 8)));
 
     let report = results.report.as_ref().unwrap();
     for claim in [
         "10 of 28 supported",
         "fell to 7 of 28",
         "rose to 13 of 28",
-        "14 of 28 in the private final poll",
+        "16 of 28 in the private final poll",
     ] {
         assert!(report.summary.contains(claim), "{claim}");
     }
     assert!(report.findings[1].detail.contains("from 7 to 13 of 28"));
-    assert!(report.findings[2].detail.contains("6 of 8 busy parents"));
+    assert!(report.findings[2].detail.contains("7 of 8 busy parents"));
     assert!(
         report.findings[2]
             .detail
@@ -129,9 +129,11 @@ fn metrics_have_something_to_show() {
     let data = build(script()).unwrap();
     let results = metrics::compute("s", SimulationStatus::Completed, &data).unwrap();
     let minds = results.minds_changed.as_ref().unwrap();
-    assert_eq!((minds.changed.count, minds.noise.unwrap().count), (9, 3));
-    // 9 against 3 of 28 is just within what so few people allow for.
-    assert_eq!(minds.detectable, Some(false));
+    assert_eq!((minds.changed.count, minds.noise.unwrap().count), (9, 2));
+    // The headline says that support recovered, so the numbers have to show it.
+    assert_eq!(minds.detectable, Some(true));
+    assert_eq!(results.support.change_beyond_noise, Some(true));
+    assert_eq!(results.sentiment.change_beyond_noise, Some(true));
     assert_eq!(results.themes.items.len(), 6);
     assert!(
         results
@@ -152,16 +154,14 @@ fn metrics_have_something_to_show() {
     );
     assert_eq!(results.voices.top.len(), 8);
     assert_eq!(results.notable_posts.len(), 5);
-    let warnings: Vec<_> = (results.reliability.warnings.iter())
-        .map(|warning| warning.kind)
-        .collect();
-    assert_eq!(warnings, [metrics::WarningKind::WithinNoise]);
+    assert_eq!(results.reliability.warnings, []);
     match &results.decisions[..] {
         [
             Decision::Choice { top, .. },
             Decision::Scale {
                 mean: Some(mean),
                 baseline_mean: Some(before),
+                change_beyond_noise: Some(true),
                 ..
             },
             Decision::Open {
@@ -190,5 +190,5 @@ fn loading_twice_keeps_one_copy() {
     let simulation = store.simulation(&first.simulation_id).unwrap();
     assert!(simulation.sample);
     let headline = simulation.headline.unwrap();
-    assert_eq!((headline.support.count, headline.support.total), (14, 28));
+    assert_eq!((headline.support.count, headline.support.total), (16, 28));
 }

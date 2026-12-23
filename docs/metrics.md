@@ -153,10 +153,11 @@ against 3 of noise are not enough.
 **Other changes since the first answers** are those of support, sentiment, each option, each
 scale and the support of each segment. Here people who move in opposite directions cancel out.
 Each person is compared with themselves twice, once with the first answer and once with the
-repeated one. The change counts as beyond noise when both comparisons go the same way as the
-change that is shown, each with a 95% interval that leaves out 0, and when neither poll is in
-doubt. For options and support, a person counts as 1, 0 or −1. For scales and sentiment, it is
-the difference as a part of the range.
+repeated one. Answers that only vary go up as often as down, like the throws of a coin. The
+change counts as beyond noise when, in both comparisons, more of those who moved went the way
+of the change than a fair coin would explain (a two-sided sign test at 5%), and when neither
+poll is in doubt. So 6 people who moved are enough when all went the same way, and 9 when one
+went the other way.
 
 Without the second asking, neither can be said, and the results leave it open. A run has many
 such changes. About 1 in 20 can look like more than noise by chance.
