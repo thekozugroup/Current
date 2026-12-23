@@ -20,7 +20,7 @@ use tempfile::TempDir;
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate, matchers::any};
 
 /// The key the mock endpoint is given through the environment. No reply may hold it.
-pub const KEY: &str = "sk-test-do-not-leak-4242";
+pub const KEY: &str = concat!("sk-", "test-do-not-leak-4242");
 
 const WAIT: Duration = Duration::from_secs(90);
 

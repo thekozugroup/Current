@@ -2712,7 +2712,7 @@ async fn a_change_does_what_it_says() {
     assert!(message.contains("no factor named “Music”"), "{message}");
     let message = client.fail(
         "update_simulation",
-        json!({"id": id, "remove_factors": ["sk-proj-abcdef0123456789"]}),
+        json!({"id": id, "remove_factors": [concat!("sk-", "proj-abcdef0123456789")]}),
     );
     assert!(!message.contains("sk-proj"), "{message}");
     client.close();

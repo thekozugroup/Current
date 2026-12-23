@@ -227,7 +227,7 @@ async fn failed_and_repeated_requests_count() {
 /// The first reply was paid for, even when the run stops during the second question.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_first_reply_keeps_its_tokens_when_the_run_stops_during_the_second() {
-    let core: Arc<Mutex<Option<(Arc<Core>, String)>>> = Arc::default();
+    let core = Arc::new(Mutex::new(None::<(Arc<Core>, String)>));
     let stop = Arc::clone(&core);
     let lab = Lab::scripted(move |ask, reply| {
         if ask.again {
