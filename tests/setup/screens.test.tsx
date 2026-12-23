@@ -7,7 +7,7 @@ import { CONTESTED, FINISHED_ELSEWHERE, PLAIN, REFUSED, RUN_ELSEWHERE } from "..
 import type { Setting } from "../FakeApp";
 import { choose, openFake } from "../open-fake";
 import { shoot } from "../shoot";
-import { fillScenario, typeInto } from "./fill";
+import { fillScenario, refused, typeInto } from "./fill";
 
 const small = { width: 880, height: 560 };
 const tall = { width: 1180, height: 2500 };
@@ -52,11 +52,11 @@ for (const colorScheme of ["light", "dark"] as const) {
     await app.press("role:button[Add event]");
     await typeInto(app, "Name of factor 1", "Closed day");
     await app.press("id:setup-run");
-    await app.waitFor("text:/fields need your attention/");
+    await refused(app, "text:/fields need your attention/");
     await take(app, "form-errors-whole");
     const usual = await newForm({ endpoints: 2, library: true });
     await usual.press("id:setup-run");
-    await usual.waitFor("text:/needs your attention/");
+    await refused(usual, "text:/needs your attention/");
     await take(usual, "form-errors");
   }, 120_000);
 
@@ -119,8 +119,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     const app = await newForm({ library: true });
     await typeInto(app, "What do you want to find out?", "Will members renew if the fee goes from $40 to $55?");
     await app.press("id:setup-run");
-    await app.waitFor("text:/needs your attention/");
-    await app.wait(400);
+    await refused(app, "text:/needs your attention/");
     await take(app, "form-no-endpoint");
   }, 120_000);
 

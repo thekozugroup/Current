@@ -6,6 +6,7 @@
 import { expect, open, test } from "nsh/test";
 import { shoot } from "../shoot";
 import { choose } from "../open-fake";
+import { refused } from "../setup/fill";
 
 const QUESTION = "What do you want to find out?";
 const row = (name: string): string => `role:treeitem[${name}]`;
@@ -36,7 +37,7 @@ test("from a first run to a run, a failure, and a copy", async () => {
   await app.waitFor("text:/^About 164 model calls, 336 at most, and \\d+,000 tokens$/", { timeout: 20_000 });
   // The core's own check of what a run needs, at the field, with no draft left behind.
   await app.press("id:setup-run");
-  await app.waitFor("text:Write the question you want answered.");
+  await refused(app, "text:Write the question you want answered.");
   expect(app.count("label:Not run yet")).toBe(0);
   await app.type(`label:${QUESTION}`, "Will members renew if the fee goes from $40 to $55?");
   await app.type("label:Name of factor 1", "Annual fee");

@@ -2,7 +2,7 @@ import { describe, expect, test, type App } from "nsh/test";
 import { AGENT_QUESTION, CONTESTED, FINISHED_ELSEWHERE, RACED, REMOTE, RUN_ELSEWHERE, UNPRICED, UNRUNNABLE } from "../fake-core";
 import type { Setting } from "../FakeApp";
 import { choose, openFake } from "../open-fake";
-import { fillScenario, typeInto } from "./fill";
+import { fillScenario, refused, typeInto } from "./fill";
 
 const QUESTION = "What do you want to find out?";
 
@@ -59,7 +59,7 @@ describe("a new simulation", () => {
     await typeInto(app, "Name of factor 1", "Annual fee");
     await app.press("role:button[Add outcome]");
     await app.press("id:setup-run");
-    await app.waitFor("text:4 fields need your attention");
+    await refused(app, "text:4 fields need your attention");
     expect(app.shows("text:Write the question you want answered.")).toBe(true);
     expect(app.shows("text:Enter a value for this factor or remove it.")).toBe(true);
     await typeInto(app, "Value of Annual fee", "$55");
@@ -87,7 +87,7 @@ describe("a new simulation", () => {
     const app = await newForm();
     await typeInto(app, QUESTION, UNRUNNABLE);
     await app.press("id:setup-run");
-    await app.waitFor("text:The endpoint for this simulation was deleted. Choose another one.");
+    await refused(app, "text:The endpoint for this simulation was deleted. Choose another one.");
     expect(app.accessibility("id:setup-endpoint")?.description).toBe(
       "The endpoint for this simulation was deleted. Choose another one.",
     );
@@ -144,14 +144,14 @@ describe("people", () => {
     await app.clear("label:Share of Neighbours in percent");
     await app.type("label:Share of Neighbours in percent", "0");
     await app.press("id:setup-run");
-    await app.waitFor("text:0% in total. Give at least one segment a share above 0.");
+    await refused(app, "text:0% in total. Give at least one segment a share above 0.");
     await app.clear("label:Share of Neighbours in percent");
     await app.type("label:Share of Neighbours in percent", "40");
     await app.waitFor("text:Shares add up to 40%. The number of people is divided in proportion.");
     await app.press("role:button[Add segment]");
     await typeInto(app, "Name of segment 2", "neighbours");
     await app.press("id:setup-run");
-    await app.waitFor("text:Give each segment a different name.");
+    await refused(app, "text:Give each segment a different name.");
     await app.type("label:Name of segment 2", "Visitors");
     await app.press("id:setup-run");
     await app.waitFor("role:tab[Overview]");
@@ -288,7 +288,7 @@ describe("problems", () => {
     const app = await newForm();
     await app.press("role:button[Add outcome]");
     await app.press("id:setup-run");
-    await app.waitFor("text:3 fields need your attention");
+    await refused(app, "text:3 fields need your attention");
     expect(app.accessibility("id:setup-question")?.description).toBe("Write the question you want answered.");
     await app.wait(50);
     await app.keyboard.press("a");
@@ -298,6 +298,26 @@ describe("problems", () => {
     await app.wait(50);
     await app.keyboard.press("b");
     expect(app.value("label:Question to ask")).toBe("b");
+  });
+
+  test("bring the first field into view in the smallest window, in the tallest row there is", async () => {
+    const app = await newForm({ size: { width: 880, height: 560 } });
+    await typeInto(app, QUESTION, "Will members renew?");
+    await app.press("role:button[Add outcome]");
+    for (let option = 3; option <= 10; option++) await app.press("role:button[Add option]");
+    const inView = (field: string): boolean => {
+      const form = app.layout("id:setup-form")!;
+      const { y, height } = app.layout(field)!;
+      return y >= form.y && y + height <= form.y + form.height;
+    };
+    await app.press("id:setup-run");
+    await refused(app, "text:2 fields need your attention");
+    expect(inView("label:Question to ask")).toBe(true);
+    expect(inView("text:Write the question for this outcome or remove it.")).toBe(true);
+    await typeInto(app, "Question to ask", "How often?");
+    await app.press("id:setup-run");
+    await refused(app, "text:1 field needs your attention");
+    expect(inView("label:Option 1")).toBe(true);
   });
 
   test("open Advanced while it hides one", async () => {
@@ -367,7 +387,7 @@ describe("the estimate", () => {
     await app.clear("label:Lowest");
     await app.type("label:Lowest", "10");
     await app.press("id:setup-run");
-    await app.waitFor("text:Set the highest value above the lowest.");
+    await refused(app, "text:Set the highest value above the lowest.");
     await app.clear("label:Lowest");
     await app.type("label:Lowest", "1");
     await app.waitFor("text:Set the highest value above the lowest.", { state: "gone" });
