@@ -18,7 +18,7 @@ use crate::{
         SimulationStatus, Stage, Theme, Usage,
     },
     report::{Finding, Report},
-    storage::{ImportMeta, RunData, Store},
+    storage::{ImportMeta, NewSpace, RunData, Store},
     util::{new_id, now},
 };
 
@@ -135,12 +135,13 @@ pub(crate) fn load(store: &Store) -> Result<SampleLoaded, ApiError> {
         .ok_or_else(|| ApiError::internal("The sample has no answers."))?;
     let at = now();
     let present = store.import_sample(
-        (
-            &space_id,
-            SPACE,
-            "A finished example to look around in. Delete it whenever you like.",
-        ),
-        (&simulation_id, NAME),
+        &NewSpace {
+            id: &space_id,
+            name: SPACE,
+            description: "A finished example to look around in. Delete it whenever you like.",
+        },
+        &simulation_id,
+        NAME,
         &data,
         &ImportMeta {
             headline: &metrics::headline(&results),

@@ -1,7 +1,7 @@
 //! Small helpers shared across modules: ids, time, text and a seeded generator.
 
 use std::{
-    fs::{File, TryLockError},
+    fs::{File, OpenOptions, TryLockError},
     path::Path,
     time::{Duration, Instant},
 };
@@ -25,10 +25,33 @@ pub(crate) fn unix_seconds() -> i64 {
     Timestamp::now().as_second()
 }
 
+/// A time in whole seconds since 1970 as it is stored. `None` when it is out of range.
+pub(crate) fn from_unix_seconds(seconds: i64) -> Option<String> {
+    Timestamp::from_second(seconds).ok().map(format_time)
+}
+
 /// Formats a time the way it is stored. Lists are sorted by this text, so it always has
 /// three decimals, and `Z` for UTC.
 fn format_time(time: Timestamp) -> String {
     format!("{time:.3}")
+}
+
+/// Runs work that can wait for a disk, a lock or another program, or that computes for long.
+/// On a runtime with several workers the tasks queued behind it move to another one first,
+/// so whoever calls this does not have to know where it runs.
+pub(crate) fn off_worker<T>(work: impl FnOnce() -> T) -> T {
+    use tokio::runtime::{Handle, RuntimeFlavor::MultiThread};
+    match Handle::try_current() {
+        Ok(runtime) if runtime.runtime_flavor() == MultiThread => tokio::task::block_in_place(work),
+        _ => work(),
+    }
+}
+
+/// Opens a file as `options` say. One that this creates is private to the user.
+pub(crate) fn private_file(path: &Path, options: &mut OpenOptions) -> std::io::Result<File> {
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(options, 0o600);
+    options.open(path)
 }
 
 /// Shortens text to at most `max` characters, at a word boundary where possible.
@@ -69,17 +92,21 @@ pub(crate) fn one_line(text: &str) -> String {
 /// Holds back other processes that use the same data folder, for changes that a
 /// database transaction does not cover. Released when dropped.
 #[derive(Debug)]
-pub(crate) struct FolderLock(#[allow(dead_code, reason = "held for its drop")] Option<File>);
+pub(crate) struct FolderLock(Option<File>);
 
 impl FolderLock {
     /// Longest wait for another program to finish. Saving a key takes milliseconds.
     const PATIENCE: Duration = Duration::from_secs(10);
 
-    /// Waits for the lock file of a folder, and fails when it stays taken. Blocks, so it
-    /// must not run on a thread that serves other work, nor while a lock is held that
-    /// readers need.
+    /// Waits for the lock file of a folder, and fails when it stays taken. Must not be called
+    /// while a lock is held that readers need.
     pub(crate) fn acquire(folder: &Path) -> Result<Self, ApiError> {
-        Self::within(folder, Self::PATIENCE)
+        off_worker(|| Self::within(folder, Self::PATIENCE))
+    }
+
+    /// Whether others are really held back. Some network folders have no locks.
+    pub(crate) fn holds(&self) -> bool {
+        self.0.is_some()
     }
 
     fn within(folder: &Path, patience: Duration) -> Result<Self, ApiError> {
@@ -106,7 +133,7 @@ impl FolderLock {
                         ),
                     ));
                 }
-                // Some network folders have no locks. Working without one beats not working.
+                // Working without a lock beats not working.
                 Err(TryLockError::Error(error))
                     if error.kind() == std::io::ErrorKind::Unsupported =>
                 {
@@ -240,6 +267,33 @@ impl Rng {
         }
         last
     }
+}
+
+/// Fails when `work` takes far longer for one long text than for eight that are an eighth of
+/// it, which add up to the same amount. Quadratic work takes eight times as long.
+///
+/// Both sides last about equally long, so a busy machine slows both down alike. Whatever hits
+/// only one of them is gone in another try, while work that is too much never gets better.
+#[cfg(test)]
+pub(crate) fn assert_grows_with_length(what: &str, short: &str, long: &str, work: impl Fn(&str)) {
+    let time = |text: &str, times: usize| {
+        let started = std::time::Instant::now();
+        (0..times).for_each(|_| work(text));
+        started.elapsed()
+    };
+    let (mut eight, mut one) = (Duration::MAX, Duration::MAX);
+    let started = std::time::Instant::now();
+    for attempt in 0..30 {
+        if attempt >= 3 && started.elapsed().as_secs() > 30 {
+            break;
+        }
+        eight = eight.min(time(short, 8));
+        one = one.min(time(long, 1));
+        if one < eight * 3 {
+            return;
+        }
+    }
+    panic!("{what}: eight short texts take {eight:?}, one long one {one:?}");
 }
 
 #[cfg(test)]

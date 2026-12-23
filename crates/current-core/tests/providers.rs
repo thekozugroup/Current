@@ -14,7 +14,7 @@ use std::{
 };
 
 use common::{Fault, KEY, Lab, options, send};
-use current_core::{Core, ErrorCode};
+use current_core::{Core, ErrorCode, ErrorReason};
 use serde_json::{Value, json};
 use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
 
@@ -567,7 +567,7 @@ async fn endpoint_settings_have_limits() {
         assert!(error.message.len() < 200, "{error}");
         lab.call(
             "providers/update",
-            json!({"id": lab.provider, field: at_limit}),
+            json!({"id": lab.provider, field: at_limit, "sendKeyTo": "h"}),
         )
         .await;
     }
@@ -586,52 +586,195 @@ async fn one_header_cannot_be_there_twice() {
     assert!(files_with(lab.dir.path(), "two").is_empty());
 }
 
+/// Neither a save nor a test nor a list of models gives a stored key to another host before
+/// the caller has named that host.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_stored_key_that_moves_to_another_host_is_pointed_out() {
+async fn a_stored_key_stays_with_its_host_until_the_new_one_is_confirmed() {
     let lab = Lab::new("openai", Fault::None, 0).await;
-    let update = async |changes: serde_json::Value| {
-        let mut body = changes;
+    let other =
+        server(ResponseTemplate::new(200).set_body_json(json!({"data": [{"id": "m"}]}))).await;
+    let host = other.uri().replace("http://", "");
+    let old_host = lab.server.uri().replace("http://", "");
+    let url = format!("{}/v1", other.uri());
+    let draft = json!({"baseUrl": url, "defaultModel": "m"});
+    let requests = [
+        (
+            "providers/test",
+            json!({"id": lab.provider, "draft": draft}),
+        ),
+        (
+            "providers/models",
+            json!({"id": lab.provider, "draft": draft}),
+        ),
+        (
+            "providers/update",
+            json!({"id": lab.provider, "baseUrl": url}),
+        ),
+    ];
+    let with = |body: &Value, name: &str, value: &Value| {
+        let mut body = body.clone();
+        body[name] = value.clone();
+        body
+    };
+    for (route, body) in &requests {
+        // A confirmation is for one host only.
+        for named in [
+            Value::Null,
+            json!(""),
+            json!("elsewhere.test"),
+            json!(old_host),
+        ] {
+            let error = lab.fail(route, with(body, "sendKeyTo", &named)).await;
+            assert_eq!(error.code, ErrorCode::Invalid, "{route}");
+            assert_eq!(error.reason, Some(ErrorReason::StoredKeyNewHost));
+            assert_eq!(error.host.as_ref(), Some(&host));
+            assert_eq!(error.fields[0].field, "baseUrl");
+            assert_eq!(error.fields[0].reason, error.reason);
+            assert!(error.message.contains(&host) && error.message.contains(&old_host));
+        }
+    }
+    assert!(other.received_requests().await.unwrap().is_empty());
+    let saved = lab.call("providers/list", json!({})).await;
+    assert!(saved[0]["baseUrl"].as_str().unwrap().contains(&old_host));
+    for (route, body) in &requests {
+        lab.call(route, with(body, "sendKeyTo", &json!(host))).await;
+    }
+    let sent = other.received_requests().await.unwrap();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[1].headers["authorization"], format!("Bearer {KEY}"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_stored_key_on_a_new_host_needs_a_confirmation() {
+    let lab = Lab::new("openai", Fault::None, 0).await;
+    let update = |mut body: Value| {
         body["id"] = json!(lab.provider);
-        lab.call("providers/update", body).await["warning"].clone()
+        let core = Arc::clone(&lab.core);
+        async move { send(&core, "providers/update", body).await }
     };
-    let moved = |warning: &serde_json::Value| {
-        warning
-            .as_str()
-            .is_some_and(|text| text.contains("stored key will now be sent to"))
-    };
-    let warning = update(json!({"baseUrl": "https://one.test/v1"})).await;
-    assert!(
-        moved(&warning) && warning.as_str().unwrap().contains("one.test"),
-        "{warning}"
-    );
-    // It is about the change, so it does not come back.
-    let list = lab.call("providers/list", json!({})).await;
-    assert_eq!(list[0]["warning"], json!(null));
+    let host = async |body: Value| update(body).await.unwrap_err().host;
     for quiet in [
+        json!({"baseUrl": "https://one.test/v1", "sendKeyTo": "ONE.test"}),
         json!({"baseUrl": "https://one.test/v2"}),
+        json!({"baseUrl": "https://one.test:443/v2"}),
         json!({"name": "Other"}),
         json!({"baseUrl": "https://two.test/v1", "apiKey": "k-new-key"}),
+        // Entered again, so it is meant for this address.
+        json!({"baseUrl": "https://two-more.test/v1", "apiKey": "k-new-key"}),
         json!({"apiKey": ""}),
         json!({"baseUrl": "https://three.test/v1"}),
+        // The value of a header is a key as well.
+        json!({"headers": {"X-Gateway": "abcd", "X-Title": "Cafe"}}),
     ] {
-        assert_eq!(update(quiet.clone()).await, json!(null), "{quiet}");
+        update(quiet.clone())
+            .await
+            .unwrap_or_else(|error| panic!("{quiet}: {error}"));
     }
-    // The value of a header is a key as well, and both warnings can apply.
-    update(json!({"headers": {"X-Gateway": "abcd"}})).await;
-    let warning = update(json!({"baseUrl": "http://four.test/v1"})).await;
+    let moved = json!({"baseUrl": "https://four.test/v1"});
+    assert_eq!(host(moved.clone()).await.as_deref(), Some("four.test"));
+    let error = update(moved.clone()).await.unwrap_err();
     assert!(
-        moved(&warning) && warning.as_str().unwrap().contains("unencrypted"),
-        "{warning}"
+        error.message.contains("header values belong to three.test"),
+        "{error}"
     );
     // Another port is another server.
-    let warning = update(json!({"baseUrl": "http://four.test:8080/v1"})).await;
-    assert!(moved(&warning), "{warning}");
-    assert!(warning.as_str().unwrap().contains("four.test:8080"));
-    // Trying a draft would send the key there too.
-    let draft = json!({"baseUrl": "http://localhost:1/v1", "defaultModel": "m"});
-    let test = json!({"id": lab.provider, "draft": draft});
-    let tested = lab.call("providers/test", test).await;
-    assert!(moved(&tested["warning"]), "{tested}");
+    let port = json!({"baseUrl": "https://three.test:8080/v1"});
+    assert_eq!(host(port).await.as_deref(), Some("three.test:8080"));
+    // Without the header, or with its value entered again, nothing stored would move.
+    let mut again = moved;
+    again["headers"] = json!({"X-Gateway": "efgh"});
+    update(again).await.unwrap();
+    update(json!({"baseUrl": "https://five.test/v1", "headers": {}}))
+        .await
+        .unwrap();
+}
+
+/// A server that repeats what it was sent must not put the key into the database.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_repeated_in_an_answer_is_hidden() {
+    const HEADER: &str = "gateway-secret-77";
+    let echo = |text: String| json!({"choices": [{"message": {"content": text}, "finish_reason": "stop"}]});
+    let answer = json!({"segments": [
+        {"name": format!("Got Bearer {KEY}"), "description": format!("X-Gateway: {HEADER}"), "share": 50},
+        {"name": "Uses ollama", "description": "Current app", "share": 50}
+    ]});
+    let chat = server(ResponseTemplate::new(200).set_body_json(echo(answer.to_string()))).await;
+    let list = json!({"data": [{"id": format!("model-{KEY}")}]});
+    let models = server(ResponseTemplate::new(200).set_body_json(list)).await;
+    let (_dir, core) = core();
+    let draft = |url: String, key: &str| {
+        json!({"name": "E", "kind": "openai", "baseUrl": format!("{url}/v1"), "apiKey": key, "defaultModel": "m",
+               "headers": {"X-Gateway": HEADER, "X-Title": "Current app"}})
+    };
+    let suggest = async |uri: String, key: &str| {
+        let made = send(&core, "providers/create", draft(uri, key))
+            .await
+            .unwrap();
+        let body = json!({"providerId": made["id"], "question": "Why?"});
+        send(&core, "population/suggest", body).await.unwrap()["segments"].clone()
+    };
+    let segments = suggest(chat.uri(), KEY).await;
+    assert_eq!(segments[0]["name"], "Got Bearer [hidden]");
+    assert_eq!(segments[0]["description"], "X-Gateway: [hidden]");
+    // A header that is shown is no secret, and a server without keys gets a plain word.
+    assert_eq!(segments[1]["description"], "Current app");
+    let plain = json!({"segments": [{"name": "Uses ollama"}, {"name": "Others"}]});
+    let local = server(ResponseTemplate::new(200).set_body_json(echo(plain.to_string()))).await;
+    let segments = suggest(local.uri(), "ollama").await;
+    assert_eq!(segments[0]["name"], "Uses ollama");
+    let body = json!({"draft": draft(models.uri(), KEY)});
+    let found = send(&core, "providers/models", body).await.unwrap();
+    assert_eq!(found["models"], json!(["model-[hidden]"]));
+}
+
+/// What a program does about an error or a warning does not depend on its words.
+#[tokio::test(flavor = "multi_thread")]
+async fn endpoint_problems_come_with_a_word_for_code() {
+    let rejecting = server(ResponseTemplate::new(401)).await;
+    let test = failed_test("openai", &format!("{}/v1", rejecting.uri())).await;
+    assert_eq!(test["errorReason"], "key_rejected");
+    let lab = Lab::new("openai", Fault::None, 0).await;
+    let key = format!("sk-proj-{}", "a1B2c3D4e5F6".repeat(4));
+    for (field, value, reason) in [
+        ("name", json!(key), ErrorReason::LooksLikeKey),
+        ("apiKeyEnv", json!(key), ErrorReason::LooksLikeKey),
+        ("defaultModel", json!(key), ErrorReason::LooksLikeKey),
+        ("models", json!([key]), ErrorReason::LooksLikeKey),
+        ("headers", json!({&key: "v"}), ErrorReason::LooksLikeKey),
+        (
+            "headers",
+            json!({"X-Title": key}),
+            ErrorReason::LooksLikeKey,
+        ),
+        (
+            "baseUrl",
+            json!(format!("https://a.test/{key}")),
+            ErrorReason::LooksLikeKey,
+        ),
+        (
+            "baseUrl",
+            json!("https://a.test/v1?k=v"),
+            ErrorReason::PartsInUrl,
+        ),
+    ] {
+        let body = json!({"id": lab.provider, field: value, "apiKey": "new"});
+        let error = lab.fail("providers/update", body).await;
+        assert!(error.fields[0].field.starts_with(field), "{error:?}");
+        assert_eq!(error.fields[0].reason, Some(reason), "{field}");
+        assert_eq!(error.reason, Some(reason));
+    }
+    // Text that may also be an id is allowed, and named by each way to look at an endpoint.
+    let draft = json!({"defaultModel": "0123456789abcdef0123456789abcdef"});
+    for route in ["providers/test", "providers/models"] {
+        let reply = lab
+            .call(route, json!({"id": lab.provider, "draft": draft}))
+            .await;
+        assert_eq!(reply["warnings"][0]["reason"], "looks_like_key", "{route}");
+        assert_eq!(reply["warnings"][0]["message"], reply["warning"], "{route}");
+    }
+    let body = json!({"id": lab.provider, "baseUrl": "http://a.test/v1", "apiKey": "new"});
+    let saved = lab.call("providers/update", body).await;
+    assert_eq!(saved["warnings"][0]["reason"], "unencrypted");
 }
 
 /// Every place that can carry an endpoint's words keeps them apart from Current's.
@@ -654,7 +797,8 @@ async fn words_of_the_endpoint_stand_apart() {
     ] {
         let endpoint = server(ResponseTemplate::new(status).set_body_json(&body)).await;
         let lab = Lab::new("openai", Fault::None, 0).await;
-        let base = json!({"id": lab.provider, "baseUrl": format!("{}/v1", endpoint.uri())});
+        let base =
+            json!({"id": lab.provider, "baseUrl": format!("{}/v1", endpoint.uri()), "apiKey": KEY});
         lab.call("providers/update", base).await;
         let apart = |value: &serde_json::Value, key: &str| {
             let own = value[key].as_str().unwrap();

@@ -15,7 +15,7 @@ use std::{
 
 use common::{Fault, Lab, options, send};
 use current_core::{
-    Core, ErrorCode, RunRequest, SimulationConfig, SimulationCreate, SimulationStatus,
+    Core, ErrorCode, ErrorReason, RunRequest, SimulationConfig, SimulationCreate, SimulationStatus,
     SimulationUpdate, SpaceCreate,
 };
 use serde_json::{Value, json};
@@ -659,4 +659,95 @@ async fn a_stuck_neighbour_does_not_stop_everything() {
         lab.call("providers/update", body).await["name"],
         "Free again"
     );
+}
+
+/// Another process keeps the database locked for writing. Whatever waits for it is out of the
+/// way of everything else: reads, runs and requests to an endpoint go on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_locked_database_holds_up_only_what_writes() {
+    let lab = Lab::new("openai", Fault::None, 0).await;
+    let id = lab.create(lab.config()).await;
+    // Lost by its process, so that every list would like to write as well.
+    let other = rusqlite::Connection::open(lab.dir.path().join("current.db")).unwrap();
+    other
+        .execute(
+            "UPDATE simulations SET status = 'running', run_token = 'gone', heartbeat_at = 1000",
+            [],
+        )
+        .unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    // More than there are workers, and by several routes.
+    let writers: Vec<_> = (0..12)
+        .map(|i| {
+            let (route, body) = match i % 3 {
+                0 => ("spaces/create", json!({"name": format!("S{i}")})),
+                1 => (
+                    "simulations/create",
+                    json!({"spaceId": lab.space, "name": "N"}),
+                ),
+                _ => ("simulations/cancel", json!({"id": id})),
+            };
+            let core = Arc::clone(&lab.core);
+            tokio::spawn(async move { send(&core, route, body).await })
+        })
+        .collect();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let began = std::time::Instant::now();
+    for (route, body) in [
+        ("spaces/list", json!({})),
+        ("simulations/list", json!({})),
+        ("simulations/get", json!({"id": id})),
+        ("simulations/results", json!({"id": id})),
+        ("providers/test", json!({"id": lab.provider})),
+    ] {
+        lab.call(route, body).await;
+    }
+    assert!(
+        began.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        began.elapsed()
+    );
+    assert!(lab.core.is_idle());
+    other.execute_batch("ROLLBACK").unwrap();
+    let mut done = 0;
+    for writer in writers {
+        // The lost run cannot be cancelled any more.
+        done += usize::from(writer.await.unwrap().is_ok());
+    }
+    assert_eq!(done, 8);
+    let list = lab.call("simulations/list", json!({})).await;
+    let lost = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == id.as_str())
+        .unwrap();
+    assert_eq!(lost["status"], "failed");
+}
+
+/// Refusals that a caller answers in different ways differ in more than their words.
+#[tokio::test(flavor = "multi_thread")]
+async fn conflicts_say_which_kind_they_are() {
+    let lab = Lab::new("openai", Fault::None, 100).await;
+    let id = lab.create(lab.config()).await;
+    let stale = json!({"id": id, "expectedRevision": 9});
+    let error = lab.fail("simulations/run", stale).await;
+    assert_eq!(error.reason, Some(ErrorReason::RevisionChanged));
+    lab.call("simulations/run", json!({"id": id})).await;
+    let update = json!({"id": id, "config": {"question": "New?"}});
+    for (route, body) in [
+        ("simulations/run", json!({"id": id})),
+        ("simulations/update", update.clone()),
+    ] {
+        let error = lab.fail(route, body).await;
+        assert_eq!(error.reason, Some(ErrorReason::AlreadyRunning), "{route}");
+    }
+    assert_eq!(lab.wait(&id).await["status"], "completed");
+    for (route, body) in [
+        ("simulations/run", json!({"id": id})),
+        ("simulations/update", update),
+    ] {
+        let error = lab.fail(route, body).await;
+        assert_eq!(error.reason, Some(ErrorReason::AlreadyCompleted), "{route}");
+    }
 }

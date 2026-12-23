@@ -12,7 +12,7 @@ publish = false
 
 [dependencies]
 current-core = { path = "../../crates/current-core" }
-nsh-core = "0.10.1"
+nsh-core = "=0.10.1"
 serde_json = "1"
 
 [dev-dependencies]

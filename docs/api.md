@@ -59,7 +59,9 @@ maps each route name to `{ request, response }`.
 {
   "code": "invalid",
   "message": "Choose between 0 and 20 rounds.",
-  "fields": [{ "field": "config.rounds", "message": "Choose between 0 and 20 rounds." }],
+  "reason": null,
+  "host": null,
+  "fields": [{ "field": "config.rounds", "message": "Choose between 0 and 20 rounds.", "reason": null }],
   "remoteText": null
 }
 ```
@@ -74,6 +76,25 @@ maps each route name to `{ request, response }`.
 | `busy` | Another program has held the data folder for more than 10 seconds. Try again |
 | `storage` | The data folder could not be read or written |
 | `internal` | A bug in Current |
+
+`reason` says more where a program may want to act on it, and is null otherwise. A field in
+`fields` has one too. Branch on `code` and `reason`, never on a sentence.
+
+| Reason | Meaning |
+|---|---|
+| `newer_data` | A newer version of Current saved the data |
+| `disk_full` | There is no room left |
+| `database_busy` | Another program wrote to the database for more than 10 seconds |
+| `looks_like_key` | The field has a text that looks like a key |
+| `parts_in_url` | The base URL has a user name, a password, a query or a fragment |
+| `stored_key_new_host` | A stored key would go to another host, named in `host` |
+| `key_rejected` | The endpoint rejected the key |
+| `timeout` | The endpoint did not reply in time |
+| `interrupted` | The run lost its process |
+| `revision_changed` | The simulation is not as it was when you read it |
+| `already_running`, `already_completed` | The simulation is running, or finished |
+
+A simulation, its progress and a connection test have the same words in `errorReason`.
 
 `message` is written for people and safe to show. It never contains a saved key or a saved
 header value that is hidden, and it does not repeat a text that was refused because it looks
@@ -140,7 +161,8 @@ counted, because the database cannot be written, is not sent, and the run ends a
 
 **Creating once.** Send an `externalKey` of up to 128 characters with
 `simulations/create` when a request may be repeated. If a simulation with that key exists,
-it is returned as it is and nothing is created. The key is unique in the data folder, and
+it is returned as it is and nothing is created. `simulations/duplicate` takes one for the
+copy in the same way. The key is unique in the data folder, and
 deleting the simulation frees it. In Rust, `Core::simulation_by_key` looks one up,
 `Core::find_or_create_simulation` also says whether the simulation is new, and
 `Core::find_or_create_space` does the same for a space with an exact name. Space names are
@@ -335,9 +357,12 @@ header's name cannot have.
 **Where a key goes.** Redirects are not followed, so a key only reaches the address you
 entered. `remoteText` has the address the endpoint pointed to. Plain `http://` is allowed
 for model servers on a local network, and `warning` in an endpoint and in a test result says
-what is sent to another machine unencrypted: the key, secret headers or only the prompts. A new base URL keeps the stored key. When
-it names another host, the reply to that change, or to a test of the draft, says in
-`warning` that the stored key goes there from now on. A reply larger than 4 MB is refused.
+what is sent to another machine unencrypted: the key, secret headers or only the prompts.
+`warnings` has its parts, each with a `reason`: `unencrypted` or `looks_like_key`. A stored
+key does not follow a new base URL to another host. `providers/update`, `providers/test` and
+`providers/models` then fail with the reason `stored_key_new_host`, and nothing is saved or
+sent. To allow it, send the request again with `sendKeyTo` set to the `host` of the error. A
+reply larger than 4 MB is refused.
 
 **Connection tests.** `providers/test` and `providers/models` take a saved endpoint
 (`id`), unsaved form values (`draft`), or both, in which case the draft goes on top. A

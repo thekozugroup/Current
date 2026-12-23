@@ -4,7 +4,7 @@
 mod common;
 
 use common::{Fault, KEY, Lab, send};
-use current_core::{Core, CoreOptions, ErrorCode};
+use current_core::{Core, CoreOptions, ErrorCode, ErrorReason};
 use serde_json::{Value, json};
 
 fn fields(error: &current_core::ApiError) -> Vec<&str> {
@@ -34,6 +34,14 @@ async fn spaces_and_simulations_can_be_managed() {
     assert_eq!(
         (&spaces[1]["name"], &spaces[1]["description"]),
         (&json!("Second"), &json!("Notes"))
+    );
+    // Whoever changes only the name keeps the notes.
+    let rename = json!({"id": second["id"], "name": "Renamed"});
+    lab.call("spaces/update", rename).await;
+    let spaces = lab.call("spaces/list", json!({})).await;
+    assert_eq!(
+        (&spaces[1]["name"], &spaces[1]["description"]),
+        (&json!("Renamed"), &json!("Notes"))
     );
 
     let id = lab.create(json!({"question": "Why?"})).await;
@@ -185,15 +193,20 @@ async fn endpoints_can_be_tried_before_saving() {
     let models = lab.call("providers/models", json!({"draft": draft})).await;
     assert_eq!(models["models"], json!(["model-a", "model-b"]));
     // Unsaved changes on top of a saved provider, which keeps its key.
-    let wrong = json!({"id": lab.provider, "draft": {"baseUrl": "http://127.0.0.1:9"}});
+    let wrong = json!({"id": lab.provider, "draft": {"baseUrl": "http://127.0.0.1:9"},
+                       "sendKeyTo": "127.0.0.1:9"});
     let test = lab.call("providers/test", wrong).await;
     assert_eq!(test["ok"], false);
     assert!(
         test["error"]
             .as_str()
             .unwrap()
-            .contains("could not reach the endpoint")
+            .ends_with("Check that it is running and that the base URL is right.")
     );
+    // The reason is for somebody who helps, not part of the sentence.
+    let record = std::fs::read_to_string(lab.dir.path().join("current.log")).unwrap();
+    assert!(record.contains("testing an endpoint: "), "{record}");
+    assert!(record.contains("refused"), "{record}");
     let error = lab
         .fail(
             "providers/test",
@@ -277,4 +290,108 @@ async fn the_sample_works_everywhere_a_run_does() {
         (&copy["status"], &copy["sample"]),
         (&json!("draft"), &json!(false))
     );
+}
+
+/// What the contract calls required is asked for by name, not looked up as an empty id.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_required_is_named_when_it_is_missing() {
+    let lab = Lab::new("openai", Fault::None, 0).await;
+    for (route, body, field) in [
+        ("simulations/get", json!({}), "id"),
+        ("simulations/posts", json!({"limit": 5}), "id"),
+        (
+            "population/suggest",
+            json!({"question": "Why?"}),
+            "providerId",
+        ),
+        (
+            "population/suggest",
+            json!({"providerId": lab.provider}),
+            "question",
+        ),
+    ] {
+        let error = lab.fail(route, body).await;
+        assert_eq!(error.code, ErrorCode::Invalid, "{route}");
+        assert_eq!(fields(&error), [field], "{route}");
+        assert_eq!(error.message, format!("“{field}” is required."));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_is_made_once_for_a_key() {
+    let lab = Lab::new("openai", Fault::None, 0).await;
+    let id = lab.create(lab.config()).await;
+    let request = json!({"id": id, "name": "Variant", "externalKey": " v2 "});
+    let copy = lab.call("simulations/duplicate", request.clone()).await;
+    assert_eq!(
+        (&copy["name"], &copy["externalKey"]),
+        (&json!("Variant"), &json!("v2"))
+    );
+    assert_eq!(
+        lab.call("simulations/duplicate", request.clone()).await["id"],
+        copy["id"]
+    );
+    // The answer may have been lost while somebody deleted the original.
+    lab.call("simulations/delete", json!({"id": id})).await;
+    assert_eq!(
+        lab.call("simulations/duplicate", request).await["id"],
+        copy["id"]
+    );
+    // Keys are the same kind everywhere: another way to make a simulation finds it too.
+    let create = json!({"spaceId": lab.space, "name": "New", "externalKey": "v2"});
+    assert_eq!(
+        lab.call("simulations/create", create).await["id"],
+        copy["id"]
+    );
+    let list = lab.call("simulations/list", json!({})).await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    for wrong in ["", " ", &"x".repeat(129)] {
+        let body = json!({"id": copy["id"], "externalKey": wrong});
+        let error = lab.fail("simulations/duplicate", body).await;
+        assert_eq!(fields(&error), ["externalKey"]);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_in_place_of_a_model_is_refused_and_forgotten() {
+    let lab = Lab::new("openai", Fault::None, 0).await;
+    let key = format!("sk-proj-{}", "a1B2c3D4e5F6".repeat(4));
+    let config = json!({"model": key});
+    let id = lab.create(json!({})).await;
+    for (route, body, field) in [
+        (
+            "simulations/create",
+            json!({"spaceId": lab.space, "name": "x", "config": config}),
+            "config.model",
+        ),
+        (
+            "simulations/update",
+            json!({"id": id, "config": config}),
+            "config.model",
+        ),
+        (
+            "simulations/estimate",
+            json!({"config": config}),
+            "config.model",
+        ),
+        (
+            "providers/test",
+            json!({"id": lab.provider, "model": key}),
+            "model",
+        ),
+        (
+            "population/suggest",
+            json!({"providerId": lab.provider, "question": "Why?", "model": key}),
+            "model",
+        ),
+    ] {
+        let error = lab.fail(route, body).await;
+        assert_eq!(fields(&error), [field], "{route}");
+        assert_eq!(error.reason, Some(ErrorReason::LooksLikeKey), "{route}");
+        assert!(!format!("{error:?}").contains(&key), "{route}");
+    }
+    // The id of a deployment stays allowed.
+    let config = json!({"model": "0123456789abcdef0123456789abcdef"});
+    lab.call("simulations/update", json!({"id": id, "config": config}))
+        .await;
 }

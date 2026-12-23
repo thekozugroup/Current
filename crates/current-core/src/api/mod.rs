@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
+#[cfg(feature = "contract")]
 use ts_rs::TS;
 
 use self::types::*;
@@ -24,6 +25,7 @@ use crate::{
 };
 
 /// Receives every route. Used to write the contract.
+#[cfg(feature = "contract")]
 pub(crate) trait RouteVisitor {
     fn route<Request: TS + 'static, Response: TS + 'static>(&mut self, name: &str, about: &str);
 }
@@ -48,6 +50,7 @@ macro_rules! routes {
             }
         }
 
+        #[cfg(feature = "contract")]
         pub(crate) fn describe(visitor: &mut impl RouteVisitor) {
             $(visitor.route::<$request, $response>($name, $about.trim());)*
         }
@@ -74,11 +77,11 @@ routes! {
     /// Every endpoint, oldest first.
     "providers/list": Empty => Vec<Provider> = |core, _body| core.providers()?;
     /// Adds an endpoint.
-    "providers/create": ProviderDraft => Provider = |core, body| off_worker(core, move |core| core.create_provider(body)).await?;
+    "providers/create": ProviderDraft => Provider = |core, body| core.create_provider(body)?;
     /// Changes an endpoint.
-    "providers/update": ProviderUpdate => Provider = |core, body| off_worker(core, move |core| core.update_provider(body)).await?;
+    "providers/update": ProviderUpdate => Provider = |core, body| core.update_provider(body)?;
     /// Deletes an endpoint and its saved key. Results of past runs stay.
-    "providers/delete": IdRequest => Deleted = |core, body| off_worker(core, move |core| core.delete_provider(&body.id)).await?;
+    "providers/delete": IdRequest => Deleted = |core, body| core.delete_provider(&body.id)?;
     /// Sends one small request. Reports the time it took or the endpoint's error.
     "providers/test": ProviderProbe => ProviderTestResult = |core, body| core.test_provider(body).await?;
     /// Asks an endpoint which models it offers. Does not save them.
@@ -139,16 +142,6 @@ pub async fn dispatch(route: &str, body: &str) -> Result<String, ApiError> {
     core.dispatch(route, body).await
 }
 
-/// Runs work that can wait for another program on a thread of its own, so a slow neighbour
-/// does not hold up every other request.
-async fn off_worker<T: Send + 'static>(
-    core: &Arc<Core>,
-    work: impl FnOnce(&Core) -> Result<T, ApiError> + Send + 'static,
-) -> Result<T, ApiError> {
-    let core = Arc::clone(core);
-    join(tokio::task::spawn_blocking(move || work(&core)).await)
-}
-
 /// The result of a task. One that panicked is an error like any other.
 fn join<T>(ended: Result<Result<T, ApiError>, tokio::task::JoinError>) -> Result<T, ApiError> {
     ended.unwrap_or_else(|_| {
@@ -160,13 +153,19 @@ fn join<T>(ended: Result<Result<T, ApiError>, tokio::task::JoinError>) -> Result
 
 impl Core {
     /// Like [`dispatch`], for a particular data folder.
+    ///
+    /// Each request gets a thread of its own from start to end. A route may wait for the
+    /// database, for another program or for an endpoint, and may compute for long, without
+    /// holding up the runs, which share the workers of the runtime. This is the one place
+    /// that sees to it, so a new route has nothing to do.
     pub async fn dispatch(self: &Arc<Self>, route: &str, body: &str) -> Result<String, ApiError> {
         let (core, route, body) = (Arc::clone(self), route.to_owned(), body.to_owned());
-        join(
-            runtime()?
-                .spawn(async move { handle(core, &route, &body).await })
-                .await,
-        )
+        let runtime = runtime()?;
+        let work = move || {
+            let trace = &Arc::clone(&core).store.trace;
+            trace.noted(&route, runtime.block_on(handle(core, &route, &body)))
+        };
+        join(runtime.spawn_blocking(work).await)
     }
 }
 

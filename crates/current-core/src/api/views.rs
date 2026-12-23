@@ -26,6 +26,7 @@ pub(crate) fn summary(simulation: Simulation) -> SimulationSummary {
         rounds: simulation.config.rounds,
         population_size: simulation.config.population.size,
         error: simulation.error,
+        error_reason: simulation.error_reason,
         remote_text: simulation.remote_text,
         headline: simulation.headline,
         sample: simulation.sample,
@@ -45,6 +46,7 @@ pub(crate) fn run_state(simulation: Simulation) -> RunState {
         usage: simulation.usage,
         headline: simulation.headline,
         error: simulation.error,
+        error_reason: simulation.error_reason,
         remote_text: simulation.remote_text,
     }
 }

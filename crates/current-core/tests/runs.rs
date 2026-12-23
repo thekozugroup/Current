@@ -444,13 +444,17 @@ async fn a_run_without_its_process_is_marked_as_failed() {
     rusqlite::Connection::open(database)
         .unwrap()
         .execute(
-            "UPDATE simulations SET status = 'running', run_token = 'gone', heartbeat_at = 1000 WHERE id = ?1",
+            "UPDATE simulations SET status = 'running', run_token = 'gone', heartbeat_at = 1000000000,
+                started_at = '2001-09-08T01:46:40.000Z' WHERE id = ?1",
             [&id],
         )
         .unwrap();
     let list = lab.call("simulations/list", json!({})).await;
     assert_eq!(list[0]["status"], "failed");
     assert!(!list[0]["error"].as_str().unwrap().is_empty());
+    assert_eq!(list[0]["errorReason"], "interrupted");
+    // It ended with its last sign of life, not when somebody looked.
+    assert_eq!(list[0]["finishedAt"], "2001-09-09T01:46:40.000Z");
     assert_eq!(lab.finish(&id).await["status"], "completed");
 }
 
@@ -525,4 +529,91 @@ async fn the_same_seed_draws_the_same_people_and_links() {
         compared["note"],
         "One factor differs, and the difference in support is small enough to be chance."
     );
+}
+
+/// Each way for a run to end leaves the time, which lists and comparisons sort by.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_ended_says_when() {
+    let lab = Lab::new("openai", Fault::None, 100).await;
+    let ids = [
+        lab.create(lab.config()).await,
+        lab.create(lab.config()).await,
+    ];
+    let began = lab
+        .call("spaces/update", json!({"id": lab.space, "name": "S"}))
+        .await;
+    let began = began["updatedAt"].as_str().unwrap();
+    for id in &ids {
+        lab.call("simulations/run", json!({"id": id})).await;
+        let list = lab.call("simulations/list", json!({})).await;
+        let run = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == id.as_str());
+        assert_eq!(run.unwrap()["finishedAt"], Value::Null);
+    }
+    lab.call("simulations/cancel", json!({"id": ids[1]})).await;
+    for (id, status) in ids.iter().zip(["completed", "cancelled"]) {
+        assert_eq!(lab.wait(id).await["status"], status);
+        let list = lab.call("simulations/list", json!({})).await;
+        let run = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == id.as_str());
+        let finished = run.unwrap()["finishedAt"].as_str().expect(status);
+        assert!(finished > began, "{finished}, {began}");
+    }
+}
+
+/// The heart of a run does not beat while the computer sleeps. When it wakes, a list may be
+/// asked for before the next beat.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_of_this_process_outlives_a_sleep_of_the_computer() {
+    let lab = Lab::new("openai", Fault::None, 100).await;
+    let id = lab.create(lab.config()).await;
+    lab.call("simulations/run", json!({"id": id})).await;
+    let database = rusqlite::Connection::open(lab.dir.path().join("current.db")).unwrap();
+    database
+        .busy_timeout(std::time::Duration::from_secs(10))
+        .unwrap();
+    for _ in 0..5 {
+        database
+            .execute(
+                "UPDATE simulations SET heartbeat_at = 1000 WHERE id = ?1",
+                [&id],
+            )
+            .unwrap();
+        let list = lab.call("simulations/list", json!({})).await;
+        assert_eq!(list[0]["status"], "running", "{list}");
+    }
+    assert_eq!(lab.wait(&id).await["status"], "completed");
+}
+
+/// Its numbers still change, although there are some already.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_is_going_on_is_not_compared() {
+    let lab = Lab::new("openai", Fault::None, 0).await;
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        ids.push(lab.run(lab.config()).await.0);
+    }
+    let (done, going) = (&ids[0], &ids[1]);
+    lab.call("simulations/compare", json!({"a": done, "b": going}))
+        .await;
+    rusqlite::Connection::open(lab.dir.path().join("current.db"))
+        .unwrap()
+        .execute(
+            "UPDATE simulations SET status = 'running', heartbeat_at = unixepoch() WHERE id = ?1",
+            [going],
+        )
+        .unwrap();
+    for (a, b, field) in [(done, going, "b"), (going, done, "a")] {
+        let error = lab
+            .fail("simulations/compare", json!({"a": a, "b": b}))
+            .await;
+        assert_eq!(error.fields[0].field, field);
+        assert!(error.message.contains("no finished results"), "{error}");
+    }
 }

@@ -87,6 +87,7 @@ pub(super) async fn test_provider(
             id: Some(provider.id.clone()),
             draft: None,
             model: args.model,
+            send_key_to: None,
         };
         let named = named(probe.model.as_deref(), &provider);
         let gate = server.ledger.gate(&server.core)?;

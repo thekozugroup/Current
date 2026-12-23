@@ -5,11 +5,11 @@
 //! [`anthropic`] for the Messages API. Retrying, timeouts, redaction and parameter
 //! fallback live in the shared HTTP layer so both behave the same way.
 
-pub mod anthropic;
+mod anthropic;
 mod http;
-pub mod json;
+pub(crate) mod json;
 mod lenient;
-pub mod openai;
+mod openai;
 mod presets;
 
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
@@ -18,13 +18,15 @@ use futures_util::future::BoxFuture;
 
 use crate::{
     engine::Pace,
+    error::ErrorReason,
     model::{ProviderKind, Usage},
     secrets::Secret,
     util::clip,
 };
 
 pub(crate) use http::is_loopback;
-pub use presets::{ProviderPreset, presets};
+pub use presets::ProviderPreset;
+pub(crate) use presets::presets;
 
 /// Longest piece of an endpoint's own text to pass on.
 pub(crate) const MAX_REMOTE: usize = 300;
@@ -32,7 +34,7 @@ pub(crate) const MAX_REMOTE: usize = 300;
 /// Why a call to an endpoint failed. The message holds only Current's own words;
 /// [`ProviderError::remote_text`] has the endpoint's. Secrets are removed from both.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
-pub enum ProviderError {
+pub(crate) enum ProviderError {
     /// 401 or 403.
     #[error("The endpoint rejected the API key ({status}). Check the key in Settings.")]
     Auth {
@@ -104,11 +106,11 @@ pub enum ProviderError {
         secs: u64,
     },
     /// Could not connect.
-    #[error(
-        "Current could not reach the endpoint. Check that it is running and that the base URL is right. {detail}"
-    )]
+    #[error("Current could not reach the endpoint. {advice}")]
     Unreachable {
-        /// Short reason.
+        /// What is wrong, if that is known, and what to do.
+        advice: &'static str,
+        /// What the system reported, without secrets.
         detail: String,
     },
     /// 403 with a web page: something between Current and the endpoint answered.
@@ -153,6 +155,23 @@ impl ProviderError {
         )
     }
 
+    /// What a program may want to act on, apart from the words.
+    pub(crate) fn reason(&self) -> Option<ErrorReason> {
+        match self {
+            Self::Auth { .. } => Some(ErrorReason::KeyRejected),
+            Self::Timeout { .. } => Some(ErrorReason::Timeout),
+            _ => None,
+        }
+    }
+
+    /// What the system reported, for the record in the data folder.
+    pub(crate) fn detail(&self) -> Option<&str> {
+        match self {
+            Self::Unreachable { detail, .. } => Some(detail),
+            _ => None,
+        }
+    }
+
     /// What the endpoint itself said, if anything. Not part of the message: a stranger may
     /// have written it.
     pub fn remote_text(&self) -> Option<String> {
@@ -178,7 +197,7 @@ impl ProviderError {
 
 /// Everything needed to talk to one endpoint. `Debug` hides credentials.
 #[derive(Debug, Clone)]
-pub struct Endpoint {
+pub(crate) struct Endpoint {
     /// Wire protocol.
     pub kind: ProviderKind,
     /// Base URL.
@@ -231,7 +250,7 @@ impl Default for RetryPolicy {
 
 /// Who wrote a chat turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Role {
+pub(crate) enum Role {
     /// Us.
     User,
     /// The model.
@@ -249,7 +268,7 @@ impl Role {
 
 /// One request to a model.
 #[derive(Debug, Clone)]
-pub struct ChatRequest {
+pub(crate) struct ChatRequest {
     /// Model id.
     pub model: String,
     /// System prompt.
@@ -266,7 +285,7 @@ pub struct ChatRequest {
 
 /// A model's reply.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct ChatReply {
+pub(crate) struct ChatReply {
     /// Reply text without reasoning blocks.
     pub text: String,
     /// Whether the reply hit `max_tokens`.
@@ -285,7 +304,7 @@ impl ChatReply {
 }
 
 /// A model endpoint.
-pub trait ModelClient: Send + Sync {
+pub(crate) trait ModelClient: Send + Sync {
     /// Sends one request, retrying as the policy allows.
     fn chat<'a>(
         &'a self,
@@ -297,7 +316,7 @@ pub trait ModelClient: Send + Sync {
 }
 
 /// Builds the client for an endpoint.
-pub fn connect(endpoint: Endpoint) -> Result<Arc<dyn ModelClient>, ProviderError> {
+pub(crate) fn connect(endpoint: Endpoint) -> Result<Arc<dyn ModelClient>, ProviderError> {
     Ok(match endpoint.kind {
         ProviderKind::Openai => Arc::new(openai::OpenAiClient::new(endpoint)?),
         ProviderKind::Anthropic => Arc::new(anthropic::AnthropicClient::new(endpoint)?),
@@ -305,7 +324,7 @@ pub fn connect(endpoint: Endpoint) -> Result<Arc<dyn ModelClient>, ProviderError
 }
 
 /// Tidies a base URL: trims it and removes a route pasted along with it.
-pub fn normalize_base_url(kind: ProviderKind, url: &str) -> String {
+pub(crate) fn normalize_base_url(kind: ProviderKind, url: &str) -> String {
     let mut url = url.trim().trim_end_matches('/');
     let routes: &[&str] = match kind {
         ProviderKind::Openai => &["/chat/completions", "/completions", "/models", "/responses"],
@@ -341,6 +360,14 @@ pub fn is_secret_header(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_program_acts_on_has_a_word() {
+        let timeout = ProviderError::Timeout { secs: 5 };
+        assert_eq!(timeout.reason(), Some(ErrorReason::Timeout));
+        let refused = ProviderError::Setup("No URL.".into());
+        assert_eq!(refused.reason(), None);
+    }
 
     #[test]
     fn base_urls_lose_pasted_routes() {

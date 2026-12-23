@@ -47,7 +47,7 @@ use crate::{
     },
     report::{themes, written},
     storage::{Pulse, StepRecord, Store, Writer},
-    util::{Rng, clip, new_id, one_line, quoted_last},
+    util::{Rng, clip, new_id, off_worker, one_line, quoted_last},
 };
 
 pub(crate) use estimate::estimate;
@@ -137,10 +137,7 @@ pub(crate) enum Stop {
 
 impl From<ApiError> for Stop {
     fn from(error: ApiError) -> Self {
-        Self::Failed(Failure {
-            message: error.message,
-            remote: error.remote_text,
-        })
+        Self::Failed(error.into())
     }
 }
 
@@ -318,7 +315,9 @@ impl Run {
         Ok(tokio::select! {
             biased;
             () = self.stop.cancelled() => None,
-            result = work => Some(result),
+            // Both can happen while `work` holds its thread. A run that was stopped is not one
+            // that failed.
+            result = work => (!self.stop.is_cancelled()).then_some(result),
         })
     }
 
@@ -368,6 +367,11 @@ impl Run {
                 live.fatal = Some(failure.clone());
                 self.stop.cancel();
             }
+        }
+        drop(live);
+        if let Some(detail) = error.detail() {
+            let trace = &self.store.trace;
+            trace.write("asking the model", &failure.message, Some(detail));
         }
         Err(CallError::Failed(failure))
     }
@@ -434,10 +438,12 @@ impl Run {
     /// done once, when the run is over.
     async fn store_headline(&self, status: SimulationStatus) -> Result<(), ApiError> {
         let data = self.store.run_data(&self.id)?;
-        let Some(results) = metrics::compute(&self.id, status, &data) else {
+        let headline = off_worker(|| {
+            metrics::compute(&self.id, status, &data).map(|results| metrics::headline(&results))
+        });
+        let Some(headline) = headline else {
             return Ok(());
         };
-        let headline = metrics::headline(&results);
         self.save(|writer| writer.headline(&headline)).await
     }
 

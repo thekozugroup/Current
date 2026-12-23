@@ -2,7 +2,8 @@
 
 use std::{
     collections::BTreeMap,
-    fmt, fs,
+    fmt,
+    fs::{self, File},
     io::Write,
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
@@ -12,7 +13,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     error::{ApiError, ErrorCode},
-    util::FolderLock,
+    trace::Trace,
+    util::{FolderLock, private_file},
 };
 
 /// Shown in place of a stored secret value.
@@ -73,6 +75,7 @@ struct SecretFile {
 pub struct SecretStore {
     path: PathBuf,
     lock: Mutex<()>,
+    trace: Trace,
 }
 
 impl SecretStore {
@@ -81,6 +84,42 @@ impl SecretStore {
         Self {
             path: data_dir.join("secrets.json"),
             lock: Mutex::new(()),
+            trace: Trace::new(data_dir),
+        }
+    }
+
+    fn folder(&self) -> &Path {
+        self.path.parent().unwrap_or(Path::new("."))
+    }
+
+    /// Files that a crash left between writing and renaming. They hold keys.
+    fn leftovers(&self) -> impl Iterator<Item = PathBuf> {
+        let entries = fs::read_dir(self.folder()).into_iter().flatten().flatten();
+        entries.map(|entry| entry.path()).filter(|path| {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            name.starts_with("secrets.") && name.ends_with(".tmp")
+        })
+    }
+
+    /// Removes files with keys that a crash left behind. Waits for the folder's lock only
+    /// when there are any.
+    pub(crate) fn clean_up(&self) {
+        if self.leftovers().next().is_none() {
+            return;
+        }
+        match FolderLock::acquire(self.folder()) {
+            Ok(lock) => self.remove_leftovers(&lock),
+            Err(error) => self.trace.dropped("removing old copies of keys", &error),
+        }
+    }
+
+    /// Whoever holds the lock is the only one writing, so any such file is a leftover.
+    fn remove_leftovers(&self, lock: &FolderLock) {
+        for path in self.leftovers().filter(|_| lock.holds()) {
+            if let Err(error) = fs::remove_file(path) {
+                let error = error.into();
+                self.trace.dropped("removing old copies of keys", &error);
+            }
         }
     }
 
@@ -110,21 +149,15 @@ impl SecretStore {
         let temp = self
             .path
             .with_extension(format!("{}.tmp", uuid::Uuid::new_v4().simple()));
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let result = options.open(&temp).and_then(|mut handle| {
+        let new = private_file(&temp, File::options().write(true).create_new(true));
+        let result = new.and_then(|mut handle| {
             handle.write_all(&bytes)?;
             handle.sync_all()?;
             drop(handle);
             fs::rename(&temp, &self.path)
         });
         if result.is_err() {
-            // The original error is the useful one; a leftover temp file is harmless.
+            // The original error is the useful one. The next change removes what is left.
             let _ = fs::remove_file(&temp);
         }
         result.map_err(ApiError::from)
@@ -156,8 +189,9 @@ impl SecretStore {
         commit: impl FnOnce(&T) -> Result<(), ApiError>,
     ) -> Result<T, ApiError> {
         // Waiting for another program comes first, so readers in this one are not held up.
-        let _lock = FolderLock::acquire(self.path.parent().unwrap_or(Path::new(".")))?;
+        let lock = FolderLock::acquire(self.folder())?;
         let _guard = self.guard();
+        self.remove_leftovers(&lock);
         let before = self
             .read()?
             .providers
@@ -169,9 +203,9 @@ impl SecretStore {
             self.put(provider_id, after)?;
         }
         if let Err(error) = commit(&value) {
-            if changed {
-                // Keep the two files in step. The first error is the one to report.
-                let _ = self.put(provider_id, before);
+            // Keep the two files in step. The first error is the one to report.
+            if changed && let Err(second) = self.put(provider_id, before) {
+                self.trace.dropped("putting the old key back", &second);
             }
             return Err(error);
         }
@@ -193,14 +227,13 @@ impl SecretStore {
         self.change(provider_id, |_| Ok((secrets, ())), |()| Ok(()))
     }
 
-    /// Removes the secrets of a provider. True when a damaged file made that impossible,
-    /// in which case nothing in it can be used any more either.
-    pub(crate) fn forget(&self, provider_id: &str) -> Result<bool, ApiError> {
+    /// Removes the secrets of a provider. A damaged file is left as it is: nothing in it can
+    /// be used any more.
+    pub(crate) fn forget(&self, provider_id: &str) -> Result<(), ApiError> {
         if self.is_damaged()? {
-            return Ok(true);
+            return Ok(());
         }
-        self.set(provider_id, ProviderSecrets::default())?;
-        Ok(false)
+        self.set(provider_id, ProviderSecrets::default())
     }
 
     /// Whether the file is there but cannot be understood.
@@ -270,6 +303,46 @@ mod tests {
         );
         assert!(error.is_err());
         assert_eq!(store.get("a").unwrap(), with_key("one"));
+    }
+
+    #[test]
+    fn keys_left_behind_by_a_crash_are_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("secrets.0123.tmp");
+        let store = SecretStore::new(dir.path());
+        fs::write(&old, "a key").unwrap();
+        store.clean_up();
+        assert!(!old.exists());
+        fs::write(&old, "a key").unwrap();
+        store.set("a", with_key("one")).unwrap();
+        assert!(!old.exists());
+        assert_eq!(store.get("a").unwrap(), with_key("one"));
+    }
+
+    #[test]
+    fn a_failed_way_back_is_in_the_record_without_the_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SecretStore::new(dir.path());
+        store.set("a", with_key("first-value")).unwrap();
+        let result = store.change(
+            "a",
+            |_| Ok((with_key("second-value"), ())),
+            |()| {
+                fs::write(
+                    dir.path().join("secrets.json"),
+                    "{\"providers\": \"second-value",
+                )
+                .unwrap();
+                Err(ApiError::internal("no"))
+            },
+        );
+        assert_eq!(result.unwrap_err().message, "no");
+        let text = fs::read_to_string(dir.path().join(crate::trace::FILE)).unwrap();
+        assert!(text.contains("putting the old key back: "), "{text}");
+        assert!(
+            text.contains("damaged") && !text.contains("value"),
+            "{text}"
+        );
     }
 
     #[cfg(unix)]

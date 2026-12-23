@@ -564,6 +564,7 @@ pub(super) fn duplicate(server: &Server, args: input::Duplicate) -> Result<Reply
         id: args.id.clone(),
         name: args.name,
         space_id: None,
+        external_key: None,
     })?;
     // The copy carries the statement and seed that make the two comparable.
     let mut config = copy.config.clone();

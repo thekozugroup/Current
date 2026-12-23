@@ -2,15 +2,19 @@
 //!
 //! Never edit a released migration. Add a new one at the end instead.
 
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{
+    collections::BTreeMap,
+    fs::{self, File},
+    path::Path,
+};
 
 use rusqlite::{Connection, TransactionBehavior};
 
 use crate::{
-    error::{ApiError, ErrorCode},
+    error::{ApiError, ErrorCode, ErrorReason},
     providers::is_secret_header,
     secrets::HIDDEN,
-    util::FolderLock,
+    util::{FolderLock, private_file},
 };
 
 pub(super) const MIGRATIONS: &[&str] = &[
@@ -222,6 +226,11 @@ pub(super) const MIGRATIONS: &[&str] = &[
     ALTER TABLE posts ADD COLUMN unsorted INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE open_answers ADD COLUMN unsorted INTEGER NOT NULL DEFAULT 0;
     ",
+    // 8: what exactly ended a run, apart from the words.
+    r"
+    ALTER TABLE simulations ADD COLUMN error_reason TEXT;
+    UPDATE simulations SET error_reason = 'interrupted' WHERE error = 'Interrupted';
+    ",
 ];
 
 /// The error for a file that this version is too old for.
@@ -243,7 +252,7 @@ pub(super) fn migrate(connection: &mut Connection, path: Option<&Path>) -> Resul
         .transpose()?;
     let version = user_version(connection)?;
     if version > newest {
-        return Err(ApiError::new(ErrorCode::Storage, NEWER_DATA));
+        return Err(ApiError::new(ErrorCode::Storage, NEWER_DATA).because(ErrorReason::NewerData));
     }
     if version == newest {
         return Ok(());
@@ -251,7 +260,7 @@ pub(super) fn migrate(connection: &mut Connection, path: Option<&Path>) -> Resul
     if let (Some(path), true) = (path, version > 0) {
         back_up(
             connection,
-            &path.with_extension(format!("backup-v{version}.db")),
+            &path.with_file_name(format!("{BACKUP_START}{version}{BACKUP_END}")),
         )?;
     }
     for target in version + 1..=newest {
@@ -266,15 +275,24 @@ pub(super) fn migrate(connection: &mut Connection, path: Option<&Path>) -> Resul
     Ok(())
 }
 
+const BACKUP_START: &str = "current.backup-v";
+const BACKUP_END: &str = ".db";
+
+/// Whether a file in the data folder is a copy that [`migrate`] made.
+pub(super) fn is_backup(name: &str) -> bool {
+    name.starts_with(BACKUP_START) && name.ends_with(BACKUP_END)
+}
+
 /// Copies the database. The copy appears under its name only once it is complete.
 fn back_up(connection: &Connection, backup: &Path) -> Result<(), ApiError> {
     if backup.exists() {
         return Ok(());
     }
     let temp = backup.with_extension(format!("{}.tmp", uuid::Uuid::new_v4().simple()));
-    let copied = connection
-        .execute("VACUUM INTO ?1", [temp.to_string_lossy()])
+    // SQLite writes into an empty file, so nobody else can read the copy at any time.
+    let copied = private_file(&temp, File::options().write(true).create_new(true))
         .map_err(ApiError::from)
+        .and_then(|_| Ok(connection.execute("VACUUM INTO ?1", [temp.to_string_lossy()])?))
         .and_then(|_| hide_headers(&temp))
         .and_then(|()| Ok(fs::rename(&temp, backup)?));
     if copied.is_err() {

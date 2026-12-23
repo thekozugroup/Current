@@ -27,6 +27,61 @@ pub enum ErrorCode {
     Internal,
 }
 
+/// What exactly went wrong, where a program does something about it. The sentences beside it
+/// are for people and may be reworded at any time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorReason {
+    /// The data was saved by a newer version of Current. Nothing was changed.
+    NewerData,
+    /// There is no room left where the data is.
+    DiskFull,
+    /// Another program was writing to the database for too long.
+    DatabaseBusy,
+    /// A text that looks like a key is in a place that is not kept secret.
+    LooksLikeKey,
+    /// The base URL has a user name, a password, parameters or a fragment.
+    PartsInUrl,
+    /// A stored key or header value would go to another host. See `host` of the error.
+    StoredKeyNewHost,
+    /// The endpoint rejected the key.
+    KeyRejected,
+    /// The endpoint did not reply in time.
+    Timeout,
+    /// The run lost its process, or looked like it to another one.
+    Interrupted,
+    /// The simulation has another revision than the one the request was made for.
+    RevisionChanged,
+    /// The simulation is running.
+    AlreadyRunning,
+    /// The simulation has run to completion.
+    AlreadyCompleted,
+}
+
+impl ErrorReason {
+    /// The word that stands for it in the API and in the database.
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::NewerData => "newer_data",
+            Self::DiskFull => "disk_full",
+            Self::DatabaseBusy => "database_busy",
+            Self::LooksLikeKey => "looks_like_key",
+            Self::PartsInUrl => "parts_in_url",
+            Self::StoredKeyNewHost => "stored_key_new_host",
+            Self::KeyRejected => "key_rejected",
+            Self::Timeout => "timeout",
+            Self::Interrupted => "interrupted",
+            Self::RevisionChanged => "revision_changed",
+            Self::AlreadyRunning => "already_running",
+            Self::AlreadyCompleted => "already_completed",
+        }
+    }
+
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        serde_json::from_value(text.into()).ok()
+    }
+}
+
 /// A validation problem tied to one input.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -35,6 +90,10 @@ pub struct FieldError {
     pub field: String,
     /// What is wrong and how to fix it.
     pub message: String,
+    /// For code to branch on, where `message` alone is not enough. Null for most problems.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub reason: Option<ErrorReason>,
 }
 
 /// An error that can be shown to a person as it is.
@@ -46,6 +105,16 @@ pub struct ApiError {
     pub code: ErrorCode,
     /// Sentence for a person to read, in Current's words only. Complete on its own.
     pub message: String,
+    /// What exactly went wrong, for code to branch on. For `invalid`, the first reason that
+    /// a field gives. Null when `code` says it all.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub reason: Option<ErrorReason>,
+    /// With `stored_key_new_host`, the host that would get the key, with its port if it has
+    /// one. Send it back as `sendKeyTo` to allow that. Null otherwise.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub host: Option<String>,
     /// Field-level problems. Empty unless `code` is `invalid`.
     #[serde(default)]
     pub fields: Vec<FieldError>,
@@ -53,6 +122,11 @@ pub struct ApiError {
     /// said nothing. Show it as a quote: anyone who runs an endpoint decides what is in it.
     #[serde(default)]
     pub remote_text: Option<String>,
+    /// What the system reported, for the record in the data folder. Not for the person who
+    /// reads `message`, so it is not sent.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub detail: Option<Box<str>>,
 }
 
 /// Why something went wrong: Current's words, and the endpoint's own apart from them.
@@ -60,6 +134,7 @@ pub struct ApiError {
 pub(crate) struct Failure {
     pub message: String,
     pub remote: Option<String>,
+    pub reason: Option<ErrorReason>,
 }
 
 impl Failure {
@@ -67,7 +142,7 @@ impl Failure {
     pub(crate) fn after(self, sentence: &str) -> Self {
         Self {
             message: format!("{sentence} {}", self.message).trim().to_owned(),
-            remote: self.remote,
+            ..self
         }
     }
 }
@@ -76,7 +151,7 @@ impl From<String> for Failure {
     fn from(message: String) -> Self {
         Self {
             message,
-            remote: None,
+            ..Self::default()
         }
     }
 }
@@ -89,6 +164,20 @@ impl From<&AskError> for Failure {
                 AskError::Provider(error) => error.remote_text(),
                 AskError::Unusable { .. } => None,
             },
+            reason: match error {
+                AskError::Provider(error) => error.reason(),
+                AskError::Unusable { .. } => None,
+            },
+        }
+    }
+}
+
+impl From<ApiError> for Failure {
+    fn from(error: ApiError) -> Self {
+        Self {
+            message: error.message,
+            remote: error.remote_text,
+            reason: error.reason,
         }
     }
 }
@@ -99,16 +188,31 @@ impl ApiError {
         Self {
             code,
             message: message.into(),
+            reason: None,
+            host: None,
             fields: Vec::new(),
             remote_text: None,
+            detail: None,
         }
+    }
+
+    /// Adds what the system reported.
+    pub(crate) fn with_detail(mut self, detail: impl std::fmt::Display) -> Self {
+        self.detail = Some(detail.to_string().into());
+        self
+    }
+
+    /// Adds what exactly went wrong.
+    pub(crate) fn because(mut self, reason: impl Into<Option<ErrorReason>>) -> Self {
+        self.reason = reason.into();
+        self
     }
 
     /// A record that does not exist, such as `not_found("simulation")`.
     pub fn not_found(what: &str) -> Self {
         Self::new(
             ErrorCode::NotFound,
-            format!("This {what} no longer exists. It may have been deleted."),
+            format!("This {what} no longer exists. Choose another one."),
         )
     }
 
@@ -134,10 +238,9 @@ impl ApiError {
             ),
         };
         Self {
-            code: ErrorCode::Invalid,
-            message,
+            reason: fields.iter().find_map(|field| field.reason),
             fields,
-            remote_text: None,
+            ..Self::new(ErrorCode::Invalid, message)
         }
     }
 
@@ -146,6 +249,7 @@ impl ApiError {
         Self::invalid(vec![FieldError {
             field: field.to_owned(),
             message: message.into(),
+            reason: None,
         }])
     }
 
@@ -155,36 +259,81 @@ impl ApiError {
     }
 }
 
+/// A stored value that Current does not understand, by its column. The value itself is not
+/// repeated: it can be anything.
+#[derive(Debug, thiserror::Error)]
+#[error("the column “{0}” cannot be read")]
+pub(crate) struct Unreadable(pub String);
+
+/// `detail` must not quote the data: it can hold anything.
+fn damaged(detail: impl std::fmt::Display) -> ApiError {
+    ApiError::new(
+        ErrorCode::Storage,
+        "Some saved data is damaged and cannot be read. If you have a backup of the data folder, restore it.",
+    )
+    .with_detail(detail)
+}
+
+fn disk_full() -> ApiError {
+    ApiError::new(
+        ErrorCode::Storage,
+        "The disk is full, so Current could not save. Free some space, then try again.",
+    )
+    .because(ErrorReason::DiskFull)
+}
+
 impl From<rusqlite::Error> for ApiError {
     fn from(error: rusqlite::Error) -> Self {
-        if matches!(
-            error.sqlite_error_code(),
-            Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
-        ) {
-            return Self::new(
-                ErrorCode::Busy,
-                "Another program is using Current’s data. Try again in a moment.",
-            );
+        match error.sqlite_error_code() {
+            Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked) => {
+                return Self::new(
+                    ErrorCode::Busy,
+                    "Another program is using Current’s data. Try again in a moment.",
+                )
+                .because(ErrorReason::DatabaseBusy);
+            }
+            Some(rusqlite::ErrorCode::DiskFull) => return disk_full(),
+            Some(rusqlite::ErrorCode::DatabaseCorrupt) => return damaged(error),
+            _ => {}
+        }
+        if let rusqlite::Error::FromSqlConversionFailure(_, _, source) = &error
+            && let Some(unreadable) = source.downcast_ref::<Unreadable>()
+        {
+            return damaged(unreadable);
         }
         Self::new(
             ErrorCode::Storage,
-            format!("Current could not read or write its database: {error}."),
+            "Current could not read or save its data. Restart Current, then try again.",
         )
+        .with_detail(error)
     }
 }
 
 impl From<std::io::Error> for ApiError {
     fn from(error: std::io::Error) -> Self {
+        use std::io::ErrorKind;
+        if matches!(
+            error.kind(),
+            ErrorKind::StorageFull | ErrorKind::QuotaExceeded
+        ) {
+            return disk_full();
+        }
         Self::new(
             ErrorCode::Storage,
-            format!("Current could not read or write its data folder: {error}."),
+            "Current could not use its data folder. Check that you can open it and save files there, then try again.",
         )
+        .with_detail(error)
     }
 }
 
 impl From<serde_json::Error> for ApiError {
     fn from(error: serde_json::Error) -> Self {
-        Self::internal(format!("Stored data could not be read: {error}."))
+        // The full text can quote the data.
+        let (kind, column) = (error.classify(), error.column());
+        Self {
+            code: ErrorCode::Internal,
+            ..damaged(format!("{kind:?} error in JSON at column {column}"))
+        }
     }
 }
 
@@ -192,6 +341,8 @@ impl From<ProviderError> for ApiError {
     fn from(error: ProviderError) -> Self {
         Self {
             remote_text: error.remote_text(),
+            reason: error.reason(),
+            detail: error.detail().map(Into::into),
             ..Self::new(ErrorCode::Provider, error.to_string())
         }
     }
@@ -202,7 +353,74 @@ impl From<AskError> for ApiError {
         let failure = Failure::from(&error);
         Self {
             remote_text: failure.remote,
+            reason: failure.reason,
+            detail: error.detail().map(Into::into),
             ..Self::new(ErrorCode::Provider, failure.message)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reason_is_stored_and_sent_as_the_same_word() {
+        let all = [
+            ErrorReason::NewerData,
+            ErrorReason::DiskFull,
+            ErrorReason::DatabaseBusy,
+            ErrorReason::LooksLikeKey,
+            ErrorReason::PartsInUrl,
+            ErrorReason::StoredKeyNewHost,
+            ErrorReason::KeyRejected,
+            ErrorReason::Timeout,
+            ErrorReason::Interrupted,
+            ErrorReason::RevisionChanged,
+            ErrorReason::AlreadyRunning,
+            ErrorReason::AlreadyCompleted,
+        ];
+        for reason in all {
+            assert_eq!(serde_json::to_value(reason).unwrap(), reason.as_str());
+            assert_eq!(ErrorReason::parse(reason.as_str()), Some(reason));
+        }
+        assert_eq!(ErrorReason::parse("something else"), None);
+    }
+
+    /// People get what happened and what to do. What the system said is kept apart.
+    #[test]
+    fn what_the_system_reports_is_not_in_the_sentence() {
+        let folder = ApiError::from(std::io::Error::other("os error 5"));
+        let database = rusqlite::Connection::open_in_memory().unwrap();
+        let database = ApiError::from(database.execute("SELECT nothing", []).unwrap_err());
+        let json = serde_json::from_str::<u8>("\"a secret\"").unwrap_err();
+        let json = ApiError::from(json);
+        for (error, said) in [
+            (&folder, "os error 5"),
+            (&database, "nothing"),
+            (&json, "Data error"),
+        ] {
+            assert!(error.detail.as_ref().unwrap().contains(said), "{error:?}");
+            assert!(!error.message.contains(said), "{error}");
+            assert!(!serde_json::to_string(error).unwrap().contains(said));
+        }
+        assert!(!format!("{json:?}").contains("a secret"));
+    }
+
+    #[test]
+    fn a_full_disk_is_named_with_what_to_do() {
+        let folder = ApiError::from(std::io::Error::from(std::io::ErrorKind::StorageFull));
+        let database = rusqlite::Connection::open_in_memory().unwrap();
+        database
+            .execute_batch("PRAGMA max_page_count = 2; CREATE TABLE t (a);")
+            .unwrap();
+        let full = database
+            .execute("INSERT INTO t VALUES (zeroblob(100000))", [])
+            .unwrap_err();
+        for error in [folder, ApiError::from(full)] {
+            assert_eq!(error.code, ErrorCode::Storage);
+            assert_eq!(error.reason, Some(ErrorReason::DiskFull));
+            assert!(error.message.contains("Free some space"), "{error}");
         }
     }
 }

@@ -9,35 +9,65 @@ use std::{
     collections::BTreeMap,
     fs,
     path::Path,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Mutex, MutexGuard, PoisonError, TryLockError},
     time::{Duration, Instant},
 };
 
-use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
-    error::{ApiError, ErrorCode},
+    error::{ApiError, ErrorCode, ErrorReason, Failure, Unreadable},
     metrics::Headline,
     model::{Progress, Provider, Simulation, SimulationConfig, SimulationStatus, Space, Usage},
     statement::{self, Origin},
-    util::{now, quoted_last},
+    trace::Trace,
+    util::{now, off_worker, private_file, quoted_last},
 };
 
 pub use migrations::NEWER_DATA;
 pub use runs::INTERRUPTED;
-pub(crate) use runs::{Admission, ImportMeta, Pulse, RunData, RunStart, StepRecord, Writer};
+pub(crate) use runs::{Admission, ImportMeta, Pulse, RunData, RunStart, StepRecord, Wait, Writer};
 
 /// A run whose heartbeat is older than this has lost its process.
 pub(crate) const STALE_AFTER_SECS: i64 = 90;
 
 /// Handle to `current.db`.
+///
+/// Reads and writes have a connection each. A write can wait up to 10 seconds for another
+/// process, and the write-ahead log lets reads go on meanwhile. All access goes through
+/// [`Store::read`] and [`Store::write`], which also keep the wait off the async workers.
 #[derive(Debug)]
 pub(crate) struct Store {
-    connection: Mutex<Connection>,
+    reader: Mutex<Connection>,
+    writer: Mutex<Connection>,
     /// Runs of this process that are over although the database does not know it yet, with
     /// what keeps their end from being stored.
-    missing_ends: Mutex<BTreeMap<String, String>>,
+    missing_ends: Mutex<BTreeMap<String, Failure>>,
+    /// For errors that nobody else gets to see.
+    pub(crate) trace: Trace,
+    /// How often a whole run was loaded, which takes longest of all.
+    #[cfg(test)]
+    pub(crate) loads: std::sync::atomic::AtomicUsize,
+}
+
+/// The parts of a new simulation.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct NewSimulation<'a> {
+    pub id: &'a str,
+    pub space_id: &'a str,
+    pub name: &'a str,
+    pub config: &'a SimulationConfig,
+    /// Where the statement in the setup comes from.
+    pub origin: &'a Origin,
+}
+
+/// The parts of a new space.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct NewSpace<'a> {
+    pub id: &'a str,
+    pub name: &'a str,
+    pub description: &'a str,
 }
 
 /// Provider row as stored: key source and warning are not known here, and secret header
@@ -59,6 +89,7 @@ impl Store {
             let _ = fs::set_permissions(data_dir, fs::Permissions::from_mode(0o700));
         }
         let path = data_dir.join("current.db");
+        make_private(data_dir, &path);
         let mut connection = connect(&path).map_err(|error| {
             if matches!(
                 error.sqlite_error_code(),
@@ -70,9 +101,15 @@ impl Store {
             }
         })?;
         migrations::migrate(&mut connection, Some(&path))?;
+        let reader = connect(&path)?;
+        reader.pragma_update(None, "query_only", true)?;
         Ok(Self {
-            connection: Mutex::new(connection),
+            reader: Mutex::new(reader),
+            writer: Mutex::new(connection),
             missing_ends: Mutex::default(),
+            trace: Trace::new(data_dir),
+            #[cfg(test)]
+            loads: std::sync::atomic::AtomicUsize::default(),
         })
     }
 
@@ -82,11 +119,16 @@ impl Store {
         match error {
             None => ends.remove(id),
             Some(error) => {
-                let reason = format!(
+                let message = format!(
                     "The run is over, but its end could not be saved yet. Current keeps trying. Reason: {}",
                     error.message
                 );
-                ends.insert(id.to_owned(), reason)
+                let end = Failure {
+                    message,
+                    reason: error.reason,
+                    ..Failure::default()
+                };
+                ends.insert(id.to_owned(), end)
             }
         };
     }
@@ -95,10 +137,11 @@ impl Store {
     fn with_end(&self, mut simulation: Simulation) -> Simulation {
         let ends = (self.missing_ends.lock()).unwrap_or_else(PoisonError::into_inner);
         if simulation.status == SimulationStatus::Running
-            && let Some(reason) = ends.get(&simulation.id)
+            && let Some(end) = ends.get(&simulation.id)
         {
-            simulation.progress.message.clone_from(reason);
-            simulation.error = Some(reason.clone());
+            simulation.progress.message.clone_from(&end.message);
+            simulation.error = Some(end.message.clone());
+            simulation.error_reason = end.reason;
         }
         simulation
     }
@@ -117,62 +160,92 @@ impl Store {
                 continue;
             }
             keep(&provider.id, found)?;
-            self.lock().execute(
-                "UPDATE providers SET headers = ?2 WHERE id = ?1",
-                params![provider.id, json(&provider.headers)?],
-            )?;
+            let headers = json(&provider.headers)?;
+            self.write(|t| {
+                Ok(t.execute(
+                    "UPDATE providers SET headers = ?2 WHERE id = ?1",
+                    [&provider.id, &headers],
+                )?)
+            })?;
             moved = true;
         }
         if moved {
             // The old text is still in free pages, in the log and in copies made by an
             // earlier upgrade. Another process may be reading, so this is best effort.
-            let _ = self
-                .lock()
-                .execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);");
-            for entry in fs::read_dir(data_dir)?.flatten() {
-                let name = entry.file_name();
-                let name = name.to_string_lossy();
-                if name.starts_with("current.backup-v") && name.ends_with(".db") {
-                    let _ = migrations::hide_headers(&entry.path());
+            let old = "removing old header values";
+            let cleaned = off_worker(|| {
+                lock(&self.writer).execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")
+            });
+            if let Err(error) = cleaned {
+                self.trace.dropped(old, &error.into());
+            }
+            for backup in backups(data_dir) {
+                if let Err(error) = migrations::hide_headers(&data_dir.join(backup)) {
+                    self.trace.dropped(old, &error);
                 }
             }
         }
         Ok(())
     }
 
-    fn lock(&self) -> MutexGuard<'_, Connection> {
-        self.connection
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+    /// Runs `work` on one consistent state of the database. Never waits for a write.
+    fn read<T>(
+        &self,
+        work: impl FnOnce(&Connection) -> Result<T, ApiError>,
+    ) -> Result<T, ApiError> {
+        let done = off_worker(|| work(&*lock(&self.reader).transaction()?));
+        self.trace.noted("reading the database", done)
     }
 
-    /// Runs `work` in one write transaction.
+    /// Runs `work` in one write transaction. Waits for its turn, here and among processes.
     fn write<T>(
         &self,
-        work: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<T, ApiError>,
+        work: impl FnOnce(&Transaction<'_>) -> Result<T, ApiError>,
     ) -> Result<T, ApiError> {
-        let mut connection = self.lock();
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let value = work(&transaction)?;
-        transaction.commit()?;
-        Ok(value)
+        let done = off_worker(|| transact(&mut lock(&self.writer), work));
+        self.trace.noted("writing to the database", done)
+    }
+
+    /// Like [`Store::write`], for work that can as well be done later. `None` when somebody
+    /// else is writing.
+    fn write_if_free<T>(
+        &self,
+        work: impl FnOnce(&Transaction<'_>) -> Result<T, ApiError>,
+    ) -> Result<Option<T>, ApiError> {
+        off_worker(|| {
+            let mut writer = match self.writer.try_lock() {
+                Ok(writer) => writer,
+                Err(TryLockError::Poisoned(writer)) => writer.into_inner(),
+                Err(TryLockError::WouldBlock) => return Ok(None),
+            };
+            writer.busy_timeout(Duration::ZERO)?;
+            let done = transact(&mut writer, work);
+            writer.busy_timeout(BUSY)?;
+            match done {
+                Ok(value) => Ok(Some(value)),
+                Err(error) if error.code == ErrorCode::Busy => Ok(None),
+                Err(error) => Err(error),
+            }
+        })
     }
 
     // Spaces
 
     pub(crate) fn spaces(&self) -> Result<Vec<Space>, ApiError> {
-        let connection = self.lock();
-        let mut statement =
-            connection.prepare_cached(&format!("{SPACE} ORDER BY s.created_at, s.rowid"))?;
-        let rows = statement.query_map([], space_row)?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        self.read(|c| {
+            let mut statement =
+                c.prepare_cached(&format!("{SPACE} ORDER BY s.created_at, s.rowid"))?;
+            let rows = statement.query_map([], space_row)?;
+            Ok(rows.collect::<Result<_, _>>()?)
+        })
     }
 
     pub(crate) fn space(&self, id: &str) -> Result<Space, ApiError> {
-        self.lock()
-            .query_row(&format!("{SPACE} WHERE s.id = ?1"), [id], space_row)
-            .optional()?
-            .ok_or_else(|| ApiError::not_found("space"))
+        self.read(|c| {
+            c.query_row(&format!("{SPACE} WHERE s.id = ?1"), [id], space_row)
+                .optional()?
+                .ok_or_else(|| ApiError::not_found("space"))
+        })
     }
 
     pub(crate) fn insert_space(
@@ -181,7 +254,12 @@ impl Store {
         name: &str,
         description: &str,
     ) -> Result<(), ApiError> {
-        insert_space(&self.lock(), id, name, description)
+        let space = NewSpace {
+            id,
+            name,
+            description,
+        };
+        self.write(|t| insert_space(t, &space))
     }
 
     /// The space with this name, created when there is none, and whether it is new. One
@@ -197,7 +275,14 @@ impl Store {
                 .query_map([name], |row| row.get(0))?
                 .collect::<Result<_, _>>()?;
             match known.as_slice() {
-                [] => insert_space(t, id, name, "").map(|()| (id.to_owned(), true)),
+                [] => {
+                    let space = NewSpace {
+                        id,
+                        name,
+                        description: "",
+                    };
+                    insert_space(t, &space).map(|()| (id.to_owned(), true))
+                }
                 [only] => Ok((only.clone(), false)),
                 _ => Err(ApiError::conflict(format!(
                     "Several spaces are named {} Use the id of the one you mean.",
@@ -213,48 +298,55 @@ impl Store {
         name: Option<&str>,
         description: Option<&str>,
     ) -> Result<(), ApiError> {
-        let changed = self.lock().execute(
-            "UPDATE spaces SET name = coalesce(?2, name), description = coalesce(?3, description), updated_at = ?4 WHERE id = ?1",
-            params![id, name, description, now()],
-        )?;
-        found(changed, "space")
+        self.write(|t| {
+            let changed = t.execute(
+                "UPDATE spaces SET name = coalesce(?2, name), description = coalesce(?3, description), updated_at = ?4 WHERE id = ?1",
+                params![id, name, description, now()],
+            )?;
+            found(changed, "space")
+        })
     }
 
     pub(crate) fn delete_space(&self, id: &str) -> Result<(), ApiError> {
-        let changed = self
-            .lock()
-            .execute("DELETE FROM spaces WHERE id = ?1", [id])?;
-        found(changed, "space")
+        self.write(|t| {
+            let changed = t.execute("DELETE FROM spaces WHERE id = ?1", [id])?;
+            found(changed, "space")
+        })
     }
 
     pub(crate) fn delete_empty_space(&self, id: &str) -> Result<bool, ApiError> {
-        let changed = self.lock().execute(
-            "DELETE FROM spaces WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM simulations WHERE space_id = ?1)",
-            [id],
-        )?;
-        Ok(changed > 0)
+        self.write(|t| {
+            let changed = t.execute(
+                "DELETE FROM spaces WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM simulations WHERE space_id = ?1)",
+                [id],
+            )?;
+            Ok(changed > 0)
+        })
     }
 
     // Providers
 
     pub(crate) fn providers(&self) -> Result<Vec<ProviderRow>, ApiError> {
-        let connection = self.lock();
-        let mut statement =
-            connection.prepare_cached("SELECT * FROM providers ORDER BY created_at, rowid")?;
-        let rows = statement.query_map([], provider_row)?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        self.read(|c| {
+            let mut statement =
+                c.prepare_cached("SELECT * FROM providers ORDER BY created_at, rowid")?;
+            let rows = statement.query_map([], provider_row)?;
+            Ok(rows.collect::<Result<_, _>>()?)
+        })
     }
 
     pub(crate) fn provider(&self, id: &str) -> Result<ProviderRow, ApiError> {
-        self.lock()
-            .query_row("SELECT * FROM providers WHERE id = ?1", [id], provider_row)
-            .optional()?
-            .ok_or_else(|| ApiError::not_found("endpoint"))
+        self.read(|c| {
+            c.query_row("SELECT * FROM providers WHERE id = ?1", [id], provider_row)
+                .optional()?
+                .ok_or_else(|| ApiError::not_found("endpoint"))
+        })
     }
 
     /// Inserts a provider or replaces the one with the same id.
     pub(crate) fn save_provider(&self, provider: &ProviderRow) -> Result<(), ApiError> {
-        self.lock().execute(
+        self.write(|t| {
+        t.execute(
             "INSERT INTO providers (id, name, kind, base_url, default_model, models, headers, api_key_env, timeout_secs, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
              ON CONFLICT (id) DO UPDATE SET name = excluded.name, kind = excluded.kind, base_url = excluded.base_url,
@@ -275,38 +367,42 @@ impl Store {
             ],
         )?;
         Ok(())
+        })
     }
 
     pub(crate) fn delete_provider(&self, id: &str) -> Result<(), ApiError> {
-        let changed = self
-            .lock()
-            .execute("DELETE FROM providers WHERE id = ?1", [id])?;
-        found(changed, "endpoint")
+        self.write(|t| {
+            let changed = t.execute("DELETE FROM providers WHERE id = ?1", [id])?;
+            found(changed, "endpoint")
+        })
     }
 
     // Simulations
 
     pub(crate) fn simulations(&self, space_id: Option<&str>) -> Result<Vec<Simulation>, ApiError> {
-        let connection = self.lock();
-        let mut statement = connection.prepare_cached(
-            "SELECT * FROM simulations WHERE ?1 IS NULL OR space_id = ?1 ORDER BY created_at DESC, rowid DESC",
-        )?;
-        let rows = statement.query_map([space_id], simulation_row)?;
-        Ok(rows
-            .map(|row| row.map(|simulation| self.with_end(simulation)))
-            .collect::<Result<_, _>>()?)
+        self.read(|c| {
+            let mut statement = c.prepare_cached(
+                "SELECT * FROM simulations WHERE ?1 IS NULL OR space_id = ?1 ORDER BY created_at DESC, rowid DESC",
+            )?;
+            let rows = statement.query_map([space_id], simulation_row)?;
+            Ok(rows
+                .map(|row| row.map(|simulation| self.with_end(simulation)))
+                .collect::<Result<_, _>>()?)
+        })
     }
 
     pub(crate) fn simulation(&self, id: &str) -> Result<Simulation, ApiError> {
-        read_simulation(&self.lock(), id).map(|simulation| self.with_end(simulation))
+        self.read(|c| read_simulation(c, id))
+            .map(|simulation| self.with_end(simulation))
     }
 
     /// The simulation loaded as sample data, if it is still there.
     pub(crate) fn sample(&self) -> Result<Option<Simulation>, ApiError> {
-        find_sample(&self.lock())
+        self.read(find_sample)
     }
 
-    /// Adds a draft. `origin` says where its statement comes from.
+    /// Adds a draft without a key.
+    #[cfg(test)]
     pub(crate) fn insert_simulation(
         &self,
         id: &str,
@@ -315,35 +411,42 @@ impl Store {
         config: &SimulationConfig,
         origin: &Origin,
     ) -> Result<(), ApiError> {
-        self.write(|t| insert_simulation(t, id, space_id, name, config, origin))
+        let new = NewSimulation {
+            id,
+            space_id,
+            name,
+            config,
+            origin,
+        };
+        self.write(|t| insert_simulation(t, &new))
     }
 
-    /// Adds a draft under a key of the caller's choice, or finds the simulation that has
-    /// it. One write transaction, so of two processes that try at once one creates it and
+    /// Adds a draft. With a key of the caller's choice, finds the simulation that has it
+    /// first. One write transaction, so of two processes that try at once one creates it and
     /// the other finds it. Returns the id and whether it is new.
-    pub(crate) fn insert_keyed_simulation(
+    pub(crate) fn insert_draft(
         &self,
-        key: &str,
-        (id, space_id, name): (&str, &str, &str),
-        config: &SimulationConfig,
-        origin: &Origin,
+        key: Option<&str>,
+        new: &NewSimulation<'_>,
     ) -> Result<(String, bool), ApiError> {
         self.write(|t| {
-            if let Some(existing) = hand_out(t, key)? {
+            if let Some(key) = key
+                && let Some(existing) = hand_out(t, key)?
+            {
                 return Ok((existing, false));
             }
-            insert_simulation(t, id, space_id, name, config, origin)?;
+            insert_simulation(t, new)?;
             t.execute(
                 "UPDATE simulations SET external_key = ?2 WHERE id = ?1",
-                [id, key],
+                params![new.id, key],
             )?;
-            Ok((id.to_owned(), true))
+            Ok((new.id.to_owned(), true))
         })
     }
 
     /// Id of the simulation with an external key. From now on the caller counts on it.
     pub(crate) fn simulation_id_by_key(&self, key: &str) -> Result<Option<String>, ApiError> {
-        if find_key(&self.lock(), key)?.is_none() {
+        if self.read(|c| find_key(c, key))?.is_none() {
             return Ok(None);
         }
         self.write(|t| hand_out(t, key))
@@ -351,22 +454,22 @@ impl Store {
 
     /// Where the statement in a simulation's setup comes from.
     pub(crate) fn statement_origin(&self, id: &str) -> Result<Origin, ApiError> {
-        self.lock()
-            .query_row(
+        self.read(|c| {
+            c.query_row(
                 "SELECT statement_generated, statement_factors, statement_question FROM simulations WHERE id = ?1",
                 [id],
                 origin_row,
             )
             .optional()?
             .ok_or_else(|| ApiError::not_found("simulation"))
+        })
     }
 
-    /// Changes a simulation. A new setup needs a simulation that can still be edited.
+    /// Changes a simulation and returns it as this change left it, not as another one that
+    /// came right after did. A new setup needs a simulation that can still be edited.
     /// When it differs from the one of a failed or cancelled run, everything that run
     /// collected goes, because it answers another question now. With `expected`, nothing is
     /// written unless the simulation still has that revision.
-    /// Changes a simulation and returns it as this change left it, not as another one that
-    /// came right after did.
     pub(crate) fn update_simulation(
         &self,
         id: &str,
@@ -401,13 +504,15 @@ impl Store {
             match simulation.status {
                 SimulationStatus::Running => {
                     return Err(ApiError::conflict(
-                        "This simulation is running. Cancel it before changing its setup.",
-                    ));
+                        "This simulation is running. Stop it before changing its setup.",
+                    )
+                    .because(ErrorReason::AlreadyRunning));
                 }
                 SimulationStatus::Completed => {
                     return Err(ApiError::conflict(
                         "This simulation is finished, so its setup is fixed. Duplicate it to change something.",
-                    ));
+                    )
+                    .because(ErrorReason::AlreadyCompleted));
                 }
                 SimulationStatus::Draft
                 | SimulationStatus::Failed
@@ -421,7 +526,7 @@ impl Store {
                 clear_run(t, id)?;
                 t.execute(
                     "UPDATE simulations SET status = 'draft', progress = ?2, usage = ?3,
-                        error = NULL, remote_text = NULL, headline = NULL, report = NULL,
+                        error = NULL, error_reason = NULL, remote_text = NULL, headline = NULL, report = NULL,
                         proposition = '', brief = '', provider_name = NULL, model = NULL, run_token = NULL, heartbeat_at = NULL,
                         cancel_requested = 0, started_at = NULL, finished_at = NULL
                      WHERE id = ?1",
@@ -445,21 +550,37 @@ impl Store {
     }
 
     pub(crate) fn delete_simulation(&self, id: &str) -> Result<(), ApiError> {
-        let changed = self
-            .lock()
-            .execute("DELETE FROM simulations WHERE id = ?1", [id])?;
-        found(changed, "simulation")
+        self.write(|t| {
+            let changed = t.execute("DELETE FROM simulations WHERE id = ?1", [id])?;
+            found(changed, "simulation")
+        })
     }
 
     /// Deletes a draft that is still as given and that no other caller got by its key.
     pub(crate) fn delete_unused_draft(&self, made: &Simulation) -> Result<bool, ApiError> {
-        let changed = self.lock().execute(
-            "DELETE FROM simulations WHERE id = ?1 AND status = 'draft' AND revision = ?2
-                AND space_id = ?3 AND handed_out = 0",
-            params![made.id, made.revision, made.space_id],
-        )?;
-        Ok(changed > 0)
+        self.write(|t| {
+            let changed = t.execute(
+                "DELETE FROM simulations WHERE id = ?1 AND status = 'draft' AND revision = ?2
+                    AND space_id = ?3 AND handed_out = 0",
+                params![made.id, made.revision, made.space_id],
+            )?;
+            Ok(changed > 0)
+        })
     }
+}
+
+fn lock(connection: &Mutex<Connection>) -> MutexGuard<'_, Connection> {
+    connection.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn transact<T>(
+    connection: &mut Connection,
+    work: impl FnOnce(&Transaction<'_>) -> Result<T, ApiError>,
+) -> Result<T, ApiError> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let value = work(&transaction)?;
+    transaction.commit()?;
+    Ok(value)
 }
 
 fn read_simulation(connection: &Connection, id: &str) -> Result<Simulation, ApiError> {
@@ -476,6 +597,38 @@ fn read_simulation(connection: &Connection, id: &str) -> Result<Simulation, ApiE
 /// How long to wait for another process that is writing.
 const BUSY: Duration = Duration::from_secs(10);
 
+/// Lets only the user read the database, which holds questions and background texts, its
+/// log and its copies. The folder may be shared on purpose, so it stays as it is.
+#[cfg(unix)]
+fn make_private(data_dir: &Path, database: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    // Best effort, like for the folder. What SQLite cannot open it reports itself. Its log
+    // gets the permissions of the database.
+    let _ = private_file(database, fs::File::options().append(true).create(true));
+    let log = ["current.db", "current.db-wal", "current.db-shm"].map(str::to_owned);
+    for name in log.into_iter().chain(backups(data_dir)) {
+        let _ = fs::set_permissions(data_dir.join(name), fs::Permissions::from_mode(0o600));
+    }
+}
+
+#[cfg(not(unix))]
+fn make_private(_: &Path, _: &Path) {}
+
+/// Names of the copies that upgrades made, oldest first.
+fn backups(data_dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(data_dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| migrations::is_backup(name))
+        .collect();
+    // By number: 10 comes after 9.
+    names.sort_by_key(|name| (name.len(), name.clone()));
+    names
+}
+
+/// Opens the database.
 fn connect(path: &Path) -> rusqlite::Result<Connection> {
     let connection = Connection::open(path)?;
     connection.busy_timeout(BUSY)?;
@@ -499,15 +652,7 @@ fn connect(path: &Path) -> rusqlite::Result<Connection> {
 
 /// The error for a database that cannot be read, with what to do about it.
 fn damaged(data_dir: &Path, path: &Path) -> ApiError {
-    let mut backups: Vec<String> = fs::read_dir(data_dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .filter(|name| name.starts_with("current.backup-v") && name.ends_with(".db"))
-        .collect();
-    backups.sort();
-    let way_out = match backups.last() {
+    let way_out = match backups(data_dir).last() {
         Some(backup) => format!(
             "To go back to the last backup, rename {backup} to current.db. To start fresh, open Current without it."
         ),
@@ -524,36 +669,29 @@ fn damaged(data_dir: &Path, path: &Path) -> ApiError {
 
 const SPACE: &str = "SELECT s.*, (SELECT count(*) FROM simulations WHERE space_id = s.id) AS simulation_count FROM spaces s";
 
-fn insert_space(t: &Connection, id: &str, name: &str, description: &str) -> Result<(), ApiError> {
+fn insert_space(t: &Connection, space: &NewSpace<'_>) -> Result<(), ApiError> {
     t.execute(
         "INSERT INTO spaces (id, name, description, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)",
-        params![id, name, description, now()],
+        params![space.id, space.name, space.description, now()],
     )?;
     Ok(())
 }
 
-fn insert_simulation(
-    t: &Connection,
-    id: &str,
-    space_id: &str,
-    name: &str,
-    config: &SimulationConfig,
-    origin: &Origin,
-) -> Result<(), ApiError> {
+fn insert_simulation(t: &Connection, new: &NewSimulation<'_>) -> Result<(), ApiError> {
     let changed = t.execute(
         "INSERT INTO simulations (id, space_id, name, status, config, progress, usage, statement_generated,
             statement_factors, statement_question, created_at, updated_at)
          SELECT ?1, id, ?3, 'draft', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10 FROM spaces WHERE id = ?2",
         params![
-            id,
-            space_id,
-            name,
-            json(config)?,
+            new.id,
+            new.space_id,
+            new.name,
+            json(new.config)?,
             json(&Progress::default())?,
             json(&Usage::default())?,
-            origin.generated,
-            json(&origin.factors)?,
-            origin.question,
+            new.origin.generated,
+            json(&new.origin.factors)?,
+            new.origin.question,
             now()
         ],
     )?;
@@ -617,7 +755,8 @@ pub(crate) fn same_revision(expected: Option<u32>, stored: u32) -> Result<(), Ap
     }
     Err(ApiError::conflict(
         "This simulation changed since it was read, so nothing was done. Load it again and repeat your change.",
-    ))
+    )
+    .because(ErrorReason::RevisionChanged))
 }
 
 fn found(changed: usize, what: &str) -> Result<(), ApiError> {
@@ -637,18 +776,31 @@ fn word<T: Serialize>(value: &T) -> Result<String, ApiError> {
     Ok(json(value)?.trim_matches('"').to_owned())
 }
 
-fn bad_column(error: serde_json::Error) -> rusqlite::Error {
-    rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(error))
+/// The error for a stored value that Current does not understand. It names the column only:
+/// the value can be anything.
+fn unreadable(column: &str) -> rusqlite::Error {
+    let source = Unreadable(column.to_owned());
+    rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(source))
 }
 
 fn from_json<T: DeserializeOwned>(row: &Row<'_>, column: &str) -> rusqlite::Result<T> {
     let text: String = row.get(column)?;
-    serde_json::from_str(&text).map_err(bad_column)
+    serde_json::from_str(&text).map_err(|_| unreadable(column))
 }
 
 fn from_word<T: DeserializeOwned>(row: &Row<'_>, column: &str) -> rusqlite::Result<T> {
     let text: String = row.get(column)?;
-    serde_json::from_value(serde_json::Value::String(text)).map_err(bad_column)
+    serde_json::from_value(serde_json::Value::String(text)).map_err(|_| unreadable(column))
+}
+
+/// Reads a word with the `parse` of its type.
+fn parsed<T>(
+    row: &Row<'_>,
+    column: &str,
+    parse: impl FnOnce(&str) -> Option<T>,
+) -> rusqlite::Result<T> {
+    let text: String = row.get(column)?;
+    parse(&text).ok_or_else(|| unreadable(column))
 }
 
 fn space_row(row: &Row<'_>) -> rusqlite::Result<Space> {
@@ -663,35 +815,45 @@ fn space_row(row: &Row<'_>) -> rusqlite::Result<Space> {
 }
 
 fn provider_row(row: &Row<'_>) -> rusqlite::Result<ProviderRow> {
+    let blank = Provider::blank(
+        row.get("id")?,
+        from_word(row, "kind")?,
+        row.get("created_at")?,
+    );
     Ok(Provider {
-        id: row.get("id")?,
         name: row.get("name")?,
-        kind: from_word(row, "kind")?,
         base_url: row.get("base_url")?,
         default_model: row.get("default_model")?,
         models: from_json(row, "models")?,
         headers: from_json(row, "headers")?,
         api_key_env: row.get("api_key_env")?,
-        key_source: crate::model::KeySource::None,
-        warning: None,
         timeout_secs: row.get("timeout_secs")?,
-        created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
+        ..blank
     })
 }
 
 fn simulation_row(row: &Row<'_>) -> rusqlite::Result<Simulation> {
     let status: String = row.get("status")?;
+    // Counts as failed, so that it can be opened, run again and deleted. The error says so,
+    // and no number depends on which of the two it was.
+    let known = SimulationStatus::parse(&status);
+    let error: Option<String> = row.get("error")?;
+    let reason: Option<String> = row.get("error_reason")?;
     let headline: Option<String> = row.get("headline")?;
     Ok(Simulation {
         id: row.get("id")?,
         space_id: row.get("space_id")?,
         name: row.get("name")?,
         revision: row.get("revision")?,
-        status: SimulationStatus::parse(&status).unwrap_or(SimulationStatus::Failed),
+        status: known.unwrap_or(SimulationStatus::Failed),
         config: from_json(row, "config")?,
         progress: from_json(row, "progress")?,
-        error: row.get("error")?,
+        error: match known {
+            Some(_) => error,
+            None => Some("The saved state of this simulation could not be read.".to_owned()),
+        },
+        error_reason: reason.as_deref().and_then(ErrorReason::parse),
         remote_text: row.get("remote_text")?,
         usage: from_json(row, "usage")?,
         // A cached summary: when its shape changes, it is simply absent until the next run.
@@ -852,14 +1014,14 @@ mod tests {
     fn a_database_in_use_is_busy_and_not_broken() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
-        store
-            .lock()
+        lock(&store.writer)
             .busy_timeout(std::time::Duration::ZERO)
             .unwrap();
         let other = Connection::open(dir.path().join("current.db")).unwrap();
         other.execute_batch("BEGIN IMMEDIATE").unwrap();
         let error = store.insert_space("s", "Space", "").unwrap_err();
         assert_eq!(error.code, ErrorCode::Busy, "{error}");
+        assert_eq!(error.reason, Some(ErrorReason::DatabaseBusy));
         other.execute_batch("ROLLBACK").unwrap();
         store.insert_space("s", "Space", "").unwrap();
     }
@@ -893,12 +1055,13 @@ mod tests {
         };
         let error = || {
             let now = store.simulation("a").unwrap();
-            (now.error, now.remote_text)
+            (now.error, now.remote_text, now.error_reason)
         };
         let fail = || {
             let failure = crate::error::Failure {
                 message: "It failed.".into(),
                 remote: Some("No".into()),
+                reason: Some(ErrorReason::DiskFull),
             };
             let (progress, usage) = (Progress::default(), Usage::default());
             Writer {
@@ -908,12 +1071,16 @@ mod tests {
             }
             .finish(SimulationStatus::Failed, Some(&failure), &progress, &usage)
             .unwrap();
-            assert_eq!(error(), (Some("It failed.".into()), Some("No".into())));
+            let reason = Some(ErrorReason::DiskFull);
+            assert_eq!(
+                error(),
+                (Some("It failed.".into()), Some("No".into()), reason)
+            );
         };
         start();
         fail();
         start();
-        assert_eq!(error(), (None, None));
+        assert_eq!(error(), (None, None, None));
         fail();
         let newer = SimulationConfig {
             question: "New?".into(),
@@ -922,7 +1089,7 @@ mod tests {
         store
             .update_simulation("a", None, None, Some(newer), None)
             .unwrap();
-        assert_eq!(error(), (None, None));
+        assert_eq!(error(), (None, None, None));
     }
 
     #[test]
@@ -1074,6 +1241,122 @@ mod tests {
         assert_eq!(mode(&own), 0o700);
     }
 
+    /// Questions and background texts are for the user only, whoever can open the folder.
+    #[cfg(unix)]
+    #[test]
+    fn the_files_of_the_database_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let shared = fs::Permissions::from_mode(0o755);
+        fs::set_permissions(dir.path(), shared).unwrap();
+        let modes = || -> BTreeMap<String, u32> {
+            (fs::read_dir(dir.path()).unwrap().flatten())
+                .map(|entry| {
+                    let mode = entry.metadata().unwrap().permissions().mode() & 0o777;
+                    (entry.file_name().to_string_lossy().into_owned(), mode)
+                })
+                .filter(|(name, _)| name.contains(".db"))
+                .collect()
+        };
+        {
+            let store = Store::open(dir.path()).unwrap();
+            store.insert_space("s", "Space", "").unwrap();
+            let modes = modes();
+            assert_eq!(modes.len(), 3, "{modes:?}");
+            assert!(modes.values().all(|mode| *mode == 0o600), "{modes:?}");
+        }
+        // Files of earlier versions, readable by everyone.
+        let dir_of_old = tempfile::tempdir().unwrap();
+        let old = |name: &str| dir_of_old.path().join(name);
+        database_of_version(&old("current.db"), 2);
+        fs::write(old("current.backup-v1.db"), "").unwrap();
+        let names = ["current.db", "current.backup-v1.db"];
+        for name in names {
+            fs::set_permissions(old(name), fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        Store::open(dir_of_old.path()).unwrap();
+        for name in names.into_iter().chain(["current.backup-v2.db"]) {
+            let mode = fs::metadata(old(name)).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_full_disk_is_explained() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        lock(&store.writer)
+            .execute_batch("PRAGMA max_page_count = 1")
+            .unwrap();
+        let error = store
+            .insert_space("s", "Space", &"x".repeat(100_000))
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::Storage);
+        assert_eq!(error.reason, Some(ErrorReason::DiskFull));
+        assert!(error.message.contains("Free some space"), "{error}");
+    }
+
+    /// Damage is never read as an answer that somebody gave.
+    #[test]
+    fn damaged_values_are_reported_and_not_guessed() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let id = crate::sample::load(&store).unwrap().simulation_id;
+        let change = |sql: &str| {
+            lock(&store.writer).execute(sql, []).unwrap();
+        };
+        let good = store.run_data(&id).unwrap();
+        for column in ["stage", "action", "emotion"] {
+            let only = "WHERE (agent_id, stage, round) IN
+                (SELECT agent_id, stage, round FROM agent_states LIMIT 1)";
+            // Undone each time: the next column is damaged alone.
+            change("CREATE TABLE copy AS SELECT * FROM agent_states");
+            change(&format!(
+                "UPDATE agent_states SET {column} = 'a secret' {only}"
+            ));
+            let error = store.run_data(&id).unwrap_err();
+            assert_eq!(error.code, ErrorCode::Storage);
+            assert!(error.message.contains("is damaged"), "{error}");
+            let text = fs::read_to_string(dir.path().join(crate::trace::FILE)).unwrap();
+            assert!(text.contains(&format!("“{column}”")), "{text}");
+            assert!(!text.contains("a secret"), "{text}");
+            change("DELETE FROM agent_states");
+            change("INSERT INTO agent_states SELECT * FROM copy");
+            change("DROP TABLE copy");
+        }
+        // The report is words about the numbers. They stay, and the loss is named.
+        change("UPDATE simulations SET report = '{'");
+        let data = store.run_data(&id).unwrap();
+        assert!(data.report.is_none());
+        let issue = data.issues.last().unwrap();
+        assert!(issue.message.contains("report could not be read"));
+        assert_eq!(data.issues.len(), good.issues.len() + 1);
+        assert_eq!(data.states.len(), good.states.len());
+        // A simulation in an unknown state can still be opened, and says why it is there.
+        change("UPDATE simulations SET status = 'paused'");
+        let simulation = store.simulation(&id).unwrap();
+        assert_eq!(simulation.status, SimulationStatus::Failed);
+        assert!(simulation.error.unwrap().contains("could not be read"));
+    }
+
+    #[test]
+    fn what_goes_wrong_in_cleaning_up_is_in_the_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        lock(&store.writer)
+            .execute(
+                "INSERT INTO providers (id, name, kind, base_url, headers, created_at, updated_at)
+                 VALUES ('p', 'P', 'openai', 'http://h', '{\"X-Gateway\":\"plain-secret\"}', '', '')",
+                [],
+            )
+            .unwrap();
+        fs::write(dir.path().join("current.backup-v3.db"), "plain-secret").unwrap();
+        store.move_headers(dir.path(), |_, _| Ok(())).unwrap();
+        let text = fs::read_to_string(dir.path().join(crate::trace::FILE)).unwrap();
+        assert!(text.contains("removing old header values: "), "{text}");
+        assert!(!text.contains("plain-secret"), "{text}");
+    }
+
     #[test]
     fn a_run_that_was_taken_over_stops_writing() {
         let dir = tempfile::tempdir().unwrap();
@@ -1104,8 +1387,7 @@ mod tests {
         };
         first.brief("Mine", "").unwrap();
         // Another process takes the run for lost and starts it again.
-        store
-            .lock()
+        lock(&store.writer)
             .execute("UPDATE simulations SET status = 'failed'", [])
             .unwrap();
         start("second").unwrap();
@@ -1143,8 +1425,7 @@ mod tests {
         let earlier = &first[0];
         let mut again = earlier.clone();
         again.round += 5;
-        store
-            .lock()
+        lock(&store.writer)
             .execute(
                 "UPDATE simulations SET status = 'running', run_token = 'me' WHERE id = ?1",
                 [id],
@@ -1174,6 +1455,7 @@ mod tests {
             .unwrap();
         let error = Store::open(dir.path()).unwrap_err();
         assert!(error.message.contains("newer version"));
+        assert_eq!(error.reason, Some(ErrorReason::NewerData));
     }
 
     #[test]

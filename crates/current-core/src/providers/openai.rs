@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use super::{ChatReply, ChatRequest, Endpoint, ModelClient, ProviderError, http, http::Http};
 
 /// Client for any endpoint with `/chat/completions` and, ideally, `/models`.
-pub struct OpenAiClient(Http);
+pub(crate) struct OpenAiClient(Http);
 
 impl OpenAiClient {
     /// Prepares a client. Does not contact the endpoint.

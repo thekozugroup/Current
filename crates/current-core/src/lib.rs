@@ -9,6 +9,7 @@
 //! Both share one database, so a run started from either shows up in the other.
 
 mod api;
+#[cfg(feature = "contract")]
 pub mod contract;
 mod core;
 mod engine;
@@ -25,12 +26,13 @@ mod sample;
 mod secrets;
 mod statement;
 mod storage;
+mod trace;
 mod util;
 
 pub use api::{dispatch, types::*};
 pub use core::{Core, CoreOptions};
 pub use engine::{CallBreakdown, Estimate, SegmentSize};
-pub use error::{ApiError, ErrorCode, FieldError};
+pub use error::{ApiError, ErrorCode, ErrorReason, FieldError};
 pub use metrics::*;
 pub use model::*;
 pub use report::{Finding, Report};

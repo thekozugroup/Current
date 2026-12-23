@@ -54,7 +54,11 @@ impl ToolError {
         Self {
             fields: fields
                 .into_iter()
-                .map(|(field, message)| FieldError { field, message })
+                .map(|(field, message)| FieldError {
+                    field,
+                    message,
+                    reason: None,
+                })
                 .collect(),
             ..Self::new("Some arguments need attention.").next(FIX)
         }
@@ -157,6 +161,7 @@ impl From<ApiError> for ToolError {
             .map(|field| FieldError {
                 field: tool_field(&field.field),
                 message: field.message,
+                reason: field.reason,
             })
             .collect();
         let message = if fields.is_empty() {

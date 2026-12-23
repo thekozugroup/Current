@@ -6,10 +6,12 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
+    error::ErrorReason,
     metrics::{Bands, Headline},
     model::{
         Action, Agent, AgentState, Emotion, Follow, Post, PostKind, Progress, ProviderKind,
-        Segment, Simulation, SimulationConfig, SimulationStatus, Space, Stage, Usage,
+        ProviderWarning, Segment, Simulation, SimulationConfig, SimulationStatus, Space, Stage,
+        Usage,
     },
 };
 
@@ -21,7 +23,7 @@ pub struct Empty {}
 /// A setup in a request. Fields left out take their defaults.
 #[derive(TS)]
 #[ts(type = "Partial<SimulationConfig>")]
-#[allow(dead_code)]
+#[allow(dead_code, reason = "only its type is used, in the contract")]
 struct ConfigDraft;
 
 /// Names one record.
@@ -48,7 +50,7 @@ pub struct AppInfo {
     pub version: String,
     /// Folder with the database and keys file.
     pub data_dir: String,
-    /// Whether there is any space, provider or simulation yet.
+    /// Whether there is no space and no endpoint yet, and so no simulation either.
     pub empty: bool,
 }
 
@@ -136,6 +138,11 @@ pub struct ProviderUpdate {
     /// New values.
     #[serde(flatten)]
     pub changes: ProviderDraft,
+    /// The new host that may get the stored key, as `host` of the refusal names it. Without
+    /// it, a change that would send the stored key to another host is refused.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub send_key_to: Option<String>,
 }
 
 /// Names an endpoint to talk to: a saved provider, unsaved form values, or a saved
@@ -150,6 +157,9 @@ pub struct ProviderProbe {
     pub draft: Option<ProviderDraft>,
     /// Model to test. Defaults to the provider's default, then the first one listed.
     pub model: Option<String>,
+    /// The new host that may get the stored key, as `host` of the refusal names it. Without
+    /// it, nothing is sent when the draft names another host than the saved endpoint.
+    pub send_key_to: Option<String>,
 }
 
 /// Outcome of a connection test.
@@ -164,12 +174,20 @@ pub struct ProviderTestResult {
     pub latency_ms: u32,
     /// What went wrong, in Current's words. Null when it worked.
     pub error: Option<String>,
+    /// What exactly went wrong, for code to branch on. Null when nothing depends on it.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub error_reason: Option<ErrorReason>,
     /// What the endpoint said about it, in its own words, up to 300 characters. Null when
     /// it said nothing.
     pub remote_text: Option<String>,
-    /// Something to know even when it worked, such as what is sent unencrypted,
-    /// or a stored key that goes to another host than before. Null when there is nothing.
+    /// Something to know even when it worked, such as what is sent unencrypted. Null when
+    /// there is nothing.
     pub warning: Option<String>,
+    /// The parts of `warning`, each with a word for code to branch on.
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<ProviderWarning>>")]
+    pub warnings: Vec<ProviderWarning>,
 }
 
 /// Models an endpoint offers.
@@ -178,6 +196,15 @@ pub struct ProviderTestResult {
 pub struct ModelList {
     /// Model ids, sorted.
     pub models: Vec<String>,
+    /// Something to know although it worked, as in a connection test. Null when there is
+    /// nothing.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub warning: Option<String>,
+    /// The parts of `warning`, each with a word for code to branch on.
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<ProviderWarning>>")]
+    pub warnings: Vec<ProviderWarning>,
 }
 
 /// Which simulations to list.
@@ -215,6 +242,10 @@ pub struct SimulationSummary {
     /// Why it failed. While it is `running`: why its end could not be saved yet. Null
     /// otherwise.
     pub error: Option<String>,
+    /// What exactly went wrong, for code to branch on. Null when nothing depends on it.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub error_reason: Option<ErrorReason>,
     /// What the endpoint said about it, in its own words. Null when it said nothing.
     pub remote_text: Option<String>,
     /// Key numbers of a run that is over. Null before that, and when it ended without
@@ -317,6 +348,9 @@ pub struct SimulationDuplicate {
     pub name: Option<String>,
     /// Space for the copy. Defaults to the original's.
     pub space_id: Option<String>,
+    /// A key of the caller's choice for the copy, as in `simulations/create`: when a
+    /// simulation with this key exists, it is returned unchanged and nothing is copied.
+    pub external_key: Option<String>,
 }
 
 /// State of a run, cheap enough to poll every second.
@@ -340,6 +374,10 @@ pub struct RunState {
     /// Why it failed. While it is `running`: why its end could not be saved yet. Null
     /// otherwise.
     pub error: Option<String>,
+    /// What exactly went wrong, for code to branch on. Null when nothing depends on it.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub error_reason: Option<ErrorReason>,
     /// What the endpoint said about it, in its own words. Null when it said nothing.
     pub remote_text: Option<String>,
 }
@@ -376,7 +414,7 @@ pub struct GraphState {
 /// How one agent engaged with another.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
-#[allow(missing_docs)]
+#[allow(missing_docs, reason = "the names say it")]
 pub enum InteractionKind {
     Reply,
     Agree,
@@ -452,7 +490,7 @@ pub struct Graph {
 
 /// Which posts to return.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase")]
 #[ts(optional_fields = nullable)]
 pub struct PostsRequest {
     /// Simulation id.
@@ -574,7 +612,7 @@ pub struct AgentDetail {
 
 /// Asks the model for segments that fit a question.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase")]
 #[ts(optional_fields = nullable)]
 pub struct PopulationSuggest {
     /// What the user wants to learn.

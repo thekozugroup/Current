@@ -90,9 +90,10 @@ For a key in the API key field, and for the value of any other header, Current g
 
 - it is saved in `secrets.json` and nowhere else;
 - no API response and no message in Current's own words contains it;
-- where an endpoint quotes it back, `[hidden]` stands in its place, also when it is written the way JSON or a URL writes it. A secret of fewer than four characters, or one the endpoint has encoded in another way, such as Base64, is not recognised there.
+- where an endpoint quotes it back, `[hidden]` stands in its place, also when it is written the way JSON or a URL writes it. A secret of fewer than four characters, or one the endpoint has encoded in another way, such as Base64, is not recognised there;
+- where a model's answer or a list of models repeats it, `[hidden]` stands in its place too, so it does not reach the database, a report or an export. Here a secret needs at least 12 characters: servers without real keys are given words such as `ollama`, which an answer may use.
 
-All other fields are stored in the database and shown as they are, so Current checks them for a key that went into the wrong place. It knows how the keys of common services are built: how they start, which characters follow and how many, for example `hf_` and 34 letters. It also looks for other long mixes of letters and digits after such a start, and for long mixes without one, which can be a key or an id. A refused text is not saved and not repeated in the message.
+The other fields of an endpoint are stored in the database and shown as they are, so Current checks them for a key that went into the wrong place. It checks the model in a simulation's setup too. It knows how the keys of common services are built: how they start, which characters follow and how many, for example `hf_` and 34 letters. It also looks for other long mixes of letters and digits after such a start, and for long mixes without one, which can be a key or an id. A refused text is not saved and not repeated in the message.
 
 | Field | Known kind of key | Other long mix |
 | --- | --- | --- |
@@ -101,7 +102,10 @@ All other fields are stored in the database and shown as they are, so Current ch
 | Name of a header | Refused | Refused |
 | Base URL | Refused, and so is anything before an `@`, after a `?` or after a `#` | Warning, except in the host name and for the ids below |
 | Model names | Refused | Warning |
+| Model in a simulation's setup | Refused | Allowed |
 | Value of a header that is shown | Refused | Warning, except for the ids of organizations and projects |
+
+Nothing else is checked. Questions, background, factors, events, names of simulations and all other texts you write are stored as they are and sent to the endpoint, so keep keys out of them.
 
 An id in an address is no key. The account id in the addresses of Cloudflare's AI Gateway and Workers AI, the name of an Azure resource and a UUID between two slashes bring no warning. For 32 hexadecimal digits or a UUID anywhere else, the warning adds that it may be an account id, which is fine.
 
@@ -109,11 +113,28 @@ Names made of words stay allowed, such as `HF_TOKEN` or `hf_token_for_production
 
 Current does not follow redirects, so a key is only ever sent to the host in the base URL. If an endpoint answers with a redirect, the test shows the address it pointed to beside the error, as words of the endpoint, so you can correct the base URL. When the base URL is plain `http://` to a host other than your own computer, Current warns and names what is sent unencrypted: the key, secret headers or only the prompts. `localhost`, addresses such as `127.0.0.1`, `[::1]` and `0.0.0.0` count as your own computer.
 
-When you change the base URL, the saved key and header values stay. If the new URL names another host, Current says once that the stored key will now be sent there. Enter another key if the old one belongs to the old address.
+A saved key and saved header values stay with the host they were saved for. When you change the base URL to another host or port, Current saves nothing and sends nothing, neither for a test nor to fetch models, and names the new host. Enter the key for that host, or confirm that the saved one may go there. A program that uses the API confirms by sending the host as `sendKeyTo`. A key from an environment variable is not saved, so Current sends it to whatever address the endpoint has.
 
-Saving a key takes the lock file `current.lock` in the data folder for a moment, so the app and the MCP server do not undo each other's changes. If another program holds it for more than 10 seconds, Current reports that and changes nothing.
+Saving a key takes the lock file `current.lock` in the data folder for a moment, so the app and the MCP server do not undo each other's changes. If another program holds it for more than 10 seconds, Current reports that and changes nothing. If Current is killed while it saves a key, a file such as `secrets.1f0c….tmp` can stay. The next start or change removes it.
 
-The database, `current.db`, is in the same folder:
+## The data folder
+
+| File | What it is |
+| --- | --- |
+| `current.db` | The database: endpoints without their keys, spaces, simulations and results |
+| `current.db-wal`, `current.db-shm` | Parts of the database while it is in use. Copy them along with it |
+| `current.backup-v3.db` | A copy of the database, made before a new version of Current changed its format. The number is the format it has. Header values that are secret are taken out |
+| `secrets.json` | API keys and header values |
+| `current.lock` | Empty. Held while keys are saved or the database is upgraded |
+| `current.log` | Technical details of problems, for finding out later what went wrong |
+
+To go back to a backup, close Current, move `current.db` and the two files beside it to another folder, and rename the backup to `current.db`. Use the version of Current that made it, or a newer one. Current does not delete backups. You can, once you no longer need them.
+
+`current.log` holds times, Current's own messages and what the system reported, such as “connection refused”. It never has what an endpoint said, and text that looks like a key is replaced by `[hidden]`. It stays below about 64 KB. Nothing sends it anywhere. Have a look at it before you share it, as a message can name your data folder.
+
+On macOS and Linux, only your user account can read these files. A folder that Current creates is private as well. One that was there before keeps its permissions.
+
+Where the folder is:
 
 | System | Data folder |
 | --- | --- |

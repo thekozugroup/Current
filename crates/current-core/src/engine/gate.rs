@@ -37,8 +37,9 @@ pub(super) fn is_busy(error: &ApiError) -> bool {
 }
 
 impl RunGate {
-    fn refuse(&self, message: String) -> String {
-        self.failure.get_or_init(|| message.clone().into());
+    fn refuse(&self, failure: Failure) -> String {
+        let message = failure.message.clone();
+        self.failure.get_or_init(|| failure);
         self.stop.cancel();
         message
     }
@@ -79,9 +80,9 @@ impl Gate for RunGate {
             }
             Ok(Admission::AtLimit(limit)) => Err(self.refuse(format!(
                 "The run reached its limit of {limit} requests to the endpoint. Check the endpoint, then run the simulation again."
-            ))),
+            ).into())),
             // What cannot be counted is not sent.
-            Err(error) => Err(self.refuse(error.message)),
+            Err(error) => Err(self.refuse(error.into())),
         }
     }
 

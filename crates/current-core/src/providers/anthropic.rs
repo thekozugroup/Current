@@ -13,7 +13,7 @@ use super::{
 };
 
 /// Client for `POST /v1/messages`.
-pub struct AnthropicClient(Http);
+pub(crate) struct AnthropicClient(Http);
 
 impl AnthropicClient {
     /// Prepares a client. Does not contact the endpoint.

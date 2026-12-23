@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::metrics::Headline;
+use crate::{error::ErrorReason, metrics::Headline};
 
 /// A project that holds simulations.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -50,6 +50,26 @@ pub enum KeySource {
     None,
 }
 
+/// What a warning about an endpoint is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderWarningReason {
+    /// The key, the secret headers or the prompts go to another computer unencrypted.
+    Unencrypted,
+    /// A part that is stored and shown as it is could be a key.
+    LooksLikeKey,
+}
+
+/// Something to know about an endpoint that does not keep it from working.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderWarning {
+    /// For code to branch on.
+    pub reason: ProviderWarningReason,
+    /// For people.
+    pub message: String,
+}
+
 /// A configured model endpoint. Never carries a key.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -74,10 +94,12 @@ pub struct Provider {
     /// Where the key comes from right now.
     pub key_source: KeySource,
     /// Something about these settings the user should know, such as what is sent
-    /// unencrypted. The reply to a change of host also says that the stored key goes to the
-    /// new one from now on. Null when there is nothing. It does not keep the provider from
-    /// working.
+    /// unencrypted. Null when there is nothing. It does not keep the endpoint from working.
     pub warning: Option<String>,
+    /// The parts of `warning`, each with a word for code to branch on.
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<ProviderWarning>>")]
+    pub warnings: Vec<ProviderWarning>,
     /// Seconds to wait for one reply before trying again.
     pub timeout_secs: u32,
     /// RFC 3339 UTC.
@@ -100,6 +122,28 @@ pub enum SimulationStatus {
     Failed,
     /// Stopped by the user. Results cover what was collected.
     Cancelled,
+}
+
+impl Provider {
+    /// One with nothing filled in, to put a draft on top of.
+    pub(crate) fn blank(id: String, kind: ProviderKind, at: String) -> Self {
+        Self {
+            id,
+            name: String::new(),
+            kind,
+            base_url: String::new(),
+            default_model: String::new(),
+            models: Vec::new(),
+            headers: BTreeMap::new(),
+            api_key_env: None,
+            key_source: KeySource::None,
+            warning: None,
+            warnings: Vec::new(),
+            timeout_secs: 120,
+            created_at: at.clone(),
+            updated_at: at,
+        }
+    }
 }
 
 impl SimulationStatus {
@@ -380,6 +424,10 @@ pub struct Simulation {
     /// Why it failed. While it is `running`: why its end could not be saved yet. Null
     /// otherwise.
     pub error: Option<String>,
+    /// What exactly went wrong, for code to branch on. Null when nothing depends on it.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub error_reason: Option<ErrorReason>,
     /// What the endpoint said about it, in its own words. Null when it said nothing.
     pub remote_text: Option<String>,
     /// What the run cost so far.
@@ -448,7 +496,7 @@ impl Band {
     Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS,
 )]
 #[serde(rename_all = "lowercase")]
-#[allow(missing_docs)]
+#[allow(missing_docs, reason = "the names say it")]
 pub enum Emotion {
     Enthusiastic,
     Hopeful,
@@ -692,7 +740,7 @@ pub struct Post {
 /// Agreement or disagreement with a post.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
-#[allow(missing_docs)]
+#[allow(missing_docs, reason = "the names say it")]
 pub enum ReactionKind {
     Agree,
     Disagree,
@@ -775,6 +823,7 @@ pub(crate) fn test_simulation() -> Simulation {
         config: SimulationConfig::default(),
         progress: Progress::default(),
         error: None,
+        error_reason: None,
         remote_text: None,
         usage: Usage::default(),
         headline: None,

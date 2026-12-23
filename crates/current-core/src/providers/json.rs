@@ -17,23 +17,31 @@ const RAISED_LIMIT: u32 = 16_000;
 
 /// Why a step produced nothing.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
-pub enum AskError {
+pub(crate) enum AskError {
     /// The endpoint failed.
     #[error(transparent)]
     Provider(#[from] ProviderError),
     /// The model replied, but not with the JSON that was asked for, twice.
-    #[error(
-        "The model did not return the format Current asked for ({reason}). A larger model usually fixes this."
-    )]
+    #[error("The model’s reply could not be used. A larger model usually fixes this.")]
     Unusable {
-        /// What was wrong with the last reply.
+        /// What was wrong with the last reply, in the words that the model gets.
         reason: String,
     },
 }
 
+impl AskError {
+    /// What stands behind the message, for the record in the data folder.
+    pub(crate) fn detail(&self) -> Option<&str> {
+        match self {
+            Self::Provider(error) => error.detail(),
+            Self::Unusable { reason } => Some(reason),
+        }
+    }
+}
+
 /// Which keys a request asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Wanted {
+pub(crate) enum Wanted {
     /// Every key the prompt describes.
     All,
     /// Only those the first reply left open.
@@ -42,7 +50,7 @@ pub enum Wanted {
 
 /// What a usable reply left open.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Gap {
+pub(crate) struct Gap {
     /// What is missing or unclear, and what is allowed instead.
     pub reason: String,
     /// The keys to ask for again. Empty when the whole answer has to come again.
@@ -50,7 +58,7 @@ pub struct Gap {
 }
 
 /// A reply that can be usable and still leave something open.
-pub trait Reading: Sized {
+pub(crate) trait Reading: Sized {
     /// What is missing or unclear. `None` when all is clear.
     fn unclear(&self) -> Option<Gap>;
     /// Fills what this reply left open from a second one. What was clear stays.
@@ -71,7 +79,7 @@ impl<T> Reading for Whole<T> {
 
 /// Sends a request and reads the reply with `read`. When no JSON in the reply is
 /// accepted, asks once more and says what was wrong.
-pub async fn ask<T>(
+pub(crate) async fn ask<T>(
     client: &dyn ModelClient,
     request: ChatRequest,
     usage: &mut Usage,
@@ -85,7 +93,7 @@ pub async fn ask<T>(
 /// Like [`ask`], and also asks once more when the reply leaves something unclear, then
 /// only for the keys that are open. What is still unclear after that stays open in the
 /// result.
-pub async fn ask_until_clear<T: Reading>(
+pub(crate) async fn ask_until_clear<T: Reading>(
     client: &dyn ModelClient,
     mut request: ChatRequest,
     usage: &mut Usage,
@@ -173,7 +181,8 @@ fn read_reply<T>(
 
 /// Every JSON object in the text, most likely first. An object that the text ends inside
 /// comes last, with the parts that were finished.
-pub fn candidates(text: &str) -> Vec<Value> {
+#[cfg(test)]
+fn candidates(text: &str) -> Vec<Value> {
     let (mut complete, cut) = found(text);
     complete.extend(cut);
     complete
@@ -265,6 +274,7 @@ fn strip_thinking(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::assert_grows_with_length;
     use serde_json::json;
 
     fn first(text: &str) -> Value {
@@ -305,11 +315,12 @@ mod tests {
         ] {
             assert_eq!(strip_thinking(text), kept, "{text}");
         }
-        // Quadratic work took half a minute for this.
-        let start = std::time::Instant::now();
-        assert_eq!(strip_thinking(&"</think>".repeat(500_000)), "");
-        assert_eq!(strip_thinking(&"<".repeat(4_000_000)).len(), 4_000_000);
-        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+        for (part, kept) in [("</think>", 0), ("<", 1)] {
+            let text = |length: usize| part.repeat(length / part.len());
+            assert_grows_with_length(part, &text(250_000), &text(2_000_000), |text| {
+                assert_eq!(strip_thinking(text).len(), text.len() * kept);
+            });
+        }
     }
 
     #[test]

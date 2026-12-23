@@ -131,6 +131,16 @@ export type ApiError = {
   code: ErrorCode;
   /** Sentence for a person to read, in Current's words only. Complete on its own. */
   message: string;
+  /**
+   * What exactly went wrong, for code to branch on. For `invalid`, the first reason that
+   * a field gives. Null when `code` says it all.
+   */
+  reason?: ErrorReason | null;
+  /**
+   * With `stored_key_new_host`, the host that would get the key, with its port if it has
+   * one. Send it back as `sendKeyTo` to allow that. Null otherwise.
+   */
+  host?: string | null;
   /** Field-level problems. Empty unless `code` is `invalid`. */
   fields: Array<FieldError>;
   /**
@@ -146,7 +156,7 @@ export type AppInfo = {
   version: string;
   /** Folder with the database and keys file. */
   dataDir: string;
-  /** Whether there is any space, provider or simulation yet. */
+  /** Whether there is no space and no endpoint yet, and so no simulation either. */
   empty: boolean;
 };
 
@@ -423,6 +433,12 @@ export type Engagement = {
 /** Stable, machine-readable error categories. */
 export type ErrorCode = "invalid" | "not_found" | "conflict" | "provider" | "busy" | "over_limit" | "storage" | "internal";
 
+/**
+ * What exactly went wrong, where a program does something about it. The sentences beside it
+ * are for people and may be reworded at any time.
+ */
+export type ErrorReason = "newer_data" | "disk_full" | "database_busy" | "looks_like_key" | "parts_in_url" | "stored_key_new_host" | "key_rejected" | "timeout" | "interrupted" | "revision_changed" | "already_running" | "already_completed";
+
 /** Expected cost of a run. */
 export type Estimate = {
   /**
@@ -535,6 +551,8 @@ export type FieldError = {
   field: string;
   /** What is wrong and how to fix it. */
   message: string;
+  /** For code to branch on, where `message` alone is not enough. Null for most problems. */
+  reason?: ErrorReason | null;
 };
 
 /** Where the final numbers come from. */
@@ -737,6 +755,13 @@ export type MindsChanged = {
 export type ModelList = {
   /** Model ids, sorted. */
   models: Array<string>;
+  /**
+   * Something to know although it worked, as in a connection test. Null when there is
+   * nothing.
+   */
+  warning?: string | null;
+  /** The parts of `warning`, each with a word for code to branch on. */
+  warnings?: Array<ProviderWarning>;
 };
 
 /**
@@ -1026,11 +1051,11 @@ export type Provider = {
   keySource: KeySource;
   /**
    * Something about these settings the user should know, such as what is sent
-   * unencrypted. The reply to a change of host also says that the stored key goes to the
-   * new one from now on. Null when there is nothing. It does not keep the provider from
-   * working.
+   * unencrypted. Null when there is nothing. It does not keep the endpoint from working.
    */
   warning: string | null;
+  /** The parts of `warning`, each with a word for code to branch on. */
+  warnings?: Array<ProviderWarning>;
   /** Seconds to wait for one reply before trying again. */
   timeoutSecs: number;
   /** RFC 3339 UTC. */
@@ -1104,6 +1129,11 @@ export type ProviderProbe = {
   draft?: ProviderDraft | null;
   /** Model to test. Defaults to the provider's default, then the first one listed. */
   model?: string | null;
+  /**
+   * The new host that may get the stored key, as `host` of the refusal names it. Without
+   * it, nothing is sent when the draft names another host than the saved endpoint.
+   */
+  sendKeyTo?: string | null;
 };
 
 /** Outcome of a connection test. */
@@ -1116,22 +1146,31 @@ export type ProviderTestResult = {
   latencyMs: number;
   /** What went wrong, in Current's words. Null when it worked. */
   error: string | null;
+  /** What exactly went wrong, for code to branch on. Null when nothing depends on it. */
+  errorReason?: ErrorReason | null;
   /**
    * What the endpoint said about it, in its own words, up to 300 characters. Null when
    * it said nothing.
    */
   remoteText: string | null;
   /**
-   * Something to know even when it worked, such as what is sent unencrypted,
-   * or a stored key that goes to another host than before. Null when there is nothing.
+   * Something to know even when it worked, such as what is sent unencrypted. Null when
+   * there is nothing.
    */
   warning: string | null;
+  /** The parts of `warning`, each with a word for code to branch on. */
+  warnings?: Array<ProviderWarning>;
 };
 
 /** Changes a provider. Fields left out stay as they are. */
 export type ProviderUpdate = {
   /** Provider id. */
   id: string;
+  /**
+   * The new host that may get the stored key, as `host` of the refusal names it. Without
+   * it, a change that would send the stored key to another host is refused.
+   */
+  sendKeyTo?: string | null;
   /** Display name. */
   name?: string | null;
   /** Wire protocol. */
@@ -1157,6 +1196,17 @@ export type ProviderUpdate = {
   /** Seconds to wait for one reply, 5 to 1800. Defaults to 120. */
   timeoutSecs?: number | null;
 };
+
+/** Something to know about an endpoint that does not keep it from working. */
+export type ProviderWarning = {
+  /** For code to branch on. */
+  reason: ProviderWarningReason;
+  /** For people. */
+  message: string;
+};
+
+/** What a warning about an endpoint is about. */
+export type ProviderWarningReason = "unencrypted" | "looks_like_key";
 
 /** Something an agent said, with its source. */
 export type Quote = {
@@ -1392,6 +1442,8 @@ export type RunState = {
    * otherwise.
    */
   error: string | null;
+  /** What exactly went wrong, for code to branch on. Null when nothing depends on it. */
+  errorReason?: ErrorReason | null;
   /** What the endpoint said about it, in its own words. Null when it said nothing. */
   remoteText: string | null;
 };
@@ -1651,6 +1703,8 @@ export type Simulation = {
    * otherwise.
    */
   error: string | null;
+  /** What exactly went wrong, for code to branch on. Null when nothing depends on it. */
+  errorReason?: ErrorReason | null;
   /** What the endpoint said about it, in its own words. Null when it said nothing. */
   remoteText: string | null;
   /** What the run cost so far. */
@@ -1747,6 +1801,11 @@ export type SimulationDuplicate = {
   name?: string | null;
   /** Space for the copy. Defaults to the original's. */
   spaceId?: string | null;
+  /**
+   * A key of the caller's choice for the copy, as in `simulations/create`: when a
+   * simulation with this key exists, it is returned unchanged and nothing is copied.
+   */
+  externalKey?: string | null;
 };
 
 /** Which simulations to list. */
@@ -1786,6 +1845,8 @@ export type SimulationSummary = {
    * otherwise.
    */
   error: string | null;
+  /** What exactly went wrong, for code to branch on. Null when nothing depends on it. */
+  errorReason?: ErrorReason | null;
   /** What the endpoint said about it, in its own words. Null when it said nothing. */
   remoteText: string | null;
   /**

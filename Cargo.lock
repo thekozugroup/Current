@@ -167,6 +167,7 @@ dependencies = [
 name = "current-core"
 version = "0.1.0"
 dependencies = [
+ "current-core",
  "directories",
  "futures-util",
  "httpdate",

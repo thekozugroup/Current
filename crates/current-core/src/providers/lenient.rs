@@ -349,6 +349,7 @@ impl Reader<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::assert_grows_with_length;
     use serde_json::json;
 
     fn only(text: &str) -> Value {
@@ -430,16 +431,6 @@ mod tests {
 
     #[test]
     fn hostile_text_costs_little() {
-        // Eight times the text may take about eight times as long. Quadratic work would
-        // take 64 times as long. A ratio of best times holds on a busy machine too.
-        let time = |text: &str| {
-            let runs = (0..3).map(|_| {
-                let started = std::time::Instant::now();
-                objects(text);
-                started.elapsed()
-            });
-            runs.min().unwrap_or_default()
-        };
         for (before, repeated) in [
             ("", "{"),
             ("", "{\""),
@@ -451,9 +442,9 @@ mod tests {
             ("{\"a\": 1 ", " "),
         ] {
             let text = |times: usize| format!("{before}{}", repeated.repeat(times));
-            let short = time(&text(4_000)).max(std::time::Duration::from_millis(2));
-            let long = time(&text(32_000));
-            assert!(long < short * 25, "{repeated:?}: {short:?}, then {long:?}");
+            assert_grows_with_length(repeated, &text(4_000), &text(32_000), |text| {
+                objects(text);
+            });
         }
         // Junk before an object does not hide it.
         assert_eq!(

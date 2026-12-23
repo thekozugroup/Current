@@ -4,9 +4,12 @@ use std::collections::HashSet;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
-use super::{STALE_AFTER_SECS, Store, found, from_json, from_word, json, word};
+use super::{
+    NewSimulation, NewSpace, STALE_AFTER_SECS, Store, found, from_json, from_word, json, parsed,
+    unreadable, word,
+};
 use crate::{
-    error::{ApiError, ErrorCode, Failure},
+    error::{ApiError, ErrorCode, ErrorReason, Failure},
     metrics::{self, Headline},
     model::{
         Action, Agent, AgentState, Emotion, Follow, Issue, OpenAnswer, Phase, Post, Progress,
@@ -14,7 +17,7 @@ use crate::{
     },
     report::Report,
     statement::Origin,
-    util::{now, unix_seconds},
+    util::{from_unix_seconds, now, unix_seconds},
 };
 
 /// Everything stored about one run. Metrics are computed from this and nothing else.
@@ -104,6 +107,15 @@ pub(crate) enum Admission {
 /// the only one that counts them.
 const KEEP_CALLS: &str = "json_set(?3, '$.calls', json_extract(usage, '$.calls'))";
 
+/// Whether work on the database may wait for somebody else who is writing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Wait {
+    /// Leave it for another time.
+    Never,
+    /// Up to 10 seconds, like any write.
+    ForTurn,
+}
+
 /// The error of a run whose process was gone, or looked gone to another one.
 pub const INTERRUPTED: &str = "Interrupted";
 
@@ -113,31 +125,45 @@ impl Store {
     /// the seed is written to it. Returns the revision it has now.
     pub(crate) fn start_run(&self, start: &RunStart<'_>) -> Result<u32, ApiError> {
         self.write(|t| {
-            let stored: Option<(String, SimulationConfig, u32)> = t
+            let stored: Option<(SimulationStatus, SimulationConfig, u32)> = t
                 .query_row(
                     "SELECT status, config, revision FROM simulations WHERE id = ?1",
                     [start.id],
-                    |row| Ok((row.get(0)?, from_json(row, "config")?, row.get(2)?)),
+                    |row| {
+                        // One that cannot be read counts as failed, see `simulation_row`.
+                        let status: String = row.get("status")?;
+                        let status = SimulationStatus::parse(&status);
+                        Ok((
+                            status.unwrap_or(SimulationStatus::Failed),
+                            from_json(row, "config")?,
+                            row.get("revision")?,
+                        ))
+                    },
                 )
                 .optional()?;
             let (status, config, revision) =
                 stored.ok_or_else(|| ApiError::not_found("simulation"))?;
-            match status.as_str() {
-                "running" => {
-                    return Err(ApiError::conflict("This simulation is already running."));
+            match status {
+                SimulationStatus::Running => {
+                    return Err(ApiError::conflict("This simulation is already running.")
+                        .because(ErrorReason::AlreadyRunning));
                 }
-                "completed" => {
+                SimulationStatus::Completed => {
                     return Err(ApiError::conflict(
                         "This simulation is finished. Duplicate it to run it again.",
-                    ));
+                    )
+                    .because(ErrorReason::AlreadyCompleted));
                 }
-                _ => {}
+                SimulationStatus::Draft
+                | SimulationStatus::Failed
+                | SimulationStatus::Cancelled => {}
             }
             super::same_revision(start.revision, revision)?;
             if config != *start.config {
                 return Err(ApiError::conflict(
                     "The setup changed while the run was starting, so it did not start. Check the setup and run it again.",
-                ));
+                )
+                .because(ErrorReason::RevisionChanged));
             }
             let (planned, most) = start.calls;
             if let Some(limit) = start.max_calls
@@ -160,7 +186,7 @@ impl Store {
             t.execute(
                 "UPDATE simulations SET status = 'running', config = json_set(config, '$.seed', ?2),
                     revision = revision + 1, progress = ?3, usage = ?4,
-                    error = NULL, remote_text = NULL, headline = NULL, report = NULL, proposition = '', brief = '',
+                    error = NULL, error_reason = NULL, remote_text = NULL, headline = NULL, report = NULL, proposition = '', brief = '',
                     provider_name = ?5, model = ?6, run_token = ?7, heartbeat_at = ?8,
                     cancel_requested = 0, started_at = ?9, finished_at = NULL, updated_at = ?9
                  WHERE id = ?1",
@@ -182,53 +208,85 @@ impl Store {
 
     /// Asks the process that owns a run to stop it.
     pub(crate) fn request_cancel(&self, id: &str) -> Result<(), ApiError> {
-        let changed = self.lock().execute(
-            "UPDATE simulations SET cancel_requested = 1 WHERE id = ?1 AND status = 'running'",
-            [id],
-        )?;
-        if changed == 0 {
-            return Err(ApiError::conflict("This simulation is not running."));
-        }
-        Ok(())
+        self.write(|t| {
+            let changed = t.execute(
+                "UPDATE simulations SET cancel_requested = 1 WHERE id = ?1 AND status = 'running'",
+                [id],
+            )?;
+            if changed == 0 {
+                return Err(ApiError::conflict("This simulation is not running."));
+            }
+            Ok(())
+        })
     }
 
     /// Marks runs whose process is gone as failed. `mine` are runs this process is
-    /// working on, which are alive even if the computer was asleep.
-    pub(crate) fn sweep_stale(&self, mine: &[String]) -> Result<(), ApiError> {
+    /// working on, which are alive even if the computer was asleep. Never waits when `wait`
+    /// is [`Wait::Never`]: a list is not worth it, and the next one tries again.
+    pub(crate) fn sweep_stale(&self, mine: &[String], wait: Wait) -> Result<(), ApiError> {
         let limit = unix_seconds() - STALE_AFTER_SECS;
-        let connection = self.lock();
-        let stale: Vec<String> = connection
-            .prepare_cached(
-                "SELECT id FROM simulations WHERE status = 'running' AND coalesce(heartbeat_at, 0) < ?1",
+        let mut stale: Vec<(String, Option<i64>)> = self.read(|c| {
+            Ok(c.prepare_cached(
+                "SELECT id, heartbeat_at FROM simulations
+                 WHERE status = 'running' AND coalesce(heartbeat_at, 0) < ?1",
             )?
-            .query_map([limit], |row| row.get(0))?
-            .collect::<Result<_, _>>()?;
-        for id in stale.iter().filter(|id| !mine.contains(id)) {
-            connection.execute(
-                "UPDATE simulations SET status = 'failed', error = ?4, run_token = NULL,
-                    finished_at = ?2, updated_at = ?2
-                 WHERE id = ?1 AND status = 'running' AND coalesce(heartbeat_at, 0) < ?3",
-                params![id, now(), limit, INTERRUPTED],
-            )?;
-            // The run itself does this only when it is over. A list can do without it.
-            let _ = keep_headline(&connection, id);
+            .query_map([limit], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<_, _>>()?)
+        })?;
+        stale.retain(|(id, _)| !mine.contains(id));
+        if stale.is_empty() {
+            return Ok(());
         }
-        Ok(())
+        let mark = |t: &Transaction<'_>| {
+            for (id, last_beat) in &stale {
+                // The run ended when its process did, not when somebody looked. The beat has
+                // whole seconds, so it can seem to lie before the start.
+                let ended = last_beat.and_then(from_unix_seconds);
+                let marked = t.execute(
+                    "UPDATE simulations SET status = 'failed', error = ?4, error_reason = ?5,
+                        run_token = NULL, finished_at = max(coalesce(?6, ?2), coalesce(started_at, '')),
+                        updated_at = ?2
+                     WHERE id = ?1 AND status = 'running' AND coalesce(heartbeat_at, 0) < ?3",
+                    params![
+                        id,
+                        now(),
+                        limit,
+                        INTERRUPTED,
+                        ErrorReason::Interrupted.as_str(),
+                        ended
+                    ],
+                )?;
+                // The run itself does this only when it is over. A list can do without it.
+                if marked > 0
+                    && let Err(error) = keep_headline(t, id)
+                {
+                    let doing = "keeping the numbers of an interrupted run";
+                    self.trace.dropped(doing, &error);
+                }
+            }
+            Ok(())
+        };
+        match wait {
+            Wait::Never => self.write_if_free(mark).map(|_| ()),
+            Wait::ForTurn => self.write(mark),
+        }
     }
 
     /// Loads everything a run stored, as one consistent snapshot.
     pub(crate) fn run_data(&self, id: &str) -> Result<RunData, ApiError> {
-        let mut connection = self.lock();
-        let t = connection.transaction()?;
-        load(&t, id)
+        #[cfg(test)]
+        self.loads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.read(|c| load(c, id))
     }
 
     /// Adds a finished example in a space of its own, or finds the one that is there.
     /// One transaction, so asking twice at the same time still makes one.
     pub(crate) fn import_sample(
         &self,
-        space: (&str, &str, &str),
-        (id, name): (&str, &str),
+        space: &NewSpace<'_>,
+        id: &str,
+        name: &str,
         data: &RunData,
         meta: &ImportMeta<'_>,
     ) -> Result<Option<Simulation>, ApiError> {
@@ -236,9 +294,15 @@ impl Store {
             if let Some(sample) = super::find_sample(t)? {
                 return Ok(Some(sample));
             }
-            super::insert_space(t, space.0, space.1, space.2)?;
-            let origin = Origin::of(&data.config, false);
-            super::insert_simulation(t, id, space.0, name, &data.config, &origin)?;
+            super::insert_space(t, space)?;
+            let new = NewSimulation {
+                id,
+                space_id: space.id,
+                name,
+                config: &data.config,
+                origin: &Origin::of(&data.config, false),
+            };
+            super::insert_simulation(t, &new)?;
             insert_themes(t, id, &data.themes)?;
             insert_step(
                 t,
@@ -316,16 +380,15 @@ impl Writer<'_> {
     }
 
     pub(crate) fn heartbeat(&self) -> Result<Pulse, ApiError> {
-        let cancel: Option<bool> = self
-            .store
-            .lock()
-            .query_row(
+        let cancel: Option<bool> = self.store.write(|t| {
+            Ok(t.query_row(
                 "UPDATE simulations SET heartbeat_at = ?3
                  WHERE id = ?1 AND run_token = ?2 AND status = 'running' RETURNING cancel_requested",
                 params![self.id, self.token, unix_seconds()],
                 |row| row.get(0),
             )
-            .optional()?;
+            .optional()?)
+        })?;
         Ok(match cancel {
             None => Pulse::Lost,
             Some(true) => Pulse::CancelRequested,
@@ -464,7 +527,7 @@ impl Writer<'_> {
         self.write(|t| {
             t.execute(
                 &format!(
-                    "UPDATE simulations SET status = ?2, error = ?5, remote_text = ?7, progress = ?4, usage = {KEEP_CALLS},
+                    "UPDATE simulations SET status = ?2, error = ?5, remote_text = ?7, error_reason = ?8, progress = ?4, usage = {KEEP_CALLS},
                     run_token = NULL, cancel_requested = 0, finished_at = ?6, updated_at = ?6 WHERE id = ?1"
                 ),
                 params![
@@ -474,7 +537,8 @@ impl Writer<'_> {
                     json(progress)?,
                     error.map(|error| &error.message),
                     now(),
-                    error.and_then(|error| error.remote.as_ref())
+                    error.and_then(|error| error.remote.as_ref()),
+                    error.and_then(|error| error.reason).map(ErrorReason::as_str)
                 ],
             )?;
             Ok(())
@@ -665,18 +729,17 @@ fn load(c: &Connection, id: &str) -> Result<RunData, ApiError> {
              WHERE a.simulation_id = ?1 ORDER BY s.round, a.position",
         )?
         .query_map([id], |row| {
-            let stage: String = row.get("stage")?;
             let emotion: Option<String> = row.get("emotion")?;
-            let action: String = row.get("action")?;
+            let emotion = emotion.map(|word| Emotion::parse(&word).ok_or(unreadable("emotion")));
             Ok(AgentState {
                 agent_id: row.get("agent_id")?,
-                stage: Stage::parse(&stage).unwrap_or(Stage::Round),
+                stage: parsed(row, "stage", Stage::parse)?,
                 round: row.get("round")?,
                 stance: row.get("stance")?,
                 sentiment: row.get("sentiment")?,
-                emotion: emotion.as_deref().and_then(Emotion::parse),
+                emotion: emotion.transpose()?,
                 confidence: row.get("confidence")?,
-                action: Action::parse(&action).unwrap_or(Action::Pass),
+                action: parsed(row, "action", Action::parse)?,
                 answers: from_json(row, "answers")?,
                 reason: row.get("reason")?,
                 kept_stance: row.get("kept_stance")?,
@@ -751,7 +814,7 @@ fn load(c: &Connection, id: &str) -> Result<RunData, ApiError> {
         )?
         .query_map([id], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<Result<_, _>>()?;
-    let issues = c
+    let mut issues: Vec<Issue> = c
         .prepare_cached("SELECT * FROM issues WHERE simulation_id = ?1 ORDER BY id")?
         .query_map([id], |row| {
             Ok(Issue {
@@ -763,6 +826,20 @@ fn load(c: &Connection, id: &str) -> Result<RunData, ApiError> {
             })
         })?
         .collect::<Result<_, _>>()?;
+    // The numbers do not depend on the report, so they stay. That it is gone is said.
+    let report = match report.map(|text| serde_json::from_str(&text)).transpose() {
+        Ok(report) => report.flatten(),
+        Err(_) => {
+            issues.push(Issue {
+                phase: Phase::Report,
+                round: None,
+                agent_id: None,
+                message: "The written report could not be read, so it is left out.".to_owned(),
+                remote_text: None,
+            });
+            None
+        }
+    };
     Ok(RunData {
         config,
         usage,
@@ -776,6 +853,6 @@ fn load(c: &Connection, id: &str) -> Result<RunData, ApiError> {
         unsorted_posts,
         unsorted_answers,
         issues,
-        report: report.and_then(|text| serde_json::from_str(&text).ok()),
+        report,
     })
 }

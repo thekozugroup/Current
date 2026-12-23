@@ -12,14 +12,19 @@ use reqwest::{
 };
 use serde_json::Value;
 
-use super::{Endpoint, ProviderError};
+use super::{Endpoint, ProviderError, is_secret_header};
 use crate::{
     model::ProviderKind,
-    util::{Rng, one_line},
+    secrets::Secret,
+    util::{Rng, off_worker, one_line},
 };
 
 /// Largest reply read, errors and model lists included. A long chat reply is well under 1 MB.
 const MAX_REPLY: usize = 4 * 1024 * 1024;
+
+/// Shortest secret that is hidden in an answer. Servers without real keys are given words
+/// such as `ollama`, which an answer may use.
+const LEAST_IN_ANSWERS: usize = 12;
 
 /// Optional parameters found not to work. Shared by all calls of one client, so the
 /// cost of finding out is one extra request per run.
@@ -149,8 +154,8 @@ impl Http {
             request = request.json(body);
         }
         if let Some(gate) = &self.endpoint.gate {
-            gate.admit()
-                .map_err(|reason| (ProviderError::NotSent(reason), None))?;
+            // It may write to a database or a file that another program has locked.
+            off_worker(|| gate.admit()).map_err(|reason| (ProviderError::NotSent(reason), None))?;
         }
         let mut response = request
             .send()
@@ -207,7 +212,10 @@ impl Http {
                 };
                 Err((self.hinted(error), retry_after))
             }
-            Some(value) => Ok(value),
+            Some(mut value) => {
+                self.hide_in_answer(&mut value);
+                Ok(value)
+            }
             None if is_stream(&bytes) => Err((
                 ProviderError::BadReply {
                     detail: "It streams its replies piece by piece, although Current asks for whole ones. Turn streaming off in the server’s settings, or use another endpoint.".to_owned(),
@@ -256,21 +264,21 @@ impl Http {
                 secs: self.endpoint.timeout.as_secs(),
             };
         }
-        // The deepest cause is the readable one ("connection refused").
+        // The deepest cause is the one that says something ("connection refused").
         let mut cause: &dyn std::error::Error = error;
         while let Some(next) = cause.source() {
             cause = next;
         }
         let cause = cause.to_string();
         // The full text names what the certificate says, which is for its owner to write.
-        let reason = if cause.contains("certificate") {
-            "its security certificate was not accepted".to_owned()
+        let (advice, detail) = if cause.contains("certificate") {
+            let advice = "Its security certificate was not accepted. Check the base URL, or ask whoever runs the endpoint.";
+            (advice, "certificate not accepted".to_owned())
         } else {
-            self.redact(&cause)
+            let advice = "Check that it is running and that the base URL is right.";
+            (advice, self.redact(&cause))
         };
-        ProviderError::Unreachable {
-            detail: format!("Reason: {reason}."),
-        }
+        ProviderError::Unreachable { advice, detail }
     }
 
     /// The endpoint's own error text, without secrets.
@@ -318,37 +326,25 @@ impl Http {
         }
     }
 
-    /// Hides every secret of this endpoint in a text, also when it is written the way JSON
-    /// or a URL writes it.
+    /// Hides every secret of this endpoint in a text of an error, also when it is written the
+    /// way JSON or a URL writes it.
     fn redact(&self, text: &str) -> String {
-        let secrets = self
-            .endpoint
-            .api_key
-            .iter()
-            .chain(self.endpoint.headers.values());
-        let mut secrets: Vec<&str> = secrets
-            // A header may hold `Bearer <key>`: hide the key on its own as well.
-            .flat_map(|secret| {
-                let whole = secret.expose().trim();
-                [whole, whole.rsplit(' ').next().unwrap_or(whole)]
-            })
-            .filter(|secret| secret.len() >= 4)
-            .collect();
-        // One secret can start another. The rest of the longer one must not stay.
-        secrets.sort_unstable_by_key(|secret| std::cmp::Reverse(secret.len()));
-        secrets.dedup();
-        let mut out = String::with_capacity(text.len());
-        let mut rest = text;
-        while let Some(first) = rest.chars().next() {
-            if let Some(length) = secrets.iter().find_map(|secret| spelled(rest, secret)) {
-                out.push_str("[hidden]");
-                rest = rest.get(length..).unwrap_or_default();
-            } else {
-                out.push(first);
-                rest = rest.get(first.len_utf8()..).unwrap_or_default();
-            }
+        hide(
+            text,
+            &spellings(self.endpoint.headers.values(), &self.endpoint, 4),
+        )
+    }
+
+    /// Hides the key and the secret headers in every text of an answer, which is stored and
+    /// exported: some servers repeat what they were sent.
+    fn hide_in_answer(&self, answer: &mut Value) {
+        let headers = (self.endpoint.headers.iter())
+            .filter(|(name, _)| is_secret_header(name))
+            .map(|(_, value)| value);
+        let secrets = spellings(headers, &self.endpoint, LEAST_IN_ANSWERS);
+        if !secrets.is_empty() {
+            hide_in(answer, &secrets);
         }
-        out
     }
 
     /// Sends a chat body, leaving out optional parameters the endpoint turns out to reject.
@@ -389,6 +385,52 @@ impl Http {
             }
         }
     }
+}
+
+/// The key of an endpoint and some of its headers as they can turn up in a text, longest
+/// first and at least so many bytes long.
+fn spellings<'a>(
+    headers: impl Iterator<Item = &'a Secret>,
+    endpoint: &'a Endpoint,
+    least: usize,
+) -> Vec<&'a str> {
+    let mut secrets: Vec<&str> = (endpoint.api_key.iter().chain(headers))
+        // A header may hold `Bearer <key>`: hide the key on its own as well.
+        .flat_map(|secret| {
+            let whole = secret.expose().trim();
+            [whole, whole.rsplit(' ').next().unwrap_or(whole)]
+        })
+        .filter(|secret| secret.len() >= least)
+        .collect();
+    // One secret can start another. The rest of the longer one must not stay.
+    secrets.sort_unstable_by_key(|secret| std::cmp::Reverse(secret.len()));
+    secrets.dedup();
+    secrets
+}
+
+/// Replaces secrets in every text of a value, and leaves the names of its fields.
+fn hide_in(value: &mut Value, secrets: &[&str]) {
+    match value {
+        Value::String(text) => *text = hide(text, secrets),
+        Value::Array(items) => items.iter_mut().for_each(|item| hide_in(item, secrets)),
+        Value::Object(fields) => fields.values_mut().for_each(|item| hide_in(item, secrets)),
+        Value::Null | Value::Bool(_) | Value::Number(_) => {}
+    }
+}
+
+fn hide(text: &str, secrets: &[&str]) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(first) = rest.chars().next() {
+        if let Some(length) = secrets.iter().find_map(|secret| spelled(rest, secret)) {
+            out.push_str("[hidden]");
+            rest = rest.get(length..).unwrap_or_default();
+        } else {
+            out.push(first);
+            rest = rest.get(first.len_utf8()..).unwrap_or_default();
+        }
+    }
+    out
 }
 
 /// Scheme, host and port of a redirect, or nothing when it names none. The rest of the

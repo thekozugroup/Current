@@ -3,7 +3,8 @@
 use std::collections::HashSet;
 
 use crate::{
-    error::{ApiError, FieldError},
+    error::{ApiError, ErrorReason, FieldError},
+    keys::{self, Look},
     limits, matching,
     model::{OutcomeKind, SimulationConfig},
     util::new_id,
@@ -20,6 +21,9 @@ pub(crate) const HEADER_NAME: usize = 100;
 pub(crate) const HEADER_VALUE: usize = 8_000;
 pub(crate) const VARIABLE: usize = 64;
 
+/// Where a key goes, for a request about anything but an endpoint.
+pub(crate) const KEEP_KEYS: &str = "Save keys with the endpoint.";
+
 /// Collects field problems.
 #[derive(Default)]
 pub(crate) struct Checker(Vec<FieldError>);
@@ -31,12 +35,38 @@ impl Checker {
         field: impl Into<String>,
         message: impl Into<String>,
     ) {
+        self.require_or(None, ok, field, message);
+    }
+
+    /// Like [`Checker::require`], for a problem that code can tell from others.
+    pub(crate) fn require_or(
+        &mut self,
+        reason: impl Into<Option<ErrorReason>>,
+        ok: bool,
+        field: impl Into<String>,
+        message: impl Into<String>,
+    ) {
         if !ok {
             self.0.push(FieldError {
                 field: field.into(),
                 message: message.into(),
+                reason: reason.into(),
             });
         }
+    }
+
+    /// Checks the name of a model: its length, and that it is surely no key. `what_else`
+    /// says where a key goes instead.
+    pub(crate) fn model(&mut self, model: &str, field: impl Into<String>, what_else: &str) {
+        let field = field.into();
+        self.limit(model, MODEL, field.clone(), "the model name");
+        // Other mixes of letters and digits can be the id of a deployment.
+        self.require_or(
+            ErrorReason::LooksLikeKey,
+            keys::find(model) != Some(Look::Known),
+            field,
+            format!("This looks like a key, not a model name. {what_else}"),
+        );
     }
 
     /// Refuses a text that is too long. `what` names it, as in "the description".
@@ -86,6 +116,29 @@ pub(crate) fn name(value: &str, field: &str, max: usize) -> Result<String, ApiEr
     );
     check.finish()?;
     Ok(value.to_owned())
+}
+
+/// A trimmed external key within its limit. `None` when the caller gave none.
+pub(crate) fn external_key(key: Option<&str>) -> Result<Option<&str>, ApiError> {
+    let Some(key) = key.map(str::trim) else {
+        return Ok(None);
+    };
+    let mut check = Checker::default();
+    check.require(
+        !key.is_empty(),
+        "externalKey",
+        "Enter a key, or leave this field out.",
+    );
+    check.require(
+        key.chars().count() <= limits::EXTERNAL_KEY,
+        "externalKey",
+        format!(
+            "Use at most {} characters for the key.",
+            limits::EXTERNAL_KEY
+        ),
+    );
+    check.finish()?;
+    Ok(Some(key))
 }
 
 /// Tidies a setup: trims text, drops empty optional values and fills in missing or
@@ -312,7 +365,7 @@ pub(crate) fn problems(config: &SimulationConfig, complete: bool) -> Vec<FieldEr
         let field = format!("config.events[{i}].content");
         limit(&event.content, limits::EVENT, field, "the event");
     }
-    limit(&c.model, MODEL, "config.model".to_owned(), "the model name");
+    check.model(&c.model, "config.model", KEEP_KEYS);
     for (i, segment) in c.population.segments.iter().enumerate() {
         check.require(
             segment.share.is_finite() && (0.0..=limits::SHARE).contains(&segment.share),

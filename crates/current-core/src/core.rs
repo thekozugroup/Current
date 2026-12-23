@@ -13,13 +13,13 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     api::{types::*, validate, views},
     engine::{self, Estimate, Live, Run, RunGate, prompts},
-    error::{ApiError, ErrorCode, FieldError},
+    error::{ApiError, ErrorCode, ErrorReason, FieldError},
     keys::{self, Look},
     layout, limits,
     metrics::{self, Comparison, Results},
     model::{
-        KeySource, Provider, ProviderKind, Segment, Simulation, SimulationConfig, SimulationStatus,
-        Space, Usage,
+        Agent, KeySource, Provider, ProviderWarning, ProviderWarningReason, Segment, Simulation,
+        SimulationConfig, SimulationStatus, Space, Theme, Usage,
     },
     providers::{
         self, ChatRequest, Endpoint, Gate, ModelClient, ProviderError, RetryPolicy, Role,
@@ -29,26 +29,36 @@ use crate::{
     sample,
     secrets::{HIDDEN, ProviderSecrets, Secret, SecretStore},
     statement::{self, Origin},
-    storage::{RunData, RunStart, Store, same_revision},
+    storage::{NewSimulation, RunData, RunStart, Store, Wait, same_revision},
+    trace::Trace,
     util::{clip, new_id, now, one_line, quoted_last, round_to},
 };
 
-const DEFAULT_TIMEOUT: u32 = 120;
-
-/// The runtime every model call and run lives on. Created on first use.
+/// The runtime every model call and run lives on. Created on first use, and tried again after
+/// a failure.
 pub(crate) fn runtime() -> Result<&'static Runtime, ApiError> {
-    static RUNTIME: OnceLock<Option<Runtime>> = OnceLock::new();
-    RUNTIME
-        .get_or_init(|| {
-            tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(4)
-                .thread_name("current-core")
-                .enable_all()
-                .build()
-                .ok()
-        })
-        .as_ref()
-        .ok_or_else(|| ApiError::internal("Current could not start its worker threads."))
+    static RUNTIME: OnceLock<Runtime> = OnceLock::new();
+    static START: Mutex<()> = Mutex::new(());
+    if let Some(runtime) = RUNTIME.get() {
+        return Ok(runtime);
+    }
+    // One at a time: a second one could not be dropped here again.
+    let _start = START.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(runtime) = RUNTIME.get() {
+        return Ok(runtime);
+    }
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(4)
+        .thread_name("current-core")
+        .enable_all()
+        .build()
+        .map_err(|error| {
+            ApiError::internal(
+                "Current could not start. Close some other programs, then try again.",
+            )
+            .with_detail(error)
+        })?;
+    Ok(RUNTIME.get_or_init(|| runtime))
 }
 
 /// Settings that tests change.
@@ -58,19 +68,48 @@ pub struct CoreOptions {
     pub retry: RetryPolicy,
 }
 
-/// A run going on in this process.
+/// A run going on or starting in this process.
 struct ActiveRun {
-    /// Tells this run from a later one of the same simulation.
-    token: String,
+    simulation_id: String,
     stop: CancellationToken,
+}
+
+/// The runs of this process by their token, which tells a run from a later one of the same
+/// simulation. Never locked while waiting for the database.
+type ActiveRuns = Mutex<HashMap<String, ActiveRun>>;
+
+/// Keeps a run among the active ones until it is dropped, however the run ends.
+struct Listed {
+    runs: Arc<ActiveRuns>,
+    token: String,
+}
+
+impl Listed {
+    fn new(runs: &Arc<ActiveRuns>, token: &str, run: ActiveRun) -> Self {
+        locked(runs).insert(token.to_owned(), run);
+        Self {
+            runs: Arc::clone(runs),
+            token: token.to_owned(),
+        }
+    }
+}
+
+impl Drop for Listed {
+    fn drop(&mut self) {
+        locked(&self.runs).remove(&self.token);
+    }
+}
+
+fn locked(runs: &ActiveRuns) -> MutexGuard<'_, HashMap<String, ActiveRun>> {
+    runs.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// One data folder and the runs this process has going in it.
 pub struct Core {
     data_dir: PathBuf,
-    store: Arc<Store>,
+    pub(crate) store: Arc<Store>,
     secrets: SecretStore,
-    runs: Arc<Mutex<HashMap<String, ActiveRun>>>,
+    runs: Arc<ActiveRuns>,
     /// Parent of what stops each run.
     closing: CancellationToken,
     options: CoreOptions,
@@ -84,6 +123,9 @@ struct Prepared {
     provider_name: String,
     model: String,
 }
+
+/// Where a key goes, in the form for an endpoint.
+const USE_KEY_FIELD: &str = "Enter it in the API key field instead.";
 
 const NO_MODEL: &str = "Choose a model, or set a default model for the endpoint.";
 
@@ -138,8 +180,14 @@ impl Core {
     /// Opens a data folder, creating it when needed.
     pub fn open(data_dir: impl Into<PathBuf>, options: CoreOptions) -> Result<Arc<Self>, ApiError> {
         let data_dir = data_dir.into();
+        let opened = Self::open_folder(data_dir.clone(), options);
+        Trace::new(&data_dir).noted("opening the data folder", opened)
+    }
+
+    fn open_folder(data_dir: PathBuf, options: CoreOptions) -> Result<Arc<Self>, ApiError> {
         let store = Arc::new(Store::open(&data_dir)?);
         let secrets = SecretStore::new(&data_dir);
+        secrets.clean_up();
         let moved = store.move_headers(&data_dir, |id, found| {
             let add = |mut known: ProviderSecrets| {
                 for (name, value) in &found {
@@ -154,10 +202,12 @@ impl Core {
         });
         // With a damaged keys file there is nowhere to move them to. They keep working
         // from the database, are never shown, and move the next time Current opens.
-        if let Err(error) = moved
-            && !secrets.is_damaged().unwrap_or(true)
-        {
-            return Err(error);
+        if let Err(error) = moved {
+            if !secrets.is_damaged().unwrap_or(true) {
+                return Err(error);
+            }
+            let doing = "moving header values to the keys file";
+            store.trace.dropped(doing, &error);
         }
         Ok(Arc::new(Self {
             secrets,
@@ -170,14 +220,31 @@ impl Core {
         }))
     }
 
-    fn runs(&self) -> MutexGuard<'_, HashMap<String, ActiveRun>> {
-        self.runs.lock().unwrap_or_else(PoisonError::into_inner)
+    /// Stops the runs of a simulation that this process has going.
+    fn stop_runs(&self, simulation_id: &str) {
+        let runs = locked(&self.runs);
+        for run in runs.values() {
+            if run.simulation_id == simulation_id {
+                run.stop.cancel();
+            }
+        }
     }
 
     /// Marks runs that lost their process, so no list shows them as running forever.
-    fn sweep(&self) -> Result<(), ApiError> {
-        let mine: Vec<String> = self.runs().keys().cloned().collect();
-        self.store.sweep_stale(&mine)
+    fn sweep(&self, wait: Wait) -> Result<(), ApiError> {
+        let mine: Vec<String> = (locked(&self.runs).values())
+            .map(|run| run.simulation_id.clone())
+            .collect();
+        self.store.sweep_stale(&mine, wait)
+    }
+
+    /// The keys by endpoint. A damaged file reads as empty here, so that an endpoint can
+    /// still be repaired or deleted. Anything that needs a key reports the damage.
+    fn known_secrets(&self) -> BTreeMap<String, ProviderSecrets> {
+        self.secrets.all().unwrap_or_else(|error| {
+            self.store.trace.dropped("reading the keys", &error);
+            BTreeMap::new()
+        })
     }
 
     // App
@@ -244,11 +311,8 @@ impl Core {
     pub fn delete_space(&self, id: &str) -> Result<Deleted, ApiError> {
         let inside = self.store.simulations(Some(id))?;
         self.store.delete_space(id)?;
-        let runs = self.runs();
         for simulation in inside {
-            if let Some(run) = runs.get(&simulation.id) {
-                run.stop.cancel();
-            }
+            self.stop_runs(&simulation.id);
         }
         Ok(Deleted { id: id.to_owned() })
     }
@@ -263,11 +327,8 @@ impl Core {
     // Providers
 
     /// Every configured provider, oldest first.
-    ///
-    /// With a damaged keys file the list still works, so a provider can be repaired or
-    /// deleted. Anything that needs a key reports the damage.
     pub fn providers(&self) -> Result<Vec<Provider>, ApiError> {
-        let secrets = self.secrets.all().unwrap_or_default();
+        let secrets = self.known_secrets();
         let providers = self.store.providers()?;
         Ok(providers
             .into_iter()
@@ -278,31 +339,15 @@ impl Core {
     /// One provider.
     pub fn provider(&self, id: &str) -> Result<Provider, ApiError> {
         let provider = self.store.provider(id)?;
-        Ok(public(provider, &self.secrets.all().unwrap_or_default()))
+        Ok(public(provider, &self.known_secrets()))
     }
 
     /// Adds a provider. Needs a name, kind and base URL.
     pub fn create_provider(&self, draft: ProviderDraft) -> Result<Provider, ApiError> {
-        let now = now();
-        let blank = Provider {
-            id: new_id(),
-            name: String::new(),
-            kind: ProviderKind::Openai,
-            base_url: String::new(),
-            default_model: String::new(),
-            models: Vec::new(),
-            headers: BTreeMap::new(),
-            api_key_env: None,
-            key_source: KeySource::None,
-            warning: None,
-            timeout_secs: DEFAULT_TIMEOUT,
-            created_at: now.clone(),
-            updated_at: now,
-        };
-        let mut check = validate::Checker::default();
-        check.require(draft.kind.is_some(), "kind", "Choose the type of endpoint.");
-        check.finish()?;
-        let id = blank.id.clone();
+        let kind = (draft.kind)
+            .ok_or_else(|| ApiError::invalid_field("kind", "Choose the API format."))?;
+        let id = new_id();
+        let blank = Provider::blank(id.clone(), kind, now());
         self.secrets.change(
             &id,
             |secrets| {
@@ -315,26 +360,24 @@ impl Core {
         self.provider(&id)
     }
 
-    /// Changes a provider.
+    /// Changes a provider. Fails when a stored key would go to another host from now on and
+    /// the request does not name that host.
     pub fn update_provider(&self, request: ProviderUpdate) -> Result<Provider, ApiError> {
         let id = request.id;
         // The row is read under the same lock, so two changes at once do not mix.
-        let (_, moved) = self.secrets.change(
+        self.secrets.change(
             &id,
             |before| {
                 let current = self.store.provider(&id)?;
-                let old_url = current.base_url.clone();
-                let (mut provider, after) = apply(current, before.clone(), request.changes)?;
+                let host = request.send_key_to.as_deref();
+                let (mut provider, after) = change(current, before, request.changes, host)?;
                 validate::name(&provider.name, "name", 80)?;
                 provider.updated_at = now();
-                let moved = moved_key(&old_url, &provider.base_url, &before, &after);
-                Ok((after, (provider, moved)))
+                Ok((after, provider))
             },
-            |(provider, _)| self.store.save_provider(provider),
+            |provider| self.store.save_provider(provider),
         )?;
-        let mut provider = self.provider(&id)?;
-        provider.warning = both(moved, provider.warning);
-        Ok(provider)
+        self.provider(&id)
     }
 
     /// Deletes a provider and its saved key.
@@ -347,46 +390,26 @@ impl Core {
         Ok(Deleted { id: id.to_owned() })
     }
 
-    /// Resolves a probe to the provider it describes, and a warning when the draft would
-    /// send a stored key somewhere else.
-    fn probe(
-        &self,
-        probe: &ProviderProbe,
-    ) -> Result<(Provider, ProviderSecrets, Option<String>), ApiError> {
+    /// Resolves a probe to the provider it describes. Fails when the draft would send a
+    /// stored key to another host and the probe does not name that host.
+    fn probe(&self, probe: &ProviderProbe) -> Result<(Provider, ProviderSecrets), ApiError> {
         let mut check = validate::Checker::default();
         let model = probe.model.as_deref().unwrap_or_default();
-        check.limit(model, validate::MODEL, "model", "the model name");
+        check.model(model, "model", USE_KEY_FIELD);
         check.finish()?;
         let (provider, secrets) = match &probe.id {
             Some(id) => (self.store.provider(id)?, self.secrets.get(id)?),
             None => {
                 let draft = probe.draft.as_ref();
                 let kind = draft.and_then(|draft| draft.kind).ok_or_else(|| {
-                    ApiError::invalid_field("draft.kind", "Choose the type of endpoint.")
+                    ApiError::invalid_field("draft.kind", "Choose the API format.")
                 })?;
-                let blank = Provider {
-                    id: String::new(),
-                    name: String::new(),
-                    kind,
-                    base_url: String::new(),
-                    default_model: String::new(),
-                    models: Vec::new(),
-                    headers: BTreeMap::new(),
-                    api_key_env: None,
-                    key_source: KeySource::None,
-                    warning: None,
-                    timeout_secs: DEFAULT_TIMEOUT,
-                    created_at: String::new(),
-                    updated_at: String::new(),
-                };
+                let blank = Provider::blank(String::new(), kind, String::new());
                 (blank, ProviderSecrets::default())
             }
         };
-        let (old_url, before) = (provider.base_url.clone(), secrets.clone());
         let draft = probe.draft.clone().unwrap_or_default();
-        let (provider, after) = apply(provider, secrets, draft)?;
-        let moved = moved_key(&old_url, &provider.base_url, &before, &after);
-        Ok((provider, after, moved))
+        change(provider, secrets, draft, probe.send_key_to.as_deref())
     }
 
     /// A client for a quick question: one attempt and a short wait.
@@ -418,7 +441,7 @@ impl Core {
         request: ProviderProbe,
         gate: Option<Arc<dyn Gate>>,
     ) -> Result<ProviderTestResult, ApiError> {
-        let (provider, secrets, moved) = self.probe(&request)?;
+        let (provider, secrets) = self.probe(&request)?;
         let named = request.model.as_deref().map(str::trim).unwrap_or_default();
         let mut model = [named, provider.default_model.as_str()]
             .into_iter()
@@ -449,14 +472,20 @@ impl Core {
                 .await
         }
         .await;
+        if let Err(error) = &outcome
+            && let Some(detail) = error.detail()
+        {
+            let trace = &self.store.trace;
+            trace.write("testing an endpoint", &error.to_string(), Some(detail));
+        }
+        let warnings = warnings(&provider, &secrets);
         Ok(ProviderTestResult {
             ok: outcome.is_ok(),
             latency_ms: u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX),
             model,
-            warning: both(
-                moved,
-                both(unencrypted(&provider, &secrets), in_the_open(&provider)),
-            ),
+            warning: as_text(&warnings),
+            warnings,
+            error_reason: outcome.as_ref().err().and_then(ProviderError::reason),
             remote_text: outcome.as_ref().err().and_then(ProviderError::remote_text),
             error: outcome.err().map(|error| error.to_string()),
         })
@@ -464,10 +493,17 @@ impl Core {
 
     /// Asks an endpoint which models it offers.
     pub async fn list_models(&self, request: ProviderProbe) -> Result<ModelList, ApiError> {
-        let (provider, secrets, _) = self.probe(&request)?;
+        let (provider, secrets) = self.probe(&request)?;
         let client = Self::quick_client(&provider, &secrets, None)?;
         match client.models().await {
-            Ok(models) => Ok(ModelList { models }),
+            Ok(models) => {
+                let warnings = warnings(&provider, &secrets);
+                Ok(ModelList {
+                    models,
+                    warning: as_text(&warnings),
+                    warnings,
+                })
+            }
             Err(error @ ProviderError::NotFound { .. }) => Err(ApiError {
                 remote_text: error.remote_text(),
                 ..ApiError::new(
@@ -475,7 +511,7 @@ impl Core {
                     "This endpoint does not list its models. Check the base URL, or type the model name.",
                 )
             }),
-            Err(error) => Err(error.into()),
+            Err(error) => (self.store.trace).noted("listing models", Err(error.into())),
         }
     }
 
@@ -483,7 +519,7 @@ impl Core {
 
     /// Simulations of one space or of all, newest first.
     pub fn simulations(&self, space_id: Option<&str>) -> Result<Vec<SimulationSummary>, ApiError> {
-        self.sweep()?;
+        self.sweep(Wait::Never)?;
         if let Some(id) = space_id {
             self.store.space(id)?;
         }
@@ -493,13 +529,13 @@ impl Core {
 
     /// One simulation with its setup.
     pub fn simulation(&self, id: &str) -> Result<Simulation, ApiError> {
-        self.sweep()?;
+        self.sweep(Wait::Never)?;
         self.store.simulation(id)
     }
 
     /// The simulation created with an external key, if there is one.
     pub fn simulation_by_key(&self, external_key: &str) -> Result<Option<Simulation>, ApiError> {
-        self.sweep()?;
+        self.sweep(Wait::Never)?;
         self.store
             .simulation_id_by_key(external_key.trim())?
             .map(|id| self.store.simulation(&id))
@@ -520,41 +556,23 @@ impl Core {
         request: SimulationCreate,
     ) -> Result<SimulationMade, ApiError> {
         let name = validate::name(&request.name, "name", limits::SIMULATION_NAME)?;
-        let key = request.external_key.as_deref().map(str::trim);
-        if let Some(key) = key {
-            let mut check = validate::Checker::default();
-            check.require(
-                !key.is_empty(),
-                "externalKey",
-                "Enter a key, or leave this field out.",
-            );
-            check.require(
-                key.chars().count() <= limits::EXTERNAL_KEY,
-                "externalKey",
-                format!(
-                    "Use at most {} characters for the key.",
-                    limits::EXTERNAL_KEY
-                ),
-            );
-            check.finish()?;
-        }
+        let key = validate::external_key(request.external_key.as_deref())?;
         let mut config = request.config.unwrap_or_default();
         validate::normalize(&mut config);
         validate::config(&config, false)?;
-        let id = new_id();
-        let origin = Origin::of(&config, false);
-        let Some(key) = key else {
-            self.store
-                .insert_simulation(&id, &request.space_id, &name, &config, &origin)?;
-            return Ok(SimulationMade {
-                simulation: self.store.simulation(&id)?,
-                created: true,
-            });
+        let new = NewSimulation {
+            id: &new_id(),
+            space_id: &request.space_id,
+            name: &name,
+            config: &config,
+            origin: &Origin::of(&config, false),
         };
-        let place = (id.as_str(), request.space_id.as_str(), name.as_str());
-        let (id, created) = self
-            .store
-            .insert_keyed_simulation(key, place, &config, &origin)?;
+        self.make(key, &new)
+    }
+
+    /// Adds a draft. With an external key that is taken, finds the simulation that has it.
+    fn make(&self, key: Option<&str>, new: &NewSimulation<'_>) -> Result<SimulationMade, ApiError> {
+        let (id, created) = self.store.insert_draft(key, new)?;
         Ok(SimulationMade {
             simulation: self.simulation(&id)?,
             created,
@@ -565,7 +583,7 @@ impl Core {
     /// goes back to a draft without results when its setup changes. With an expected
     /// revision, nothing is written when somebody else changed it first.
     pub fn update_simulation(&self, request: SimulationUpdate) -> Result<Simulation, ApiError> {
-        self.sweep()?;
+        self.sweep(Wait::Never)?;
         let name = request
             .name
             .map(|name| validate::name(&name, "name", limits::SIMULATION_NAME))
@@ -590,10 +608,31 @@ impl Core {
     /// Copies a setup into a new draft. The copy keeps the statement and the seed, so a
     /// change in one factor is the only difference between the two runs. A statement
     /// written by a model is dropped later, when a value it states changes.
+    ///
+    /// With an external key that is taken, returns the simulation that has it and copies
+    /// nothing.
     pub fn duplicate_simulation(
         &self,
         request: SimulationDuplicate,
     ) -> Result<Simulation, ApiError> {
+        Ok(self.find_or_duplicate_simulation(request)?.simulation)
+    }
+
+    /// Like [`Core::duplicate_simulation`], and says whether the copy is new.
+    pub fn find_or_duplicate_simulation(
+        &self,
+        request: SimulationDuplicate,
+    ) -> Result<SimulationMade, ApiError> {
+        let key = validate::external_key(request.external_key.as_deref())?;
+        // Asked again, the original may have changed or be gone. The copy is what counts.
+        if let Some(key) = key
+            && let Some(simulation) = self.simulation_by_key(key)?
+        {
+            return Ok(SimulationMade {
+                simulation,
+                created: false,
+            });
+        }
         let original = self.simulation(&request.id)?;
         let mut origin = self.store.statement_origin(&request.id)?;
         let mut config = original.config;
@@ -611,18 +650,20 @@ impl Core {
             }
         };
         let space_id = request.space_id.unwrap_or(original.space_id);
-        let id = new_id();
-        self.store
-            .insert_simulation(&id, &space_id, &name, &config, &origin)?;
-        self.store.simulation(&id)
+        let new = NewSimulation {
+            id: &new_id(),
+            space_id: &space_id,
+            name: &name,
+            config: &config,
+            origin: &origin,
+        };
+        self.make(key, &new)
     }
 
     /// Deletes a simulation. Stops it first when it is running.
     pub fn delete_simulation(&self, id: &str) -> Result<Deleted, ApiError> {
         self.store.delete_simulation(id)?;
-        if let Some(run) = self.runs().get(id) {
-            run.stop.cancel();
-        }
+        self.stop_runs(id);
         Ok(Deleted { id: id.to_owned() })
     }
 
@@ -659,6 +700,7 @@ impl Core {
             fields.push(FieldError {
                 field: field.to_owned(),
                 message,
+                reason: None,
             });
         };
         let mut prepared = None;
@@ -711,7 +753,9 @@ impl Core {
     /// revision or its run could take more calls than allowed.
     pub fn start_run(self: &Arc<Self>, request: &RunRequest) -> Result<RunState, ApiError> {
         let id = request.id.as_str();
-        let mut simulation = self.simulation(id)?;
+        // A run that lost its process must not pass for one that is still going.
+        self.sweep(Wait::ForTurn)?;
+        let mut simulation = self.store.simulation(id)?;
         let mut revision = request.expected_revision;
         same_revision(revision, simulation.revision)?;
         let mut tidy = simulation.config.clone();
@@ -748,28 +792,23 @@ impl Core {
         let estimate = engine::estimate(&config, Vec::new());
         let runtime = runtime()?;
 
-        let revision = {
-            let mut runs = self.runs();
-            let revision = self.store.start_run(&RunStart {
-                id,
-                token: &token,
-                config: &simulation.config,
-                seed,
-                revision,
-                calls: (estimate.calls, estimate.max_calls),
-                max_calls: request.max_calls,
-                provider_name: &provider_name,
-                model: &model,
-            })?;
-            runs.insert(
-                id.to_owned(),
-                ActiveRun {
-                    token: token.clone(),
-                    stop: stop.clone(),
-                },
-            );
-            revision
+        // Listed before it is stored, so that a program about to end sees it at any time.
+        let active = ActiveRun {
+            simulation_id: id.to_owned(),
+            stop: stop.clone(),
         };
+        let listed = Listed::new(&self.runs, &token, active);
+        let revision = self.store.start_run(&RunStart {
+            id,
+            token: &token,
+            config: &simulation.config,
+            seed,
+            revision,
+            calls: (estimate.calls, estimate.max_calls),
+            max_calls: request.max_calls,
+            provider_name: &provider_name,
+            model: &model,
+        })?;
         let run = Arc::new(Run {
             store: Arc::clone(&self.store),
             client,
@@ -782,32 +821,22 @@ impl Core {
             stop,
             gate,
         });
-        let runs = Arc::clone(&self.runs);
+        // Read before the run goes on, so that the answer is about the start.
+        let state = self.run_state(id);
         runtime.spawn(async move {
-            Arc::clone(&run).execute().await;
-            let mut runs = runs.lock().unwrap_or_else(PoisonError::into_inner);
-            // The simulation may already be running again.
-            if runs
-                .get(&run.id)
-                .is_some_and(|active| active.token == run.token)
-            {
-                runs.remove(&run.id);
-            }
+            let _listed = listed;
+            run.execute().await;
         });
         // Somebody else may have renamed it since, which the caller has not seen.
-        Ok(RunState {
-            revision,
-            ..self.run_state(id)?
-        })
+        Ok(RunState { revision, ..state? })
     }
 
     /// Asks a run to stop, in this process or another.
     pub fn cancel_simulation(&self, id: &str) -> Result<RunState, ApiError> {
-        self.simulation(id)?;
+        self.sweep(Wait::ForTurn)?;
+        self.store.simulation(id)?;
         self.store.request_cancel(id)?;
-        if let Some(run) = self.runs().get(id) {
-            run.stop.cancel();
-        }
+        self.stop_runs(id);
         self.run_state(id)
     }
 
@@ -904,6 +933,19 @@ impl Core {
         Ok(views::posts(&self.store.run_data(&request.id)?, request))
     }
 
+    /// Posts, filtered by what `find` makes of the people and themes of the run, for a caller
+    /// who knows them by name only. Loads the run once and computes no metrics. The run is the
+    /// one with `id`, whatever the request says. Returns the themes as well, to name them.
+    pub fn read_posts<E: From<ApiError>>(
+        &self,
+        id: &str,
+        find: impl FnOnce(&[Agent], &[Theme]) -> Result<PostsRequest, E>,
+    ) -> Result<(PostList, Vec<Theme>), E> {
+        let data = self.store.run_data(id)?;
+        let request = find(&data.agents, &data.themes)?;
+        Ok((views::posts(&data, &request), data.themes))
+    }
+
     /// One agent with their views over time, posts and connections.
     pub fn agent(&self, id: &str, agent_id: &str) -> Result<AgentDetail, ApiError> {
         views::agent(&self.store.run_data(id)?, agent_id)
@@ -921,6 +963,7 @@ impl Core {
                 ErrorCode::Storage => Ok(vec![FieldError {
                     field: "config.providerId".to_owned(),
                     message: error.message,
+                    reason: error.reason,
                 }]),
                 _ => Err(error),
             })?;
@@ -1044,12 +1087,7 @@ impl Core {
             "audience",
             "the audience",
         );
-        check.limit(
-            &text(&request.model),
-            validate::MODEL,
-            "model",
-            "the model name",
-        );
+        check.model(&text(&request.model), "model", validate::KEEP_KEYS);
         check.finish()?;
         let provider = self.store.provider(&request.provider_id)?;
         let secrets = self.secrets.get(&provider.id)?;
@@ -1075,10 +1113,11 @@ impl Core {
             max_tokens: 2048,
             json: true,
         };
-        json::ask(client.as_ref(), chat, &mut Usage::default(), read_segments)
+        let segments = json::ask(client.as_ref(), chat, &mut Usage::default(), read_segments)
             .await
-            .map(|segments| SuggestedPopulation { segments })
-            .map_err(ApiError::from)
+            .map_err(ApiError::from);
+        let segments = self.store.trace.noted("suggesting segments", segments)?;
+        Ok(SuggestedPopulation { segments })
     }
 }
 
@@ -1157,34 +1196,80 @@ fn is_placeholder(value: &str) -> bool {
         || between("%", "%").is_some_and(is_name)
 }
 
-/// Two warnings as one text.
-fn both(first: Option<String>, second: Option<String>) -> Option<String> {
-    match (first, second) {
-        (Some(first), Some(second)) => Some(format!("{first} {second}")),
-        (first, second) => first.or(second),
-    }
+/// Warnings as one text.
+fn as_text(warnings: &[ProviderWarning]) -> Option<String> {
+    let texts: Vec<&str> = (warnings.iter())
+        .map(|warning| warning.message.as_str())
+        .collect();
+    (!texts.is_empty()).then(|| texts.join(" "))
 }
 
-/// A warning when a key saved for one host goes to another one from now on. Allowed,
-/// because servers do move, but nobody should do it by accident.
-fn moved_key(
-    old_url: &str,
-    new_url: &str,
-    before: &ProviderSecrets,
-    after: &ProviderSecrets,
-) -> Option<String> {
+/// What the user should know about an endpoint that works.
+fn warnings(provider: &Provider, secrets: &ProviderSecrets) -> Vec<ProviderWarning> {
+    let found = [
+        (
+            ProviderWarningReason::Unencrypted,
+            unencrypted(provider, secrets),
+        ),
+        (ProviderWarningReason::LooksLikeKey, in_the_open(provider)),
+    ];
+    (found.into_iter())
+        .filter_map(|(reason, message)| {
+            Some(ProviderWarning {
+                reason,
+                message: message?,
+            })
+        })
+        .collect()
+}
+
+/// Puts a draft on top of a saved provider, like [`apply`]. Refuses to take a key that was
+/// saved for one host to another one, unless `confirmed` names the new host. Servers do move,
+/// but nobody should give a key away by accident.
+fn change(
+    provider: Provider,
+    secrets: ProviderSecrets,
+    draft: ProviderDraft,
+    confirmed: Option<&str>,
+) -> Result<(Provider, ProviderSecrets), ApiError> {
+    let old_url = provider.base_url.clone();
+    // What comes with the draft is meant for the address in it.
+    let new_key = draft.api_key.is_some();
+    let new_headers: Vec<String> = (draft.headers.iter().flatten())
+        .filter(|(_, value)| value.trim() != HIDDEN)
+        .map(|(name, _)| name.trim().to_owned())
+        .collect();
+    let (provider, secrets) = apply(provider, secrets, draft)?;
     let host = |url: &str| {
         let url = reqwest::Url::parse(url).ok()?;
         let port = url.port().map(|port| format!(":{port}"));
         Some(format!("{}{}", url.host_str()?, port.unwrap_or_default()))
     };
-    let (old, new) = (host(old_url)?, host(new_url)?);
-    let kept = (before.api_key.is_some() && before.api_key == after.api_key)
-        || (before.headers.iter()).any(|(name, value)| after.headers.get(name) == Some(value));
-    (old != new && kept).then(|| {
+    let key = secrets.api_key.is_some() && !new_key;
+    let headers = (secrets.headers.keys()).any(|name| !new_headers.contains(name));
+    let (old, new) = (host(&old_url), host(&provider.base_url).unwrap_or_default());
+    let known = old.as_ref() == Some(&new)
+        || confirmed.is_some_and(|host| host.trim().eq_ignore_ascii_case(&new));
+    if known || !(key || headers) {
+        return Ok((provider, secrets));
+    }
+    let old = old.unwrap_or_else(|| "another address".to_owned());
+    let message = if key {
         format!(
-            "The stored key will now be sent to {new}. Enter another key if it belongs to {old}."
+            "The saved key belongs to {old}. Enter the key for {new}, or confirm that the saved one may be sent there."
         )
+    } else {
+        format!(
+            "The saved header values belong to {old}. Enter those for {new}, or confirm that the saved ones may be sent there."
+        )
+    };
+    Err(ApiError {
+        host: Some(new),
+        ..ApiError::invalid(vec![FieldError {
+            field: "baseUrl".to_owned(),
+            message,
+            reason: Some(ErrorReason::StoredKeyNewHost),
+        }])
     })
 }
 
@@ -1261,7 +1346,8 @@ fn key_source(provider: &Provider, secrets: &ProviderSecrets) -> KeySource {
 fn public(mut provider: Provider, secrets: &BTreeMap<String, ProviderSecrets>) -> Provider {
     let secrets = secrets.get(&provider.id).cloned().unwrap_or_default();
     provider.key_source = key_source(&provider, &secrets);
-    provider.warning = both(unencrypted(&provider, &secrets), in_the_open(&provider));
+    provider.warnings = warnings(&provider, &secrets);
+    provider.warning = as_text(&provider.warnings);
     for (name, value) in &mut provider.headers {
         if is_secret_header(name) {
             HIDDEN.clone_into(value);
@@ -1313,10 +1399,11 @@ fn apply(
 ) -> Result<(Provider, ProviderSecrets), ApiError> {
     let mut check = validate::Checker::default();
     // What was typed is never repeated where it may be a key.
-    let surely = |text: &str| keys::find(text) == Some(Look::Known);
+    let is_key = ErrorReason::LooksLikeKey;
     if let Some(name) = draft.name {
         provider.name = name.trim().to_owned();
-        check.require(
+        check.require_or(
+            is_key,
             keys::find(&provider.name).is_none(),
             "name",
             "This looks like a key, not a name. Enter it in the API key field instead.",
@@ -1338,7 +1425,8 @@ fn apply(
         "Enter a full URL, for example https://api.example.com/v1.",
     );
     if let Some(url) = &url {
-        check.require(
+        check.require_or(
+            ErrorReason::PartsInUrl,
             url.username().is_empty()
                 && url.password().is_none()
                 && url.query().is_none()
@@ -1346,7 +1434,8 @@ fn apply(
             "baseUrl",
             "Leave keys and parameters out of the URL. Use the API key field or a header.",
         );
-        check.require(
+        check.require_or(
+            is_key,
             keys::find_in_url(&provider.base_url) != Some(Look::Known),
             "baseUrl",
             "There is a key in this URL. Take it out and enter it in the API key field.",
@@ -1367,30 +1456,10 @@ fn apply(
             "models",
             "Keep at most 2,000 models.",
         );
-        for (index, model) in provider.models.iter().enumerate() {
-            check.limit(
-                model,
-                validate::MODEL,
-                format!("models[{index}]"),
-                "the model name",
-            );
-        }
     }
-    check.limit(
-        &provider.default_model,
-        validate::MODEL,
-        "defaultModel",
-        "the model name",
-    );
-    const MODEL_IS_KEY: &str =
-        "This looks like a key, not a model name. Enter it in the API key field instead.";
-    check.require(
-        !surely(&provider.default_model),
-        "defaultModel",
-        MODEL_IS_KEY,
-    );
+    check.model(&provider.default_model, "defaultModel", USE_KEY_FIELD);
     for (index, model) in provider.models.iter().enumerate() {
-        check.require(!surely(model), format!("models[{index}]"), MODEL_IS_KEY);
+        check.model(model, format!("models[{index}]"), USE_KEY_FIELD);
     }
     // Values from before every header counted as a secret, when they could not move.
     for (name, value) in &mut provider.headers {
@@ -1415,7 +1484,8 @@ fn apply(
                 continue;
             }
             if keys::find(&name).is_some() {
-                check.require(
+                check.require_or(
+                    is_key,
                     false,
                     "headers",
                     "The name of a header looks like a key. Enter the key in the API key field instead, or as the header’s value.",
@@ -1449,8 +1519,9 @@ fn apply(
                 format!("The value of the header “{shown}” has characters that cannot be sent. Enter it again."),
             );
             if !is_secret_header(&name) {
-                check.require(
-                    !surely(value),
+                check.require_or(
+                    is_key,
+                    keys::find(value) != Some(Look::Known),
                     "headers",
                     format!("The value of the header “{shown}” looks like a key, and this header is stored and shown as it is. Enter the key in the API key field instead."),
                 );
@@ -1488,7 +1559,8 @@ fn apply(
         let is_name = !name.starts_with(|c: char| c.is_ascii_digit())
             && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
         if keys::find(name).is_some() {
-            check.require(
+            check.require_or(
+                is_key,
                 false,
                 "apiKeyEnv",
                 "This looks like a key, not the name of a variable. Enter it in the API key field instead.",
@@ -1518,7 +1590,9 @@ fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::ProviderKind;
     use serde_json::json;
+    use std::sync::atomic::Ordering;
 
     #[test]
     fn suggested_shares_always_total_100() {
@@ -1566,6 +1640,39 @@ mod tests {
         ] {
             assert!(!is_placeholder(value), "{value}");
         }
+    }
+
+    #[test]
+    fn posts_are_found_by_name_with_one_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open(dir.path(), CoreOptions::default()).unwrap();
+        let id = core.load_sample().unwrap().simulation_id;
+        let all = core.store.run_data(&id).unwrap();
+        let author = all.posts[0].agent_id.clone();
+        let author = all.agents.iter().find(|agent| agent.id == author).unwrap();
+        let before = core.store.loads.load(Ordering::Relaxed);
+        let (found, themes) = core
+            .read_posts::<ApiError>(&id, |agents, themes| {
+                assert_eq!(themes, all.themes);
+                let agent = agents.iter().find(|agent| agent.name == author.name);
+                Ok(PostsRequest {
+                    agent_id: agent.map(|agent| agent.id.clone()),
+                    ..PostsRequest::default()
+                })
+            })
+            .unwrap();
+        assert_eq!(core.store.loads.load(Ordering::Relaxed), before + 1);
+        assert_eq!(themes, all.themes);
+        assert!(!found.posts.is_empty() && found.posts.len() < all.posts.len());
+        assert!(
+            found
+                .posts
+                .iter()
+                .all(|post| post.agent_name == author.name)
+        );
+        // An error of the caller comes back as it is.
+        let refused = core.read_posts(&id, |_, _| Err(ApiError::not_found("theme")));
+        assert_eq!(refused.unwrap_err(), ApiError::not_found("theme"));
     }
 
     #[test]
