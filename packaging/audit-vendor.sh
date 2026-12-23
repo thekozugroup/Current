@@ -20,7 +20,8 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/audit-vendor.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/src"
 touch "$work/src/lib.rs"
-native_shell=$(sed -n 's/^nsh-core = "\([^"]*\)".*/\1/p' ext/current-native/Cargo.toml)
+# The requirement is written with or without "=" in front; the version alone is wanted.
+native_shell=$(sed -n 's/^nsh-core = "=\{0,1\}\([^"]*\)".*/\1/p' ext/current-native/Cargo.toml)
 {
   printf '[package]\nname = "vendored"\nversion = "0.0.0"\nedition = "2024"\nlicense = "MIT"\npublish = false\n\n'
   printf '[workspace]\n\n[dependencies]\nnsh-core = "=%s"\n' "$native_shell"

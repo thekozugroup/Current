@@ -28,7 +28,7 @@ use crate::{
     },
     statement::{self, Origin},
     trace::Trace,
-    util::{now, off_worker, private_file, quoted_last},
+    util::{now, off_worker, quoted_last},
 };
 
 pub use migrations::NEWER_DATA;
@@ -636,6 +636,7 @@ const BUSY: Duration = Duration::from_secs(10);
 /// log and its copies. The folder may be shared on purpose, so it stays as it is.
 #[cfg(unix)]
 fn make_private(data_dir: &Path, database: &Path) {
+    use crate::util::private_file;
     use std::os::unix::fs::PermissionsExt;
     // Best effort, like for the folder. What SQLite cannot open it reports itself. Its log
     // gets the permissions of the database.
