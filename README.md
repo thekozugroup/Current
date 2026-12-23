@@ -168,7 +168,7 @@ Removing the app leaves your data and keys on the computer. To remove them for g
 | System | Remove the app | Then delete |
 | --- | --- | --- |
 | macOS | Move **Current** from **Applications** to the Trash | `~/Library/Application Support/Current` and `~/Library/Application Support/io.github.thekozugroup.Current` |
-| Windows | Uninstall **Current** in **Settings**, **Apps**, or delete the unzipped folder | `%APPDATA%\Current` and `%APPDATA%\io.github.thekozugroup.Current` |
+| Windows | Uninstall **Current** in **Settings**, **Apps**, or delete the unzipped folder | `%APPDATA%\Current` (the data is in its `data` folder) and `%APPDATA%\io.github.thekozugroup.Current` |
 | Linux, archive | Delete the `Current` folder | `~/.local/share/current` and `~/.local/share/io.github.thekozugroup.Current` |
 | Linux, Flatpak | `flatpak uninstall --user --delete-data io.github.thekozugroup.Current` | Nothing more. The command deletes the data |
 
@@ -191,7 +191,7 @@ A run makes many model calls, and a paid endpoint charges for them. [docs/provid
 ## Run your first simulation
 
 1. Choose **New simulation**, on the first screen or in the sidebar.
-2. Under **What do you want to find out?**, write your question, for example “How will members react if the co-op raises its annual fee from $40 to $55?”. **Background** and factors are optional.
+2. Under **What do you want to find out?**, write your question, for example “How will members react if the co-op raises its annual fee from $40 to $55?” **Background** and factors are optional.
 3. Check **Model**. A simulation starts with 24 people and 6 rounds, which you can change under **People** and **Discussion**.
 4. Read the estimate of model calls at the bottom, then choose **Run**. **Overview** shows the progress, and **Stop** ends the run.
 5. When the run finishes, read the results on **Overview**: start with **Support**, then check **Checks** for anything that limits them. Open **Simulation** and select a person to read what they said.
