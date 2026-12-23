@@ -12,10 +12,10 @@ use reqwest::{
 };
 use serde_json::Value;
 
-use super::{Endpoint, MAX_REMOTE, ProviderError};
+use super::{Endpoint, ProviderError};
 use crate::{
     model::ProviderKind,
-    util::{Rng, clip, one_line},
+    util::{Rng, one_line},
 };
 
 /// Largest reply read, errors and model lists included. A long chat reply is well under 1 MB.
@@ -254,7 +254,7 @@ impl Http {
         }
     }
 
-    /// The endpoint's own error text, shortened and without secrets.
+    /// The endpoint's own error text, without secrets.
     fn remote(&self, parsed: Option<&Value>, bytes: &[u8]) -> String {
         let from_json = parsed.and_then(|value| {
             let error = value.get("error").unwrap_or(value);
@@ -283,9 +283,10 @@ impl Http {
         self.quotable(&text)
     }
 
-    /// Words of the endpoint on one line, without secrets and no longer than a quote.
+    /// Words of the endpoint on one line and without secrets. [`ProviderError::remote_text`]
+    /// cuts them to the length of a quote.
     fn quotable(&self, text: &str) -> String {
-        clip(&self.redact(&one_line(text)), MAX_REMOTE)
+        self.redact(&one_line(text))
     }
 
     /// Treats a refusal, which comes in a normal reply, like the text of an error.

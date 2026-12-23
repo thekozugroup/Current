@@ -156,6 +156,11 @@ mod tests {
         assert!(kept.asks_something_else("Other") && !kept.asks_something_else(" Q "));
         carry_over(&before, &Origin::of(&before, true), &mut after);
         assert!(after.proposition.is_empty());
+        // Other line breaks do not make it another question.
+        let mut after = before.clone();
+        after.question = " Q\n".into();
+        carry_over(&before, &Origin::of(&before, true), &mut after);
+        assert_eq!(after.proposition, "Charge 4.50.");
 
         let origin = Origin::of(&before, false);
         assert_eq!(origin.outdated("Charge 4.50.", &[]).len(), 1);
