@@ -28,7 +28,7 @@ Without a key, Current sends no key header. If you paste a full route such as `.
 
 ## Services
 
-| Service | Type | Base URL | Environment variable often used | Keys or download |
+| Service | API format | Base URL | Environment variable often used | Keys or download |
 | --- | --- | --- | --- | --- |
 | OpenAI | OpenAI-compatible | `https://api.openai.com/v1` | `OPENAI_API_KEY` | [API keys](https://platform.openai.com/api-keys) |
 | Anthropic | Anthropic | `https://api.anthropic.com` | `ANTHROPIC_API_KEY` | [API keys](https://platform.claude.com/settings/keys) |
