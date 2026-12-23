@@ -1878,10 +1878,10 @@ fn race_for_the_limit(one: &mut Client, mut other: Option<&mut Client>, attempts
                 one.together(&calls);
             }
             Some(other) => {
-                let growing = other.post_all(&[grow]);
-                // Reaches the start at another moment each time.
-                thread::sleep(Duration::from_micros(400 * (i as u64 % 12)));
                 let running = one.post_all(&[run]);
+                // Arrives at another moment of the start each time, or after it.
+                thread::sleep(Duration::from_millis(15 * (i as u64 % 10)));
+                let growing = other.post_all(&[grow]);
                 other.results(&growing);
                 one.results(&running);
             }
@@ -1897,7 +1897,9 @@ fn race_for_the_limit(one: &mut Client, mut other: Option<&mut Client>, attempts
         }
         one.ok("delete_simulation", json!({"id": id}));
     }
-    assert_eq!(started + refused, attempts);
+    // Both happened, or nothing was tested.
+    assert!(refused > 0, "always started");
+    assert!(started > 0 || other.is_none(), "never started");
 }
 
 #[tokio::test(flavor = "multi_thread")]
