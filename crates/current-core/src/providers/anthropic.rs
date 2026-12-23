@@ -62,7 +62,7 @@ impl ModelClient for AnthropicClient {
                     body
                 })
                 .await?;
-            parse_reply(&reply)
+            parse_reply(&reply).map_err(|error| self.0.cleaned(error))
         })
     }
 
@@ -84,7 +84,7 @@ fn parse_reply(reply: &Value) -> Result<ChatReply, ProviderError> {
             .as_str()
             .unwrap_or_default();
         return Err(ProviderError::Refused {
-            remote: crate::util::one_line(detail),
+            remote: detail.to_owned(),
         });
     }
     let Some(blocks) = reply["content"].as_array() else {

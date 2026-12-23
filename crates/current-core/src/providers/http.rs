@@ -280,7 +280,22 @@ impl Http {
                 body.into_owned()
             }
         });
-        clip(&self.redact(&one_line(&text)), MAX_REMOTE)
+        self.quotable(&text)
+    }
+
+    /// Words of the endpoint on one line, without secrets and no longer than a quote.
+    fn quotable(&self, text: &str) -> String {
+        clip(&self.redact(&one_line(text)), MAX_REMOTE)
+    }
+
+    /// Treats a refusal, which comes in a normal reply, like the text of an error.
+    pub(super) fn cleaned(&self, error: ProviderError) -> ProviderError {
+        match error {
+            ProviderError::Refused { remote } => ProviderError::Refused {
+                remote: self.quotable(&remote),
+            },
+            other => other,
+        }
     }
 
     fn redact(&self, text: &str) -> String {

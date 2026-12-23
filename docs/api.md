@@ -59,7 +59,8 @@ maps each route name to `{ request, response }`.
 {
   "code": "invalid",
   "message": "Choose between 0 and 20 rounds.",
-  "fields": [{ "field": "config.rounds", "message": "Choose between 0 and 20 rounds." }]
+  "fields": [{ "field": "config.rounds", "message": "Choose between 0 and 20 rounds." }],
+  "remoteText": null
 }
 ```
 
@@ -67,18 +68,30 @@ maps each route name to `{ request, response }`.
 |---|---|
 | `invalid` | The request has a problem. `fields` names each one, for example `config.outcomes[0].options` |
 | `not_found` | The record or route does not exist |
-| `conflict` | Not possible in the current state, such as starting a run twice |
+| `conflict` | Not possible in the current state, such as starting a run twice, or the simulation changed since you read it |
 | `provider` | The model endpoint failed or refused |
+| `over_limit` | The run could take more model calls than `maxCalls` allows. Nothing was started |
+| `busy` | Another program has held the data folder for more than 10 seconds. Try again |
 | `storage` | The data folder could not be read or written |
 | `internal` | A bug in Current |
 
 `message` is written for people and safe to show. It never contains an API key.
 
+**What the endpoint said** is in `remoteText`, up to 300 characters, or null when it said
+nothing. `message` holds only Current's own words and is complete without it. Whoever runs
+an endpoint decides what is in `remoteText`, so show it as a quote, and do not hand it to a
+model as an instruction. The same field stands next to `error` in a connection test, a
+simulation and its progress, and next to `message` in an entry of `reliability.issues`.
+
 ## Things worth knowing
 
 **Drafts and runs.** `simulations/create` and `simulations/update` accept an unfinished
 setup and only reject values that are out of range. `simulations/run` checks that it is
-complete. A completed simulation keeps its setup: use `simulations/duplicate` to change
+complete. `simulations/estimate` tells beforehand: `problems` lists by field everything
+`simulations/run` would refuse, and `ready` is true when there is nothing. It takes a setup
+(`config`), the `id` of a saved simulation, or both when a saved one has unsaved changes.
+No endpoint is asked, so a wrong key only shows when the run starts. In Rust,
+`Core::check_setup` returns the same list. A completed simulation keeps its setup: use `simulations/duplicate` to change
 something and run again. The copy keeps the statement and the seed, so
 `simulations/compare` shows the effect of what you changed.
 
@@ -86,24 +99,60 @@ something and run again. The copy keeps the statement and the seed, so
 that run collected and makes it a draft again, because old answers do not belong to a new
 question. A new name or another space changes nothing else.
 
+**Changes at the same time.** The app and the MCP server can open the same simulation.
+`revision` goes up with every change to its name or setup, and by one more when a run fills
+in the seed. Send the revision you read as `expectedRevision` with `simulations/update` or
+`simulations/run`. If the simulation changed since, the reply is `conflict` and nothing is
+written or started: load it again and repeat your change. Without `expectedRevision` the
+last change wins. A run never starts on a setup other than the one that was checked: when
+somebody saves another one in that moment, `simulations/run` answers `conflict`.
+
+**Limiting a run.** `calls` in an estimate is the plan: one call for each step.
+`secondQuestionCalls` is the most that asking unclear answers again can add, one for each
+person in each poll, one for each person online in a round and one for the brief.
+`maxCalls` is a true upper bound, whatever the model replies: every step asked twice, all
+personas written twice and everyone online posting in every round. Send a limit as
+`maxCalls` with `simulations/run`, and the run starts only if the estimate's `maxCalls` for
+the setup that would run is not above it. Otherwise the reply is `over_limit`, with both
+numbers. A limit equal to `calls` is therefore always too low. Requests that the endpoint
+refuses or never answers are not calls and are not counted. They are retried up to three
+times.
+
 **Creating once.** Send an `externalKey` of up to 128 characters with
 `simulations/create` when a request may be repeated. If a simulation with that key exists,
 it is returned as it is and nothing is created. The key is unique in the data folder, and
-deleting the simulation frees it. In Rust, `Core::simulation_by_key` looks one up.
+deleting the simulation frees it. In Rust, `Core::simulation_by_key` looks one up,
+`Core::find_or_create_simulation` also says whether the simulation is new, and
+`Core::find_or_create_space` does the same for a space with an exact name. Space names are
+not unique: when several spaces have that name, it fails with `conflict`.
 
 **The statement.** When `proposition` is empty, the model writes the statement people are
 asked about. It is told not to name factor values, so that the same statement fits a copy
 with other values. If a value did get in and you change that factor, the statement is
-cleared and written again at the next run. A statement you wrote stays when a factor
-changes, and `simulations/estimate` warns when it mentions the old value. Send `id` along
-with the setup to get that warning before saving. A new question clears either kind,
-unless you send a new statement with it.
+cleared and written again at the next run. A new question clears it as well. A statement you
+wrote is never cleared. `simulations/estimate` warns when it was written for another
+question or mentions the old value of a factor. Send `id` along with the setup to get that
+warning before saving.
 
 **Unknown fields and limits.** A field the API does not know is refused, and `fields` names
-it. Texts have limits too, for routes and typed methods alike: 120 characters for a factor
-name, 500 for its value, 1,000 for its note, 80 for a segment name, 1,000 for its
-description, 1,000 for an outcome question, 200 for an option, 100 for a scale label,
-2,000 for an event and 200 for a model name.
+it. Texts have limits too, in characters and for routes and typed methods alike:
+
+| Text | Limit |
+|---|---|
+| Name of a space / its description | 80 / 2,000 |
+| Name of a simulation / `externalKey` | 120 / 128 |
+| Question | 2,000 |
+| Statement | 240 |
+| Background | 200,000, of which the first 12,000 are used |
+| Factor: name / value / note | 120 / 500 / 1,000 |
+| Segment: name / description | 80 / 1,000 |
+| Outcome: question / option / scale label | 1,000 / 200 / 100 |
+| Event | 2,000 |
+| `population/suggest`: `question` / `context` / `audience` | 2,000 / 200,000 / 1,000 |
+| Name of a model, anywhere | 200, and 2,000 names in the list of a provider |
+| Provider: name / base URL | 80 / 2,000 |
+| Header: name / value | 100 / 8,000, and 32 headers |
+| `apiKey` / `apiKeyEnv` | 8,000 / 64 |
 
 **Following a run.** Poll `simulations/progress` about once a second. `status` goes from
 `running` to `completed`, `failed` or `cancelled`. `simulations/results`,
@@ -114,18 +163,34 @@ so far. `simulations/results` is `null` until the first answers are in.
 `failed` and `error` says how many did. The results stay readable: `finalSource` is
 `lastRound`, support and mood come from the last round of discussion, and outcomes, which
 only the poll measures, have `null` for `latest`, `mean` and `median`. A run with 0 rounds
-has no final poll and ends with its first answers.
+has no final poll and ends with its first answers, which need half of the people as well:
+otherwise it is `failed`, and `finalSource` is `baseline`.
 
-**Unclear answers.** Current does not guess. When an answer fits none of the allowed values
-or more than one, that person is asked once more. What is still unclear counts as missing
-and shows up in `reliability.unclearAnswers`. `reliability.copiedExamples` counts replies
-that only repeat the format example. With many of those, a `copiedExample` warning says
-not to use the result.
+**Failures.** `reliability.failedCallRate` is the share of steps that failed after every
+retry, out of `usage.steps`. A step is one answer of one person, one batch of personas and
+so on, however many calls it took. `reliability.failedPollRate` is the share of people whose
+answer failed in the poll that gives the result, so a poll in which nothing worked reads as
+1 even when the rest of the run was fine.
+
+**No data.** A mean without values is `null`, never 0: `sentiment`, `meanSentiment`,
+`meanStance`, `lean`, `meanConfidence`, and with it `label` and `sentimentLabel`.
+
+**Unclear answers.** An answer is read when it is a copy of one of the allowed values, or a
+copy with nothing around it but words from short English lists, such as "I would say".
+Capitals, punctuation and the way accents are typed do not matter. For a choice between a
+yes and a no, a few other words for them count too. Everything else, such as a sentence
+that explains a choice, is unclear, and that person is asked once more for just the parts
+that are open. What is still unclear counts as missing and shows up in
+`reliability.unclearAnswers`. See [What Current measures](metrics.md#how-answers-are-read).
+`reliability.copiedExamples` counts replies that only repeat the format example. With many
+of those, a `copiedExample` warning says not to use the result.
 
 **Comparing.** `simulations/compare` lists every part of the setup that differs, the
 statement included. `seeds` is separate because two runs normally have different ones.
 `clear` means that the 95% interval of a difference (Newcombe's hybrid score interval)
-leaves out 0.
+leaves out 0. `note` says how to read the result. When a side is not a final poll, it names
+where the numbers of each side come from, and it calls a difference variation between runs
+only for the final polls of two completed runs with the same setup.
 
 **Drawing the graph.** `layout` in `simulations/graph` has a position for every agent, from
 0 to 1 in both directions, and their number of followers. People of one segment are
@@ -141,21 +206,29 @@ a short while.
 environment variable in `apiKeyEnv`. A saved key wins over the variable. Keys are kept in
 `secrets.json` in the data folder, readable only by you on macOS and Linux, and no route
 returns them. `keySource` tells where a key comes from. A variable that holds an unexpanded
-placeholder such as `${OPENAI_API_KEY}` counts as unset.
+placeholder such as `${OPENAI_API_KEY}` counts as unset. `apiKeyEnv` has to be a name:
+letters, digits and underscores, not starting with a digit. A text that looks like a key is
+refused there, is not repeated in the error and is not saved. Saving, changing or deleting a
+provider waits up to 10 seconds for another program that is doing the same, then fails with
+`busy`.
 
 **Extra headers.** Every header value is treated like a key: it is kept in `secrets.json`,
 reads `[hidden]`, and sending `[hidden]` back keeps the stored value. Only the values of
 `anthropic-beta`, `anthropic-version`, `http-referer`, `openai-organization`,
-`openai-project`, `user-agent` and `x-title` are shown.
+`openai-project`, `user-agent` and `x-title` are shown. Two headers that differ only in
+capitals are refused.
 
 **Where a key goes.** Redirects are not followed, so a key only reaches the address you
 entered. The error names the address the endpoint pointed to. Plain `http://` is allowed
 for model servers on a local network, and `warning` in a provider and in a test result says
-when a key is sent to another machine unencrypted. A reply larger than 4 MB is refused.
+when a key is sent to another machine unencrypted. A new base URL keeps the stored key. When
+it names another host, the reply to that change, or to a test of the draft, says in
+`warning` that the stored key goes there from now on. A reply larger than 4 MB is refused.
 
 **Connection tests.** `providers/test` and `providers/models` take a saved provider
 (`id`), unsaved form values (`draft`), or both, in which case the draft goes on top. A
-failed test is a normal reply with `ok: false` and the reason in `error`.
+failed test is a normal reply with `ok: false`, the reason in `error` and the endpoint's own
+words in `remoteText`.
 
 **Shares.** Every share comes as `{ count, total, share, low, high }`. `share` runs from
 0 to 1, `low` and `high` are a 95% Wilson interval. The interval covers sample size only.

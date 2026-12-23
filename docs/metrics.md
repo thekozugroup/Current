@@ -2,8 +2,19 @@
 
 A simulation in Current produces three kinds of data: what each agent said, how each
 agent rated the scenario at fixed points, and how agents reacted to each other. Every
-number on the Overview is computed from that data in Rust. The model writes only two
-things: the names of the themes and the written report.
+number on the Overview is computed from that data in Rust.
+
+The model writes everything that is said, and some of what the numbers are built on:
+
+- the people: names, occupations and short biographies, around traits drawn from the seed;
+- the brief that everyone reads, and the statement they are asked about unless you wrote it;
+- every answer, post and reason;
+- the themes, and which theme each post belongs to;
+- the groups for answers to open questions, and which group each answer belongs to;
+- the written report.
+
+It never writes a number. The shares of themes and groups do depend on how it sorted the
+posts and answers.
 
 This page defines each metric, gives its formula and says why it is there.
 
@@ -26,6 +37,7 @@ applied:
 | Case | Final numbers come from |
 |---|---|
 | A simulation with 0 rounds | The baseline. There is no discussion and no final poll, so change from baseline and minds changed are not reported. Open outcomes are asked at the baseline |
+| A simulation with 0 rounds in which fewer than half the agents answered | The baseline of those who did. The run is marked as failed |
 | A run in which fewer than half the agents answered the final poll | Each agent's last known view from the discussion. The run is marked as failed, and outcomes that are only measured in the final poll have no result |
 
 Stance runs from −1 (strongly oppose) to +1 (strongly support). Agents answer with
@@ -37,6 +49,35 @@ used throughout:
 | Support | above +0.2 |
 | Neutral | −0.2 to +0.2 |
 | Oppose | below −0.2 |
+
+## How answers are read
+
+Agents answer in words, and Current reads them with fixed rules, not with a model. An
+answer counts in two cases:
+
+1. It is a copy of one of the allowed values. Capitals, quotes, punctuation and the way an
+   accented letter is typed do not matter. Signs do: "+10%" is not "10%".
+2. It is such a copy with nothing around it but words from a short English list. Before a
+   choice these are the words of phrases such as "I would say", "I think", "my final answer
+   is" and "I would probably go with". After it they are words such as "probably",
+   "definitely" and "is my answer".
+
+When the options are one yes and one no, "yeah", "yep", "yup", "nope", "nah" and a few whole
+phrases such as "no way" or "I would not" count as well. For a scale, the answer has to be
+one number within the range.
+
+Everything else is unclear: a sentence with a reason in it, two options at once, a shortened
+option, or any "not" that is not part of the option. A wrong reading would be worse than
+none, because a sentence can name an option to turn it down. In other languages only exact
+copies are read, because the lists are English.
+
+Someone whose answer is unclear or incomplete is asked once more, only for the parts that
+are open. What was clear stays as it was. What is unclear after that is recorded as missing,
+left out of the numbers and counted under reliability. A mean without any answers is shown
+as no data, not as 0.
+
+Expect these second questions with models that like to explain themselves. An estimate says
+how many calls they can add.
 
 ## The metrics
 
@@ -76,6 +117,10 @@ comparison view reports the difference in support and in each shared choice opti
 `Δ = p_B − p_A`, with a 95% interval, and lists every part of the setup that differs.
 Seeds are listed separately, because two runs are expected to have different ones.
 
+When a side is not a final poll, the comparison says what its numbers are: the last round
+of discussion or the first answers. Only the final polls of two completed runs with the same
+setup show how much results vary from run to run.
+
 The interval is Newcombe's hybrid score interval, built from the Wilson intervals
 `(l_A, u_A)` and `(l_B, u_B)` of the two shares:
 
@@ -93,12 +138,14 @@ sizes a simulation uses, which is why it is not used here.
 Each result carries a reliability section:
 
 - coverage, which is the number of agents behind the final numbers divided by the number
-  you asked for, and the share of model calls that failed;
+  you asked for;
+- the share of steps that failed after every retry. A step is one answer of one agent, one
+  batch of personas and so on, however many calls it took. The poll that gives the result
+  has a rate of its own, so a failed poll does not disappear among the steps that worked;
 - mean confidence reported by agents;
 - stance changes that agents gave no reason for, which Current discards and counts;
-- answers Current could not read with certainty. It matches a model's answer to the
-  listed options exactly, asks once more when the answer is unclear, and otherwise
-  records it as missing instead of guessing;
+- answers that stayed unclear after asking twice, see
+  [How answers are read](#how-answers-are-read);
 - answers that equal the format example shown in the prompt, which means the model
   copied the example instead of answering. A high share makes the result unusable and
   is flagged;
@@ -106,7 +153,7 @@ Each result carries a reliability section:
   under 0.15), 95% or more of agents picking the same option, or more than 20% of posts
   being near copies of earlier posts;
 - a warning when minds changed is no larger than answer noise, when coverage is low,
-  when many model calls failed, or when the themes or the written report could not be
+  when many steps failed, or when the themes or the written report could not be
   produced.
 
 ## Limits

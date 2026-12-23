@@ -60,7 +60,7 @@ impl ModelClient for OpenAiClient {
                     body
                 })
                 .await?;
-            parse_reply(&reply)
+            parse_reply(&reply).map_err(|error| self.0.cleaned(error))
         })
     }
 
@@ -98,7 +98,7 @@ fn parse_reply(reply: &Value) -> Result<ChatReply, ProviderError> {
     let message = &choice["message"];
     if let Some(refusal) = message["refusal"].as_str().filter(|text| !text.is_empty()) {
         return Err(ProviderError::Refused {
-            remote: crate::util::one_line(refusal),
+            remote: refusal.to_owned(),
         });
     }
     if message.is_null() && choice["text"].is_null() {

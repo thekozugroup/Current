@@ -76,15 +76,21 @@ Pick **Custom endpoint** and enter the URL that comes before `/chat/completions`
 
 Instead of saving a key, you can give the name of an environment variable, such as `OPENAI_API_KEY`. Current reads it when it makes a request. A saved key takes priority over the variable.
 
+The field takes a name, not the key: letters, digits and underscores, not starting with a digit, up to 64 characters. If the text looks like a key, Current refuses it, does not repeat it in the message and does not save it. Enter the key in the API key field instead.
+
 The variable must be set for the process that runs the simulation. Apps started from a desktop launcher often do not see variables set in your shell profile. For the MCP server, set the variable in your MCP client's configuration.
 
 ## Where keys are stored
 
-API keys are saved in `secrets.json` in the data folder. They never go into the database, logs, error messages or API responses. On macOS and Linux only your user account can read the file (mode 0600). The file is not encrypted, so anything that can read your files can read the keys.
+API keys are saved in `secrets.json` in the data folder. They never go into the database, logs, error messages or API responses, and a key pasted into the field for a variable name is refused for the same reason. On macOS and Linux only your user account can read the file (mode 0600). The file is not encrypted, so anything that can read your files can read the keys.
 
 Custom header values are treated the same way: they are saved in `secrets.json` and shown as `[hidden]`. The exceptions are a few headers that carry no credential and are useful to see, such as `anthropic-version`, `HTTP-Referer` and `X-Title`; their values are stored in the database and shown as written.
 
-Current does not follow redirects, so a key is only ever sent to the host in the base URL. If an endpoint answers with a redirect, the error names the address it pointed to so you can correct the base URL. When a key would be sent over plain `http://` to a host other than your own computer, Current warns that it is sent unencrypted.
+Current does not follow redirects, so a key is only ever sent to the host in the base URL. If an endpoint answers with a redirect, the error names the address it pointed to so you can correct the base URL. When a key would be sent over plain `http://` to a host other than your own computer, Current warns that it is sent unencrypted. `localhost`, addresses such as `127.0.0.1`, `[::1]` and `0.0.0.0` count as your own computer.
+
+When you change the base URL, the saved key and header values stay. If the new URL names another host, Current says once that the stored key will now be sent there. Enter another key if the old one belongs to the old address.
+
+Saving a key takes the lock file `current.lock` in the data folder for a moment, so the app and the MCP server do not undo each other's changes. If another program holds it for more than 10 seconds, Current reports that and changes nothing.
 
 The database, `current.db`, is in the same folder:
 
@@ -109,6 +115,8 @@ Each attempt has a limit of 120 seconds by default, adjustable from 5 to 1,800 s
 
 ## When the test fails
 
+Current says what went wrong in its own words and shows what the endpoint said apart from them, as a quote of up to 300 characters.
+
 | Message says | What to check |
 | --- | --- |
 | Rejected the API key | The key, and that it belongs to this service |
@@ -116,4 +124,4 @@ Each attempt has a limit of 120 seconds by default, adjustable from 5 to 1,800 s
 | Could not reach the endpoint | That the server is running and the address is right |
 | Did not reply in time | Raise the timeout or pick a faster model |
 | Limiting requests | Lower **Concurrency** under Advanced, or try later |
-| No credit left | Add credit with the provider |
+| No credit left | Add credit to the account behind the key |

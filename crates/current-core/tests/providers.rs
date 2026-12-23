@@ -672,3 +672,32 @@ async fn words_of_the_endpoint_stand_apart() {
     let words = tested["remoteText"].as_str().unwrap().chars().count();
     assert!((250..=300).contains(&words), "{words}");
 }
+
+/// A refusal comes in a normal reply, but its words are the endpoint's all the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refusal_is_quoted_like_an_error() {
+    let words = format!("{KEY} {}", "word ".repeat(300));
+    for (kind, path, body) in [
+        (
+            "openai",
+            "/v1",
+            json!({"choices": [{"message": {"refusal": words}, "finish_reason": "stop"}]}),
+        ),
+        (
+            "anthropic",
+            "",
+            json!({"content": [], "stop_reason": "refusal", "stop_details": {"explanation": words}}),
+        ),
+    ] {
+        let endpoint = server(ResponseTemplate::new(200).set_body_json(body)).await;
+        let (_dir, core) = core();
+        let draft = json!({"kind": kind, "baseUrl": format!("{}{path}", endpoint.uri()), "apiKey": KEY, "defaultModel": "m"});
+        let tested = send(&core, "providers/test", json!({"draft": draft}))
+            .await
+            .unwrap();
+        assert_eq!(tested["error"], "The model declined to answer.");
+        let quoted = tested["remoteText"].as_str().unwrap();
+        assert!(quoted.starts_with("[hidden] word"), "{quoted}");
+        assert!(quoted.chars().count() <= 300, "{quoted}");
+    }
+}
