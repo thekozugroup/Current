@@ -655,3 +655,54 @@ async fn posts_cannot_speak_for_others_or_for_current() {
     }
     assert!(feeds > 6);
 }
+
+/// Each step of a run that can fail on its own says what happened in Current's words and
+/// keeps the endpoint's next to them.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_issue_keeps_the_words_of_the_endpoint_apart() {
+    let batch = std::sync::Mutex::new(None::<String>);
+    let turns = AtomicUsize::new(0);
+    let lab = Lab::scripted(move |ask, reply| {
+        let refused = if ask.system.contains("descriptions of ordinary people") {
+            // The first batch fails both times.
+            *batch.lock().unwrap().get_or_insert(ask.user.to_owned()) == ask.user
+        } else if private(ask) || ask.user.contains("Do the one thing") {
+            turns.fetch_add(1, Ordering::SeqCst).is_multiple_of(5)
+        } else {
+            true
+        };
+        if refused {
+            // After a 400 the same request is sent again without its optional settings.
+            json!({"status": 418})
+        } else {
+            reply
+        }
+    })
+    .await;
+    let mut config = lab.config();
+    config["proposition"] = json!("The cafe should raise its prices.");
+    let (_, state, results) = lab.run(config).await;
+    assert_eq!(state["status"], "completed", "{state}");
+    let issues = results["reliability"]["issues"].as_array().unwrap();
+    for phase in [
+        "preparing",
+        "population",
+        "baseline",
+        "stability",
+        "rounds",
+        "final",
+        "themes",
+        "report",
+    ] {
+        let mut found = issues
+            .iter()
+            .filter(|issue| issue["phase"] == phase)
+            .peekable();
+        assert!(found.peek().is_some(), "{phase}: {issues:?}");
+        for issue in found {
+            let own = issue["message"].as_str().unwrap();
+            assert!(!own.contains("Scripted") && own.ends_with('.'), "{own}");
+            assert_eq!(issue["remoteText"], "Scripted failure", "{issue}");
+        }
+    }
+}

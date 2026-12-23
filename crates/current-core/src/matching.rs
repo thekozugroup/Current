@@ -163,13 +163,12 @@ fn is_currency(c: char) -> bool {
     matches!(c, '$' | '¢' | '£' | '¤' | '¥' | '\u{20A0}'..='\u{20CF}')
 }
 
+/// Signs that change what a value says. Dashes depend on their place, see [`tokens`].
 fn is_sign(c: char) -> bool {
     is_currency(c)
         || matches!(
             c,
-            '+' | '-'
-                | '−'
-                | '%'
+            '+' | '%'
                 | '‰'
                 | '#'
                 | '/'

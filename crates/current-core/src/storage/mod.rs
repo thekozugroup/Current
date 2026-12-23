@@ -747,6 +747,83 @@ mod tests {
     }
 
     #[test]
+    fn a_database_in_use_is_busy_and_not_broken() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        store
+            .lock()
+            .busy_timeout(std::time::Duration::ZERO)
+            .unwrap();
+        let other = Connection::open(dir.path().join("current.db")).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let error = store.insert_space("s", "Space", "").unwrap_err();
+        assert_eq!(error.code, ErrorCode::Busy, "{error}");
+        other.execute_batch("ROLLBACK").unwrap();
+        store.insert_space("s", "Space", "").unwrap();
+    }
+
+    #[test]
+    fn a_new_start_and_a_new_setup_forget_the_old_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        store.insert_space("s", "Space", "").unwrap();
+        let config = SimulationConfig {
+            seed: Some(7),
+            ..SimulationConfig::default()
+        };
+        store
+            .insert_simulation("a", "s", "One", &config, &Origin::default())
+            .unwrap();
+        let start = || {
+            store
+                .start_run(&RunStart {
+                    id: "a",
+                    token: "t",
+                    config: &config,
+                    seed: 7,
+                    revision: None,
+                    calls: (1, 1),
+                    max_calls: None,
+                    provider_name: "P",
+                    model: "m",
+                })
+                .unwrap();
+        };
+        let error = || {
+            let now = store.simulation("a").unwrap();
+            (now.error, now.remote_text)
+        };
+        let fail = || {
+            let failure = crate::error::Failure {
+                message: "It failed.".into(),
+                remote: Some("No".into()),
+            };
+            let (progress, usage) = (Progress::default(), Usage::default());
+            Writer {
+                store: &store,
+                id: "a",
+                token: "t",
+            }
+            .finish(SimulationStatus::Failed, Some(&failure), &progress, &usage)
+            .unwrap();
+            assert_eq!(error(), (Some("It failed.".into()), Some("No".into())));
+        };
+        start();
+        fail();
+        start();
+        assert_eq!(error(), (None, None));
+        fail();
+        let newer = SimulationConfig {
+            question: "New?".into(),
+            ..config.clone()
+        };
+        store
+            .update_simulation("a", None, None, Some(newer), None)
+            .unwrap();
+        assert_eq!(error(), (None, None));
+    }
+
+    #[test]
     fn a_run_starts_only_on_the_setup_that_was_checked() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
