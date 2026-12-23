@@ -152,6 +152,7 @@ mod tests {
             "sk_internationalization_key",
             "AKIA_KEY",
             "AKIA_PRODUCTION_2",
+            "AKIAKEYS",
             "fw_api_key",
             "pk_live_key",
             "r8_token",

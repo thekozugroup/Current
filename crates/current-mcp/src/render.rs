@@ -636,3 +636,25 @@ pub(crate) fn full_text(results: &Results) -> String {
     ));
     text
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_answers_are_said_and_not_shown_as_a_share() {
+        let none = Share::default();
+        assert_eq!(known(&none), "no answers");
+        assert_eq!(counted(&share(&none)), "no clear answers");
+        let people = core::Responses {
+            asked: 24,
+            clear: 13,
+            unclear: 9,
+            no_reply: 2,
+        };
+        assert_eq!(
+            behind(&responses(&people)),
+            "24 asked, 13 clear, 9 unclear, 2 without a reply"
+        );
+    }
+}
