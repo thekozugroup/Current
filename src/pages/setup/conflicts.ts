@@ -1,7 +1,7 @@
 import { cleanup, signal } from "nsh";
 import { normalizeError, request } from "../../api/client";
 import type { Simulation, SimulationConfig } from "../../api/types";
-import type { Draft } from "./draft";
+import { type Draft, holdsResults } from "./draft";
 import { sameSetup } from "./form";
 
 /** What to do about a change someone else saved: save the form over it, show it instead, or neither. */
@@ -22,15 +22,16 @@ export interface Conflict {
 export type WayOn = "again" | "over" | "copy" | null;
 
 type Version = Pick<Simulation, "name" | "status" | "startedAt" | "config">;
+type Theirs = Version & Pick<Simulation, "headline" | "usage">;
 
 /** What happened to `known` elsewhere, or `null` when nothing the form shows changed. `sent` is what is to be saved. */
-export function conflictBetween(known: Version, theirs: Version, sent: SimulationConfig): Conflict | null {
+export function conflictBetween(known: Version, theirs: Theirs, sent: SimulationConfig): Conflict | null {
   // Each start of a run raises the revision too.
   const ran = theirs.status !== "draft" && (theirs.status !== known.status || theirs.startedAt !== known.startedAt);
   const same = theirs.name === known.name && sameSetup(theirs.config, known.config);
   if (same && !ran) return null;
   if (theirs.status === "completed" || theirs.status === "running") return { change: "fixed", deletes: false };
-  const deletes = theirs.status !== "draft" && (ran || !sameSetup(sent, theirs.config));
+  const deletes = holdsResults(theirs) && (ran || !sameSetup(sent, theirs.config));
   return { change: ran ? "ran" : "edited", deletes };
 }
 

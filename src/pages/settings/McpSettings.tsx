@@ -43,14 +43,9 @@ export function McpSettings() {
               text={clientConfig(server())}
               note="If the file already has “mcpServers”, add only the “current” part inside it, after a comma."
             />
-            <Snippet
-              title="Another agent"
-              help="Add a local server with the transport stdio and this command."
-              text={server().command}
-            />
-            <If when={server().args}>
-              {(args) => <Snippet title="Arguments" help="For the command above, one per line." text={args().join("\n")} />}
-            </If>
+            <Text class="text-sm leading-5 text-muted-foreground">
+              Any other agent: add a local (stdio) server with the {server().args ? "command and args" : "command"} above.
+            </Text>
           </>
         )}
       </If>

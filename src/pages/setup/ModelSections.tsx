@@ -3,7 +3,8 @@ import { Plus } from "nsh-icon-lucide";
 import { LIMITS } from "../../api/limits";
 import { addEndpoint, providers, providersError, providersState, refreshProviders } from "../../state/providers";
 import { Button, Checkbox, Disclosure, Notice, NumberField, RemoteText, Select, SuggestField } from "../../ui";
-import { ENDPOINT_IN_SHORT } from "../settings/endpoints";
+import { ENDPOINT_IN_SHORT, untestedHint } from "../settings/endpoints";
+import { Spoken } from "../settings/parts";
 import { Anchor, Section } from "./parts";
 import type { Uses } from "./setup";
 
@@ -15,7 +16,16 @@ export function ModelSection(props: { setup: Uses<"draft" | "edits" | "problems"
   const add = () => addEndpoint((provider) => setup.models.chooseProvider(provider.id));
   const deleted = () => setup.draft.form().providerId !== null && setup.draft.provider() === null;
   const unconnected = () => providersState() === "ready" && providers().length === 0;
+  const untested = () => {
+    const provider = setup.draft.provider();
+    return provider ? untestedHint(provider) : undefined;
+  };
   const defaultModel = () => setup.draft.provider()?.defaultModel ?? "";
+  /** What to do while neither the endpoint nor the person has chosen a model. */
+  const unchosen = () => {
+    if (setup.draft.form().model.trim() || defaultModel()) return undefined;
+    return setup.draft.provider()?.models.length ? "This endpoint has no default model. Choose one." : "Fetch its models, then choose one.";
+  };
   return (
     <Section title="Model" help={unconnected() ? ENDPOINT_IN_SHORT : "The AI model that plays the people."}>
       <Anchor at={setup.problems.anchor("providerId")}>
@@ -51,7 +61,7 @@ export function ModelSection(props: { setup: Uses<"draft" | "edits" | "problems"
             ]}
             value={setup.draft.provider()?.id ?? null}
             ref={setup.problems.input("providerId")}
-            hint={setup.suggestions.hint("providerId")}
+            hint={setup.suggestions.hint("providerId") ?? untested()}
             error={setup.problems.error("providerId") ?? (deleted() ? "This endpoint was deleted. Choose another one." : undefined)}
             onChange={(value) => (value === ADD_ENDPOINT ? add() : setup.models.chooseProvider(value))}
           />
@@ -66,7 +76,7 @@ export function ModelSection(props: { setup: Uses<"draft" | "edits" | "problems"
               placeholder={defaultModel() ? `${defaultModel()} (default)` : "Choose or type a model"}
               suggestions={setup.draft.provider()?.models ?? []}
               empty="No known models. Fetch them or type a name."
-              hint={setup.models.note()?.text ?? setup.suggestions.hint("model")}
+              hint={setup.models.note()?.text ?? setup.suggestions.hint("model") ?? unchosen()}
               spokenHint={setup.draft.form().model === "" && defaultModel() ? `Left empty, ${defaultModel()} is used.` : undefined}
               ref={setup.problems.input("model")}
               error={setup.problems.error("model") ?? (setup.models.note()?.error ? setup.models.note()?.text : undefined)}
@@ -81,6 +91,7 @@ export function ModelSection(props: { setup: Uses<"draft" | "edits" | "problems"
                 />
               }
             />
+            <Spoken text={setup.models.note()?.text ?? ""} />
             <RemoteText text={setup.problems.error("model") ? null : setup.models.note()?.remoteText} />
           </View>
         </Anchor>

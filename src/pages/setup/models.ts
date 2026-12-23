@@ -1,7 +1,7 @@
 import { batch, signal } from "nsh";
 import { createNewest } from "../../state/answers";
 import { fetchModels, providers } from "../../state/providers";
-import { counted } from "../../ui";
+import { foundText } from "../settings/endpoints";
 import type { Draft } from "./draft";
 import type { Edits } from "./edits";
 
@@ -37,7 +37,7 @@ export function createModels(draft: Draft, edits: Edits) {
         ({ length }) =>
           settle({
             error: false,
-            text: length === 0 ? "The endpoint lists no models. Type a name." : `${counted(length, "model", "models")} found.`,
+            text: foundText(length, !!(draft.form().model.trim() || chosen.defaultModel)),
           }),
         ({ message, remoteText }) => settle({ error: true, text: message, remoteText }),
       );

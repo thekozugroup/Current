@@ -1,6 +1,6 @@
 import { batch, signal } from "nsh";
 import { type ApiError, request } from "../api/client";
-import type { Provider } from "../api/types";
+import type { Provider, ProviderProbe, ProviderTestResult } from "../api/types";
 import { createInOrder } from "./answers";
 
 const list = signal<Provider[]>([]);
@@ -39,6 +39,13 @@ export async function fetchModels(id: string): Promise<string[]> {
   await request("providers/update", { id, models });
   await refreshProviders();
   return models;
+}
+
+/** Tests an endpoint. The core keeps with a saved one whether it passed, so the list is read again. */
+export async function testEndpoint(probe: ProviderProbe): Promise<ProviderTestResult> {
+  const answer = await request("providers/test", probe);
+  if (probe.id) await refreshProviders();
+  return answer;
 }
 
 /** What the endpoint sheet is open for. */

@@ -1,13 +1,13 @@
 import { Text, View, type JSX } from "nsh";
 import type { Outcome, Simulation } from "../../api/types";
 import { duplicateAndOpen } from "../../state/simulation-actions";
-import { Button, captionText, Column, exact, PageScroll, percent, RoundTicks, whole } from "../../ui";
+import { Button, captionText, Column, exact, grown, PageScroll, percent, RoundTicks, whole } from "../../ui";
 import { Section } from "./parts";
 
 function Entry(props: { label: string; children: JSX.Element }) {
   return (
     <View class="flex-row items-start gap-4">
-      <Text class={`w-[160px] pt-0.5 text-muted-foreground ${captionText}`}>{props.label}</Text>
+      <Text class={`pt-0.5 text-muted-foreground ${captionText}`} style={{ width: grown(160) }}>{props.label}</Text>
       <View class="min-w-0 flex-1 gap-1">{props.children}</View>
     </View>
   );
@@ -96,7 +96,7 @@ export function SetupSummary(props: { simulation: Simulation }) {
           </If>
           <Section title="Discussion">
             <Entry label="Rounds">
-              <View class="h-5 flex-row items-center gap-3">
+              <View class="min-h-5 flex-row items-center gap-3">
                 <Value text={config.rounds === 0 ? "None. Everyone answered once." : whole(config.rounds)} />
                 <If when={config.rounds > 0}>
                   <View accessibilityElementsHidden>

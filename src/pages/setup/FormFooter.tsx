@@ -1,6 +1,7 @@
 import { Text, View, windowSize } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { CircleAlert, CircleCheck } from "nsh-icon-lucide";
+import { shortcuts } from "../../shell/shortcuts";
 import { addEndpoint, providers, providersState } from "../../state/providers";
 import { Button, Column, focusRing, Icon, Notice, whole } from "../../ui";
 import { CHARGE_NOTE, costText, mayCharge } from "./cost";
@@ -102,12 +103,13 @@ export function FormFooter(props: { setup: Uses<"draft" | "problems" | "estimate
               </Text>
             </View>
           </If>
-          <Button size="large" label="Save draft" disabled={setup.saving.busy() !== null} onPress={() => props.onSave()} />
+          <Button size="large" label={setup.saving.asCopy() ? "Save as copy" : "Save draft"} shortcut={shortcuts.save} disabled={setup.saving.busy() !== null} onPress={() => props.onSave()} />
           <Button
             size="large"
             look="primary"
             label={setup.saving.busy() === "run" ? "Starting…" : "Run"}
             testID="setup-run"
+            shortcut={shortcuts.run}
             disabled={setup.saving.busy() !== null}
             onPress={() => props.onRun()}
           />

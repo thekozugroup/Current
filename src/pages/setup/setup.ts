@@ -37,7 +37,7 @@ export function createSetup(saved: Simulation | null, spaceId: string | null, sh
   const problems = createProblems(draft.form, () => advancedOpen.set(true));
   const edits = createEdits(draft, problems, () => justSaved.set(false));
   const conflicts = createConflicts(draft, showSaved);
-  const { busy, save, run } = createSaving(draft, problems, conflicts);
+  const { busy, asCopy, save, run } = createSaving(draft, problems, conflicts);
   return {
     draft,
     problems,
@@ -46,6 +46,7 @@ export function createSetup(saved: Simulation | null, spaceId: string | null, sh
     conflicts,
     saving: {
       busy,
+      asCopy,
       run,
       save: async (): Promise<boolean> => {
         const done = await save();

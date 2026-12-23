@@ -17,6 +17,10 @@ interface Content {
 const sameContent = (a: Content, b: Content): boolean =>
   a.space === b.space && a.newSpace === b.newSpace && a.name === b.name && a.setup === b.setup;
 
+/** Whether a run that ended early left something to lose: an answer, or anything else the endpoint gave. */
+export const holdsResults = ({ status, headline, usage }: Pick<Simulation, "status" | "headline" | "usage">): boolean =>
+  endedEarly(status) && (headline !== null || usage.calls > usage.failedCalls);
+
 /** The space a new simulation starts in when none was asked for: the one used last. */
 const usualSpace = (): string | null => simulations()[0]?.spaceId ?? spaces().at(-1)?.id ?? null;
 
@@ -47,7 +51,7 @@ export function createDraft(saved: Simulation | null, spaceId: string | null) {
   /** The name a simulation nobody named was given, which follows its question while the form is open. */
   let givenName: string | null = null;
   /** Whether saving now deletes what the last run collected. */
-  let discards = saved !== null && endedEarly(saved.status);
+  let discards = saved !== null && holdsResults(saved);
 
   // A name or a space given in the sidebar meanwhile. What was typed here stays.
   effect(() => {

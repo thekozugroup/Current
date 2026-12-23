@@ -2,8 +2,8 @@ import { Text, View } from "nsh";
 import { Plus } from "nsh-icon-lucide";
 import { LIMITS } from "../../api/limits";
 import type { OutcomeKind } from "../../api/types";
-import { Button, FieldLabel, FieldMessage, Input, NumberField, SegmentedControl, type Option } from "../../ui";
-import { errorKey, newOption, newOutcome, type OptionRow, type OutcomeRow } from "./form";
+import { Button, FieldLabel, FieldMessage, type Focusable, grown, Input, NumberField, SegmentedControl, type Option } from "../../ui";
+import { addKey, errorKey, newOption, newOutcome, type OptionRow, type OutcomeRow } from "./form";
 import { Anchor, RemoveButton, RemovedNotice, Section } from "./parts";
 import type { Uses } from "./setup";
 
@@ -20,15 +20,23 @@ const examples: Record<OutcomeKind, string> = {
 };
 const optionExamples = ["Renew", "Wait and see", "Cancel"];
 
-function Options(props: { setup: Uses<"edits" | "problems">; outcome: OutcomeRow }) {
+function Options(props: { setup: Uses<"edits" | "problems">; outcome: OutcomeRow; called: string }) {
   const { setup } = props;
   const { id } = props.outcome;
   let added = "";
+  const fields = new Map<string, Focusable>();
   const change = (options: OptionRow[]) => setup.edits.editRow("outcomes", id, { options });
   const add = () => {
     const option = newOption();
     added = option.id;
     change([...props.outcome.options, option]);
+  };
+  /** Takes an option out and leaves the keyboard focus on the one in its place. */
+  const remove = (at: number) => {
+    const rest = props.outcome.options.filter((_, index) => index !== at);
+    change(rest);
+    const next = rest[Math.min(at, rest.length - 1)];
+    if (next) setTimeout(() => fields.get(next.id)?.focus(), 0);
   };
   return (
     <View class="gap-1.5">
@@ -39,7 +47,7 @@ function Options(props: { setup: Uses<"edits" | "problems">; outcome: OutcomeRow
             <View class="flex-row items-start gap-2">
               <View class="min-w-0 flex-1">
                 <Input
-                  label={`Option ${index() + 1}`}
+                  label={`Option ${index() + 1} of ${props.called}`}
                   hideLabel
                   placeholder={optionExamples[index()] ?? "Another option"}
                   value={option().text}
@@ -47,6 +55,7 @@ function Options(props: { setup: Uses<"edits" | "problems">; outcome: OutcomeRow
                     change(props.outcome.options.map((one) => (one.id === option().id ? { ...one, text } : one)))
                   }
                   ref={(field) => {
+                    fields.set(option().id, field);
                     if (index() === 0) setup.problems.input(errorKey("outcomes", id, "options"))(field);
                   }}
                   autoFocus={option().id === added}
@@ -55,8 +64,8 @@ function Options(props: { setup: Uses<"edits" | "problems">; outcome: OutcomeRow
               <View class="w-7">
                 <If when={props.outcome.options.length > 2}>
                   <RemoveButton
-                    label={`Remove option ${index() + 1}`}
-                    onPress={() => change(props.outcome.options.filter((one) => one.id !== option().id))}
+                    label={`Remove option ${index() + 1} of ${props.called}`}
+                    onPress={() => remove(index())}
                   />
                 </If>
               </View>
@@ -67,35 +76,41 @@ function Options(props: { setup: Uses<"edits" | "problems">; outcome: OutcomeRow
       <FieldMessage error={setup.problems.error(errorKey("outcomes", id, "options"))} />
       <If when={props.outcome.options.length < LIMITS.options}>
         <View class="flex-row pt-0.5">
-          <Button label="Add option" look="quiet" flush="start" icon={Plus} onPress={add} />
+          <Button label="Add option" spokenLabel={`Add option to ${props.called}`} look="quiet" flush="start" icon={Plus} onPress={add} />
         </View>
       </If>
     </View>
   );
 }
 
-function ScaleEnd(props: { setup: Uses<"edits" | "problems">; outcome: OutcomeRow; end: "min" | "max" }) {
+function ScaleEnd(props: { setup: Uses<"edits" | "problems">; outcome: OutcomeRow; called: string; end: "min" | "max" }) {
   const { setup, end } = props;
   const { id } = props.outcome;
   const low = end === "min";
   const value = low ? "scaleMin" : "scaleMax";
   const label = low ? "minLabel" : "maxLabel";
+  const heading = low ? "Lowest" : "Highest";
+  const meaning = low ? "What the lowest means" : "What the highest means";
   return (
     <View class="flex-row items-start gap-2">
-      <View class="w-[92px]">
+      <View class="gap-1.5">
+        <FieldLabel label={heading} />
         <NumberField
           plain
+          hideLabel
           width={92}
-          label={low ? "Lowest" : "Highest"}
+          label={`${heading} of ${props.called}`}
           ref={setup.problems.input(errorKey("outcomes", id, value))}
           marked={!!setup.problems.error(errorKey("outcomes", id, value))}
+          spokenHint={setup.problems.error(errorKey("outcomes", id, value))}
           value={props.outcome[value]}
           onChange={(next) => setup.edits.editRow("outcomes", id, { [value]: next })}
         />
       </View>
       <View class="min-w-0 flex-1">
         <Input
-          label={low ? "What the lowest means (optional)" : "What the highest means (optional)"}
+          label={`${meaning} (optional)`}
+          spokenLabel={`${meaning} in ${props.called} (optional)`}
           placeholder={low ? "Not at all likely" : "Extremely likely"}
           ref={setup.problems.input(errorKey("outcomes", id, label))}
           error={setup.problems.error(errorKey("outcomes", id, label))}
@@ -110,20 +125,21 @@ function ScaleEnd(props: { setup: Uses<"edits" | "problems">; outcome: OutcomeRo
 function Outcome(props: { setup: Uses<"edits" | "problems">; outcome: OutcomeRow; index: number }) {
   const { setup } = props;
   const { id } = props.outcome;
+  const called = () => `outcome ${props.index + 1}`;
   return (
     <Anchor at={setup.problems.anchor(`outcomes.${id}`)}>
-      <View class="gap-3 border-t border-border pt-3">
-        <View class="h-7 flex-row items-center justify-between">
+      <View role="group" accessibilityLabel={`Outcome ${props.index + 1}`} class="gap-3 border-t border-border pt-3">
+        <View class="flex-row items-center justify-between" style={{ height: grown(28) }}>
           <Text role="header" class="text-sm font-medium text-foreground">{`Outcome ${props.index + 1}`}</Text>
           <RemoveButton
-            label={`Remove outcome ${props.index + 1}`}
+            label={`Remove ${called()}`}
             onPress={() => setup.edits.removeRow("outcomes", id, `Outcome ${props.index + 1}`)}
           />
         </View>
         <View class="gap-1.5">
           <FieldLabel label="Answer type" />
           <SegmentedControl
-            label={`Answer type of outcome ${props.index + 1}`}
+            label={`Answer type of ${called()}`}
             options={kinds}
             value={props.outcome.kind}
             onChange={(kind) => setup.edits.editRow("outcomes", id, { kind })}
@@ -131,6 +147,7 @@ function Outcome(props: { setup: Uses<"edits" | "problems">; outcome: OutcomeRow
         </View>
         <Input
           label="Question to ask"
+          spokenLabel={`Question to ask in ${called()}`}
           lines={2}
           placeholder={examples[props.outcome.kind]}
           ref={setup.problems.input(errorKey("outcomes", id, "prompt"))}
@@ -140,12 +157,12 @@ function Outcome(props: { setup: Uses<"edits" | "problems">; outcome: OutcomeRow
           autoFocus={setup.edits.isAdded(id)}
         />
         <If when={props.outcome.kind === "choice"}>
-          <Options setup={setup} outcome={props.outcome} />
+          <Options setup={setup} outcome={props.outcome} called={called()} />
         </If>
         <If when={props.outcome.kind === "scale"}>
           <View class="gap-3">
-            <ScaleEnd setup={setup} outcome={props.outcome} end="min" />
-            <ScaleEnd setup={setup} outcome={props.outcome} end="max" />
+            <ScaleEnd setup={setup} outcome={props.outcome} called={called()} end="min" />
+            <ScaleEnd setup={setup} outcome={props.outcome} called={called()} end="max" />
             <FieldMessage
               error={setup.problems.error(errorKey("outcomes", id, "scaleMin")) ?? setup.problems.error(errorKey("outcomes", id, "scaleMax"))}
             />
@@ -186,6 +203,7 @@ export function OutcomesSection(props: { setup: Uses<"draft" | "edits" | "proble
       <RemovedNotice setup={setup} list="outcomes" at={rows().length} />
       <View class="flex-row">
         <Button
+          ref={setup.problems.input(addKey("outcomes"))}
           label="Add outcome"
           icon={Plus}
           disabled={full()}

@@ -2,8 +2,8 @@ import { signal, type ViewRef } from "nsh";
 import type { Focusable } from "../../ui";
 import { errorKey, type FormErrors, type FormValues, type RowList } from "./form";
 
-/** A row's inputs from first to last, for the first one with a problem. */
-const ROW_INPUTS: Record<RowList, string[]> = {
+/** A row's inputs from first to last. */
+export const ROW_INPUTS: Record<RowList, string[]> = {
   factors: ["name", "value", "note"],
   segments: ["name", "share", "description"],
   outcomes: ["prompt", "options", "scaleMin", "minLabel", "scaleMax", "maxLabel"],
@@ -71,6 +71,8 @@ export function createProblems(form: () => FormValues, openAdvanced: () => void)
   };
 
   return {
+    /** Gives an input or a button the keyboard focus once it is there, and scrolls no further than that takes. */
+    focus: (key: string): void => void setTimeout(() => inputs.get(key)?.focus(), 0),
     /** What is wrong with the input `key`. */
     error: (key: string): string | undefined => all()[key],
     count: (): number => Object.keys(all()).length,

@@ -1,4 +1,4 @@
-import { keymap, Scroll, Text, untracked, View } from "nsh";
+import { keymap, Scroll, untracked, View } from "nsh";
 import { Dialog as BaseDialog } from "nsh/base";
 import { Plus, X } from "nsh-icon-lucide";
 import { LIMITS } from "../../api/limits";
@@ -6,9 +6,12 @@ import type { ProviderKind } from "../../api/types";
 import { closeEndpointSheet, endpointTask, type EndpointTask } from "../../state/providers";
 import {
   Button,
+  DialogTitle,
   Disclosure,
   FieldLabel,
   FieldMessage,
+  type Focusable,
+  grown,
   IconButton,
   Input,
   Notice,
@@ -41,7 +44,8 @@ function StartFrom(props: { form: EndpointForm }) {
         label="Service"
         testID="endpoint-preset"
         placeholder="Choose a service"
-        options={form.presets().map((one) => ({ value: one.id, label: one.name }))}
+        options={form.presets().map((one) => ({ value: one.id, label: one.local ? `${one.name} (on this computer)` : one.name }))}
+        hint={form.picked() === null ? "Most need an account. Those on this computer do not." : undefined}
         value={form.picked()?.id ?? null}
         onChange={(id) => {
           const next = form.presets().find((one) => one.id === id);
@@ -59,7 +63,6 @@ function StartFrom(props: { form: EndpointForm }) {
 function Address(props: { form: EndpointForm }) {
   const { form } = props;
   const addressHint = () => `Leave out ${form.kind() === "anthropic" ? "/v1/messages" : "/chat/completions"}.`;
-  const savedThing = () => (form.hasKey() && !form.apiKey() ? "key" : "headers");
   return (
     <>
       <View class="gap-1.5">
@@ -88,12 +91,12 @@ function Address(props: { form: EndpointForm }) {
           onSubmit={() => void form.save()}
           onChange={edit(form, "baseUrl", form.baseUrl.set)}
         />
-        <If when={form.heldBackFrom()}>
-          {(host) => (
+        <If when={form.heldBack()}>
+          {(held) => (
             <View class="flex-row">
               <Button
-                label={`Send saved ${savedThing()} there`}
-                spokenLabel={`Send saved ${savedThing()} to ${host()}`}
+                label={`Send saved ${held().thing} there`}
+                spokenLabel={`Send saved ${held().thing} to ${held().host}`}
                 testID="endpoint-send-saved"
                 onPress={form.sendSaved}
               />
@@ -161,6 +164,16 @@ function Name(props: { form: EndpointForm }) {
 
 function Headers(props: { form: EndpointForm }) {
   const { form } = props;
+  const names = new Map<number, Focusable>();
+  let addButton: Focusable | undefined;
+  /** Takes a header out and gives the keyboard focus to the one in its place, or to the button that adds one. */
+  const remove = (at: number) => {
+    const rest = form.headers().filter((_, index) => index !== at);
+    form.headers.set(rest);
+    form.touch("headers");
+    const next = rest[Math.min(at, rest.length - 1)];
+    setTimeout(() => (next ? names.get(next.id) : addButton)?.focus(), 0);
+  };
   return (
     <View class="gap-2">
       <FieldLabel label="Extra headers" />
@@ -172,8 +185,9 @@ function Headers(props: { form: EndpointForm }) {
           };
           return (
             <View class="flex-row items-start gap-2">
-              <View class="w-[160px]">
+              <View style={{ width: grown(160) }}>
                 <Input
+                  ref={(field) => void names.set(header().id, field)}
                   literal
                   hideLabel
                   label={`Name of header ${index() + 1}`}
@@ -195,14 +209,9 @@ function Headers(props: { form: EndpointForm }) {
                   onChange={(value) => change({ value })}
                 />
               </View>
-              <IconButton
-                icon={X}
-                label={`Remove header ${index() + 1}`}
-                onPress={() => {
-                  form.headers.set(form.headers().filter((one) => one.id !== header().id));
-                  form.touch("headers");
-                }}
-              />
+              <View class="justify-center" style={{ height: grown(28) }}>
+                <IconButton icon={X} label={`Remove header ${index() + 1}`} onPress={() => remove(index())} />
+              </View>
             </View>
           );
         }}
@@ -210,6 +219,9 @@ function Headers(props: { form: EndpointForm }) {
       <FieldMessage error={form.errors().headers} hint="Sent with every request. Stored with your keys." />
       <View class="flex-row">
         <Button
+          ref={(button) => {
+            addButton = button;
+          }}
           label="Add header"
           look="quiet"
           flush="start"
@@ -282,9 +294,7 @@ function SheetContent(props: { task: EndpointTask }) {
   return (
     <>
       <View class="px-5 pb-3 pt-5">
-        <Text role="header" class="text-base font-semibold text-foreground">
-          {provider ? `Edit ${provider.name}` : "Add endpoint"}
-        </Text>
+        <DialogTitle>{provider ? `Edit ${provider.name}` : "Add endpoint"}</DialogTitle>
       </View>
       <Scroll class="shrink">
         <View class="gap-4 px-5 pb-5">
@@ -362,7 +372,8 @@ export function EndpointSheet() {
       animation="fade"
       accessibilityLabel={endpointTask()?.provider ? "Edit endpoint" : "Add endpoint"}
       backdropClass="bg-backdrop"
-      class="m-auto max-h-[92%] w-[520px] overflow-hidden rounded-(--radius-sheet) border border-border bg-popover shadow-xl"
+      class="m-auto max-h-[92%] max-w-[92%] overflow-hidden rounded-(--radius-sheet) border border-border bg-popover shadow-xl"
+      style={{ width: grown(520) }}
     >
       <Surface.Provider value="popover">
         <If when={endpointTask()}>{(task) => <SheetContent task={task()} />}</If>

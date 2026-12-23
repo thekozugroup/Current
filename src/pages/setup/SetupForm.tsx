@@ -29,17 +29,17 @@ const RAN_ELSEWHERE = "This simulation was run somewhere else";
 
 /** How the dialog about a change made elsewhere names it, and what keeping the form's setup is. */
 const CONFLICTS: Record<Conflict["change"], { title: string; keep: string }> = {
-  edited: { title: "This setup was changed somewhere else", keep: "Keep mine" },
-  ran: { title: RAN_ELSEWHERE, keep: "Keep mine" },
+  edited: { title: "This setup was changed somewhere else", keep: "Keep changes" },
+  ran: { title: RAN_ELSEWHERE, keep: "Keep changes" },
   fixed: { title: RAN_ELSEWHERE, keep: "Save as copy" },
 };
-/** What each choice loses. */
+/** What keeping the form's setup takes. What the other choice loses stands on its button. */
 function conflictMessage(conflict: Conflict | null): string {
   if (conflict === null) return "";
   const { change, deletes } = conflict;
-  if (change === "fixed") return "Its setup is fixed now. “Save as copy” keeps yours; “Load theirs” discards it.";
-  if (change === "ran") return "“Keep mine” deletes the results of the new run. “Load theirs” discards your changes.";
-  return `“Keep mine” replaces the other change${deletes ? " and deletes the last results" : ""}. “Load theirs” discards yours.`;
+  if (change === "fixed") return "Its setup can no longer be changed. You can save your changes as a copy.";
+  if (change === "ran" && deletes) return "Keeping your changes deletes the results of that run.";
+  return `Keeping your changes replaces that setup${deletes ? " and deletes the last results" : ""}.`;
 }
 
 /** A way out of the form that waits for the person to decide about unsaved changes. */
@@ -119,7 +119,9 @@ function Editor(props: { saved: Simulation | null; spaceId: string | null; onRel
   const conflict = computed(() => (lastConflict = setup.conflicts.now() ?? lastConflict));
   const conflictWords = () => CONFLICTS[conflict()?.change ?? "edited"];
 
-  const askToSave = () => (setup.draft.discardsResults() ? discarding.set("save") : void save());
+  /** Whether saving takes the results of an earlier run with it. A copy leaves them where they are. */
+  const savingDeletes = (): boolean => setup.draft.discardsResults() && !setup.saving.asCopy();
+  const askToSave = () => (savingDeletes() ? discarding.set("save") : void save());
   const askToRun = () => (setup.draft.hasResults() ? discarding.set("run") : void setup.saving.run());
   cleanup(offerForm({ unsaved, save: askToSave, run: askToRun }));
 
@@ -147,13 +149,13 @@ function Editor(props: { saved: Simulation | null; spaceId: string | null; onRel
         onClose={() => settle("stay")}
         title={setup.draft.id() === null ? "Save this setup as a draft?" : "Save your changes?"}
         message={
-          setup.draft.discardsResults()
+          savingDeletes()
             ? "Saving deletes the results of the last run. Leaving discards your changes."
             : "What you entered is lost if you leave without saving."
         }
         alternative={{ label: "Leave without saving", onPress: () => settle("discard") }}
-        action={setup.draft.discardsResults() ? "Delete and save" : "Save draft"}
-        destructive={setup.draft.discardsResults()}
+        action={savingDeletes() ? "Delete and save" : setup.saving.asCopy() ? "Save as copy" : "Save draft"}
+        destructive={savingDeletes()}
         onAction={() => settle("save")}
       />
       <Dialog
@@ -170,11 +172,12 @@ function Editor(props: { saved: Simulation | null; spaceId: string | null; onRel
         onAction={finishDiscarding}
       />
       <Dialog
+        testID="setup-conflict"
         open={setup.conflicts.now() !== null}
         onClose={() => setup.conflicts.settle("cancel")}
         title={conflictWords().title}
         message={conflictMessage(conflict())}
-        alternative={{ label: "Load theirs", onPress: () => setup.conflicts.settle("theirs") }}
+        alternative={{ label: "Discard changes", onPress: () => setup.conflicts.settle("theirs") }}
         action={conflictWords().keep}
         cautious
         destructive={conflict()?.deletes}

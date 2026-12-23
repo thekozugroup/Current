@@ -1,7 +1,7 @@
 import { batch, signal } from "nsh";
 import type { Draft } from "./draft";
-import { errorKey, type FormValues, hasText, LISTS, type RowList, type Rows } from "./form";
-import type { Problems } from "./problems";
+import { addKey, errorKey, type FormValues, hasText, LISTS, type RowList, type Rows, undoKey } from "./form";
+import { type Problems, ROW_INPUTS } from "./problems";
 
 /** What was taken out of a list, to put back until the list changes again. */
 interface Removal {
@@ -11,6 +11,8 @@ interface Removal {
   at: number;
   /** The whole list as it was, as taking a segment out also changes the shares of the others. */
   before: Partial<FormValues>;
+  /** The input that takes the keyboard focus when it comes back. */
+  returnsTo: string;
 }
 
 /** Every change a person makes to the form. Each drops what was said about what it changes. */
@@ -51,6 +53,13 @@ export function createEdits(draft: Draft, problems: Problems, onEdit: () => void
     });
   };
 
+  /** The first input of the row that is at a place of a list now, or of the last one, or the button that adds one. */
+  const inputAt = (list: RowList, at: number): string => {
+    const rows: { id: string }[] = LISTS[list].of(form());
+    const row = rows[Math.min(at, rows.length - 1)];
+    return row ? errorKey(list, row.id, ROW_INPUTS[list][0]!) : addKey(list);
+  };
+
   return {
     patch,
     editRow,
@@ -69,20 +78,28 @@ export function createEdits(draft: Draft, problems: Problems, onEdit: () => void
       const row = rows[at];
       if (!row) return;
       const change = (): void => patch(as(remove(rows, rowId)));
-      if (hasText(row)) removing(list, { label, at }, change);
+      const written = hasText(row);
+      if (written) removing(list, { label, at, returnsTo: errorKey(list, rowId, ROW_INPUTS[list][0]!) }, change);
       else change();
+      // The button that was pressed is gone.
+      problems.focus(written ? undoKey(list) : inputAt(list, at));
     },
     removeNote: (factorId: string, label: string): void => {
       const { factors } = form();
       const at = factors.findIndex((factor) => factor.id === factorId);
       const change = (): void => editRow("factors", factorId, { note: null });
-      if (factors[at]?.note?.trim()) removing("factors", { label, at: at + 1 }, change);
+      const written = !!factors[at]?.note?.trim();
+      const returnsTo = errorKey("factors", factorId, "note");
+      if (written) removing("factors", { label, at: at + 1, returnsTo }, change);
       else change();
+      problems.focus(written ? undoKey("factors") : errorKey("factors", factorId, "value"));
     },
     removal: (list: RowList): Pick<Removal, "label" | "at"> | undefined => removals()[list],
     undoRemoval: (list: RowList): void => {
       const removal = removals()[list];
-      if (removal) patch(removal.before);
+      if (!removal) return;
+      patch(removal.before);
+      problems.focus(removal.returnsTo);
     },
     rename: (next: string): void => {
       draft.name.set(next);

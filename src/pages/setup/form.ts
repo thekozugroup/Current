@@ -256,6 +256,10 @@ export type FormErrors = Record<string, string>;
 export const errorKey = (list: RowList, id: string, input: string): string =>
   `${list}.${id}.${input}`;
 
+/** What the button is called that adds to a list, and the one that brings back what was taken out of it. */
+export const addKey = (list: RowList): string => `${list}.add`;
+export const undoKey = (list: RowList): string => `${list}.undo`;
+
 const ROW = /^(factors|population\.segments|outcomes|events)\[(\d+)\](?:\.(\w+))?/;
 
 /** Which input a field of `config` is, by the names of `errorKey` or the plain name of a single input. */

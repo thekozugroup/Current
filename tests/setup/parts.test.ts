@@ -1,17 +1,21 @@
 /** The rules of the setup form and the settings that need no window. */
 import { describe, expect, test } from "nsh/test";
-import type { ErrorReason, SimulationConfig, SimulationStatus } from "../../src/api/types";
-import { fromHere } from "../../src/pages/settings/endpoints";
+import type { ErrorReason, KeySource, ProviderStep, SimulationConfig, SimulationStatus } from "../../src/api/types";
+import { foundText, fromHere, gapsOf, testMessage, untestedHint } from "../../src/pages/settings/endpoints";
 import { clientConfig, serverCommand, shellCommand } from "../../src/pages/settings/mcp";
 import { conflictBetween } from "../../src/pages/setup/conflicts";
 import { mayCharge } from "../../src/pages/setup/cost";
+import { holdsResults } from "../../src/pages/setup/draft";
 import { blankForm, configFrom } from "../../src/pages/setup/form";
 import { createInOrder } from "../../src/state/answers";
 import { failures, fill } from "../engine-sentences";
 
 describe("a change made elsewhere", () => {
   const config = (question: string): SimulationConfig => configFrom({ ...blankForm(), question });
+  const usage = { calls: 24, failedCalls: 0, steps: 24, promptTokens: 0, completionTokens: 0, durationMs: 0 };
   const version = (status: SimulationStatus, question = "Before", startedAt: string | null = null) => ({
+    headline: null,
+    usage,
     name: "One",
     status,
     startedAt,
@@ -28,6 +32,10 @@ describe("a change made elsewhere", () => {
   test("that ran and stopped has results to lose", () => {
     const theirs = version("cancelled", "Before", "2026-01-05T09:00:00Z");
     expect(conflictBetween(version("draft"), theirs, mine)).toEqual({ change: "ran", deletes: true });
+  });
+  test("whose run got no answer has none to lose", () => {
+    const theirs = { ...version("failed", "Before", "2026-01-05T09:00:00Z"), usage: { ...usage, failedCalls: 24 } };
+    expect(conflictBetween(version("draft"), theirs, mine)).toEqual({ change: "ran", deletes: false });
   });
   test("that runs or finished fixes the setup", () => {
     for (const status of ["running", "completed"] as const) {
@@ -90,6 +98,34 @@ test("a failure that leads to Settings says there what to do, and any other stay
   expect(say(fill(failures.key, 401), "key_rejected")).toBe("The endpoint rejected the API key (401). Check the key above.");
   expect(say(fill(failures.timeout, 120), "timeout")).toBe("The endpoint did not reply within 120 seconds. Raise the timeout under Advanced or pick a faster model.");
   expect(say("The endpoint reported an error.", null)).toBe("The endpoint reported an error.");
+});
+
+test("an endpoint that can be saved as it is says what is still to do", () => {
+  const say = (missing: ProviderStep[], keySource: KeySource) => [...gapsOf({ missing, keySource }), untestedHint({ missing, keySource })];
+  expect(say([], "stored")).toEqual([undefined]);
+  expect(say(["model"], "stored")).toEqual(["No default model", undefined]);
+  expect(say(["test"], "stored")).toEqual(["Not tested yet", "Not tested yet. Test it in Settings."]);
+  expect(say(["test", "model"], "none")).toEqual(["Not tested yet", "No default model", "Not tested yet. Test it in Settings."]);
+  // A test without a model may pass and leave the key unchecked, so it is not what these ask for.
+  for (const source of ["stored", "env"] as const) {
+    expect(say(["test", "model"], source)).toEqual(["Choose a model to test the key", "Choose a model in Settings to test the key."]);
+  }
+});
+
+test("a test without a model says what became of the key, and what comes next", () => {
+  const passed = { ok: true, model: "", latencyMs: 0, error: null, remoteText: null, warning: null };
+  const say = (keyChecked: boolean | null) => testMessage({ ...passed, keyChecked }, "Now choose one");
+  expect(say(true)).toEqual({ tone: "success", message: "The endpoint accepted the key. Now choose one." });
+  expect(say(false)).toEqual({ tone: "warning", message: "The endpoint replied, but did not check the key. Now choose one, then test again." });
+  expect(say(null)).toEqual({ tone: "success", message: "The endpoint replied without a key. Now choose one." });
+  expect([foundText(1, true), foundText(2, false)]).toEqual(["1 model found.", "2 models found. Choose one."]);
+});
+
+test("a run that ended early has something to lose once anything came back", () => {
+  const usage = { calls: 3, failedCalls: 3, steps: 1, promptTokens: 0, completionTokens: 0, durationMs: 0 };
+  expect(holdsResults({ status: "failed", headline: null, usage })).toBe(false);
+  expect(holdsResults({ status: "failed", headline: null, usage: { ...usage, calls: 4 } })).toBe(true);
+  expect(holdsResults({ status: "draft", headline: null, usage: { ...usage, calls: 4 } })).toBe(false);
 });
 
 test("only an endpoint that someone else runs may charge", () => {

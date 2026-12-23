@@ -7,7 +7,7 @@ import { Window } from "nsh/desktop";
 import { Current } from "current-native";
 import { type ApiError, request, type Transport, useTransport } from "../../src/api/client";
 import { LIMITS } from "../../src/api/limits";
-import type { ConfigDraft, Estimate, Provider, RunState, Simulation } from "../../src/api/types";
+import type { ConfigDraft, Estimate, Provider, ProviderProbe, ProviderTestResult, RunState, Simulation } from "../../src/api/types";
 import { fakeCore } from "../fake-core";
 
 type Steps = [step: string, answer: string][];
@@ -99,7 +99,7 @@ const setups: Record<string, ConfigDraft> = {
 };
 
 /** The parts of a simulation that rules decide. A run that ended on its own or was stopped counts as one thing. */
-const seen = ({ name, status, config, revision, proposition, startedAt, finishedAt }: Simulation) => ({
+const seen = ({ name, status, config, revision, proposition, startedAt, finishedAt, copiedFrom }: Simulation) => ({
   name,
   status: status === "failed" || status === "cancelled" ? "ended" : status,
   config: { ...config, providerId: config.providerId && "an endpoint", seed: config.seed && "a seed" },
@@ -107,8 +107,11 @@ const seen = ({ name, status, config, revision, proposition, startedAt, finished
   proposition,
   started: startedAt !== null,
   finished: finishedAt !== null,
+  copiedFrom: copiedFrom && copiedFrom.name,
 });
 const seenProvider = ({ id: _id, createdAt: _made, updatedAt: _changed, ...rest }: Provider) => rest;
+/** What a test says, but not how long it took. */
+const seenTest = ({ latencyMs: _took, ...rest }: ProviderTestResult) => rest;
 const seenRun = ({ status, revision }: RunState) => ({ status, revision });
 /** Nothing of the sum is left out: every number is the engine's own. */
 const seenEstimate = (estimate: Estimate) => estimate;
@@ -123,8 +126,8 @@ async function askAll(): Promise<Steps> {
       steps.push([what, JSON.stringify(view(answer), sorted)]);
       return answer;
     } catch (reason) {
-      const { code, message, fields, reason: why, host } = reason as ApiError;
-      steps.push([what, JSON.stringify({ code, message, fields, reason: why, host }, sorted)]);
+      const { code, message, fields, reason: why, host, heldBack } = reason as ApiError;
+      steps.push([what, JSON.stringify({ code, message, fields, reason: why, host, heldBack }, sorted)]);
       return undefined;
     }
   }
@@ -149,6 +152,16 @@ async function askAll(): Promise<Steps> {
   await step("an endpoint without encryption", Promise.resolve(away), seenProvider);
   const headers = { "X-Team": "one", "x-title": "Current" };
   await step("one with headers", request("providers/update", { id: away.id, headers }), seenProvider);
+  // Nothing answers at the closed port, which says nothing for or against the settings.
+  const tests = (what: string, probe: ProviderProbe) => step(what, request("providers/test", probe), seenTest);
+  await tests("a test without a model", { id: made.id });
+  await tests("a test of a model", { id: made.id, model: " none " });
+  await tests("a test of what is typed", { draft });
+  await tests("a test of a default model that is typed", { id: made.id, draft: { defaultModel: "typed" } });
+  await step("models of what does not answer", request("providers/models", { id: made.id }));
+  await step("one with a default model", request("providers/update", { id: made.id, defaultModel: "none" }), seenProvider);
+  await step("one without it again", request("providers/update", { id: made.id, defaultModel: "" }), seenProvider);
+  await step("a header without its value", request("providers/create", { ...draft, headers: { "X-Team": "[hidden]" } }));
   // Every request that would send something is refused before it does. None of these reaches a host.
   const moved = { baseUrl: "https://API.example.com:443/v1" };
   const moves = (what: string, change: object) => step(what, request("providers/update", { id: away.id, ...change }), seenProvider);
@@ -177,6 +190,7 @@ async function askAll(): Promise<Steps> {
 
   const config: ConfigDraft = { question: "Is $55 fair?", proposition: "$55 is fair.", factors: [factor], providerId: made.id, model: "none" };
   const { id } = await request("simulations/create", { spaceId: space.id, name: "One", config });
+  const copyOf = (of: string) => request("simulations/duplicate", { id: of });
   const update = (what: string, change: object) => step(what, request("simulations/update", { id, ...change }), seen);
   await update("nothing changed", {});
   await update("the same name", { name: " One " });
@@ -203,6 +217,18 @@ async function askAll(): Promise<Steps> {
   await step("a copy of it", request("simulations/duplicate", { id }), seen);
   await update("its own setup again", { config: ended.config });
   await update("another setup for it", { config: { ...config, rounds: 2 } });
+  await step("a copy of a copy", copyOf(id).then((copy) => copyOf(copy.id)), seen);
+  await step("a copy with a name", request("simulations/duplicate", { id, name: " Mine " }), seen);
+  const long = await request("simulations/create", { spaceId: space.id, name: `é${"n".repeat(LIMITS.simulationName - 1)}` });
+  await step("a copy of the longest name", copyOf(long.id), seen);
+
+  const kept = await request("simulations/create", { spaceId: space.id, name: "Kept" });
+  const keptCopy = await copyOf(kept.id);
+  await request("simulations/update", { id: kept.id, name: "Renamed" });
+  await step("a copy whose original has another name", request("simulations/get", { id: keptCopy.id }), seen);
+  await request("simulations/delete", { id: kept.id });
+  await step("a copy whose original is gone", request("simulations/get", { id: keptCopy.id }), seen);
+
   await step("deleting the endpoint", request("providers/delete", { id: made.id }));
   await step("a run without its endpoint", request("simulations/run", { id }));
 

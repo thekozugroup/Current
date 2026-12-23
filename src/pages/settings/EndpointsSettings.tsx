@@ -4,9 +4,9 @@ import { normalizeError, request } from "../../api/client";
 import type { Provider, ProviderPreset } from "../../api/types";
 import { createNewest } from "../../state/answers";
 import { reportError } from "../../state/library";
-import { addEndpoint, editEndpoint, providers, providersError, providersState, refreshProviders } from "../../state/providers";
+import { addEndpoint, editEndpoint, providers, providersError, providersState, refreshProviders, testEndpoint } from "../../state/providers";
 import { Button, captionText, Dialog, IconButton, Notice } from "../../ui";
-import { type EndpointResult, fromHere, hostOf, keyState, kindName, serviceAt, testMessage, WHAT_AN_ENDPOINT_IS } from "./endpoints";
+import { type EndpointResult, fromHere, gapsOf, hostOf, keyState, kindName, serviceAt, testMessage, WHAT_AN_ENDPOINT_IS } from "./endpoints";
 
 /** What to do about a failure from an endpoint's row, whose Edit button opens all of it. */
 const IN_THE_ROW = { key: "Choose Edit to check the key", timeout: "Choose Edit to raise the timeout" };
@@ -31,8 +31,8 @@ function EndpointRow(props: { provider: Provider; presets: ProviderPreset[] | un
     result.set(null);
     testing.set(true);
     return newest(
-      () => request("providers/test", { id: props.provider.id }),
-      (answer) => settle(testMessage(answer)),
+      () => testEndpoint({ id: props.provider.id }),
+      (answer) => settle(testMessage(answer, "Choose Edit to set a default model")),
       ({ message, remoteText, reason }) => settle({ tone: "danger", message, remoteText, reason }),
     );
   };
@@ -46,7 +46,7 @@ function EndpointRow(props: { provider: Provider; presets: ProviderPreset[] | un
     [
       ...(props.presets && serviceAt(props.presets, props.provider.baseUrl) === null ? [kindName(props.provider)] : []),
       hostOf(props.provider.baseUrl),
-      props.provider.defaultModel || "No default model",
+      ...(props.provider.defaultModel ? [props.provider.defaultModel] : []),
     ].join(" · ");
   return (
     <View
@@ -62,7 +62,7 @@ function EndpointRow(props: { provider: Provider; presets: ProviderPreset[] | un
           <Text class={`${captionText} text-muted-foreground`} style={{ numberOfLines: 2 }}>
             {facts()}
           </Text>
-          <Text class={`${captionText} text-subtle-foreground`}>{keyState(props.provider)}</Text>
+          <Text class={`${captionText} text-subtle-foreground`}>{[keyState(props.provider), ...gapsOf(props.provider)].join(" · ")}</Text>
         </View>
         <View class="flex-row items-center gap-2">
           <Button label={testing() ? "Testing…" : "Test"} disabled={testing()} onPress={() => void test()} />

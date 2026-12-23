@@ -1,8 +1,7 @@
 import { batch, signal } from "nsh";
 import { normalizeError, request } from "../../api/client";
-import { LIMITS } from "../../api/limits";
-import type { SimulationConfig } from "../../api/types";
-import { createSpace, refreshLibrary, reportError } from "../../state/library";
+import type { Simulation, SimulationConfig } from "../../api/types";
+import { createSpace, refreshLibrary, reportError, simulations } from "../../state/library";
 import { lastEndpoint } from "../../state/preferences";
 import { navigate } from "../../state/router";
 import type { Conflicts, WayOn } from "./conflicts";
@@ -10,8 +9,17 @@ import type { Draft } from "./draft";
 import { errorsFrom, type FormErrors, nameFrom } from "./form";
 import type { Problems } from "./problems";
 
-/** What a copy is called, as the core calls its own. A long name gives way to the ending. */
-const copyOf = (name: string): string => `${name.slice(0, LIMITS.simulationName - 10)} copy`;
+/** Copies the simulation `id` with another setup. Without a `name` the core gives the copy one. */
+async function saveCopy(id: string, spaceId: string, name: string | undefined, config: SimulationConfig): Promise<Simulation> {
+  const copy = await request("simulations/duplicate", { id, spaceId, name });
+  try {
+    return await request("simulations/update", { id: copy.id, config });
+  } catch (reason) {
+    // A copy without what was typed is of no use. Why it could not be saved is what counts.
+    await request("simulations/delete", { id: copy.id }).catch(() => undefined);
+    throw reason;
+  }
+}
 
 /** Saves the form and runs it. */
 export function createSaving(draft: Draft, problems: Problems, conflicts: Conflicts) {
@@ -54,14 +62,15 @@ export function createSaving(draft: Draft, problems: Problems, conflicts: Confli
   const persist = async (sent: SimulationConfig, how: Exclude<WayOn, null> = "again"): Promise<string | null> => {
     const spaceId = await spaceToUse();
     if (spaceId === null) return null;
-    const copied = how === "copy";
-    const called = draft.name().trim() || nameFrom(sent.question);
-    const name = copied ? copyOf(called) : called;
-    const id = copied ? null : draft.id();
+    const id = draft.id();
+    const copied = how === "copy" && id !== null;
+    const typed = draft.name().trim();
+    const name = typed || nameFrom(sent.question);
     const unchanged = how === "again" && draft.isSaved(sent);
     try {
-      const answer =
-        id === null
+      const answer = copied
+        ? await saveCopy(id, spaceId, typed && typed !== draft.stored()?.name ? typed : undefined, sent)
+        : id === null
           ? await request("simulations/create", { spaceId, name, config: sent })
           : await request("simulations/update", {
               id,
@@ -71,7 +80,7 @@ export function createSaving(draft: Draft, problems: Problems, conflicts: Confli
               ...(how === "over" ? {} : { expectedRevision: draft.stored()?.revision }),
             });
       batch(() => {
-        draft.keep(answer, sent, copied || !!draft.name().trim());
+        draft.keep(answer, sent, copied || !!typed);
         problems.clear();
       });
       if (sent.providerId) lastEndpoint.set(sent.providerId);
@@ -112,13 +121,21 @@ export function createSaving(draft: Draft, problems: Problems, conflicts: Confli
     }
   };
 
+  /** Whether the setup can only be saved beside its simulation, as a run elsewhere has fixed that one since. */
+  const asCopy = (): boolean => {
+    const id = draft.id();
+    const status = simulations().find((one) => one.id === id)?.status;
+    return status === "running" || status === "completed";
+  };
+
   return {
     busy: (): "save" | "run" | null => busy(),
-    /** Saves the form as a draft. Resolves with whether it did. */
+    asCopy,
+    /** Saves the form as a draft, in a copy where it has to. Resolves with whether it did. */
     save: async (): Promise<boolean> => {
       if (busy() !== null) return false;
       busy.set("save");
-      const id = await persist(draft.config());
+      const id = await persist(draft.config(), asCopy() ? "copy" : "again");
       busy.set(null);
       return id !== null;
     },

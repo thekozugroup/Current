@@ -1,5 +1,5 @@
 import { describe, expect, test, type App } from "nsh/test";
-import { PLAIN, REFUSED, REMOTE, USUAL_FOLDER } from "../fake-core";
+import { OPEN_LIST, PLAIN, REFUSED, REMOTE, USUAL_FOLDER } from "../fake-core";
 import type { Setting } from "../FakeApp";
 import { choose, headless, openFake } from "../open-fake";
 import { still } from "../shoot";
@@ -42,6 +42,14 @@ describe("endpoints", () => {
     await app.press("role:link[Get a key from Anthropic]");
     expect(app.openedUrls()).toEqual(["https://platform.claude.com/settings/keys"]);
     await app.type("id:endpoint-key", KEY);
+    // Without a model the test asks for the list of them, and chooses none.
+    await app.press("role:button[Test connection]");
+    await app.waitFor("text:The endpoint accepted the key. Now choose a default model.");
+    expect(app.value("id:endpoint-model-input")).toBe("");
+    const asked = JSON.parse(app.storage()["test.asked"] ?? "{}") as Record<string, number>;
+    expect([asked["providers/models"], asked["providers/test"]]).toEqual([1, 1]);
+    await app.press("id:endpoint-model");
+    await choose(app, "role:option[gpt-5-mini]");
     await app.press("role:button[Test connection]");
     await app.waitFor("text:gpt-5-mini replied in 640 ms.");
     await app.press("id:endpoint-save");
@@ -96,7 +104,7 @@ describe("endpoints", () => {
     await app.press("role:button[Edit]");
     await app.press("role:button[Remove saved key]");
     await app.press("id:endpoint-save");
-    await app.waitFor("text:No key");
+    await app.waitFor("text:No key · Not tested yet");
   });
 
   test("tests from the list and deletes after asking", async () => {
@@ -104,7 +112,7 @@ describe("endpoints", () => {
     await app.press("role:group[Office server] >> role:button[Test]");
     await app.waitFor("role:group[Office server] >> text:/rejected the API key.*Choose Edit to check the key\\.$/");
     expect(app.shows(`role:group[Office server] >> text:The endpoint answered: “${REMOTE}”`)).toBe(true);
-    expect(app.shows("text:No key, $OFFICE_KEY is not set")).toBe(true);
+    expect(app.shows("text:No key, $OFFICE_KEY is not set · Not tested yet · No default model")).toBe(true);
     await app.press("role:button[Delete Office server]");
     expect(app.shows("text:Drafts that use it need another endpoint. This cannot be undone.")).toBe(true);
     await app.press("role:button[Delete endpoint]");
@@ -121,7 +129,7 @@ describe("endpoints", () => {
     expect(app.shows("id:endpoint-key")).toBe(true);
     expect(app.shows("id:endpoint-env")).toBe(false);
     await app.press("id:endpoint-preset");
-    await choose(app, "role:option[Ollama]");
+    await choose(app, "role:option[Ollama (on this computer)]");
     expect(app.shows("id:endpoint-url")).toBe(false);
     expect(app.shows("id:endpoint-key")).toBe(false);
     await app.press("role:dialog >> role:button[Advanced]");
@@ -149,6 +157,36 @@ describe("endpoints", () => {
     await app.waitFor("text:/new.example.com:8080/");
     await app.waitFor("role:dialog", { state: "gone" });
   });
+
+  test("names saved header values as what is held back, alone and with a key", async () => {
+    for (const [endpoint, thing] of [["Office server", "headers"], ["OpenAI", "key and headers"]] as const) {
+      const app = await settings("Endpoints", { endpoints: 3 });
+      const edit = async (): Promise<void> => {
+        await app.press(`role:group[${endpoint}] >> role:button[Edit]`);
+        await app.waitFor("role:dialog >> role:button[Advanced]");
+        if (!app.shows("id:endpoint-env")) await app.press("role:dialog >> role:button[Advanced]");
+        await app.waitFor("id:endpoint-env");
+        await still(app);
+      };
+      await edit();
+      await app.press("role:button[Add header]");
+      await app.type("label:Name of header 1", "X-Team");
+      await app.type("label:Value of header 1", KEY);
+      await app.press("id:endpoint-save");
+      await app.waitFor("role:dialog", { state: "gone" });
+      await edit();
+      await setAddress(app, "https://new.example.com/v1");
+      await app.press("id:endpoint-save");
+      await app.waitFor(`role:button[Send saved ${thing} to new.example.com]`);
+      expect(app.shows(`text:Send saved ${thing} there`)).toBe(true);
+      // A new value for the header leaves only what is still held back.
+      await app.type("label:Value of header 1", KEY);
+      expect(app.shows("id:endpoint-send-saved")).toBe(false);
+      await app.press("id:endpoint-save");
+      if (thing === "headers") await app.waitFor("role:dialog", { state: "gone" });
+      else await app.waitFor("role:button[Send saved key to new.example.com]");
+    }
+  }, 120_000);
 
   test("sends a saved key to a new host once that is confirmed, and to no other", async () => {
     const app = await moveTo("https://new.example.com/v1");
@@ -266,7 +304,7 @@ describe("endpoints", () => {
     await setAddress(app, "https://models.example.com/v1");
     // The next test can start at once, and only its answer counts.
     await app.press("role:button[Test connection]");
-    await app.waitFor("text:/replied in 640 ms/");
+    await app.waitFor("text:/^The endpoint replied without a key/");
     expect(app.shows("text:/rejected the API key/")).toBe(false);
   });
 
@@ -280,6 +318,93 @@ describe("endpoints", () => {
     await app.press("role:button[Add endpoint…]");
     await app.waitFor("role:group[Slow]", { timeout: 20_000 });
     expect(app.shows("id:endpoint-preset")).toBe(true);
+  });
+
+  test("tests from the list what has no model, and says where to choose one", async () => {
+    const app = await settings("Endpoints");
+    await addCustom(app);
+    await app.type("id:endpoint-name", "Models");
+    await setAddress(app, "https://models.example.com/v1");
+    await app.press("id:endpoint-save");
+    await app.waitFor("role:group[Models] >> text:No key · Not tested yet · No default model");
+    await app.press("role:group[Models] >> role:button[Test]");
+    await app.waitFor("text:The endpoint replied without a key. Choose Edit to set a default model.");
+    // It has passed now.
+    await app.waitFor("role:group[Models] >> text:No key · No default model");
+  });
+
+  test("says when a test without a model leaves the key unchecked, and tells it from one that has passed", async () => {
+    const app = await settings("Endpoints");
+    const edit = async (): Promise<void> => {
+      await app.press("role:group[Models] >> role:button[Edit]");
+      await app.waitFor("id:endpoint-url");
+      await still(app);
+    };
+    const save = async (): Promise<void> => {
+      await app.press("id:endpoint-save");
+      await app.waitFor("role:dialog", { state: "gone" });
+    };
+    await addCustom(app);
+    await app.type("id:endpoint-name", "Models");
+    await app.type("id:endpoint-key", KEY);
+    await setAddress(app, OPEN_LIST);
+    await app.press("role:button[Test connection]");
+    await app.waitFor("text:The endpoint replied, but did not check the key. Now choose a default model, then test again.");
+    await save();
+    // The same test again would settle nothing, and the row does not ask for it.
+    await app.waitFor("role:group[Models] >> text:Key saved · Choose a model to test the key");
+    await app.press("role:group[Models] >> role:button[Test]");
+    await app.waitFor("text:The endpoint replied, but did not check the key. Choose Edit to set a default model, then test again.");
+    expect(app.shows("role:group[Models] >> text:Key saved · Choose a model to test the key")).toBe(true);
+    await edit();
+    await app.press("role:button[Fetch models]");
+    await app.waitFor("text:/models found/");
+    await app.press("id:endpoint-model");
+    await choose(app, "role:option[gpt-5-mini]");
+    await save();
+    await app.waitFor("role:group[Models] >> text:Key saved · Not tested yet");
+    await edit();
+    await app.press("role:button[Test connection]");
+    await app.waitFor("text:gpt-5-mini replied in 640 ms.");
+    await app.press("role:dialog >> role:button[Cancel]");
+    await app.waitFor("role:group[Models] >> text:Key saved");
+    // Another key has to pass on its own.
+    await edit();
+    await app.type("id:endpoint-key", `another-${KEY}`);
+    await save();
+    await app.waitFor("role:group[Models] >> text:Key saved · Not tested yet");
+  }, 60_000);
+
+  test("says when the endpoints cannot be read, and shows them on another try", async () => {
+    const message = "The data could not be read";
+    const app = await settings("Endpoints", { endpoints: 1, failing: { "providers/list": Array<string>(2).fill(message) } });
+    await app.waitFor(`text:${message}`);
+    expect(app.shows("text:/^No endpoints yet/")).toBe(false);
+    await app.press("role:button[Try again]");
+    await app.waitFor("role:group[OpenAI]");
+    expect(app.shows(`text:${message}`)).toBe(false);
+  });
+
+  test("does not say that there are none while they are read", async () => {
+    const app = await settings("Endpoints", { endpoints: 1, delays: { "providers/list": 1_000 } });
+    expect(app.shows("text:/^No endpoints yet/")).toBe(false);
+    await app.waitFor("role:group[OpenAI]");
+  });
+
+  test("a header that is removed leaves the keyboard focus on its neighbour, the last one on the button that adds one", async () => {
+    const app = await settings("Endpoints");
+    await addCustom(app);
+    await app.press("role:dialog >> role:button[Advanced]");
+    await app.press("role:button[Add header]");
+    await app.press("role:button[Add header]");
+    await app.press("label:Remove header 2");
+    await still(app);
+    await app.keyboard.press("x");
+    expect(app.value("label:Name of header 1")).toBe("x");
+    await app.press("label:Remove header 1");
+    await still(app);
+    await app.keyboard.press("enter");
+    await app.waitFor("label:Name of header 1");
   });
 
   test("Escape closes the sheet", async () => {
@@ -302,6 +427,7 @@ describe("the other sections", () => {
     await app.press("role:button[Copy path]");
     expect(app.clipboard()).toBe(USUAL_FOLDER);
     expect(app.shows("role:button[Copied]")).toBe(true);
+    expect(app.shows("role:status[Copied to the clipboard]")).toBe(true);
     await app.press("role:button[Show in file manager]");
     expect(app.storage()["test.shown"]).toBe(USUAL_FOLDER);
   });
@@ -309,8 +435,7 @@ describe("the other sections", () => {
   test("give the MCP server's configuration with its path", async () => {
     const path = "/Applications/My Apps/current-mcp";
     const app = await settings("MCP server", { mcpServer: path });
-    await app.waitFor("text:Another agent");
-    await app.waitUntil(() => app.texts().includes(path));
+    await app.waitFor(`text:codex mcp add current -- "${path}"`);
     await copy(app, 0);
     expect(app.clipboard()).toBe(`claude mcp add --transport stdio current -- "${path}"`);
     await copy(app, 1);
@@ -327,17 +452,14 @@ describe("the other sections", () => {
     const app = await settings("MCP server", { flatpak: true, mcpServer: "/app/bin/current-mcp" });
     const args = ["run", "--command=current-mcp", "io.github.thekozugroup.Current"];
     const command = `flatpak ${args.join(" ")}`;
-    await app.waitFor("text:Another agent");
+    await app.waitFor("text:/^codex mcp add/");
+    expect(app.shows("text:Any other agent: add a local (stdio) server with the command and args above.")).toBe(true);
     await copy(app, 0);
     expect(app.clipboard()).toBe(`claude mcp add --transport stdio current -- ${command}`);
     await copy(app, 1);
     expect(app.clipboard()).toBe(`codex mcp add current -- ${command}`);
     await copy(app, 2);
     expect(JSON.parse(app.clipboard() ?? "")).toEqual({ mcpServers: { current: { command: "flatpak", args } } });
-    await copy(app, 3);
-    expect(app.clipboard()).toBe("flatpak");
-    await copy(app, 4);
-    expect(app.clipboard()).toBe(args.join("\n"));
     expect(app.texts().some((text) => text.includes("/app/bin"))).toBe(false);
   });
 

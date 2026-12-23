@@ -94,10 +94,19 @@ export const endpoint = {
     "The saved key belongs to {old}. Enter the key for {new}, or confirm that the saved one may be sent there.",
   headersHeldBack:
     "The saved header values belong to {old}. Enter those for {new}, or confirm that the saved ones may be sent there.",
+  bothHeldBack:
+    "The saved key and header values belong to {old}. Enter those for {new}, or confirm that the saved ones may be sent there.",
+  headerValue: "Enter a value for the header {}",
 };
+
+/** What a copy is called: the first one, and those after it. */
+export const copies = { first: "Copy of {original}", next: "Copy {number} of {original}" };
 
 /** What the engine makes of an endpoint's failures. */
 export const failures = {
   key: "The endpoint rejected the API key ({status}). Check the key in Settings.",
   timeout: "The endpoint did not reply within {secs} seconds. Raise the timeout in Settings or pick a faster model.",
+  notListed: "This endpoint does not list its models. Check the base URL, or type the model name.",
+  unreachable: "Current could not reach the endpoint. {advice}",
+  isItRunning: "Check that it is running and that the base URL is right.",
 };

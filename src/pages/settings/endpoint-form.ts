@@ -1,14 +1,15 @@
 import { batch, cleanup, computed, resource, signal } from "nsh";
 import { type ApiError, normalizeError, request } from "../../api/client";
-import type { Provider, ProviderDraft, ProviderKind, ProviderPreset } from "../../api/types";
+import type { HeldBack, Provider, ProviderDraft, ProviderKind, ProviderPreset, ProviderProbe, ProviderTestResult } from "../../api/types";
 import { createNewest } from "../../state/answers";
-import { refreshProviders } from "../../state/providers";
-import { counted } from "../../ui";
-import { type EndpointResult, fromHere, serviceAt, testMessage } from "./endpoints";
+import { refreshProviders, testEndpoint } from "../../state/providers";
+import { type EndpointResult, foundText, fromHere, serviceAt, testMessage } from "./endpoints";
 
 /** What the core shows for a header value it keeps secret, and takes to mean "as it was". */
 const HIDDEN = "[hidden]";
 const DEFAULT_TIMEOUT = 120;
+/** What of a saved endpoint is held back from a new host, as the button that allows it says. */
+const HELD: Record<HeldBack, string> = { key: "key", headers: "headers", both: "key and headers" };
 
 export interface HeaderRow {
   id: number;
@@ -35,6 +36,15 @@ const ALWAYS_ADVANCED = ["apiKeyEnv", "headers", "timeoutSecs"];
 
 /** Inputs that say which endpoint is asked, and how. What it answers is about them. */
 const ASKED_WITH = ["kind", "baseUrl", "apiKey", "apiKeyEnv", "headers"];
+
+/** Tests an endpoint. One that passes without a model says which it has, to choose one of. */
+async function testAndList(probe: ProviderProbe): Promise<ProviderTestResult & { found: string[] }> {
+  const answer = await testEndpoint(probe);
+  if (!answer.ok || answer.model) return { ...answer, found: [] };
+  // The test has passed whatever comes of this.
+  const { models } = await request("providers/models", probe).catch(() => ({ models: [] }));
+  return { ...answer, found: models };
+}
 
 /** The input that shows a problem with `field` of the draft. The list of models has none of its own. */
 const inputFor = (field: string): string => {
@@ -81,7 +91,7 @@ export function createEndpointForm(provider: Provider | null, onSaved: (saved: P
   const result = signal<EndpointResult | null>(null);
   const warning = signal<string | null>(provider?.warning ?? null);
   /** A refusal to send what the core has saved to a new host, with the request to ask again once that is allowed. */
-  const heldBack = signal<{ host: string; again: () => void } | null>(null);
+  const heldBack = signal<{ host: string; thing: string; again: () => void } | null>(null);
   /** The new host that may get it. The core takes this for that host only. */
   let sendKeyTo: string | undefined;
   const busy = signal<"test" | "models" | "save" | null>(null);
@@ -117,11 +127,11 @@ export function createEndpointForm(provider: Provider | null, onSaved: (saved: P
     });
 
   /** Shows a failure at the inputs it names, else under the form. `again` repeats the request. */
-  const showFailure = ({ fields, message, remoteText, reason, host }: ApiError, again: () => void): void => {
+  const showFailure = ({ fields, message, remoteText, reason, host, heldBack: what }: ApiError, again: () => void): void => {
     const problems = Object.fromEntries(fields.map((field) => [inputFor(field.field), field.message]));
     batch(() => {
       errors.set(problems);
-      heldBack.set(reason === "stored_key_new_host" && host !== null ? { host, again } : null);
+      heldBack.set(host !== null && what !== null ? { host, thing: HELD[what], again } : null);
       if (Object.keys(problems).some(inAdvanced)) advancedOpen.set(true);
       result.set(fields.length > 0 ? null : inSheet({ tone: "danger", message, remoteText, reason }));
     });
@@ -199,8 +209,8 @@ export function createEndpointForm(provider: Provider | null, onSaved: (saved: P
     warning,
     busy,
     headerRow,
-    /** The host that would get something saved for another one, or `null` when nothing is held back. */
-    heldBackFrom: (): string | null => heldBack()?.host ?? null,
+    /** What was saved for another host, and the one that would get it, or `null` when nothing is held back. */
+    heldBack: (): { host: string; thing: string } | null => heldBack(),
     /** Allows that, and asks again for what was refused. */
     sendSaved: (): void => {
       const held = heldBack();
@@ -236,21 +246,16 @@ export function createEndpointForm(provider: Provider | null, onSaved: (saved: P
       }
     },
     test: () =>
-      ask("test", () => request("providers/test", { id: provider?.id, draft: draft(), sendKeyTo }), (answer) => {
+      ask("test", () => testAndList({ id: provider?.id, draft: draft(), sendKeyTo }), ({ found, ...answer }) => {
         warning.set(answer.warning);
-        result.set(inSheet(testMessage(answer)));
-        // The model that answered is a good one to start with.
-        if (answer.ok && !defaultModel()) defaultModel.set(answer.model);
+        if (found.length > 0) models.set(found);
+        result.set(inSheet(testMessage(answer, "Now choose a default model")));
       }),
     fetch: () =>
-      ask("models", () => request("providers/models", { id: provider?.id, draft: draft(), sendKeyTo }), ({ models: found }) => {
+      ask("models", () => request("providers/models", { id: provider?.id, draft: draft(), sendKeyTo }), ({ models: found, warning: minded }) => {
         if (found.length > 0) models.set(found);
-        const text = `${counted(found.length, "model", "models")} found.`;
-        result.set(
-          found.length > 0
-            ? { tone: "success", message: text }
-            : { tone: "warning", message: "The endpoint lists no models. Type a name." },
-        );
+        warning.set(minded ?? null);
+        result.set({ tone: found.length > 0 ? "success" : "warning", message: foundText(found.length, !!defaultModel()) });
       }),
     save,
   };

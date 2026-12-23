@@ -50,7 +50,7 @@ describe("a new simulation", () => {
     expect(app.value("label:Value of Late opening")).toBe("Thursday until 9 pm");
     expect(app.value("label:Note on Late opening")).toBe("Asked for in last year’s survey");
     expect(app.value("label:Name of segment 2")).toBe("Retired regulars");
-    expect(app.value("label:Option 3")).toBe("Stop going");
+    expect(app.value("label:Option 3 of outcome 1")).toBe("Stop going");
     expect(app.value("label:What happens in event 1")).toContain("visitor numbers");
     expect(app.shows("role:button[Leave without saving]")).toBe(false);
   }, 120_000);
@@ -330,19 +330,27 @@ describe("taking something out", () => {
     await app.press("role:button[Add outcome]");
     // Nothing is written in this one.
     await app.press("label:Remove outcome 1");
+    await app.waitFor("label:Remove outcome 2", { state: "gone" });
+    await still(app);
     expect(app.shows("text:/removed\\.$/")).toBe(false);
-    await typeInto(app, "Question to ask", "Will you renew?");
-    await typeInto(app, "Option 1", "Yes");
+    await typeInto(app, "Question to ask in outcome 1", "Will you renew?");
+    await typeInto(app, "Option 1 of outcome 1", "Yes");
     await app.press("role:button[Add outcome]");
+    await app.waitFor("label:Remove outcome 2");
+    await still(app);
     await app.press("label:Remove outcome 1");
-    expect(app.shows("text:Outcome 1 removed.")).toBe(true);
+    await app.waitFor("text:Outcome 1 removed.");
+    await still(app);
     await app.press("role:button[Undo]");
-    expect(app.shows("text:Outcome 1 removed.")).toBe(false);
-    expect(app.value("label:Question to ask >> nth=0")).toBe("Will you renew?");
-    expect(app.value("label:Option 1 >> nth=0")).toBe("Yes");
+    await app.waitFor("text:Outcome 1 removed.", { state: "gone" });
+    await still(app);
+    expect(app.value("label:Question to ask in outcome 1")).toBe("Will you renew?");
+    expect(app.value("label:Option 1 of outcome 1")).toBe("Yes");
     await app.press("label:Remove outcome 1");
-    await typeInto(app, "Question to ask", "Another");
-    expect(app.shows("role:button[Undo]")).toBe(false);
+    await app.waitFor("role:button[Undo]");
+    await still(app);
+    await typeInto(app, "Question to ask in outcome 1", "Another");
+    await app.waitFor("role:button[Undo]", { state: "gone" });
   });
 
   test("brings back a segment with the shares there were", async () => {
@@ -373,7 +381,81 @@ describe("taking something out", () => {
   });
 });
 
+describe("the keyboard focus", () => {
+  test("starts at the question of a new simulation, and at nothing of a saved one", async () => {
+    const app = await newForm();
+    await app.keyboard.press("w");
+    expect(app.value("id:setup-question")).toBe("w");
+    const saved = await editSetup("Annual billing by default", "Open");
+    await saved.waitFor("id:setup-question");
+    const question = saved.value("id:setup-question");
+    await saved.keyboard.press("w");
+    expect(saved.value("id:setup-question")).toBe(question);
+  });
+
+  test("goes from a row that is taken out to Undo, from there to the row, and from an empty one to its neighbour", async () => {
+    const app = await newForm();
+    await app.press("role:button[Add factor]");
+    await typeInto(app, "Name of factor 1", "Fee");
+    await app.press("role:button[Add factor]");
+    await app.press("label:Remove Fee");
+    await app.waitFor("text:Factor 1 removed.");
+    await still(app);
+    await app.keyboard.press("enter");
+    await app.waitFor("label:Name of factor 2");
+    await still(app);
+    await app.keyboard.press("s");
+    expect(app.value("label:Name of factor 1")).toContain("s");
+    // The second one is empty.
+    await app.press("label:Remove factor 2");
+    await still(app);
+    await app.keyboard.press("x");
+    expect(app.value("label:Name of factor 1")).toContain("x");
+  });
+
+  test("goes to the button that adds a row when the last one is taken out", async () => {
+    const app = await newForm();
+    await app.press("role:button[Add segment]");
+    await app.press("label:Remove segment 1");
+    await app.waitFor("label:Name of segment 1", { state: "gone" });
+    await still(app);
+    await app.keyboard.press("enter");
+    await app.waitFor("label:Name of segment 1");
+  });
+
+  test("stays among the options when one is taken out", async () => {
+    const app = await newForm();
+    await app.press("role:button[Add outcome]");
+    await app.press("role:button[Add option to outcome 1]");
+    await app.press("label:Remove option 2 of outcome 1");
+    await still(app);
+    await app.keyboard.press("n");
+    expect(app.value("label:Option 2 of outcome 1")).toBe("n");
+  });
+});
+
 describe("the page", () => {
+  test("says when a setup cannot be read, and shows it on another try", async () => {
+    const message = "The data could not be read";
+    // The page around the form reads the simulation first, which works.
+    const failing = { "simulations/get": ["", message] };
+    const app = await openFake("../FakeApp.tsx", { endpoints: 1, library: true, failing });
+    await app.press("label:Expand Pricing changes");
+    await app.press(row("Annual billing by default"));
+    await app.waitFor("text:The setup could not be read");
+    expect(app.shows(`text:${message}`)).toBe(true);
+    await app.press("role:button[Try again]");
+    await app.waitFor("id:setup-question");
+  });
+
+  test("offers nothing to fill in while the endpoints are read", async () => {
+    const app = await openFake("../FakeApp.tsx", { endpoints: 1, library: true, delays: { "providers/list": 1_500 } });
+    await app.press("id:sidebar-new-simulation");
+    expect(app.shows("id:setup-question")).toBe(false);
+    await app.waitFor("id:setup-question");
+    expect(app.shows("id:setup-endpoint >> text:OpenAI")).toBe(true);
+  });
+
   test("draws a line under the title bar once it is scrolled", async () => {
     // GTK turns a wheel over the middle of the page, where a field on several lines would keep it. None is there at this height.
     const app = await newForm({ size: { width: 1180, height: 1000 } });
@@ -399,14 +481,14 @@ describe("problems", () => {
     await app.press("id:setup-problems");
     await still(app);
     await app.keyboard.press("b");
-    expect(app.value("label:Question to ask")).toBe("b");
+    expect(app.value("label:Question to ask in outcome 1")).toBe("b");
   });
 
   test("bring the first field into view in the smallest window, in the tallest row there is", async () => {
     const app = await newForm({ size: { width: 880, height: 560 } });
     await typeInto(app, QUESTION, "Will members renew?");
     await app.press("role:button[Add outcome]");
-    for (let option = 3; option <= 10; option++) await app.press("role:button[Add option]");
+    for (let option = 3; option <= 10; option++) await app.press("role:button[Add option to outcome 1]");
     const inView = (field: string): boolean => {
       const form = app.layout("id:setup-form")!;
       const { y, height } = app.layout(field)!;
@@ -414,12 +496,12 @@ describe("problems", () => {
     };
     await app.press("id:setup-run");
     await refused(app, "text:2 fields need your attention");
-    expect(inView("label:Question to ask")).toBe(true);
+    expect(inView("label:Question to ask in outcome 1")).toBe(true);
     expect(inView("text:Write the question for this outcome or remove it.")).toBe(true);
-    await typeInto(app, "Question to ask", "How often?");
+    await typeInto(app, "Question to ask in outcome 1", "How often?");
     await app.press("id:setup-run");
     await refused(app, "text:1 field needs your attention");
-    expect(inView("label:Option 1")).toBe(true);
+    expect(inView("label:Option 1 of outcome 1")).toBe(true);
   });
 
   test("open Advanced while it hides one", async () => {
@@ -483,6 +565,18 @@ describe("the estimate", () => {
     await app.waitFor("text:/^About 164–336 model calls and \\d+,000 tokens$/");
   });
 
+  test("says when the endpoint it runs on has not been tested", async () => {
+    const app = await newForm({ endpoints: 3 });
+    const hint = "text:Not tested yet. Test it in Settings.";
+    expect(app.shows(hint)).toBe(false);
+    await app.press("id:setup-endpoint");
+    await choose(app, "role:option[Office server]");
+    await app.waitFor(hint);
+    await app.press("id:setup-endpoint");
+    await choose(app, "role:option[OpenAI]");
+    await app.waitFor(hint, { state: "gone" });
+  });
+
   test("says that a service may charge, unless the endpoint is on this computer", async () => {
     const app = await newForm();
     const charge = "text:Your service may charge for these.";
@@ -490,7 +584,7 @@ describe("the estimate", () => {
     await app.press("id:setup-endpoint");
     await choose(app, "role:option[Add endpoint…]");
     await app.press("id:endpoint-preset");
-    await choose(app, "role:option[Ollama]");
+    await choose(app, "role:option[Ollama (on this computer)]");
     await app.press("id:endpoint-save");
     await app.waitFor("id:setup-endpoint >> text:Ollama");
     expect(app.shows(charge)).toBe(false);
@@ -500,14 +594,16 @@ describe("the estimate", () => {
     const app = await newForm();
     await typeInto(app, QUESTION, "Will members renew?");
     await app.press("role:button[Add outcome]");
-    await typeInto(app, "Question to ask", "How likely?");
+    await typeInto(app, "Question to ask in outcome 1", "How likely?");
     await app.press("label:Scale");
-    await app.clear("label:Lowest");
-    await app.type("label:Lowest", "10");
+    await app.clear("label:Lowest of outcome 1");
+    await app.type("label:Lowest of outcome 1", "10");
     await app.press("id:setup-run");
     await refused(app, "text:Set the highest value above the lowest.");
-    await app.clear("label:Lowest");
-    await app.type("label:Lowest", "1");
+    // One message stands for both fields. A screen reader hears it at the field.
+    expect(app.accessibility("label:Highest of outcome 1")?.description).toBe("Set the highest value above the lowest.");
+    await app.clear("label:Lowest of outcome 1");
+    await app.type("label:Lowest of outcome 1", "1");
     await app.waitFor("text:Set the highest value above the lowest.", { state: "gone" });
   });
 });
@@ -525,20 +621,20 @@ describe("a change made somewhere else", () => {
     return app;
   };
 
-  test("is saved over with Keep mine, and saving goes on from there", async () => {
+  test("is saved over with Keep changes, and saving goes on from there", async () => {
     const app = await contested();
     await app.press("role:button[Save draft]");
     // Return and Escape save nothing and leave the form as it is.
     for (const key of ["enter", "escape"]) {
       await app.waitFor(title);
-      await app.waitFor("text:“Keep mine” replaces the other change. “Load theirs” discards yours.");
+      await app.waitFor("text:Keeping your changes replaces that setup.");
       await app.keyboard.press(key);
       await app.waitFor(title, { state: "gone" });
       expect(app.value("id:setup-question")).toBe(`${CONTESTED} fee`);
       expect(app.shows("text:Draft saved")).toBe(false);
       await app.press("role:button[Save draft]");
     }
-    await app.press("role:alertdialog >> role:button[Keep mine]");
+    await app.press("role:alertdialog >> role:button[Keep changes]");
     await app.waitFor("text:Draft saved");
     await app.type("id:setup-question", " now");
     await app.press("role:button[Save draft]");
@@ -550,10 +646,10 @@ describe("a change made somewhere else", () => {
     expect(app.value("id:setup-question")).toBe(`${CONTESTED} fee now`);
   });
 
-  test("takes the form's place with Load theirs, and can be edited on", async () => {
+  test("takes the form's place with Discard changes, and can be edited on", async () => {
     const app = await contested();
     await app.press("role:button[Save draft]");
-    await app.press("role:alertdialog >> role:button[Load theirs]");
+    await app.press("role:alertdialog >> role:button[Discard changes]");
     await app.waitUntil(() => app.value("id:setup-question") === AGENT_QUESTION);
     await app.type("id:setup-question", " And you?");
     await app.press("role:button[Save draft]");
@@ -570,18 +666,18 @@ describe("a change made somewhere else", () => {
     expect(app.shows("role:header[Settings]")).toBe(false);
     await app.press("role:button[Settings]");
     await app.press("role:dialog >> role:button[Save draft]");
-    await app.press("role:alertdialog >> role:button[Keep mine]");
+    await app.press("role:alertdialog >> role:button[Keep changes]");
     await app.waitFor("role:header[Settings]");
   });
 
-  test("between saving and running asks as well, and Keep mine runs", async () => {
-    for (const [choice, asked] of [["Keep mine", RACED], ["Load theirs", AGENT_QUESTION]] as const) {
+  test("between saving and running asks as well, and Keep changes runs", async () => {
+    for (const [choice, asked] of [["Keep changes", RACED], ["Discard changes", AGENT_QUESTION]] as const) {
       const app = await newForm();
       await typeInto(app, QUESTION, RACED);
       await app.press("id:setup-run");
       await app.waitFor(title);
       await app.press(`role:alertdialog >> role:button[${choice}]`);
-      if (choice === "Keep mine") {
+      if (choice === "Keep changes") {
         await app.waitFor("role:tab[Overview]");
         await app.waitFor("label:Round 0 of 6");
       } else {
@@ -599,10 +695,10 @@ describe("a change made somewhere else", () => {
     await app.waitFor("id:setup-question");
     await app.type("id:setup-question", " now");
     await app.press("role:button[Save draft]");
-    await app.waitFor("text:“Keep mine” deletes the results of the new run. “Load theirs” discards your changes.");
+    await app.waitFor("text:Keeping your changes deletes the results of that run.");
     // A press while the dialog comes in can land beside it, which closes it.
     await still(app);
-    await app.press("role:alertdialog >> role:button[Keep mine]");
+    await app.press("role:alertdialog >> role:button[Keep changes]");
     await app.waitFor("text:Draft saved");
     expect(app.count("label:Not run yet")).toBe(1);
   });
@@ -616,9 +712,9 @@ describe("a change made somewhere else", () => {
       await app.waitFor("id:setup-question");
       await app.type("id:setup-question", " now");
       await app.press(act);
-      await app.waitFor("text:Its setup is fixed now. “Save as copy” keeps yours; “Load theirs” discards it.");
+      await app.waitFor("text:Its setup can no longer be changed. You can save your changes as a copy.");
       await app.press("role:alertdialog >> role:button[Save as copy]");
-      await app.waitFor(row(`${FINISHED_ELSEWHERE} copy`));
+      await app.waitFor(row(`Copy of ${FINISHED_ELSEWHERE}`));
       if (act === "id:setup-run") {
         await app.waitFor("label:Round 0 of 6");
       } else {
@@ -634,6 +730,77 @@ describe("a change made somewhere else", () => {
     }
   });
 
+  test("that fixed the setup is known by the button too, which saves the copy without asking", async () => {
+    const app = await newForm();
+    await typeInto(app, QUESTION, FINISHED_ELSEWHERE);
+    await app.press("role:button[Save draft]");
+    await app.waitFor(row(FINISHED_ELSEWHERE));
+    await app.waitFor("id:setup-question");
+    await app.type("id:setup-question", " now");
+    await app.press("role:button[Save draft]");
+    await app.waitFor("id:setup-conflict");
+    await still(app);
+    await app.press("role:alertdialog >> role:button[Cancel]");
+    await app.waitFor("role:alertdialog", { state: "gone" });
+    await app.waitFor("id:setup-footer >> role:button[Save as copy]");
+    expect(app.shows("role:button[Save draft]")).toBe(false);
+    // Leaving offers the same.
+    await app.press("role:button[Settings]");
+    await app.waitFor("role:dialog >> role:button[Save as copy]");
+    await still(app);
+    await app.press("role:dialog >> role:button[Cancel]");
+    await app.waitFor("role:dialog", { state: "gone" });
+    await still(app);
+    await app.press("id:setup-footer >> role:button[Save as copy]");
+    await app.waitFor(row(`Copy of ${FINISHED_ELSEWHERE}`));
+    expect(app.shows("id:setup-conflict")).toBe(false);
+    // The copy is a draft of its own.
+    await app.waitFor("role:button[Save draft]");
+  });
+
+  test("that ended early leaves the button as it is, as saving changes this simulation", async () => {
+    const app = await newForm();
+    await typeInto(app, QUESTION, RUN_ELSEWHERE);
+    await app.press("role:button[Save draft]");
+    await app.waitFor(row(RUN_ELSEWHERE));
+    await app.waitFor("id:setup-question");
+    await app.type("id:setup-question", " now");
+    await app.press("role:button[Save draft]");
+    await app.waitFor("id:setup-conflict");
+    await still(app);
+    await app.press("role:alertdialog >> role:button[Cancel]");
+    await app.waitFor("id:ran-elsewhere");
+    expect(app.shows("id:setup-footer >> role:button[Save draft]")).toBe(true);
+    expect(app.shows("role:button[Save as copy]")).toBe(false);
+  });
+
+  test("goes in a copy under the name typed for it, and leaves none behind when it cannot be saved", async () => {
+    const app = await newForm();
+    await typeInto(app, QUESTION, FINISHED_ELSEWHERE);
+    await app.press("role:button[Save draft]");
+    await app.waitFor(row(FINISHED_ELSEWHERE));
+    await app.waitFor("id:setup-question");
+    await app.type("id:setup-question", " now");
+    await app.press("role:button[Save draft]");
+    await app.waitFor("id:setup-conflict");
+    await still(app);
+    await app.press("role:alertdialog >> role:button[Cancel]");
+    await app.waitFor("role:alertdialog", { state: "gone" });
+    await app.waitFor("id:setup-footer >> role:button[Save as copy]");
+    await app.type("id:setup-question", " or never".repeat(300));
+    await app.press("id:setup-footer >> role:button[Save as copy]");
+    await app.waitFor("text:Shorten the question to 2,000 characters.");
+    const asked = JSON.parse(app.storage()["test.asked"] ?? "{}") as Record<string, number>;
+    expect([asked["simulations/duplicate"], asked["simulations/delete"]]).toEqual([1, 1]);
+    await app.clear("id:setup-question");
+    await app.type("id:setup-question", "A shorter one?");
+    await app.clear("id:setup-name");
+    await app.type("id:setup-name", "Mine");
+    await app.press("id:setup-footer >> role:button[Save as copy]");
+    await app.waitFor(row("Mine"));
+    expect(app.shows("role:treeitem[/^Copy of /]")).toBe(false);
+  });
+
   test("goes in a copy too while the run elsewhere goes on", async () => {
     const app = await newForm();
     await typeInto(app, QUESTION, RUNNING_ELSEWHERE);
@@ -642,9 +809,9 @@ describe("a change made somewhere else", () => {
     await app.waitFor("id:setup-question");
     await app.type("id:setup-question", " now");
     await app.press("role:button[Save draft]");
-    await app.waitFor("text:Its setup is fixed now. “Save as copy” keeps yours; “Load theirs” discards it.");
+    await app.waitFor("text:Its setup can no longer be changed. You can save your changes as a copy.");
     await app.press("role:alertdialog >> role:button[Save as copy]");
-    await app.waitFor(row(`${RUNNING_ELSEWHERE} copy`));
+    await app.waitFor(row(`Copy of ${RUNNING_ELSEWHERE}`));
     await app.waitFor("id:setup-saved");
     expect(app.value("id:setup-question")).toBe(`${RUNNING_ELSEWHERE} now`);
     await app.press(row(RUNNING_ELSEWHERE));
@@ -662,7 +829,7 @@ describe("a change made somewhere else", () => {
 
     await app.press("id:page-menu");
     await choose(app, "role:menuitem[Duplicate]");
-    await app.waitFor(row("Will members renew copy"));
+    await app.waitFor(row("Copy of Will members renew"));
     await app.waitFor("id:setup-question");
     for (const more of [" In May?", " Or June?"]) {
       await app.type("id:setup-question", more);
@@ -673,11 +840,18 @@ describe("a change made somewhere else", () => {
 
     // The original started once, so its revision is past the one its form had.
     await app.press(row("Will members renew"));
-    await app.press("role:button[Stop]");
+    const stop = async (): Promise<void> => {
+      await app.press("role:button[Stop]");
+      await app.press("id:stop-run-action");
+      await app.waitFor("role:button[Run again…]");
+      await still(app);
+    };
+    await stop();
     await app.press("role:button[Run again…]");
     await app.press("role:button[Delete and run]");
-    await app.press("role:button[Stop]");
-    await app.waitFor("role:button[Run again…]");
+    await app.waitFor("role:button[Stop]");
+    await still(app);
+    await stop();
     await app.press("id:page-menu");
     await choose(app, "role:menuitem[Edit Setup]");
     await app.waitFor("id:setup-question");
@@ -708,6 +882,32 @@ describe("a change made somewhere else", () => {
 });
 
 describe("the model", () => {
+  test("that nobody chose is asked for, with the way to the list of them", async () => {
+    const app = await newForm({ endpoints: 3 });
+    await app.press("id:setup-endpoint");
+    await choose(app, "role:option[Office server]");
+    expect(app.shows("text:Fetch its models, then choose one.")).toBe(true);
+    await app.type("id:setup-model-input", "house");
+    await choose(app, "text:Use “house”");
+    expect(app.shows("text:Fetch its models, then choose one.")).toBe(false);
+  });
+
+  test("list says how many came, to a screen reader too", async () => {
+    const app = await newForm();
+    await app.press("role:button[Fetch models]");
+    await app.waitFor("role:status[3 models found.]");
+  });
+
+  test("section says when the endpoints cannot be read, and shows them on another try", async () => {
+    const message = "The data could not be read";
+    const app = await openFake("../FakeApp.tsx", { endpoints: 1, library: true, failing: { "providers/list": Array<string>(2).fill(message) } });
+    await app.press("id:sidebar-new-simulation");
+    await app.waitFor(`text:${message}`);
+    await app.press("role:button[Try again]");
+    await app.waitFor("id:setup-endpoint");
+    expect(app.shows(`text:${message}`)).toBe(false);
+  });
+
   test("is the endpoint's default one, and can be typed", async () => {
     const app = await newForm();
     expect(app.value("id:setup-model-input")).toBe("gpt-5-mini");
@@ -740,7 +940,7 @@ describe("the model", () => {
     await app.waitFor("text:Add an endpoint first.");
     await app.press("id:setup-footer >> role:button[Add endpoint…]");
     await app.press("id:endpoint-preset");
-    await choose(app, "role:option[Ollama]");
+    await choose(app, "role:option[Ollama (on this computer)]");
     await app.press("role:button[Fetch models]");
     await app.waitFor("text:/models found/");
     await app.press("id:endpoint-model");
@@ -788,7 +988,7 @@ describe("a simulation that has run", () => {
     expect(app.shows("text:$49, up from $39")).toBe(true);
     expect(app.shows("id:setup-run")).toBe(false);
     await app.press("role:button[Duplicate]");
-    await app.waitFor(row("Raise the monthly plan to $49 copy"));
+    await app.waitFor(row("Copy of Raise the monthly plan to $49"));
     await app.waitFor("label:Value of Monthly price");
     expect(app.value("label:Value of Monthly price")).toBe("$49, up from $39");
   });

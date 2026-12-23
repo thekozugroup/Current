@@ -1,8 +1,8 @@
 import { Text, View } from "nsh";
 import { Plus } from "nsh-icon-lucide";
 import { LIMITS } from "../../api/limits";
-import { Button, FieldLabel, Input, NumberField, RoundTicks, Select } from "../../ui";
-import { errorKey, newEvent, type EventRow } from "./form";
+import { Button, FieldLabel, grown, Input, NumberField, RoundTicks, Select } from "../../ui";
+import { addKey, errorKey, newEvent, type EventRow } from "./form";
 import { Anchor, ColumnLabel, RemoveButton, RemovedNotice, Section } from "./parts";
 import type { Uses } from "./setup";
 
@@ -27,7 +27,7 @@ function Event(props: { setup: Uses<"draft" | "edits" | "problems">; event: Even
   return (
     <Anchor at={setup.problems.anchor(`events.${id}`)}>
       <View class="flex-row items-start gap-2">
-        <View class="w-[116px]">
+        <View style={{ width: grown(116) }}>
           <Select
             label={`Round of event ${props.index + 1}`}
             hideLabel
@@ -98,8 +98,8 @@ export function DiscussionSection(props: { setup: Uses<"draft" | "edits" | "prob
           <If when={rows().length > 0}>
             <View class="gap-1.5">
               <View class="flex-row gap-2">
-                <ColumnLabel label="Round" class="w-[116px]" />
-                <ColumnLabel label="What happens" class="flex-1" />
+                <ColumnLabel label="Round" width={grown(116)} />
+                <ColumnLabel label="What happens" />
               </View>
               <View class="gap-3">
                 <Each of={rows()} key={(event) => event.id}>
@@ -116,6 +116,7 @@ export function DiscussionSection(props: { setup: Uses<"draft" | "edits" | "prob
           <RemovedNotice setup={setup} list="events" at={rows().length} />
           <View class="flex-row">
             <Button
+              ref={setup.problems.input(addKey("events"))}
               label="Add event"
               icon={Plus}
               disabled={full()}

@@ -1,10 +1,10 @@
 /** The first parts of the form: where the simulation goes, what it asks, and the conditions it runs under. */
-import { View } from "nsh";
+import { untracked, View } from "nsh";
 import { Plus } from "nsh-icon-lucide";
 import { LIMITS } from "../../api/limits";
 import { spaces } from "../../state/library";
-import { Button, Input, Select } from "../../ui";
-import { errorKey, nameFrom, newFactor, type FactorRow } from "./form";
+import { Button, grown, Input, Select } from "../../ui";
+import { addKey, errorKey, nameFrom, newFactor, type FactorRow } from "./form";
 import { Anchor, ColumnLabel, RemoveButton, RemovedNotice, Section } from "./parts";
 import type { Uses } from "./setup";
 
@@ -72,6 +72,7 @@ export function BasicsSection(props: { setup: Uses<"draft" | "edits" | "problems
 
 export function QuestionSection(props: { setup: Uses<"draft" | "edits" | "problems" | "suggestions"> }) {
   const { setup } = props;
+  const isNew = untracked(setup.draft.id) === null;
   return (
     <Section title="Question">
       <Anchor at={setup.problems.anchor("question")}>
@@ -80,6 +81,8 @@ export function QuestionSection(props: { setup: Uses<"draft" | "edits" | "proble
           testID="setup-question"
           ref={setup.problems.input("question")}
           lines={3}
+          // The one thing a new simulation needs, so typing can start at once.
+          autoFocus={isNew}
           placeholder="How will members react if the co-op raises its annual fee from $40 to $55?"
           hint={setup.suggestions.hint("question")}
           error={setup.problems.error("question")}
@@ -121,7 +124,7 @@ function Factor(props: { setup: Uses<"edits" | "problems">; factor: FactorRow; i
   return (
     <Anchor at={setup.problems.anchor(`factors.${id}`)}>
       <View class="flex-row items-start gap-2">
-        <View class="w-[190px]">
+        <View style={{ width: grown(190) }}>
           <Input
             label={`Name of factor ${props.index + 1}`}
             hideLabel
@@ -200,8 +203,8 @@ export function FactorsSection(props: { setup: Uses<"draft" | "edits" | "problem
         <View class="gap-1.5">
           <If when={rows().length > 0}>
             <View class="flex-row gap-2">
-              <ColumnLabel label="Name" class="w-[190px]" />
-              <ColumnLabel label="Value" class="flex-1" />
+              <ColumnLabel label="Name" width={grown(190)} />
+              <ColumnLabel label="Value" />
             </View>
           </If>
           <View class="gap-2">
@@ -219,6 +222,7 @@ export function FactorsSection(props: { setup: Uses<"draft" | "edits" | "problem
       </If>
       <View class="flex-row">
         <Button
+          ref={setup.problems.input(addKey("factors"))}
           label="Add factor"
           icon={Plus}
           disabled={rows().length >= LIMITS.factors}

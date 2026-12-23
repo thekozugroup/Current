@@ -1,8 +1,8 @@
 import { Text, untracked, View } from "nsh";
 import { Plus } from "nsh-icon-lucide";
 import { LIMITS } from "../../api/limits";
-import { Button, exactPercent, FieldLabel, Input, Notice, NumberField, people } from "../../ui";
-import { errorKey, isSplitEvenly, newSegment, shareTotal, splitEvenly, type SegmentRow } from "./form";
+import { Button, exactPercent, FieldLabel, grown, Input, Notice, NumberField, people } from "../../ui";
+import { addKey, errorKey, isSplitEvenly, newSegment, shareTotal, splitEvenly, type SegmentRow } from "./form";
 import { Anchor, ColumnLabel, RemoveButton, RemovedNotice, Section } from "./parts";
 import type { Uses } from "./setup";
 
@@ -54,7 +54,7 @@ function Segment(props: { setup: Uses<"edits" | "problems" | "estimate">; segmen
             value={props.segment.share}
             onChange={(share) => setup.edits.editRow("segments", id, { share })}
           />
-          <View class="h-7 w-[72px] justify-center">
+          <View class="justify-center" style={{ height: grown(28), width: grown(72) }}>
             <Text class="text-right text-sm tabular-nums text-subtle-foreground">
               {size()}
             </Text>
@@ -109,8 +109,8 @@ export function PeopleSection(props: { setup: Uses<"draft" | "edits" | "problems
         <If when={rows().length > 0}>
           <View class="gap-1.5">
             <View class="flex-row gap-2">
-              <ColumnLabel label="Name" class="flex-1" />
-              <ColumnLabel label="Share" class="w-[184px]" />
+              <ColumnLabel label="Name" />
+              <ColumnLabel label="Share" width={grown(68) + grown(72) + 44} />
             </View>
             <View class="gap-4">
               <Each of={rows()} key={(segment) => segment.id}>
@@ -141,6 +141,7 @@ export function PeopleSection(props: { setup: Uses<"draft" | "edits" | "problems
         <View class="gap-1.5">
           <View class="flex-row gap-2">
             <Button
+              ref={setup.problems.input(addKey("segments"))}
               label="Add segment"
               icon={Plus}
               disabled={full()}

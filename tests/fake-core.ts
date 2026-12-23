@@ -12,6 +12,7 @@ import type {
   ErrorReason,
   Estimate,
   FieldError,
+  HeldBack,
   Progress,
   Provider,
   ProviderDraft,
@@ -28,7 +29,7 @@ import type {
   Space,
   Usage,
 } from "../src/api/types";
-import { endpoint as endpointWords, failures, fill, refusals } from "./engine-sentences";
+import { copies, endpoint as endpointWords, failures, fill, refusals } from "./engine-sentences";
 import { carryOver, estimateOf, isKey, missing, type Origin, originOf, outOfRange, statementWarnings, tidy } from "./setup-rules";
 
 type Answers = { [R in RouteName]?: (body: Routes[R]["request"]) => unknown };
@@ -37,16 +38,16 @@ const now = "2026-01-05T09:00:00Z";
 
 /** What the bridge rejects with. */
 const fail = (error: Pick<ApiError, "code" | "message"> & Partial<ApiError>): never => {
-  throw new Error(JSON.stringify({ fields: [], remoteText: null, reason: null, host: null, ...error }));
+  throw new Error(JSON.stringify({ fields: [], remoteText: null, reason: null, host: null, heldBack: null, ...error }));
 };
 const conflict = (message: string, reason?: ErrorReason): never => fail({ code: "conflict", message, reason });
 /** Refuses what was sent when something is wrong with it, with every problem at its input. */
-const refuse = (fields: FieldError[], host?: string): void => {
+const refuse = (fields: FieldError[], held: Pick<ApiError, "host" | "heldBack"> = {}): void => {
   const [first, ...rest] = fields;
   if (!first) return;
   const more = fill(refusals.moreFields, first.message, rest.length, rest.length === 1 ? "field needs" : "fields need");
   const reason = fields.find((field) => field.reason)?.reason;
-  fail({ code: "invalid", message: rest.length > 0 ? more : first.message, fields, reason, host });
+  fail({ code: "invalid", message: rest.length > 0 ? more : first.message, fields, reason, ...held });
 };
 /** A name without spaces around it, which has to be there and to be short enough. */
 const named = (name: string, max: number): string => {
@@ -73,6 +74,12 @@ export const UNSAVABLE = "Unsavable";
 
 /** An endpoint at this address refuses its key. */
 export const REFUSED = "https://refused.example.com/v1";
+/** An endpoint at this address lists its models to anyone, so a test without a model says nothing about the key. */
+export const OPEN_LIST = "https://open.example.com/v1";
+/** An endpoint at this address does not list its models. */
+export const UNLISTED = "https://unlisted.example.com/v1";
+/** Nothing answers at this address, on any computer. */
+export const CLOSED = "http://127.0.0.1:9/v1";
 /** An endpoint at this address is reached without encryption. */
 export const PLAIN = "http://models.example.com:8000/v1";
 /** The endpoint of a run with this question was deleted elsewhere, which the app has not heard of yet. */
@@ -119,6 +126,8 @@ export interface Scenario {
   endpoints?: number;
   /** Whether the sample's spaces are there from the start. */
   library?: boolean;
+  /** Setups saved as drafts in the sample's first space, by name, for what is slow to type and not what a test is about. */
+  drafts?: Record<string, ConfigDraft>;
   /** Ids of spaces that a fake on top of this one keeps, where simulations can be made too. */
   otherSpaces?: string[];
   /** Its data folder, when that is not the usual one. */
@@ -196,10 +205,27 @@ const questions: Record<string, string> = {
   "Night buses every 20 minutes": "Would you leave the car at home if night buses ran every 20 minutes?",
 };
 
+/** What an endpoint sends that no answer of the core shows. */
+interface Secrets {
+  key: string | null;
+  headers: Record<string, string>;
+}
+
+/** A name for a copy that no simulation has. A copy of a copy is named after the first original. */
+export function copyName(name: string, taken: string[]): string {
+  const original = /^Copy \d*\s*of (.*)$/s.exec(name)?.[1] ?? name;
+  for (let number = 1; ; number++) {
+    const called = number === 1 ? fill(copies.first, original) : fill(copies.next, number, original);
+    const cut = [...called].slice(0, LIMITS.simulationName).join("").trimEnd();
+    if (!taken.includes(cut)) return cut;
+  }
+}
+
 export function fakeCore({
   endpoints = 0,
   library = false,
   otherSpaces = [],
+  drafts: saved = {},
   dataDir = USUAL_FOLDER,
   maxTemperature,
   delays = {},
@@ -211,6 +237,11 @@ export function fakeCore({
   const nextId = (): string => `id-${++created}`;
   /** Where each simulation's statement comes from. */
   const origins = new Map<string, Origin>();
+  /** What each copy was copied from, by id. */
+  const originals = new Map<string, string>();
+  const secrets = new WeakMap<Provider, Secrets>();
+  /** The settings of endpoints that passed a test, and when. */
+  const proven = new Map<string, string>();
   let runs = 0;
   /** When the next run starts, a minute after the one before. */
   const nextStart = (): string => new Date(Date.parse(now) + ++runs * 60_000).toISOString().replace(".000", "");
@@ -238,7 +269,7 @@ export function fakeCore({
       progress: progress(status, round, whole.rounds),
       error: status === "failed" ? KEY_REFUSED : null,
       errorReason: status === "failed" ? "key_rejected" : null,
-      usage: noUsage,
+      usage: status === "draft" ? noUsage : { ...noUsage, calls: 24 * (round + 1), steps: 24 * (round + 1), failedCalls: status === "failed" ? 24 : 0 },
       headline: null,
       // A run writes a statement when the person did not.
       proposition: status === "draft" ? "" : whole.proposition || "This change is good for me.",
@@ -258,6 +289,12 @@ export function fakeCore({
     origins.set(made.id, originOf(whole, false));
     return made;
   };
+  /** What a simulation was copied from, under the name that has now. */
+  const copiedFrom = (id: string): Simulation["copiedFrom"] => {
+    const original = simulations.find((one) => one.id === originals.get(id));
+    return original ? { id: original.id, name: original.name } : null;
+  };
+  const shown = (one: Simulation): Simulation => ({ ...one, copiedFrom: copiedFrom(one.id) });
   const summary = ({ config, ...rest }: Simulation): SimulationSummary => ({
     id: rest.id,
     spaceId: rest.spaceId,
@@ -270,6 +307,7 @@ export function fakeCore({
     error: rest.error,
     errorReason: rest.errorReason,
     headline: rest.headline,
+    copiedFrom: copiedFrom(rest.id),
     sample: rest.sample,
     revision: rest.revision,
     remoteText: rest.remoteText,
@@ -278,6 +316,21 @@ export function fakeCore({
     startedAt: rest.startedAt,
     finishedAt: rest.finishedAt,
   });
+  /** Names the settings of an endpoint that a test counts for. Its models are none of them. */
+  const markOf = (one: Provider): string => {
+    const { key = null, headers = {} } = secrets.get(one) ?? {};
+    const sent = Object.entries(one.headers).map(([header, value]) => [header, headers[header] ?? value]);
+    return JSON.stringify([one.kind, one.baseUrl, key, one.apiKeyEnv, sent.sort()]);
+  };
+  /** The endpoint as tested at that time, or never, with what is still to do for it. */
+  const testedAt = (one: Provider, time: string | null): Provider => {
+    const missing: Provider["missing"] = [];
+    if (time === null) missing.push("test");
+    if (!one.defaultModel) missing.push("model");
+    const made: Provider = { ...one, testedAt: time, missing };
+    secrets.set(made, secrets.get(one) ?? { key: null, headers: {} });
+    return made;
+  };
   /** An endpoint with a draft put on top. What was saved for one host goes to another only when `sendKeyTo` names it. */
   const provider = (draft: ProviderDraft, before?: Provider, sendKeyTo?: string | null): Provider => {
     const problems: FieldError[] = [];
@@ -297,21 +350,32 @@ export function fakeCore({
     models.forEach((model, i) => need(!isKey(model), `models[${i}]`, endpointWords.keyAsModel, "looks_like_key"));
     need(!headers.some(([header]) => isKey(header)), "headers", endpointWords.keyAsHeader, "looks_like_key");
     need(!isKey(apiKeyEnv), "apiKeyEnv", endpointWords.keyAsVariable, "looks_like_key");
+    const old = (before && secrets.get(before)) ?? { key: null, headers: {} };
+    const isPublic = (header: string): boolean => PUBLIC_HEADERS.includes(header.toLowerCase());
+    const isKept = (value: string): boolean => !draft.headers || value.trim() === "[hidden]";
+    const secret = headers.filter(([header]) => !isPublic(header));
+    const values: Record<string, string> = {};
+    for (const [header, value] of secret) {
+      const sends = isKept(value) ? old.headers[header] : value.trim();
+      if (sends === undefined) need(false, "headers", fill(endpointWords.headerValue, quotedLast(header)));
+      else values[header] = sends;
+    }
     need(timeoutSecs >= LIMITS.timeout.min && timeoutSecs <= LIMITS.timeout.max, "timeoutSecs", endpointWords.timeout);
     refuse(problems);
 
-    const isPublic = (header: string): boolean => PUBLIC_HEADERS.includes(header.toLowerCase());
     const keepsKey = draft.apiKey === undefined || draft.apiKey === null;
-    const stored = keepsKey ? before?.keySource === "stored" : draft.apiKey?.trim() !== "";
+    const key = keepsKey ? old.key : draft.apiKey?.trim() || null;
+    const stored = key !== null;
     const host = hostOf(baseUrl);
     const { sent } = endpointWords;
-    const secretHeaders = headers.some(([header]) => !isPublic(header));
+    const secretHeaders = secret.length > 0;
     const what = stored ? (secretHeaders ? sent.both : sent.key) : secretHeaders ? sent.headers : sent.prompts;
-    const keptHeaders = headers.some(([header, value]) => !isPublic(header) && (!draft.headers || value.trim() === "[hidden]"));
-    const heldBack = stored && keepsKey ? endpointWords.keyHeldBack : keptHeaders ? endpointWords.headersHeldBack : null;
+    const keptHeaders = secret.some(([, value]) => isKept(value));
+    const heldBack: HeldBack | null = stored && keepsKey ? (keptHeaders ? "both" : "key") : keptHeaders ? "headers" : null;
     if (before && heldBack && hostOf(before.baseUrl) !== host && sendKeyTo?.trim().toLowerCase() !== host) {
-      const message = fill(heldBack, hostOf(before.baseUrl), host);
-      refuse([{ field: "baseUrl", message, reason: "stored_key_new_host" }], host);
+      const words = { key: endpointWords.keyHeldBack, headers: endpointWords.headersHeldBack, both: endpointWords.bothHeldBack };
+      const message = fill(words[heldBack], hostOf(before.baseUrl), host);
+      refuse([{ field: "baseUrl", message, reason: "stored_key_new_host" }], { host, heldBack });
     }
     const warnings: ProviderWarning[] = [
       ...(baseUrl.startsWith("http:") && !isLoopback(host)
@@ -321,7 +385,7 @@ export function fakeCore({
         ? [{ reason: "looks_like_key" as const, message: fill(endpointWords.inTheOpen, endpointWords.modelInTheOpen, endpointWords.harmless) }]
         : []),
     ];
-    return {
+    const made: Provider = {
       id: before?.id ?? nextId(),
       name,
       kind: draft.kind ?? before?.kind ?? "openai",
@@ -337,6 +401,17 @@ export function fakeCore({
       createdAt: before?.createdAt ?? now,
       updatedAt: now,
     };
+    secrets.set(made, { key, headers: values });
+    const mark = markOf(made);
+    const stillCounts = before?.testedAt && markOf(before) === mark ? before.testedAt : null;
+    return testedAt(made, stillCounts ?? proven.get(mark) ?? null);
+  };
+  /** Keeps what came of a test: for the settings that were tested, and with the saved endpoint that has them. */
+  const keepTest = (tested: Provider, id: string | null | undefined, passed: boolean): void => {
+    const mark = markOf(tested);
+    if (passed) proven.set(mark, now);
+    else proven.delete(mark);
+    providers = providers.map((one) => (one.id === id && markOf(one) === mark ? testedAt(one, passed ? now : null) : one));
   };
   const found = <T extends { id: string }>(list: T[], id: string, what: string): T =>
     list.find((one) => one.id === id) ??
@@ -349,9 +424,16 @@ export function fakeCore({
     const saved = id ? found(providers, id, "endpoint") : undefined;
     return saved && !draft ? saved : provider(draft ?? {}, saved, sendKeyTo);
   };
-  /** Asks an endpoint for something, which one of them refuses. */
-  const asked = <T>({ baseUrl }: Provider, answer: T): T =>
-    baseUrl === REFUSED ? fail({ code: "provider", message: KEY_REFUSED, reason: "key_rejected", remoteText: REMOTE }) : answer;
+  /** Why an endpoint does not do what it is asked, or `null` when it does. One of them only lists no models. */
+  const failureOf = ({ baseUrl }: Provider, wantsList: boolean): Pick<ApiError, "message" | "reason" | "remoteText"> | null => {
+    if (baseUrl === REFUSED) return { message: KEY_REFUSED, reason: "key_rejected", remoteText: REMOTE };
+    if (baseUrl === CLOSED) return { message: fill(failures.unreachable, failures.isItRunning), reason: null, remoteText: null };
+    return baseUrl === UNLISTED && wantsList ? { message: failures.notListed, reason: null, remoteText: null } : null;
+  };
+  const asked = <T>(from: Provider, answer: T, wantsList = false): T => {
+    const failure = failureOf(from, wantsList);
+    return failure ? fail({ code: "provider", ...failure }) : answer;
+  };
   const runState = ({ id, status, progress: at, usage, headline, error, errorReason, remoteText, revision }: Simulation): RunState => ({
     id,
     revision,
@@ -378,7 +460,7 @@ export function fakeCore({
     const ran = RUNS_ELSEWHERE[mark];
     const startedAt = nextStart();
     const finishedAt = ran === "running" ? null : startedAt;
-    if (ran) put({ ...before, status: ran, startedAt, finishedAt, revision, progress: progress(ran, 1, before.config.rounds) });
+    if (ran) put({ ...before, status: ran, usage: { ...noUsage, calls: 48, steps: 48 }, startedAt, finishedAt, revision, progress: progress(ran, 1, before.config.rounds) });
     else put({ ...before, config: { ...before.config, question: AGENT_QUESTION }, revision });
   };
   const sameRevision = (expected: number | null | undefined, stored: number): void => {
@@ -453,7 +535,13 @@ export function fakeCore({
     { name: "Office server", kind: "openai", baseUrl: REFUSED, apiKeyEnv: "OFFICE_KEY", defaultModel: "" },
   ];
   providers = drafts.slice(0, endpoints).map((draft) => provider(draft));
-  if (library) loadSample();
+  // The ones that work were tested when they were added.
+  for (const one of providers) if (one.defaultModel) keepTest(one, one.id, true);
+  if (library) {
+    const { spaceId } = loadSample();
+    const providerId = providers[0]?.id ?? null;
+    for (const [name, config] of Object.entries(saved)) simulation(spaceId, name, "draft", 0, { providerId, ...config });
+  }
 
   const counted = (one: Space): Space => ({
     ...one,
@@ -503,14 +591,20 @@ export function fakeCore({
     },
     "providers/test": (probe) => {
       const tested = probed(probe);
-      const refused = tested.baseUrl === REFUSED;
+      const model = probe.model?.trim() || tested.defaultModel;
+      const failure = failureOf(tested, model === "");
+      // Without a model, only an endpoint that keeps its list from strangers says that the key is right.
+      const keyChecked = failure || model || tested.keySource === "none" ? null : tested.baseUrl !== OPEN_LIST;
+      if (!failure && keyChecked !== false) keepTest(tested, probe.id, true);
+      if (failure?.reason === "key_rejected") keepTest(tested, probe.id, false);
       return {
-        ok: !refused,
-        model: probe.model?.trim() || tested.defaultModel || tested.models[0] || models[0],
+        ok: failure === null,
+        model,
+        keyChecked,
         latencyMs: 640,
-        error: refused ? KEY_REFUSED : null,
-        errorReason: refused ? "key_rejected" : null,
-        remoteText: refused ? REMOTE : null,
+        error: failure?.message ?? null,
+        errorReason: failure?.reason ?? null,
+        remoteText: failure?.remoteText ?? null,
         warning: tested.warning,
         warnings: tested.warnings,
       };
@@ -518,7 +612,7 @@ export function fakeCore({
     "providers/models": (probe) => {
       const from = probed(probe);
       const { warning, warnings } = from;
-      return asked(from, { models: from.baseUrl.includes("11434") ? ["llama3.3", "qwen3:14b"] : models, warning, warnings });
+      return asked(from, { models: from.baseUrl.includes("11434") ? ["llama3.3", "qwen3:14b"] : models, warning, warnings }, true);
     },
     "population/suggest": ({ providerId }) =>
       asked(found(providers, providerId, "endpoint"), {
@@ -533,12 +627,12 @@ export function fakeCore({
         .filter((one) => !spaceId || one.spaceId === spaceId)
         .map(summary)
         .reverse(),
-    "simulations/get": ({ id }) => found(simulations, id, "simulation"),
+    "simulations/get": ({ id }) => shown(found(simulations, id, "simulation")),
     "simulations/create": ({ spaceId, name, config }) => {
       const kept = named(name, LIMITS.simulationName);
       const setup = checked(config ?? {});
       spaceThere(spaceId);
-      return simulation(spaceId, kept, "draft", 0, setup);
+      return shown(simulation(spaceId, kept, "draft", 0, setup));
     },
     "simulations/update": ({ id, name, spaceId, config, expectedRevision }) => {
       for (const mark of [CONTESTED, ...Object.keys(RUNS_ELSEWHERE)]) meddle(id, mark);
@@ -550,23 +644,25 @@ export function fakeCore({
       const next = { ...before, name: kept ?? before.name, spaceId: spaceId ?? before.spaceId };
       const moved = next.name !== before.name || next.spaceId !== before.spaceId;
       const revision = before.revision + 1;
-      if (!setup) return put(moved ? { ...next, revision } : next);
+      if (!setup) return shown(put(moved ? { ...next, revision } : next));
       if (before.status === "running") conflict(refusals.setupRunning, "already_running");
       if (before.status === "completed") conflict(refusals.setupFinished, "already_completed");
       const carried = carryOver(before.config, origins.get(id) ?? originOf(before.config, false), setup);
-      if (JSON.stringify(carried.config) === JSON.stringify(before.config)) return put(moved ? { ...next, revision } : next);
+      if (JSON.stringify(carried.config) === JSON.stringify(before.config)) return shown(put(moved ? { ...next, revision } : next));
       origins.set(id, carried.origin);
       const clean = before.status === "draft" ? {} : { ...NO_RUN, progress: progress("draft", 0, 0) };
-      return put({ ...next, ...clean, config: carried.config, revision });
+      return shown(put({ ...next, ...clean, config: carried.config, revision }));
     },
     "simulations/duplicate": ({ id, name, spaceId }) => {
       const from = found(simulations, id, "simulation");
       const written = from.config.proposition;
       const config = { ...from.config, proposition: written || from.proposition };
-      const called = typeof name === "string" ? named(name, LIMITS.simulationName) : `${from.name.slice(0, 110)} copy`;
+      const names = simulations.map((one) => one.name);
+      const called = typeof name === "string" ? named(name, LIMITS.simulationName) : copyName(from.name, names);
       const copy = simulation(spaceId ?? from.spaceId, called, "draft", 0, config);
       origins.set(copy.id, (written ? origins.get(id) : undefined) ?? originOf(config, true));
-      return copy;
+      originals.set(copy.id, id);
+      return shown(copy);
     },
     "simulations/delete": ({ id }) => {
       found(simulations, id, "simulation");
@@ -599,7 +695,7 @@ export function fakeCore({
     "simulations/cancel": ({ id }) => {
       const before = found(simulations, id, "simulation");
       if (before.status !== "running") conflict(refusals.notRunning);
-      return runState(put({ ...before, status: "cancelled", finishedAt: before.startedAt }));
+      return runState(put({ ...before, status: "cancelled", usage: { ...noUsage, calls: 24, steps: 24 }, finishedAt: before.startedAt }));
     },
     "simulations/export": ({ id, format }) => ({
       fileName: `simulation.${format === "json" ? "json" : "md"}`,
