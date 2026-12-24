@@ -1,5 +1,5 @@
 import { computed, signal } from "nsh";
-import { holdAsked } from "./arrival";
+import { enterPage, holdAsked } from "./arrival";
 import { loadSample, simulations, spaces } from "./library";
 import { expandSpace } from "./preferences";
 import type { SimulationSummary, Space } from "../api/types";
@@ -35,12 +35,16 @@ export function guardNavigation(next: NavigationGuard): () => void {
   };
 }
 
-/** Shows `next`, unless the page on screen has unsaved work and the person decides to stay. */
-export function navigate(next: Route): void {
+/**
+ * Shows `next`, unless the page on screen has unsaved work and the person decides to stay. With `enter` the page takes the
+ * keyboard focus wherever that is, else only from what is gone with the last page.
+ */
+export function navigate(next: Route, enter = false): void {
   const askAgain = holdAsked();
   const go = () => {
     askAgain();
     current.set(next);
+    if (enter) enterPage();
   };
   if (guard === null || guard(next, go)) go();
 }
@@ -50,11 +54,11 @@ function expandSpaceOf(simulationId: string): void {
   if (spaceId) expandSpace(spaceId);
 }
 
-/** Shows a simulation, on the tab the last one was on, with its space open in the sidebar. */
-export function openSimulation(simulationId: string): void {
+/** Shows a simulation, on the tab the last one was on, with its space open in the sidebar. `enter` as for `navigate`. */
+export function openSimulation(simulationId: string, enter = false): void {
   const now = current();
   expandSpaceOf(simulationId);
-  navigate({ page: "simulation", simulationId, tab: now.page === "simulation" ? now.tab : "overview" });
+  navigate({ page: "simulation", simulationId, tab: now.page === "simulation" ? now.tab : "overview" }, enter);
 }
 
 /** Loads the sample space and shows its simulation. */
@@ -63,8 +67,8 @@ export async function openSample(): Promise<void> {
   if (sample) openSimulation(sample.simulationId);
 }
 
-export function openSpace(spaceId: string): void {
-  navigate({ page: "space", spaceId });
+export function openSpace(spaceId: string, enter = false): void {
+  navigate({ page: "space", spaceId }, enter);
 }
 
 /** Shows the page for a new simulation, in `spaceId` or in the space on screen. */

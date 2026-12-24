@@ -31,18 +31,23 @@ export const popupSurface =
  * out of reach for the time it would take.
  */
 export const popupHidden = "opacity-0";
+const popupRowShape =
+  "group flex-row items-center gap-2 rounded-(--radius-control) px-2 active:bg-primary-active disabled:opacity-40";
 /**
  * A row inside a popup, `controlHeight()` high. Its corners sit concentric with the popup's. The pointer and the arrows move
  * the same focus, and the row that has it is filled with the accent, as in the menus of macOS.
  */
-export const popupRow =
-  "group flex-row items-center gap-2 rounded-(--radius-control) px-2 focus:bg-primary active:bg-primary-active disabled:opacity-40";
+export const popupRow = `${popupRowShape} focus:bg-primary`;
 /**
  * The same for a row of a menu. Return takes no row of one that was just opened with the pointer, so none is filled until
- * the pointer or a key is on it, also where the system gives the first one the focus. The row of an open submenu stays marked.
+ * the pointer or a key is on it, also where the system gives the first one the focus.
  */
-export const menuRow =
-  "group flex-row items-center gap-2 rounded-(--radius-control) px-2 aria-expanded:bg-accent-active focus:hover:bg-primary focus-visible:bg-primary active:bg-primary-active disabled:opacity-40";
+export const menuRow = `${popupRowShape} focus:hover:bg-primary focus-visible:bg-primary`;
+/**
+ * The row of an open submenu, which stays marked. Not by `aria-expanded:`, which goes before `focus:hover:` and would leave
+ * the words white on this pale fill.
+ */
+export const openMenuRow = `${menuRow} bg-accent-active`;
 /** The words and icons of a row of a menu while it is filled. */
 export const menuInk = "group-focus:group-hover:text-primary-foreground group-focus-visible:text-primary-foreground";
 /** The words and icons of a row inside a popup while it is the one Return takes. */

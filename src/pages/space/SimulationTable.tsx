@@ -1,7 +1,6 @@
 import { List, signal, Text, View, type ViewRef } from "nsh";
 import { isGoing } from "../../api/status";
 import type { Headline, Responses, SimulationSummary } from "../../api/types";
-import { askFor } from "../../state/arrival";
 import { openSimulation } from "../../state/router";
 import { Button, changeText, counted, Cut, grown, markSize, notSavedYet, people, RoundTicks, StatusDot, statusNames } from "../../ui";
 import { Cell, DataTable, HeadCell, TableLine, TableLink, WideCell } from "../../viz/DataTable";
@@ -96,7 +95,7 @@ function State(props: { simulation: SimulationSummary; columns: Columns }) {
 }
 
 /** The people missing from the results of a row that are on screen: how many at most, and whether that puts one in doubt. */
-export function missingIn(headline: Headline, columns: Pick<Columns, "sentiment" | "choice">): { text: string; inDoubt: boolean } | null {
+function missingIn(headline: Headline, columns: Pick<Columns, "sentiment" | "choice">): { text: string; inDoubt: boolean } | null {
   const shown = [
     headline.supportResponses,
     columns.sentiment !== null && headline.sentimentLabel !== null ? headline.sentimentResponses : null,
@@ -163,10 +162,7 @@ function SimulationRow(props: { simulation: SimulationSummary; columns: Columns;
       ref={(row) => props.ref?.(row)}
       label={`Open ${props.simulation.name}`}
       description={spokenRow(props.simulation)}
-      onPress={() => {
-        askFor("page", props.simulation.id);
-        openSimulation(props.simulation.id);
-      }}
+      onPress={() => openSimulation(props.simulation.id)}
     >
       <View class="min-w-0 flex-1 flex-row items-center gap-2.5">
         <View class={markSize}>

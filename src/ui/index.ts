@@ -2,7 +2,7 @@ export { followAccent } from "./accent";
 export { Button, IconButton, type ButtonLook } from "./button";
 export { Checkbox } from "./checkbox";
 export { CornerButton } from "./corner-button";
-export { createCuts, Cut, FontWidth, isCut, safeWidth, textWidth } from "./cut";
+export { createCuts, Cut, FontWidth, safeWidth, textWidth, Unseen } from "./cut";
 export { Dialog, DialogTitle, Panel } from "./dialog";
 export { Disclosure } from "./disclosure";
 export { EmptyState } from "./empty-state";
@@ -43,5 +43,5 @@ export { markSize, notSavedYet, RoundTicks, StatusDot, statusNames } from "./sta
 export { captionText, focusRing, quick, readingWidth, slideTransition, steady, Surface, turning } from "./styles";
 export { SuggestField } from "./suggest-field";
 export { SegmentedControl, Tabs } from "./tabs";
-export { controlHeight, grown } from "./text-size";
+export { captionSize, controlHeight, grown, textSize } from "./text-size";
 export { Tooltip, TooltipEdge } from "./tooltip";

@@ -1,6 +1,6 @@
-import { cleanup, context, inputModality, signal, Text, untracked, View, type TextLayoutLine } from "nsh";
+import { cleanup, context, inputModality, signal, Text, untracked, View, type JSX, type TextLayoutLine } from "nsh";
 import { focusRing } from "./styles";
-import { grown } from "./text-size";
+import { textSize } from "./text-size";
 import { Tooltip } from "./tooltip";
 
 /** About how wide a character is, in ems. */
@@ -19,21 +19,30 @@ const WIDEST = 1.08;
 const wider = signal(1);
 const SAMPLE = "How would people answer this question at first?";
 
-/** Learns how wide this system's font is, from a line that is neither seen nor heard. Once in the app. */
-export function FontWidth() {
+/** A text that is laid out only to find out how wide it is, neither seen nor heard. Its children are `absolute`. */
+export function Unseen(props: { children: JSX.Element }) {
   return (
     <View class="absolute size-0 overflow-hidden opacity-0" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      {props.children}
+    </View>
+  );
+}
+
+/** Learns how wide this system's font is, from a line that nobody sees. Once in the app. */
+export function FontWidth() {
+  return (
+    <Unseen>
       {/* Room for all of it, so that its box is as wide as the text. */}
       <View class="absolute flex-row" style={{ width: 1000 }}>
         <Text
           class="shrink-0 text-sm"
           style={{ numberOfLines: 1 }}
-          onLayout={({ bounds }) => wider.set(Math.min(WIDEST, Math.max(1, bounds.size.width / estimate(SAMPLE, grown(13)))))}
+          onLayout={({ bounds }) => wider.set(Math.min(WIDEST, Math.max(1, bounds.size.width / estimate(SAMPLE, textSize()))))}
         >
           {SAMPLE}
         </Text>
       </View>
-    </View>
+    </Unseen>
   );
 }
 
@@ -47,7 +56,7 @@ export const safeWidth = (text: string, size: number): number => estimate(text, 
  * Whether a line was cut. Its `text` is all there was left to show, also when only a part of it was drawn, so
  * a line that is drawn much narrower than its text would be was cut.
  */
-export function isCut({ text, bounds, capHeight }: TextLayoutLine): boolean {
+function isCut({ text, bounds, capHeight }: TextLayoutLine): boolean {
   const { width, height } = bounds.size;
   // Capitals of the system fonts are 0.73 em high.
   const size = capHeight > 0 ? capHeight / 0.73 : height / 1.3;

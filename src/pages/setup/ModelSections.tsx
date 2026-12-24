@@ -1,9 +1,9 @@
-import { View } from "nsh";
+import { signal, View } from "nsh";
 import { Plus } from "nsh-icon-lucide";
 import { LIMITS } from "../../api/limits";
 import { EndpointsUnread } from "../../endpoints/EndpointsUnread";
 import { ENDPOINT_IN_SHORT, NO_KNOWN_MODELS, untestedHint, WHICH_MODEL } from "../../endpoints/words";
-import { addEndpoint, noProviders, providers, providersState } from "../../state/providers";
+import { noProviders, providers, providersState } from "../../state/providers";
 import { Button, Checkbox, Disclosure, Notice, NumberField, RemoteText, Select, Spoken, SuggestField } from "../../ui";
 import { Anchor, Section } from "./parts";
 import type { Uses } from "./setup";
@@ -13,7 +13,8 @@ const ADD_ENDPOINT = "add-endpoint";
 
 export function ModelSection(props: { setup: Uses<"draft" | "edits" | "problems" | "suggestions" | "models"> }) {
   const { setup } = props;
-  const add = () => addEndpoint((provider) => setup.models.chooseProvider(provider.id));
+  /** How wide the buttons beside each of the two fields are. The narrower ones get the room of the others, so both fields end on one line. */
+  const [besideEndpoint, besideModel] = [signal(0), signal(0)];
   const deleted = () => setup.draft.form().providerId !== null && setup.draft.provider() === null;
   const untested = () => {
     const provider = setup.draft.provider();
@@ -39,7 +40,7 @@ export function ModelSection(props: { setup: Uses<"draft" | "edits" | "problems"
                     <Notice live tone="danger" message="Add an endpoint, or save this as a draft." />
                   </If>
                   <View class="flex-row">
-                    <Button ref={setup.problems.input("providerId")} label="Add endpoint…" icon={Plus} onPress={add} />
+                    <Button ref={setup.problems.input("providerId")} label="Add endpoint…" icon={Plus} onPress={setup.models.addProvider} />
                   </View>
                 </View>
               }
@@ -64,19 +65,21 @@ export function ModelSection(props: { setup: Uses<"draft" | "edits" | "problems"
               trailing={
                 <If when={setup.draft.provider()}>
                   {(provider) => (
-                    <View class="flex-row gap-2">
-                      <Button
-                        label={setup.models.testing() ? "Testing…" : "Test"}
-                        spokenLabel={`Test ${provider().name}`}
-                        busy={setup.models.testing()}
-                        onPress={() => void setup.models.test()}
-                      />
-                      <Button label="Edit…" spokenLabel={`Edit ${provider().name}`} onPress={setup.models.edit} />
+                    <View class="flex-row" style={{ minWidth: besideModel() }}>
+                      <View class="flex-row gap-2" onLayout={({ bounds }) => besideEndpoint.set(bounds.size.width)}>
+                        <Button
+                          label={setup.models.testing() ? "Testing…" : "Test"}
+                          spokenLabel={`Test ${provider().name}`}
+                          busy={setup.models.testing()}
+                          onPress={() => void setup.models.test()}
+                        />
+                        <Button label="Edit…" spokenLabel={`Edit ${provider().name}`} onPress={setup.models.edit} />
+                      </View>
                     </View>
                   )}
                 </If>
               }
-              onChange={(value) => (value === ADD_ENDPOINT ? add() : setup.models.chooseProvider(value))}
+              onChange={(value) => (value === ADD_ENDPOINT ? setup.models.addProvider() : setup.models.chooseProvider(value))}
             />
             <If when={setup.models.tested()}>
               {(result) => <Notice live tone={result().tone} message={result().message} remoteText={result().remoteText} />}
@@ -100,12 +103,14 @@ export function ModelSection(props: { setup: Uses<"draft" | "edits" | "problems"
               value={setup.draft.form().model}
               onChange={setup.models.chooseModel}
               trailing={
-                <Button
-                  label={setup.models.busy() ? "Fetching models…" : "Fetch models"}
-                  busy={setup.models.busy()}
-                  tooltip="Asks the endpoint which models it has"
-                  onPress={() => void setup.models.load()}
-                />
+                <View style={{ minWidth: besideEndpoint() }} onLayout={({ bounds }) => besideModel.set(bounds.size.width)}>
+                  <Button
+                    label={setup.models.busy() ? "Fetching models…" : "Fetch models"}
+                    busy={setup.models.busy()}
+                    tooltip="Asks the endpoint which models it has"
+                    onPress={() => void setup.models.load()}
+                  />
+                </View>
               }
             />
             <Spoken text={setup.models.note()?.text ?? ""} />

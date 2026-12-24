@@ -283,7 +283,7 @@ describe("people", () => {
     await app.type("id:setup-model-input", "house");
     await choose(app, "text:Use “house”");
     await app.press("role:button[Suggest segments]");
-    await app.waitFor("text:The endpoint rejected the API key (401). Choose Edit… to check the key.");
+    await app.waitFor("text:The endpoint rejected the API key (401). Under Model, choose Edit… to check the key.");
     expect(app.count(`text:The endpoint answered: “${REMOTE}”`)).toBe(1);
     await app.press("role:button[Fetch models]");
     await app.waitUntil(() => app.count(`text:The endpoint answered: “${REMOTE}”`) === 2);
@@ -490,6 +490,65 @@ describe("the keyboard focus", () => {
     await app.keyboard.press("escape");
     await app.waitFor("role:option[City transit]", { state: "gone" });
     await runAndReadAgain(app);
+  });
+
+  /** Adds an endpoint in the open sheet and waits until that is gone. */
+  const addOllama = async (app: App): Promise<void> => {
+    await app.press("id:endpoint-preset");
+    await choose(app, "role:option[Ollama (on this computer)]");
+    await app.press("id:endpoint-save");
+    await app.waitFor("role:dialog", { state: "gone" });
+    await still(app);
+  };
+
+  test("goes to the choice of an endpoint from either button that added the first", async () => {
+    for (const button of ["id:setup-footer >> role:button[Add endpoint…]", "id:setup-form >> role:button[Add endpoint…]"]) {
+      const app = await newForm({ endpoints: 0 });
+      await app.press(button);
+      await addOllama(app);
+      await app.keyboard.press("enter");
+      await app.waitFor("role:option[Ollama]");
+    }
+  });
+
+  test("goes to “New simulation” from the button of the first screen that added the first endpoint", async () => {
+    const app = await openFake("../FakeApp.tsx", { endpoints: 0 });
+    await app.press("role:button[Add endpoint…]");
+    await addOllama(app);
+    await app.keyboard.press("enter");
+    await app.waitFor("id:setup-question");
+  });
+
+  test("goes to the sample from the button that loads it", async () => {
+    for (const from of ["home", "settings"]) {
+      const app = await openFake("../FakeApp.tsx", { endpoints: 0 });
+      if (from === "settings") {
+        await app.press("role:button[Settings]");
+        await app.press("role:tab[General]");
+      }
+      await app.press("role:button[Load sample space]");
+      await app.waitFor("role:header[Raise the monthly plan to $49]");
+      await still(app);
+      await app.keyboard.press("shift+tab");
+      await still(app);
+      await app.keyboard.press("enter");
+      await app.waitFor("role:menuitem[Rename…]");
+    }
+  });
+
+  test("goes from a deleted space to the first screen", async () => {
+    const app = await openFake("../FakeApp.tsx", { library: true, endpoints: 1 });
+    await app.press("role:treeitem[City transit]");
+    await app.waitFor("role:header[City transit]");
+    await app.press("id:page-menu");
+    await app.press("role:menuitem[Delete…]");
+    await app.press("role:button[Delete space]");
+    await app.waitFor("text:No simulation selected");
+    await still(app);
+    await app.keyboard.press("tab");
+    await still(app);
+    await app.keyboard.press("enter");
+    await app.waitFor("id:setup-question");
   });
 
   test("stays among the options when one is taken out", async () => {
@@ -746,6 +805,21 @@ describe("the estimate", () => {
     await app.press("id:setup-endpoint");
     await choose(app, "role:option[Office server]");
     expect(app.value("id:setup-model-input")).toBe("house");
+  });
+
+  test("has its two fields end at the same place, whatever the buttons beside them say", async () => {
+    for (const fontScale of [1, 1.3]) {
+      const app = await openFake("../FakeApp.tsx", { endpoints: 3, delays: { "providers/test": 1_000 } }, { fontScale });
+      await app.press("id:sidebar-new-simulation");
+      await app.waitFor("id:setup-model");
+      const ends = (): number[] =>
+        ["id:setup-endpoint", "id:setup-model"].map((field) => app.layout(field)!.x + app.layout(field)!.width);
+      const level = (): boolean => Math.abs(ends()[0]! - ends()[1]!) < 0.5;
+      await app.waitUntil(level);
+      await app.press("role:button[/^Test /]");
+      await app.waitFor("text:Testing…");
+      await app.waitUntil(level);
+    }
   });
 
   test("says that a service may charge, unless the endpoint is on this computer", async () => {

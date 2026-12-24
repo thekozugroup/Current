@@ -1,4 +1,4 @@
-import { effect, keymap, Text, View } from "nsh";
+import { effect, keymap, Text, View, type JSX } from "nsh";
 import { titleBar } from "nsh/desktop";
 import { ChevronLeft, ChevronRight, CopyPlus, Ellipsis, Share } from "nsh-icon-lucide";
 import type { SimulationSummary, Space } from "../api/types";
@@ -10,8 +10,8 @@ import { hasDashboard, setEditing } from "../pages/simulation/dashboard/layout-s
 import { liveRun } from "../pages/simulation/run-store";
 import { SpacePage } from "../pages/SpacePage";
 import { canCompare, openComparison } from "../pages/space/comparing";
+import { goesWithPage } from "../state/arrival";
 import { simulations } from "../state/library";
-import { askFor } from "../state/arrival";
 import { openForm } from "../state/open-form";
 import { sidebarVisible } from "../state/preferences";
 import { closeSettings, currentSimulation, openSimulation, route, selectedSimulation, selectedSpace, setTab, type SimulationTab } from "../state/router";
@@ -26,6 +26,7 @@ import { Button, captionText, Cut, FontWidth, Icon, IconButton, Menu, type MenuE
 import { askToRun, askToStop } from "./dialogs";
 import { simulationMenu, spaceMenu } from "./entry-menus";
 import { createHandover, pageStop } from "./page-focus";
+import { PageView } from "./PageView";
 import { shortcuts } from "../state/shortcuts";
 import { TitleBarRow, WindowActions } from "./TitleBarRow";
 import { endedEarly, phaseParts } from "../viz/format";
@@ -53,6 +54,24 @@ function pageTitle(): string {
 
 /** The space of the simulation on screen, before its name. */
 const parentSpace = (): Space | null => (selectedSimulation() ? selectedSpace() : null);
+
+/**
+ * The view on screen. A simulation that has not run has no views yet, only its setup. Nor are there any while that
+ * setup stays for its changes after a run somewhere else: the notice above it leads to the results.
+ */
+const tab = (): SimulationTab | null => {
+  const now = route();
+  return now.page === "simulation" && selectedSimulation()?.status !== "draft" && openForm() === null ? now.tab : null;
+};
+
+/** A control of the title bar that not every page has. The page takes the focus from it as it goes. */
+function BarPart(props: { class?: string; children: JSX.Element }) {
+  return (
+    <View {...goesWithPage()} class={props.class}>
+      {props.children}
+    </View>
+  );
+}
 
 function pageMenu(): MenuEntry[] {
   const simulation = selectedSimulation();
@@ -173,14 +192,6 @@ function SimulationActions(props: { simulation: SimulationSummary; tab: Simulati
  * and what can be done here at the end. Everything but the controls drags the window.
  */
 function Toolbar() {
-  /**
-   * The view on screen. A simulation that has not run has no views yet, only its setup. Nor are there any while that
-   * setup stays for its changes after a run somewhere else: the notice above it leads to the results.
-   */
-  const tab = () => {
-    const now = route();
-    return now.page === "simulation" && selectedSimulation()?.status !== "draft" && openForm() === null ? now.tab : null;
-  };
   /** The simulation on screen with its view. */
   const viewed = () => {
     const [simulation, now] = [selectedSimulation(), tab()];
@@ -201,7 +212,6 @@ function Toolbar() {
       label: "Back to results",
       testID: "back-to-results",
       onPress: () => {
-        askFor("page", simulation.id);
         openSimulation(simulation.id);
         setTab(lastTab);
       },
@@ -215,16 +225,16 @@ function Toolbar() {
         </If>
         <If when={back()}>
           {(way) => (
-            <View class={sidebarVisible.get() ? "pl-3" : "pl-1"}>
+            <BarPart class={sidebarVisible.get() ? "pl-3" : "pl-1"}>
               <BackButton {...way()} />
-            </View>
+            </BarPart>
           )}
         </If>
         <View class={`min-w-0 shrink flex-row items-center gap-1.5 ${back() !== null ? "pl-1.5" : sidebarVisible.get() ? "pl-6" : "pl-3"}`}>
           <If when={parentSpace()}>
             {(space) => (
               <>
-                <Cut class="hidden max-w-[140px] shrink-0 text-sm text-subtle-foreground @[980px]/toolbar:flex">{space().name}</Cut>
+                <Cut stop class="hidden max-w-[140px] shrink-0 text-sm text-subtle-foreground @[980px]/toolbar:flex">{space().name}</Cut>
                 <View class="hidden @[980px]/toolbar:flex">
                   <Icon icon={ChevronRight} size={12} class="text-subtle-foreground" />
                 </View>
@@ -236,9 +246,9 @@ function Toolbar() {
       </View>
       <If when={tab()}>
         {(shown) => (
-          <View>
+          <BarPart>
             <Tabs label="Views of this simulation" tabs={simulationTabs} value={shown()} onChange={setTab} />
-          </View>
+          </BarPart>
         )}
       </If>
       {/* The tabs stand in the middle where the title leaves them the room. */}
@@ -246,13 +256,17 @@ function Toolbar() {
         class="shrink-0 flex-row items-center justify-end gap-1 @[760px]/toolbar:min-w-0 @[760px]/toolbar:flex-1"
         style={{ paddingRight: titleBar().right > 0 ? 12 : 16 }}
       >
-        <If when={viewed()}>{(view) => <SimulationActions {...view()} />}</If>
+        <If when={viewed()}>
+          {(view) => (
+            <BarPart class="min-w-0 shrink flex-row items-center justify-end gap-1">
+              <SimulationActions {...view()} />
+            </BarPart>
+          )}
+        </If>
         <If when={pageMenu().length > 0}>
-          <Menu
-            align="end"
-            entries={pageMenu()}
-            trigger={<PageMenuButton />}
-          />
+          <BarPart>
+            <Menu align="end" entries={pageMenu()} trigger={<PageMenuButton />} />
+          </BarPart>
         </If>
       </View>
     </TitleBarRow>
@@ -269,21 +283,23 @@ export function ContentPane() {
     <View role="region" accessibilityLabel="Page" class="flex-1 bg-background">
       <FontWidth />
       <Toolbar />
-      <If when={route().page === "home"}>
-        <HomePage />
-      </If>
-      <If when={route().page === "space"}>
-        <SpacePage />
-      </If>
-      <If when={route().page === "simulation"}>
-        <SimulationPage />
-      </If>
-      <If when={route().page === "new-simulation"}>
-        <NewSimulationPage />
-      </If>
-      <If when={route().page === "settings"}>
-        <SettingsPage />
-      </If>
+      <PageView label={route().page === "new-simulation" ? "Setup" : pageTitle()}>
+        <If when={route().page === "home"}>
+          <HomePage />
+        </If>
+        <If when={route().page === "space"}>
+          <SpacePage />
+        </If>
+        <If when={route().page === "simulation"}>
+          <SimulationPage />
+        </If>
+        <If when={route().page === "new-simulation"}>
+          <NewSimulationPage />
+        </If>
+        <If when={route().page === "settings"}>
+          <SettingsPage />
+        </If>
+      </PageView>
     </View>
   );
 }

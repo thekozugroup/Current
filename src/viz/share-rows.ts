@@ -1,6 +1,6 @@
 /** How a list of shares is laid out: how many lines its names take, and how many rows fit. */
 import { safeWidth, textWidth } from "../ui/cut";
-import { grown } from "../ui/text-size";
+import { captionSize, grown, textSize } from "../ui/text-size";
 
 /**
  * Every row is the same in every widget: the name, a bar and the value on one line. `wrapped` gives a long name a
@@ -21,8 +21,6 @@ export const ROW_SPACE = 10;
 /** A mark before the name, with the space after it. */
 const MARK_WIDTH = 17;
 
-const NAME_SIZE = 13;
-const VALUE_SIZE = 12;
 /** A value as wide as most, for which every list has room, so that the bars of widgets stand in one line. */
 const USUAL_VALUE = "88% · 88";
 
@@ -57,11 +55,11 @@ export const planHeight = ({ forms, rest }: RowPlan, { restElsewhere }: PlanOpti
 /** Plans the lists of one widget that share `height`: how many lines each name takes, and how many rows fit. */
 export function planLists(lists: readonly (readonly RowText[])[], width: number, height: number, options: PlanOptions = {}): RowPlan[] {
   const values = [USUAL_VALUE, ...lists.flat().map(({ value }) => value)];
-  const valueWidth = Math.max(...values.map((value) => Math.ceil(figureWidth(value, grown(VALUE_SIZE)))));
+  const valueWidth = Math.max(...values.map((value) => Math.ceil(figureWidth(value, captionSize()))));
   const barWidth = Math.round(width * BAR_PART);
   const nameRoom = width - valueWidth - barWidth - ROW_SPACE * 2;
   const formOf = (item: RowText, measure = textWidth): RowForm =>
-    measure(item.name, grown(NAME_SIZE)) + (item.marked ? MARK_WIDTH : 0) <= nameRoom ? "line" : "wrapped";
+    measure(item.name, textSize()) + (item.marked ? MARK_WIDTH : 0) <= nameRoom ? "line" : "wrapped";
   const whole = lists.map((items): RowPlan => ({ forms: items.map((item) => formOf(item)), rest: 0, valueWidth, barWidth }));
   /** Leaves out the last rows of a list until the others fit. */
   const cut = (plan: RowPlan, room: number): RowPlan => {

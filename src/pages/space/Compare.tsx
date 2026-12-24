@@ -2,7 +2,6 @@ import { cleanup, computed, effect, signal, Text, View, type JSX, type ViewRef }
 import { type ApiError, request } from "../../api/client";
 import type { Comparison, ComparisonCaveat, DecisionDelta, ResponsesPair, ScaleDelta, SimulationSummary } from "../../api/types";
 import { createNewest } from "../../state/answers";
-import { askFor } from "../../state/arrival";
 import { openSimulation } from "../../state/router";
 import { Button, captionText, grown, plain, Select } from "../../ui";
 import { shareText } from "../../viz/format";
@@ -174,10 +173,7 @@ function OpenLink(props: { id: string; name: string }) {
       spokenLabel={`Open “${props.name}”`}
       look="quiet"
       flush="start"
-      onPress={() => {
-        askFor("page", props.id);
-        openSimulation(props.id);
-      }}
+      onPress={() => openSimulation(props.id)}
     />
   );
 }

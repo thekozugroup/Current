@@ -8,7 +8,7 @@ import { renameSimulation, renameSpace, spaces } from "../state/library";
 import { unseenNote } from "../state/finished-runs";
 import { openSpaces } from "../state/preferences";
 import { currentSimulation, openNewSimulation, openSimulation, openSpace, route } from "../state/router";
-import { ContextMenu, controlHeight, Cut, grown, Icon, IconButton, markSize, Menu, RoundTicks, rowSurface, StatusDot, Tooltip, turning } from "../ui";
+import { ContextMenu, controlHeight, createResting, Cut, grown, Icon, IconButton, markSize, Menu, RoundTicks, rowSurface, StatusDot, textSize, Tooltip, turning, Unseen } from "../ui";
 import { simulationMenu, spaceMenu } from "./entry-menus";
 import { formsFor, type NameParts } from "./names";
 import { renamingId, startRenaming, stopRenaming } from "./renaming";
@@ -51,8 +51,6 @@ function RenameField(props: { name: string; maxLength: number; onFinish: (name: 
 
 const rows = createTreeRows();
 
-/** The size of `text-sm`. */
-const NAME_SIZE = 13;
 const nameText = "text-sm text-foreground group-selected:font-medium";
 
 /**
@@ -61,8 +59,11 @@ const nameText = "text-sm text-foreground group-selected:font-medium";
  * just fit are laid out unseen, a line for each, and the longest that does fit is shown.
  */
 function PartedName(props: { name: string; parts: NameParts }) {
-  const room = signal(0);
-  const forms = computed(() => (room() === 0 ? null : formsFor(props.name, props.parts, room(), grown(NAME_SIZE))));
+  const box = signal({ width: 0 });
+  // Not at each step while the sidebar is dragged, as every form in question has to be laid out.
+  const settled = createResting(box, { firstAtOnce: true });
+  const room = () => settled().width;
+  const forms = computed(() => (room() === 0 ? null : formsFor(props.name, props.parts, room(), textSize())));
   /** The forms in question as one text, and how wide each of its lines is drawn. */
   const tried = () => forms()?.unsure.join("\n") ?? "";
   const drawn = signal<{ text: string; widths: readonly number[] }>({ text: "", widths: [] });
@@ -75,17 +76,17 @@ function PartedName(props: { name: string; parts: NameParts }) {
     return now.unsure[widths.findIndex((width) => width + 0.5 <= room())] ?? now.sure;
   };
   return (
-    <View class="mr-1.5 min-w-0 flex-1" onLayout={({ bounds }) => room.set(bounds.size.width)}>
+    <View class="mr-1.5 min-w-0 flex-1" onLayout={({ bounds }) => box.set({ width: bounds.size.width })}>
       <Cut whole={props.name} shortened={shown() !== props.name} class={nameText}>{shown()}</Cut>
       <If when={tried() !== ""}>
-        <View class="absolute size-0 overflow-hidden opacity-0" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        <Unseen>
           <Text
             class={`absolute w-[2000px] ${nameText}`}
             onTextLayout={({ lines }) => drawn.set({ text: tried(), widths: lines.map(({ bounds }) => bounds.size.width) })}
           >
             {tried()}
           </Text>
-        </View>
+        </Unseen>
       </If>
     </View>
   );

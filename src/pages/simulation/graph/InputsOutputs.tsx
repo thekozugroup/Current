@@ -1,7 +1,6 @@
 import { Text, View } from "nsh";
 import { ChevronDown, ChevronUp } from "nsh-icon-lucide";
 import type { Results, Simulation } from "../../../api/types";
-import { askFor } from "../../../state/arrival";
 import { openSetup, setTab } from "../../../state/router";
 import { Button, captionText, controlHeight, counted, Cut, grown, IconButton, people } from "../../../ui";
 import { leftOut } from "../../../viz/format";
@@ -34,7 +33,7 @@ const eventsLine = ({ config }: Simulation): string =>
   [...config.events].sort((a, b) => a.round - b.round).map(({ round, content }) => `Round ${round}: ${oneLine(content)}`).join(" · ");
 
 /** The kinds of input a simulation has. What the person wrote to be asked, varied and told is read in full, so it may take a second line. */
-export function inputLines(simulation: Simulation): { label: string; text: string; lines: number }[] {
+function inputLines(simulation: Simulation): { label: string; text: string; lines: number }[] {
   const { config, proposition } = simulation;
   return [
     { label: "Question", text: config.question, lines: 2 },
@@ -208,10 +207,7 @@ export function InputsOutputs(props: {
                 look="quiet"
                 flush="end"
                 testID="show-setup"
-                onPress={() => {
-                  askFor("page", props.simulation.id);
-                  openSetup(props.simulation.id);
-                }}
+                onPress={() => openSetup(props.simulation.id)}
               />
             </View>
             <Inputs simulation={props.simulation} />

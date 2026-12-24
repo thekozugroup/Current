@@ -82,7 +82,7 @@ test("the posts of a theme open from the Overview and can be left", async () => 
   const ofTheme = postsShown(app);
   // The theme they are about has the focus, so Return opens the list of themes.
   await app.keyboard.press("enter");
-  await choose(app, "role:option[All posts]");
+  await choose(app, "role:option[All]");
   // All the posts of the run again, which are more than any theme has.
   await app.waitUntil(() => postsShown(app) > ofTheme);
 }, 120_000);
@@ -200,7 +200,7 @@ test("the comparison says whether a difference is clear", async () => {
     { name: "Buses", people: 24, drift: 0.7 },
   ];
   const app = await openResults({ runs });
-  await app.waitFor("text:The difference could be chance");
+  await app.waitFor("text:The difference may be chance");
   await app.press("id:compare-a");
   await choose(app, "role:option[Week]");
   await app.waitFor("role:option[Week]", { state: "gone" });
@@ -337,6 +337,7 @@ test("the results take the focus from the form that was in their place on the sa
   await app.press("role:button[Leave without saving]");
   await app.waitFor("id:widget-grid");
   await app.waitFor("text:Save your changes?", { state: "gone" });
+  await still(app);
   // One stop back from the page is the menu in the title bar.
   await pressAndSee(app, "shift+tab");
   await app.keyboard.press("enter");
@@ -348,6 +349,7 @@ test("the setup takes the focus from the button beside the inputs that shows all
   await openRun(app, "Stopped", "Simulation");
   await app.press("id:show-setup");
   await app.waitFor("id:setup-question");
+  await still(app);
   // The first field, the space.
   await pressAndSee(app, "tab");
   await app.keyboard.press("enter");

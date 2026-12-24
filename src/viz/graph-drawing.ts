@@ -8,7 +8,7 @@ import { canvasFont, drawView } from "./marks";
 
 /** Above this many people all follow lines at once say nothing, so they wait for a selected person. */
 const FOLLOWS_LIMIT = 120;
-export const isCrowded = (graph: Graph): boolean => graph.agents.length > FOLLOWS_LIMIT;
+const isCrowded = (graph: Graph): boolean => graph.agents.length > FOLLOWS_LIMIT;
 /**
  * Whether everybody's follow lines are on screen: where people did something to each other those lines are what there
  * is to see, and the follow lines wait for a selected person too.

@@ -1,17 +1,63 @@
-import { computed } from "nsh";
+import { cleanup } from "nsh";
 
 /**
- * What somebody asked for with a control that goes away as it is shown: the control had the focus, so what takes its
- * place takes the focus too. The sidebar, which stays, does not ask.
+ * Where the keyboard focus goes when what had it is gone with a change of page: to the page that is shown. What stays in the
+ * window keeps the focus, as the sidebar does.
  */
-type Asked = "page" | "person" | "posts";
+
+/**
+ * The part of the page that had the focus last, or was pressed since: macOS leaves the focus where it is on a press. Also while
+ * a dialog has it. `null` when it was something that stays.
+ */
+let last: object | null = null;
+/** Gives the page on screen the focus. */
+let page: (() => void) | null = null;
+
+function handlersFor(part: object | null) {
+  const here = (): void => {
+    last = part;
+  };
+  return { onFocusIn: here, onTouchStart: here };
+}
+
+/** For the page's own view: `take` gives it the focus. */
+export function onPageFocus(take: () => void): void {
+  page = take;
+  cleanup(() => {
+    if (page === take) page = null;
+  });
+}
+
+/** Gives the page the focus once it is there. */
+export const enterPage = (): void => void setTimeout(() => page?.(), 0);
+
+/**
+ * Handlers for a view around what goes with a change of page. If it had the focus last as it goes, the page takes it. None of
+ * these is inside another.
+ */
+export function goesWithPage() {
+  const own = {};
+  cleanup(() => {
+    if (last !== own) return;
+    last = null;
+    enterPage();
+  });
+  return handlersFor(own);
+}
+
+/** Handlers for a view that stays whatever the page is, or that sees to its focus itself. */
+export const staysInWindow = handlersFor(null);
+
+/** What the Overview opens on the other tab. It takes the focus there, in place of the page. */
+type Asked = "person" | "posts";
 
 /** `left` once the change of page it was made for is over. */
 let asked: { what: Asked; id: string; left?: boolean } | null = null;
 
-/** Says what is about to be shown of a simulation, or that the page of a space is. */
+/** Says what is about to be shown of a simulation. */
 export function askFor(what: Asked, id: string): void {
   asked = { what, id };
+  last = null;
 }
 
 /** Whether this was asked for. Says so once. */
@@ -34,13 +80,3 @@ export function holdAsked(): () => void {
     if (held) setTimeout(() => (held.left = true), 0);
   };
 }
-
-/**
- * How often the page of a simulation or a space was asked for so far. `here` names it while its page is on screen, and is
- * read on each visit: the form and the results lead to one another without a new page.
- */
-export const createArrivals = (here: () => string | null): (() => number) =>
-  computed<number>((before = 0) => {
-    const id = here();
-    return id !== null && wasAsked("page", id) ? before + 1 : before;
-  });

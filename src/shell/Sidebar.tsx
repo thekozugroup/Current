@@ -1,5 +1,6 @@
 import { platform, Text, View } from "nsh";
 import { Plus, Search, Settings } from "nsh-icon-lucide";
+import { staysInWindow } from "../state/arrival";
 import { noSpaces } from "../state/library";
 import { openNewSimulation, openSettings, route } from "../state/router";
 import { shortcuts } from "../state/shortcuts";
@@ -20,7 +21,7 @@ export function Sidebar() {
   };
   return (
     <TooltipEdge.Provider value="start">
-      <View role="navigation" accessibilityLabel="Sidebar" class={`flex-1 ${surface}`}>
+      <View {...staysInWindow} role="navigation" accessibilityLabel="Sidebar" class={`flex-1 ${surface}`}>
         <TitleBarRow>
           <WindowActions inSidebar />
         </TitleBarRow>

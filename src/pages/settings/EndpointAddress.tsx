@@ -10,7 +10,7 @@ const kinds: Option<ProviderKind>[] = [
 ];
 
 /** Asks whether what is saved for one address may go to the new one, which can be one without encryption. */
-function SendSaved(props: { form: EndpointForm }) {
+function SendSaved(props: { form: EndpointForm; onSent: () => void }) {
   const { form } = props;
   return (
     <If when={form.heldBack()}>
@@ -20,7 +20,10 @@ function SendSaved(props: { form: EndpointForm }) {
             label={`Send saved ${held().thing} ${held().open ? "without encryption" : "there"}`}
             spokenLabel={`Send saved ${held().thing} to ${held().host}${held().open ? " without encryption" : ""}`}
             testID="endpoint-send-saved"
-            onPress={form.sendSaved}
+            onPress={() => {
+              form.sendSaved();
+              props.onSent();
+            }}
           />
         </View>
       )}
@@ -31,6 +34,7 @@ function SendSaved(props: { form: EndpointForm }) {
 /** Where the endpoint is and how it is spoken to, which a known service answers by itself. */
 export function Address(props: { form: EndpointForm; input?: (field: Focusable) => void }) {
   const { form } = props;
+  let field: Focusable | undefined;
   const addressHint = () => `Leave out ${form.kind() === "anthropic" ? "/v1/messages" : "/chat/completions"}.`;
   return (
     <>
@@ -52,7 +56,10 @@ export function Address(props: { form: EndpointForm; input?: (field: Focusable) 
           literal
           label="Base URL"
           testID="endpoint-url"
-          ref={props.input}
+          ref={(own) => {
+            field = own;
+            props.input?.(own);
+          }}
           placeholder="https://api.example.com/v1"
           hint={form.service() === null ? addressHint() : undefined}
           spokenHint={addressHint()}
@@ -61,7 +68,8 @@ export function Address(props: { form: EndpointForm; input?: (field: Focusable) 
           onSubmit={() => void form.save()}
           onChange={edit(form, "baseUrl", form.baseUrl.set)}
         />
-        <SendSaved form={form} />
+        {/* The button is gone once it is pressed. */}
+        <SendSaved form={form} onSent={() => field?.focus()} />
       </View>
     </>
   );

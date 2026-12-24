@@ -3,7 +3,6 @@ import { normalizeError, request } from "../api/client";
 import { saveTextFile, showInFileManager } from "../api/native";
 import { isGoing } from "../api/status";
 import type { ExportFormat, RunState, SimulationStatus, SimulationSummary } from "../api/types";
-import { askFor } from "./arrival";
 import { showFootMessage } from "./foot-message";
 import { change, duplicateSimulation, reportError } from "./library";
 import { openSimulation } from "./router";
@@ -28,8 +27,7 @@ export const stopSimulation = (id: string): Promise<RunState | null> => change(r
 export async function duplicateAndOpen(id: string): Promise<void> {
   const copy = await duplicateSimulation(id);
   if (!copy) return;
-  askFor("page", copy.id);
-  openSimulation(copy.id);
+  openSimulation(copy.id, true);
 }
 
 /** What the menus call the two files. */

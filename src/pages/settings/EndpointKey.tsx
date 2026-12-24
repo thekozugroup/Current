@@ -5,6 +5,7 @@ import { edit, type EndpointForm } from "./endpoint-form";
 /** The key an endpoint is asked with. One that is saved is never shown, only replaced or removed. */
 export function ApiKey(props: { form: EndpointForm; input?: (field: Focusable) => void }) {
   const { form } = props;
+  let field: Focusable | undefined;
   return (
     <View class="gap-2">
       <Input
@@ -12,7 +13,10 @@ export function ApiKey(props: { form: EndpointForm; input?: (field: Focusable) =
         masked
         label={form.asksForKey() ? "API key" : "API key (optional)"}
         testID="endpoint-key"
-        ref={props.input}
+        ref={(own) => {
+          field = own;
+          props.input?.(own);
+        }}
         placeholder={form.hasKey() ? "Saved. Leave empty to keep it." : ""}
         hint={
           form.removeKey()
@@ -34,6 +38,8 @@ export function ApiKey(props: { form: EndpointForm; input?: (field: Focusable) =
             onPress={() => {
               form.removeKey.set(true);
               form.touch("apiKey");
+              // The button is gone.
+              field?.focus();
             }}
           />
         </View>

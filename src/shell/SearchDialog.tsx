@@ -1,7 +1,6 @@
 import { computed, keymap, Scroll, signal, Text, View, type ScrollRef, type ViewRef } from "nsh";
 import { Dialog, Input } from "nsh/base";
 import { Search } from "nsh-icon-lucide";
-import { askFor } from "../state/arrival";
 import { simulations, spaces } from "../state/library";
 import { openSimulation, openSpace } from "../state/router";
 import { counted, grown, Icon, Row, Spoken } from "../ui";
@@ -29,22 +28,20 @@ function find(text: string): Result[] {
   const bySpace: Result[] = [];
   for (const { id, name, question, spaceId } of simulations()) {
     const detail = names.get(spaceId) ?? "";
-    const found: Result = { id, name, detail, open: () => openSimulation(id) };
+    const found: Result = { id, name, detail, open: () => openSimulation(id, true) };
     if (matches(name)) byName.push(found);
     else if (matches(`${name} ${question}`)) byQuestion.push({ ...found, question });
     else if (matches(`${name} ${detail}`)) bySpace.push(found);
   }
   const ofSpaces = spaces()
     .filter(({ name }) => matches(name))
-    .map(({ id, name }): Result => ({ id, name, detail: "Space", open: () => openSpace(id) }));
+    .map(({ id, name }): Result => ({ id, name, detail: "Space", open: () => openSpace(id, true) }));
   return [...byName, ...ofSpaces, ...byQuestion, ...bySpace].slice(0, MOST_RESULTS);
 }
 
 function choose(result: Result | undefined): void {
   if (!result) return;
   closeSearch();
-  // The control that the search was opened from may be on the page that goes.
-  askFor("page", result.id);
   result.open();
 }
 

@@ -1,7 +1,7 @@
 /** Where the keyboard goes: what scrolls a page that is only read, and what has the focus once a control is gone. */
 import { describe, expect, test, type App } from "nsh/test";
 import { popupsGone } from "../open-fake";
-import { pressAndSee } from "../shoot";
+import { pressAndSee, still } from "../shoot";
 import { type FakeRun, SPACE } from "./fake-results";
 import { openResults, openRun, said, tabToGraph } from "./open-results";
 
@@ -105,6 +105,8 @@ async function onPageMenu(app: App, item: string): Promise<void> {
 
 /** Holds that the page itself has the focus: the last stop of its title bar, its menu, is before it. */
 async function onPage(app: App, item: string): Promise<void> {
+  // Until the page is drawn, the key would go to what is still there of the last one.
+  await still(app);
   await pressAndSee(app, "shift+tab");
   await onPageMenu(app, item);
 }
@@ -174,6 +176,75 @@ describe("the focus goes on", () => {
     await pressByKey(app, "Back to results");
     await app.waitFor("id:widget-grid");
     await onPage(app, "Edit Widgets");
+  }, 60_000);
+
+  /** The settings, opened by key from a control of the page. Their one stop before the page is the way back. */
+  async function toSettings(): Promise<App> {
+    const app = await openResults({ runs: [{ name: RUN }] });
+    await openRun(app, RUN);
+    await goTo(app, DUPLICATE);
+    await app.keyboard.press("mod+,");
+    await app.waitFor("role:tab[Endpoints]");
+    await still(app);
+    await pressAndSee(app, "shift+tab");
+    expect(app.texts().at(-1)).toBe("Back");
+    return app;
+  }
+
+  test("to the settings, and from their way back to the page before", async () => {
+    const app = await toSettings();
+    await app.keyboard.press("enter");
+    await app.waitFor("id:widget-grid");
+    await onPage(app, "Edit Widgets");
+  }, 60_000);
+
+  test("to the page before the settings from Escape", async () => {
+    const app = await toSettings();
+    await app.keyboard.press("escape");
+    await app.waitFor("id:widget-grid");
+    await onPage(app, "Edit Widgets");
+  }, 60_000);
+
+  test("from a control of one view to the other view", async () => {
+    const app = await openResults({ runs: [{ name: RUN }] });
+    await openRun(app, RUN, "Simulation");
+    await app.press("id:show-setup");
+    await app.press("id:back-to-results");
+    await app.waitFor("id:show-setup");
+    // The first stop of this view is in it.
+    await still(app);
+    await pressAndSee(app, "tab");
+    await app.keyboard.press("mod+1");
+    await app.waitFor("id:widget-grid");
+    await onPage(app, "Edit Widgets");
+    await app.keyboard.press("escape");
+    await popupsGone(app);
+    for (let steps = 0; steps < 2; steps += 1) await pressAndSee(app, "tab");
+    await app.keyboard.press("mod+2");
+    await app.waitFor("id:agent-graph");
+    await onPage(app, "Show Setup");
+  }, 60_000);
+
+  test("nowhere from the sidebar and from the names of the views, which stay", async () => {
+    const app = await openResults({ runs: [{ name: RUN }, STOPPED] });
+    await openRun(app, RUN);
+    await goTo(app, DUPLICATE);
+    await pressAndSee(app, "shift+tab");
+    await app.keyboard.press("mod+2");
+    await app.waitFor("id:agent-graph");
+    await still(app);
+    // The name of the Overview has the focus still.
+    await app.keyboard.press("enter");
+    await app.waitFor("id:widget-grid");
+    // Into the page, past the title bar.
+    for (let steps = 0; steps < 5; steps += 1) await pressAndSee(app, "tab");
+    await app.press(`role:treeitem[${STOPPED.name}]`);
+    await app.waitFor(`role:header[${STOPPED.name}]`);
+    await app.keyboard.press("mod+2");
+    await app.waitFor("id:agent-graph");
+    await still(app);
+    await app.keyboard.press("up");
+    await app.waitFor(`role:header[${RUN}]`);
   }, 60_000);
 
   for (const [kind, name, item] of [["simulation", STOPPED.name, "Edit Setup"], ["space", SPACE, "New Simulation"]] as const) {

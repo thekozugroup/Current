@@ -1,7 +1,6 @@
 import { cleanup, computed, effect, resource, signal, untracked, View, type ScrollRef } from "nsh";
 import { type ApiError, normalizeError, request } from "../../api/client";
 import type { Simulation } from "../../api/types";
-import { askFor } from "../../state/arrival";
 import { offerForm } from "../../state/open-form";
 import { providersState, refreshProviders } from "../../state/providers";
 import { simulations } from "../../state/library";
@@ -101,9 +100,7 @@ function Editor(props: { saved: Simulation | null; spaceId: string | null; onRel
     // The first save of a new simulation, or a copy beside a finished run: it has a page of its own.
     setup.rememberPlace(scrolledTo);
     const id = setup.draft.id();
-    if (id === null) return;
-    askFor("page", id);
-    openSimulation(id);
+    if (id !== null) openSimulation(id);
   };
   const finishDiscarding = (): void => {
     const action = discarding();

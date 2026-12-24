@@ -3,7 +3,7 @@ import { ContextMenu as BaseContextMenu, Menu as BaseMenu, MenuItem, MenuSeparat
 import { Check, ChevronRight } from "nsh-icon-lucide";
 import { Icon } from "./icon";
 import { Keycap } from "./keycap";
-import { menuInk, menuRow, popupHidden, popupSurface } from "./styles";
+import { menuInk, menuRow, openMenuRow, popupHidden, popupSurface } from "./styles";
 import { controlHeight, grown } from "./text-size";
 import { MenuOpen } from "./tooltip";
 
@@ -47,13 +47,17 @@ function Entries(props: { entries: MenuEntry[]; closing: boolean }) {
           if (item === "separator") return <MenuSeparator class="mx-2 my-1 h-px bg-border" />;
           if ("submenu" in item) {
             const closing = signal(false);
+            const shown = signal(false);
             return (
               <Submenu
                 offset={4}
                 disabled={item.disabled}
-                onOpenChange={({ open }) => closing.set(!open)}
+                onOpenChange={({ open }) => {
+                  closing.set(!open);
+                  shown.set(open);
+                }}
                 trigger={
-                  <MenuItem disabled={item.disabled} class={menuRow} style={{ height: controlHeight() }}>
+                  <MenuItem disabled={item.disabled} class={shown() ? openMenuRow : menuRow} style={{ height: controlHeight() }}>
                     {column()}
                     <Text class={`flex-1 text-sm text-popover-foreground ${menuInk}`}>{item.label}</Text>
                     <Icon icon={ChevronRight} size={14} class={`text-muted-foreground ${menuInk}`} />

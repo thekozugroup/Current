@@ -1,5 +1,6 @@
 import { cleanup, effect, Text, View, type JSX } from "nsh";
 import { CircleCheck, X } from "nsh-icon-lucide";
+import { staysInWindow } from "../state/arrival";
 import { dismissFootMessage, footMessage } from "../state/foot-message";
 import { dismissError, isReadError, libraryError, refreshLibrary } from "../state/library";
 import { Button, Icon, IconButton, RemoteText } from "../ui";
@@ -22,7 +23,11 @@ function Bar(props: { role: "alert" | "status"; onDismiss: () => void; focusAfte
   return (
     <View
       role={props.role}
-      onFocusIn={() => (focused = true)}
+      onFocusIn={() => {
+        focused = true;
+        staysInWindow.onFocusIn();
+      }}
+      onTouchStart={staysInWindow.onTouchStart}
       onFocusOut={() => (focused = false)}
       accessibilityLiveRegion={props.role === "alert" ? "assertive" : "polite"}
       class="max-w-[480px] flex-row items-center gap-3 rounded-(--radius-card) border border-border bg-popover py-2 pl-3 pr-2 shadow-lg"

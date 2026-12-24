@@ -2,14 +2,14 @@
 import { expect, test, type App } from "nsh/test";
 import { headlessTest } from "../kind";
 import { popupsGone } from "../open-fake";
-import { pressAndSee } from "../shoot";
+import { pressAndSee, shootStill } from "../shoot";
 import { openResults, openRun, TOOLTIP_WAIT } from "./open-results";
 
 const RUN = "Close the street all week";
 const ACCENT = "#006fe8ff";
 
-async function openPage(fontScale = 1): Promise<App> {
-  const app = await openResults({ runs: [{ name: RUN }, { name: "Refused", status: "failed", reached: 2, refused: true }] }, { fontScale });
+async function openPage(fontScale = 1, colorScheme: "light" | "dark" = "light"): Promise<App> {
+  const app = await openResults({ runs: [{ name: RUN }, { name: "Refused", status: "failed", reached: 2, refused: true }] }, { fontScale, colorScheme });
   await openRun(app, RUN);
   return app;
 }
@@ -57,6 +57,25 @@ test("the row of an open submenu stays marked while an entry of the submenu is f
   await app.keyboard.press("escape");
   await popupsGone(app);
 }, 60_000);
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`the row of an open submenu has white words on the accent only, with the pointer on it and beside it, ${colorScheme}`, async () => {
+    const app = await openPage(1, colorScheme);
+    const row = "Move to Space";
+    const inked = () => app.spanStyle(`role:menuitem[${row}] >> text:${row}`)?.color === "#ffffffff";
+    await app.press("id:page-menu");
+    await app.press(`role:menuitem[${row}]`);
+    await app.waitFor("role:menuitem[New Space…]");
+    await app.hover("role:menuitem[New Space…]");
+    await app.waitUntil(() => fillOf(app, row) !== ACCENT);
+    expect(inked()).toBe(false);
+    await app.hover(`role:menuitem[${row}]`);
+    await app.waitUntil(() => fillOf(app, row) === ACCENT);
+    expect(inked()).toBe(true);
+    expect(app.shows("role:menuitem[New Space…]")).toBe(true);
+    await shootStill(app, `submenu-open-${colorScheme}`);
+  }, 60_000);
+}
 
 headlessTest("the step from a space to its simulations is as wide in larger text", async () => {
   const step = async (fontScale: number): Promise<number> => {

@@ -1,7 +1,7 @@
 import { Text, View, windowSize } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { CircleAlert, CircleCheck } from "nsh-icon-lucide";
-import { addEndpoint, noProviders } from "../../state/providers";
+import { noProviders } from "../../state/providers";
 import { shortcuts } from "../../state/shortcuts";
 import { Button, captionText, Column, focusRing, Icon, Notice, whole } from "../../ui";
 import { CHARGE_NOTE, costText, mayCharge } from "./cost";
@@ -78,11 +78,7 @@ export function FormFooter(props: { setup: Uses<"draft" | "problems" | "estimate
             </If>
             <If when={problems() === 0 && noProviders()}>
               <View class="flex-row">
-                <Button
-                  size="large"
-                  label="Add endpoint…"
-                  onPress={() => addEndpoint((provider) => setup.models.chooseProvider(provider.id))}
-                />
+                <Button size="large" label="Add endpoint…" onPress={setup.models.addProvider} />
               </View>
             </If>
             <If when={problems() === 0 && !noProviders()}>

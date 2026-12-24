@@ -2,6 +2,7 @@ import { View, type JSX } from "nsh";
 import { TitleBar } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import { PanelLeft, Plus } from "nsh-icon-lucide";
+import { staysInWindow } from "../state/arrival";
 import { sidebarVisible } from "../state/preferences";
 import { openNewSimulation } from "../state/router";
 import { controlHeight, IconButton } from "../ui";
@@ -35,7 +36,7 @@ export function TitleBarRow(props: { children: JSX.Element; class?: string }) {
  */
 export function WindowActions(props: { inSidebar?: boolean }) {
   return (
-    <View class="flex-row items-center gap-0.5" style={{ paddingLeft: titleBar().left > 0 ? 0 : 10 }}>
+    <View {...staysInWindow} class="flex-row items-center gap-0.5" style={{ paddingLeft: titleBar().left > 0 ? 0 : 10 }}>
       <IconButton
         ref={pageStop("sidebar")}
         icon={PanelLeft}

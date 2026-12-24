@@ -57,7 +57,7 @@ export function createSetup(saved: Simulation | null, spaceId: string | null, sh
       isSaved: (): boolean => justSaved() && !draft.dirty(),
     },
     suggestions: createSuggestions(draft, edits, problems),
-    models: createModels(draft, edits),
+    models: createModels(draft, edits, problems),
     advanced: {
       isOpen: (): boolean => advancedOpen(),
       setOpen: (open: boolean): void => advancedOpen.set(open),

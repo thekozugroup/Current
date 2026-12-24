@@ -1,5 +1,5 @@
 import { Canvas, Text, token, View } from "nsh";
-import { grown } from "../ui";
+import { captionSize, grown } from "../ui";
 import type { AgentState } from "../api/types";
 import { stretches } from "./chart-geometry";
 import { bandOf, pointName, positionNames, positionOf } from "./format";
@@ -49,7 +49,7 @@ export function StanceLine(props: { states: AgentState[]; current: number }) {
           cx.stroke();
           states.forEach(({ stance }, index) => {
             if (stance === null) {
-              drawUnclear(cx, x(index), y(null), grown(12));
+              drawUnclear(cx, x(index), y(null), captionSize());
             } else {
               drawView(cx, bandOf(stance), { x: x(index), y: y(stance) }, index === props.current ? 4.5 : 3.5, token("background"));
             }

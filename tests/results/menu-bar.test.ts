@@ -26,11 +26,15 @@ for (const name of [RUNS[0]!.name, GOING]) {
   headlessTest(`is not handed over again on the page of ${name} while a run goes on and nothing in it changes`, async () => {
     const { app, menus } = await openWithMenus(true);
     await openRun(app, name);
-    await app.wait(3_000);
-    const [sent, read] = [menus.length, requestsOf(app)["simulations/list"]!];
+    const reads = (): number => requestsOf(app)["simulations/list"] ?? 0;
+    const readAgain = async (times: number): Promise<void> => {
+      const before = reads();
+      await app.waitUntil(() => reads() >= before + times, { timeout: 40_000 });
+    };
+    await readAgain(1);
+    const sent = menus.length;
     expect(sent > 0).toBe(true);
-    await app.wait(20_000);
-    expect(requestsOf(app)["simulations/list"]! - read >= 5).toBe(true);
+    await readAgain(5);
     expect(menus.length).toBe(sent);
   }, 60_000);
 }

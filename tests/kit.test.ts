@@ -1,8 +1,10 @@
+import { signal } from "nsh";
 import { describe, expect, open, test, type App } from "nsh/test";
 import theme from "../theme.json";
 import { accentShades } from "../src/ui/accent";
 import { contrast, mix } from "../src/ui/colors";
 import { spokenState } from "../src/ui/field";
+import { createResting } from "../src/ui/resting";
 import { shootStill } from "./shoot";
 
 const looks = ["light", "dark"] as const;
@@ -11,6 +13,24 @@ const surfaces: Name[] = ["background", "card", "popover", "sidebar", "selection
 
 /** A surface with a see-through color, `#rrggbbaa`, over it. */
 const washed = (surface: string, wash: string): string => mix(surface, wash.slice(0, 7), Number.parseInt(wash.slice(7), 16) / 255);
+
+test("a width under a drag counts at its first step and where it comes to rest, and at no step between", async () => {
+  const width = signal({ at: 0 });
+  const resting = createResting(width, { firstAtOnce: true });
+  const counted = new Set<number>();
+  const soon = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 5));
+  for (let at = 1; at <= 10; at += 1) {
+    width.set({ at });
+    await soon();
+    counted.add(resting().at);
+  }
+  expect([...counted]).toEqual([1]);
+  await new Promise<void>((resolve) => setTimeout(resolve, 400));
+  expect(resting().at).toBe(10);
+  width.set({ at: 11 });
+  await soon();
+  expect(resting().at).toBe(11);
+});
 
 describe("the accent", () => {
   // The accents macOS offers, Windows' and GNOME's own, and the two ends.
