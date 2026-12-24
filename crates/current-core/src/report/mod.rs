@@ -12,6 +12,12 @@ use ts_rs::TS;
 
 use crate::metrics::Quote;
 
+/// What the model that writes the report is told, for the tests of the metrics.
+#[cfg(test)]
+pub(crate) fn digest(results: &crate::metrics::Results) -> String {
+    digest::digest("It is fair.", results)
+}
+
 /// One finding with the posts behind it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

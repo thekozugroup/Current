@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use super::export::{count_of as of, counts, share};
+use super::export::{count_of as of, counts, doubt, share};
 use crate::{
     figures::{fixed, signed},
     metrics::{self, Decision, FinalSource, Results, WarningKind},
@@ -100,25 +100,29 @@ fn rounds(text: &mut String, r: &Results) {
 fn moods(text: &mut String, r: &Results) {
     let _ = writeln!(
         text,
-        "Mood: {}. Agreement: {}. Two camps: {}.",
+        "Mood: {}. Agreement: {}{}. Two camps: {}{}.",
         match (&r.sentiment.label, r.sentiment.mean) {
             (Some(label), Some(mean)) => {
                 format!(
-                    "{} ({} on a scale from -1 to 1)",
+                    "{} ({} on a scale from -1 to 1){}",
                     label.to_lowercase(),
-                    fixed(mean, 2)
+                    fixed(mean, 2),
+                    doubt(r.sentiment.responses.in_doubt)
                 )
             }
             _ => "unknown".to_owned(),
         },
         r.consensus.label.to_lowercase(),
-        r.polarization.label.to_lowercase()
+        doubt(r.consensus.score.is_some() && r.consensus.in_doubt),
+        r.polarization.label.to_lowercase(),
+        doubt(r.polarization.score.is_some() && r.polarization.in_doubt)
     );
     if let Some(minds) = &r.minds_changed {
         let _ = writeln!(
             text,
-            "Changed position: {}. {}",
+            "Changed position: {}{}. {}",
             of(&minds.changed),
+            doubt(minds.changed.total > 0 && minds.in_doubt),
             minds.note
         );
     }
@@ -198,12 +202,14 @@ fn parts(text: &mut String, r: &Results) {
     for segment in &r.segments {
         let _ = writeln!(
             text,
-            "Group {}: {} support it, mood {}.",
+            "Group {}: {} support it{}, mood {}.",
             quoted(&segment.name, 200),
             of(&segment.bands.support),
-            segment
-                .sentiment
-                .map_or_else(|| "unknown".to_owned(), |mood| fixed(mood, 2))
+            doubt(segment.bands.support.total > 0 && segment.responses.in_doubt),
+            segment.sentiment.map_or_else(
+                || "unknown".to_owned(),
+                |mood| fixed(mood, 2) + doubt(segment.sentiment_responses.in_doubt)
+            )
         );
     }
     for theme in &r.themes.items {
@@ -214,7 +220,11 @@ fn parts(text: &mut String, r: &Results) {
             of(&theme.authors),
             theme
                 .lean
-                .map(|lean| format!(", who lean {}", signed(lean, 2)))
+                .map(|lean| format!(
+                    ", who lean {}{}",
+                    signed(lean, 2),
+                    doubt(theme.lean_in_doubt)
+                ))
                 .unwrap_or_default(),
             quoted(&theme.summary, 400)
         );

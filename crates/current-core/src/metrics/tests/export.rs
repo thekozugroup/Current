@@ -64,6 +64,26 @@ fn a_number_in_doubt_is_marked_where_it_stands() {
     }
 }
 
+/// The model that writes the report is told the same.
+#[test]
+fn the_report_is_written_from_marked_numbers() {
+    let mut d = one_unclear();
+    d.posts.push(post("p2", 2, 1, None, Some("u")));
+    let text = crate::report::digest(&run(&d));
+    for line in [
+        "Mood: very positive (1.00 on a scale from -1 to 1) (in doubt). Agreement: strong agreement (in doubt). Two camps: low (in doubt).",
+        "Changed position: 3 of 3 (in doubt).",
+        r#"Group "X": 2 of 2 support it, mood 1.00."#,
+        r#"Group "Y": 1 of 1 support it (in doubt), mood 1.00 (in doubt)."#,
+        r#"Topic "T": raised by 1 of 3 writers, who lean +1.00."#,
+        r#"Topic "U": raised by 2 of 3 writers, who lean +1.00 (in doubt)."#,
+    ] {
+        assert!(text.contains(line), "{line}: {text}");
+    }
+    let clear = crate::report::digest(&run(&with_outcomes()));
+    assert!(!clear.contains("(in doubt)"), "{clear}");
+}
+
 /// A tie is one thing, and a question that nobody answered or was asked another.
 #[test]
 fn a_segment_has_no_clear_winner_only_after_a_tie() {

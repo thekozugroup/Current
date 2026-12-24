@@ -244,7 +244,7 @@ Write a report on how these simulated people reacted.
 Rules:
 - Write in the past tense about "the simulated group". Never say what real people will do.
 - Use only the numbers above, exactly as they are. Do not invent, estimate or add up any.
-- Findings that a warning puts in doubt have to say so.
+- Findings that a warning puts in doubt, or that rest on a number marked "in doubt", have to say so.
 - Plain words. No exclamation marks.
 Keys, in this order:
 - "headline": the answer to the question in at most 14 words
