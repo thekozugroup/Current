@@ -1,0 +1,983 @@
+{
+  "runs": [
+    {
+      "name": "two people 0 from the middle, mood -1",
+      "status": "completed",
+      "first": {"stances": [0, 0], "moods": [-1, -1]}
+    },
+    {
+      "name": "two people 0.199 from the middle, mood -0.6",
+      "status": "completed",
+      "first": {"stances": [0.199, -0.199], "moods": [-0.6, -0.6]}
+    },
+    {
+      "name": "two people 0.201 from the middle, mood -0.599",
+      "status": "completed",
+      "first": {"stances": [0.201, -0.201], "moods": [-0.599, -0.599]}
+    },
+    {
+      "name": "two people 0.299 from the middle, mood -0.2",
+      "status": "completed",
+      "first": {"stances": [0.299, -0.299], "moods": [-0.2, -0.2]}
+    },
+    {
+      "name": "two people 0.301 from the middle, mood -0.199",
+      "status": "completed",
+      "first": {"stances": [0.301, -0.301], "moods": [-0.199, -0.199]}
+    },
+    {
+      "name": "two people 0.399 from the middle, mood 0",
+      "status": "completed",
+      "first": {"stances": [0.399, -0.399], "moods": [0, 0]}
+    },
+    {
+      "name": "two people 0.401 from the middle, mood 0.199",
+      "status": "completed",
+      "first": {"stances": [0.401, -0.401], "moods": [0.199, 0.199]}
+    },
+    {
+      "name": "two people 0.599 from the middle, mood 0.2",
+      "status": "completed",
+      "first": {"stances": [0.599, -0.599], "moods": [0.2, 0.2]}
+    },
+    {
+      "name": "two people 0.601 from the middle, mood 0.599",
+      "status": "completed",
+      "first": {"stances": [0.601, -0.601], "moods": [0.599, 0.599]}
+    },
+    {
+      "name": "two people 1 from the middle, mood 0.6",
+      "status": "completed",
+      "first": {"stances": [1, -1], "moods": [0.6, 0.6]}
+    },
+    {
+      "name": "polarization just below 0.1",
+      "status": "completed",
+      "first": {"stances": [0.62, 0.62, -0.62, -0.62, 0, 0, 0, 0, 0, 0]}
+    },
+    {
+      "name": "polarization just above 0.1",
+      "status": "completed",
+      "first": {"stances": [0.63, 0.63, -0.63, -0.63, 0, 0, 0, 0, 0, 0]}
+    },
+    {
+      "name": "a view on each limit of a band",
+      "status": "completed",
+      "first": {"stances": [0.2, 0.201, -0.2, -0.201], "moods": [0.2, 0.199, -0.2, -0.199]}
+    },
+    {
+      "name": "one person",
+      "status": "completed",
+      "first": {"stances": [0.5]}
+    },
+    {
+      "name": "a coverage of four fifths",
+      "status": "completed",
+      "planned": 10,
+      "first": {"stances": [1, -1, 1, -1, 1, -1, 1, -1]}
+    },
+    {
+      "name": "a coverage below four fifths",
+      "status": "completed",
+      "planned": 9,
+      "first": {"stances": [1, -1, 1, -1, 1, -1, 1]}
+    },
+    {
+      "name": "a twentieth of questions unclear",
+      "status": "completed",
+      "first": {"stances": [1, -1, 1, -1, 1, -1, 1, -1, 1, -1], "confidence": [null, null, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6]}
+    },
+    {
+      "name": "more than a twentieth of questions unclear",
+      "status": "completed",
+      "first": {"stances": [1, -1, 1, -1, 1, -1, 1, -1, 1, -1], "confidence": [null, null, null, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6]}
+    },
+    {
+      "name": "a tenth of steps failed",
+      "status": "completed",
+      "steps": 100,
+      "failedSteps": 10,
+      "first": {"stances": [1, -1, 1, -1]}
+    },
+    {
+      "name": "more than a tenth of steps failed",
+      "status": "completed",
+      "steps": 100,
+      "failedSteps": 11,
+      "first": {"stances": [1, -1, 1, -1]}
+    },
+    {
+      "name": "a tenth of the poll without a reply",
+      "status": "completed",
+      "steps": 10,
+      "failedSteps": 1,
+      "first": {"stances": ["no reply", 1, -1, 1, -1, 1, -1, 1, -1, 1]}
+    },
+    {
+      "name": "more than a tenth of the poll without a reply",
+      "status": "completed",
+      "steps": 9,
+      "failedSteps": 1,
+      "first": {"stances": ["no reply", 1, -1, 1, -1, 1, -1, 1, -1]}
+    },
+    {
+      "name": "a spread of 0.15",
+      "status": "completed",
+      "first": {"stances": [0.15, -0.15]}
+    },
+    {
+      "name": "a spread below 0.15",
+      "status": "completed",
+      "first": {"stances": [0.149, -0.149]}
+    },
+    {
+      "name": "nine of ten the same",
+      "status": "completed",
+      "outcomes": [{"id": "buy", "kind": "choice", "prompt": "Would you buy it?", "options": ["Yes", "No"]}],
+      "first": {"stances": [1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1], "answers": {"buy": ["Yes", "Yes", "Yes", "Yes", "Yes", "Yes", "Yes", "Yes", "Yes", "Yes", "Yes", "Yes", "Yes", "Yes", "Yes", "Yes", "Yes", "Yes", "No", "No"]}}
+    },
+    {
+      "name": "nineteen of twenty the same",
+      "status": "completed",
+      "outcomes": [{"id": "buy", "kind": "choice", "prompt": "Would you buy it?", "options": ["Yes", "No"]}],
+      "first": {"stances": [1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1], "answers": {"buy": ["Yes", "Yes", "Yes", "Yes", "Yes", "Yes", "Yes", "Yes", "Yes", "Yes", "Yes", "Yes", "Yes", "Yes", "Yes", "Yes", "Yes", "Yes", "Yes", "No"]}}
+    },
+    {
+      "name": "one of eleven unclear",
+      "status": "completed",
+      "first": {"stances": [null, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]}
+    },
+    {
+      "name": "one of ten unclear",
+      "status": "completed",
+      "first": {"stances": [null, 1, 1, 1, 1, 1, 1, 1, 1, 1]}
+    },
+    {
+      "name": "as many unclear as the lead",
+      "status": "completed",
+      "first": {"stances": [null, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1]}
+    },
+    {
+      "name": "nobody clear",
+      "status": "completed",
+      "outcomes": [{"id": "buy", "kind": "choice", "prompt": "Would you buy it?", "options": ["Yes", "No"]}],
+      "first": {
+        "stances": [null, null, null, null],
+        "moods": [null, null, null, null],
+        "emotions": [null, null, null, null],
+        "confidence": [null, null, null, null],
+        "answers": {"buy": [null, null, null, null]}
+      }
+    },
+    {
+      "name": "segments of nine and ten",
+      "status": "completed",
+      "segments": [9, 10],
+      "first": {"stances": [1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1]}
+    },
+    {
+      "name": "stopped in the first answers",
+      "status": "cancelled",
+      "people": 6,
+      "outcomes": [{"id": "buy", "kind": "choice", "prompt": "Would you buy it?", "options": ["Yes", "No"]}],
+      "first": {"stances": [1, -1, 1, 0.1], "answers": {"buy": ["Yes", "No", "Yes", "Yes"]}}
+    },
+    {
+      "name": "a tie, and then a winner",
+      "status": "completed",
+      "outcomes": [
+        {"id": "buy", "kind": "choice", "prompt": "Would you buy it?", "options": ["Yes", "No"]},
+        {"id": "tell", "kind": "choice", "prompt": "Would you tell a friend?", "options": ["Yes", "No"]}
+      ],
+      "first": {"stances": [1, -1, 1, -1], "answers": {"buy": ["Yes", "No", "Yes", "No"], "tell": ["Yes", "Yes", "Yes", "No"]}}
+    },
+    {
+      "name": "a discussion that changes views",
+      "status": "completed",
+      "segments": [10, 10],
+      "factors": [
+        {"id": "factor-1", "name": "Closure", "value": "Every day"},
+        {"id": "factor-2", "name": "Buses", "value": "Free after 18"}
+      ],
+      "outcomes": [
+        {"id": "visit", "kind": "choice", "prompt": "What would you do on the first Saturday?", "options": ["Walk in", "Take the bus", "Stay at home"]},
+        {"id": "fair", "kind": "scale", "prompt": "How fair is it?", "scaleMin": 0, "scaleMax": 10, "minLabel": "Not fair", "maxLabel": "Fair"},
+        {"id": "spend", "kind": "scale", "prompt": "How would your spending change?", "scaleMin": -1, "scaleMax": 1},
+        {"id": "mind", "kind": "open", "prompt": "What would change your mind?"}
+      ],
+      "plannedRounds": 3,
+      "first": {
+        "stances": [-0.06, -0.56, 0.08, -0.59, -0.59, 0.16, -0.29, 0.36, -0.5, -0.19, -0.74, 0.13, -0.56, 0.56, -0.33, -0.26, 0.52, -0.08, 0.29, 0.35],
+        "moods": [-0.04, -0.39, 0.06, -0.41, -0.41, 0.11, -0.2, 0.25, -0.35, -0.13, -0.52, 0.09, -0.39, 0.39, -0.23, -0.18, 0.36, -0.06, 0.2, 0.24],
+        "emotions": ["skeptical", "frustrated", "neutral", "frustrated", "frustrated", "neutral", "anxious", "curious", "frustrated", "skeptical", "frustrated", "neutral", "frustrated", "hopeful", "anxious", "anxious", "hopeful", "skeptical", "curious", "curious"],
+        "confidence": [0.66, 0.48, 0.57, 0.87, 0.61, 0.88, 0.44, 0.68, 0.79, 0.81, 0.57, 0.58, 0.65, 0.8, 0.43, 0.45, 0.53, 0.75, 0.43, 0.77],
+        "answers": {"visit": ["Take the bus", "Stay at home", "Take the bus", "Stay at home", "Stay at home", "Take the bus", "Take the bus", "Walk in", "Stay at home", "Take the bus", "Stay at home", "Take the bus", "Stay at home", "Walk in", "Take the bus", "Take the bus", "Walk in", "Take the bus", "Walk in", "Walk in"], "fair": [5, 2, 5, 2, 2, 6, 4, 7, 2, 4, 1, 6, 2, 8, 3, 4, 8, 5, 6, 7], "spend": [-0.0, -0.3, 0.0, -0.3, -0.3, 0.1, -0.1, 0.2, -0.2, -0.1, -0.4, 0.1, -0.3, 0.3, -0.2, -0.1, 0.3, -0.0, 0.1, 0.2]}
+      },
+      "again": {
+        "stances": [-0.11, -0.53, 0.09, -0.58, -0.59, 0.16, -0.26, 0.36, -0.45, -0.21, -0.77, 0.09, -0.53, 0.51, -0.35, -0.26, 0.5, -0.09, 0.3, 0.3],
+        "moods": [-0.08, -0.37, 0.06, -0.41, -0.41, 0.11, -0.18, 0.25, -0.32, -0.15, -0.54, 0.06, -0.37, 0.36, -0.24, -0.18, 0.35, -0.06, 0.21, 0.21],
+        "emotions": ["skeptical", "frustrated", "neutral", "frustrated", "frustrated", "neutral", "anxious", "curious", "anxious", "skeptical", "angry", "neutral", "frustrated", "hopeful", "anxious", "anxious", "curious", "skeptical", "curious", "curious"],
+        "confidence": [0.55, 0.69, 0.74, 0.62, 0.76, 0.84, 0.57, 0.87, 0.58, 0.71, 0.65, 0.51, 0.54, 0.77, 0.6, 0.86, 0.65, 0.48, 0.6, 0.54],
+        "answers": {"visit": ["Take the bus", "Stay at home", "Take the bus", "Stay at home", "Stay at home", "Take the bus", "Take the bus", "Walk in", "Stay at home", "Take the bus", "Stay at home", "Take the bus", "Stay at home", "Walk in", "Stay at home", "Take the bus", "Walk in", "Take the bus", "Walk in", "Walk in"], "fair": [4, 2, 5, 2, 2, 6, 4, 7, 3, 4, 1, 5, 2, 8, 3, 4, 8, 5, 6, 6], "spend": [-0.1, -0.3, 0.0, -0.3, -0.3, 0.1, -0.1, 0.2, -0.2, -0.1, -0.4, 0.0, -0.3, 0.3, -0.2, -0.1, 0.2, -0.0, 0.1, 0.1]}
+      },
+      "rounds": [
+        {"stances": [0.2, -0.27, 0.39, -0.27, -0.24, 0.48, -0.0, 0.63, -0.24, 0.08, -0.42, 0.38, -0.23, 0.83, -0.05, 0.0, 0.82, 0.23, 0.57, 0.61], "moods": [0.14, -0.19, 0.27, -0.19, -0.17, 0.34, -0.0, 0.44, -0.17, 0.06, -0.29, 0.27, -0.16, 0.58, -0.03, 0.0, 0.57, 0.16, 0.4, 0.43], "actions": ["post", "pass", "pass", "reply", "pass", "agree", "agree", "reply", "disagree", "post", "post", "reply", "reply", "post", "agree", "pass", "agree", "disagree", "reply", "idle"]},
+        {"stances": [0.5, 0.01, 0.65, 0.05, 0.08, 0.78, 0.32, 0.93, 0.03, 0.43, -0.13, 0.7, 0.11, 1, 0.23, 0.31, 1, 0.56, 0.87, 0.95], "moods": [0.35, 0.01, 0.45, 0.03, 0.06, 0.55, 0.22, 0.65, 0.02, 0.3, -0.09, 0.49, 0.08, 0.7, 0.16, 0.22, 0.7, 0.39, 0.61, 0.66], "actions": ["disagree", "agree", "disagree", "agree", "agree", "agree", "pass", "agree", "idle", "post", "agree", "agree", "disagree", "disagree", "reply", "reply", "idle", "disagree", "idle", "post"]},
+        {"stances": [0.84, 0.29, 0.96, 0.38, 0.34, 1, 0.64, 1, 0.37, 0.72, 0.18, 0.96, 0.45, 1, 0.53, 0.63, 1, 0.83, 1, 1], "moods": [0.59, 0.2, 0.67, 0.27, 0.24, 0.7, 0.45, 0.7, 0.26, 0.5, 0.13, 0.67, 0.32, 0.7, 0.37, 0.44, 0.7, 0.58, 0.7, 0.7], "actions": ["idle", "idle", "reply", "post", "reply", "pass", "agree", "agree", "agree", "agree", "agree", "reply", "disagree", "pass", "reply", "post", "reply", "reply", "reply", "reply"]}
+      ],
+      "last": {
+        "stances": [0.84, 0.29, 0.96, 0.38, 0.34, 1, 0.64, 1, 0.37, 0.72, 0.18, 0.96, 0.45, 1, 0.53, 0.63, 1, 0.83, 1, 1],
+        "moods": [0.59, 0.2, 0.67, 0.27, 0.24, 0.7, 0.45, 0.7, 0.26, 0.5, 0.13, 0.67, 0.32, 0.7, 0.37, 0.44, 0.7, 0.58, 0.7, 0.7],
+        "emotions": ["enthusiastic", "curious", "enthusiastic", "curious", "curious", "enthusiastic", "hopeful", "enthusiastic", "curious", "hopeful", "neutral", "enthusiastic", "curious", "enthusiastic", "hopeful", "hopeful", "enthusiastic", "enthusiastic", "enthusiastic", "enthusiastic"],
+        "confidence": [0.56, 0.66, 0.68, 0.79, 0.45, 0.68, 0.52, 0.54, 0.79, 0.65, 0.68, 0.78, 0.86, 0.62, 0.71, 0.65, 0.66, 0.75, 0.63, 0.67],
+        "answers": {"visit": ["Walk in", "Walk in", "Walk in", "Walk in", "Walk in", "Walk in", "Walk in", "Walk in", "Walk in", "Walk in", "Take the bus", "Walk in", "Walk in", "Walk in", "Walk in", "Walk in", "Walk in", "Walk in", "Walk in", "Walk in"], "fair": [9, 6, 10, 7, 7, 10, 8, 10, 7, 9, 6, 10, 7, 10, 8, 8, 10, 9, 10, 10], "spend": [0.4, 0.1, 0.5, 0.2, 0.2, 0.5, 0.3, 0.5, 0.2, 0.4, 0.1, 0.5, 0.2, 0.5, 0.3, 0.3, 0.5, 0.4, 0.5, 0.5]}
+      },
+      "posts": [
+        {"by": 0, "round": 0, "text": "The vans need a place to unload before nine, says person 1 in post 1.", "theme": 0},
+        {"by": 1, "round": 0, "text": "I could open a window at night, says person 2 in post 2.", "theme": 1},
+        {"by": 2, "round": 0, "text": "There is no bus after my shift, says person 3 in post 3.", "theme": 2},
+        {"by": 3, "round": 0, "text": "My street gets the traffic, says person 4 in post 4."},
+        {"by": 4, "round": 0, "text": "Nobody asked the shops about it, says person 5 in post 5.", "theme": 0},
+        {"by": 5, "round": 0, "text": "I walk there every day, says person 6 in post 6.", "unsorted": true},
+        {"by": 6, "round": 0, "text": "The vans need a place to unload before nine, says person 7 in post 7.", "theme": 2},
+        {"by": 7, "round": 0, "text": "I could open a window at night, says person 8 in post 8."},
+        {"by": 8, "round": 0, "text": "There is no bus after my shift, says person 9 in post 9.", "theme": 0},
+        {"by": 9, "round": 0, "text": "My street gets the traffic, says person 10 in post 10.", "theme": 1},
+        {"by": 10, "round": 0, "text": "Nobody asked the shops about it, says person 11 in post 11.", "theme": 2},
+        {"by": 11, "round": 0, "text": "I walk there every day, says person 12 in post 12."},
+        {"by": 12, "round": 0, "text": "The vans need a place to unload before nine, says person 13 in post 13.", "theme": 0},
+        {"by": 13, "round": 0, "text": "I could open a window at night, says person 14 in post 14.", "theme": 1},
+        {"by": 14, "round": 0, "text": "There is no bus after my shift, says person 15 in post 15.", "theme": 2},
+        {"by": 15, "round": 0, "text": "My street gets the traffic, says person 16 in post 16."},
+        {"by": 16, "round": 0, "text": "Nobody asked the shops about it, says person 17 in post 17.", "theme": 0},
+        {"by": 17, "round": 0, "text": "I walk there every day, says person 18 in post 18.", "theme": 1},
+        {"by": 18, "round": 0, "text": "The vans need a place to unload before nine, says person 19 in post 19.", "theme": 2},
+        {"by": 19, "round": 0, "text": "I could open a window at night, says person 20 in post 20."},
+        {"by": 0, "round": 1, "text": "There is no bus after my shift, says person 1 in post 21.", "theme": 0},
+        {"by": 3, "round": 1, "text": "My street gets the traffic, says person 4 in post 22.", "to": 15, "theme": 1},
+        {"by": 7, "round": 1, "text": "Nobody asked the shops about it, says person 8 in post 23.", "to": 3, "theme": 2},
+        {"by": 9, "round": 1, "text": "I walk there every day, says person 10 in post 24."},
+        {"by": 10, "round": 1, "text": "The vans need a place to unload before nine, says person 11 in post 25.", "theme": 0},
+        {"by": 11, "round": 1, "text": "I could open a window at night, says person 12 in post 26.", "to": 17, "theme": 1},
+        {"by": 12, "round": 1, "text": "There is no bus after my shift, says person 13 in post 27.", "to": 11, "theme": 2},
+        {"by": 13, "round": 1, "text": "My street gets the traffic, says person 14 in post 28."},
+        {"by": 18, "round": 1, "text": "Nobody asked the shops about it, says person 19 in post 29.", "to": 3, "theme": 0},
+        {"by": 9, "round": 2, "text": "I walk there every day, says person 10 in post 30.", "theme": 1},
+        {"by": 14, "round": 2, "text": "The vans need a place to unload before nine, says person 15 in post 31.", "to": 7, "theme": 2},
+        {"by": 15, "round": 2, "text": "I could open a window at night, says person 16 in post 32.", "to": 7},
+        {"by": 19, "round": 2, "text": "There is no bus after my shift, says person 20 in post 33.", "theme": 0},
+        {"by": 2, "round": 3, "text": "My street gets the traffic, says person 3 in post 34.", "to": 8, "theme": 1},
+        {"by": 3, "round": 3, "text": "Nobody asked the shops about it, says person 4 in post 35.", "theme": 2},
+        {"by": 4, "round": 3, "text": "I walk there every day, says person 5 in post 36.", "to": 8},
+        {"by": 11, "round": 3, "text": "The vans need a place to unload before nine, says person 12 in post 37.", "to": 3, "theme": 0},
+        {"by": 14, "round": 3, "text": "I could open a window at night, says person 15 in post 38.", "to": 9, "theme": 1},
+        {"by": 15, "round": 3, "text": "There is no bus after my shift, says person 16 in post 39.", "theme": 2},
+        {"by": 16, "round": 3, "text": "My street gets the traffic, says person 17 in post 40.", "to": 0},
+        {"by": 17, "round": 3, "text": "Nobody asked the shops about it, says person 18 in post 41.", "to": 11, "theme": 0},
+        {"by": 18, "round": 3, "text": "I walk there every day, says person 19 in post 42.", "to": 30, "theme": 1},
+        {"by": 19, "round": 3, "text": "The vans need a place to unload before nine, says person 20 in post 43.", "to": 3, "theme": 2}
+      ],
+      "reactions": [
+        {"by": 5, "round": 1, "to": 2, "kind": "agree"},
+        {"by": 6, "round": 1, "to": 14, "kind": "agree"},
+        {"by": 8, "round": 1, "to": 19, "kind": "disagree"},
+        {"by": 14, "round": 1, "to": 19, "kind": "agree"},
+        {"by": 16, "round": 1, "to": 11, "kind": "agree"},
+        {"by": 17, "round": 1, "to": 15, "kind": "disagree"},
+        {"by": 0, "round": 2, "to": 24, "kind": "disagree"},
+        {"by": 1, "round": 2, "to": 17, "kind": "agree"},
+        {"by": 2, "round": 2, "to": 20, "kind": "disagree"},
+        {"by": 3, "round": 2, "to": 19, "kind": "agree"},
+        {"by": 4, "round": 2, "to": 25, "kind": "agree"},
+        {"by": 5, "round": 2, "to": 26, "kind": "agree"},
+        {"by": 7, "round": 2, "to": 6, "kind": "agree"},
+        {"by": 10, "round": 2, "to": 15, "kind": "agree"},
+        {"by": 11, "round": 2, "to": 6, "kind": "agree"},
+        {"by": 12, "round": 2, "to": 14, "kind": "disagree"},
+        {"by": 13, "round": 2, "to": 11, "kind": "disagree"},
+        {"by": 17, "round": 2, "to": 6, "kind": "disagree"},
+        {"by": 6, "round": 3, "to": 1, "kind": "agree"},
+        {"by": 7, "round": 3, "to": 13, "kind": "agree"},
+        {"by": 8, "round": 3, "to": 32, "kind": "agree"},
+        {"by": 9, "round": 3, "to": 20, "kind": "agree"},
+        {"by": 10, "round": 3, "to": 26, "kind": "agree"},
+        {"by": 12, "round": 3, "to": 29, "kind": "disagree"}
+      ],
+      "themes": ["Where deliveries stop", "A quieter street", "Buses after eleven"],
+      "open": [
+        {"outcome": "mind", "by": 0, "text": "Answer 1.", "group": "A place to unload"},
+        {"outcome": "mind", "by": 1, "text": "Answer 2.", "unsorted": true},
+        {"outcome": "mind", "by": 2, "text": "Answer 3."},
+        {"outcome": "mind", "by": 3, "text": "Answer 4.", "group": "A place to unload"},
+        {"outcome": "mind", "by": 4, "text": "Answer 5.", "group": "A late bus"},
+        {"outcome": "mind", "by": 5, "text": "Answer 6."},
+        {"outcome": "mind", "by": 6, "text": "Answer 7.", "group": "A place to unload"},
+        {"outcome": "mind", "by": 7, "text": "Answer 8.", "group": "A late bus"},
+        {"outcome": "mind", "by": 8, "text": "Answer 9."},
+        {"outcome": "mind", "by": 9, "text": "Answer 10.", "group": "A place to unload"},
+        {"outcome": "mind", "by": 10, "text": "Answer 11.", "group": "A late bus"},
+        {"outcome": "mind", "by": 11, "text": "Answer 12."},
+        {"outcome": "mind", "by": 12, "text": "Answer 13.", "group": "A place to unload"},
+        {"outcome": "mind", "by": 13, "text": "Answer 14.", "group": "A late bus"},
+        {"outcome": "mind", "by": 14, "text": "Answer 15."},
+        {"outcome": "mind", "by": 15, "text": "Answer 16.", "group": "A place to unload"},
+        {"outcome": "mind", "by": 16, "text": "Answer 17.", "group": "A late bus"},
+        {"outcome": "mind", "by": 17, "text": "Answer 18."},
+        {"outcome": "mind", "by": 18, "text": "Answer 19.", "group": "A place to unload"},
+        {"outcome": "mind", "by": 19, "text": "Answer 20.", "group": "A late bus"}
+      ],
+      "steps": 128,
+      "report": true
+    },
+    {
+      "name": "a discussion that hardly changes views",
+      "status": "completed",
+      "segments": [10, 10],
+      "factors": [
+        {"id": "factor-1", "name": "Closure", "value": "Weekends only"},
+        {"id": "factor-2", "name": "Buses", "value": "Free after 18"}
+      ],
+      "outcomes": [
+        {"id": "visit", "kind": "choice", "prompt": "What would you do on the first Saturday?", "options": ["Walk in", "Take the bus", "Stay at home"]},
+        {"id": "fair", "kind": "scale", "prompt": "How fair is it?", "scaleMin": 0, "scaleMax": 10, "minLabel": "Not fair", "maxLabel": "Fair"},
+        {"id": "spend", "kind": "scale", "prompt": "How would your spending change?", "scaleMin": -1, "scaleMax": 1},
+        {"id": "mind", "kind": "open", "prompt": "What would change your mind?"}
+      ],
+      "plannedRounds": 3,
+      "first": {
+        "stances": [0.31, 0.4, -0.19, 0.41, -0.16, 0.24, 0.48, -0.47, 0.51, -0.67, -0.25, -0.7, -0.14, 0.17, 0.0, -0.82, 0.13, 0.01, -0.51, -0.47],
+        "moods": [0.22, 0.28, -0.13, 0.29, -0.11, 0.17, 0.34, -0.33, 0.36, -0.47, -0.17, -0.49, -0.1, 0.12, 0.0, -0.57, 0.09, 0.01, -0.36, -0.33],
+        "emotions": ["curious", "curious", "skeptical", "curious", "skeptical", "neutral", "curious", "anxious", "hopeful", "frustrated", "anxious", "frustrated", "skeptical", "neutral", "skeptical", "angry", "neutral", "neutral", "frustrated", "anxious"],
+        "confidence": [0.86, 0.81, 0.53, 0.47, 0.86, 0.69, 0.75, 0.44, 0.43, 0.74, 0.61, 0.44, 0.87, 0.72, 0.8, 0.44, 0.83, 0.43, 0.83, 0.63],
+        "answers": {"visit": ["Walk in", "Walk in", "Take the bus", "Walk in", "Take the bus", "Take the bus", "Walk in", "Stay at home", "Walk in", "Stay at home", "Take the bus", "Stay at home", "Take the bus", "Take the bus", "Take the bus", "Stay at home", "Take the bus", "Take the bus", "Stay at home", "Stay at home"], "fair": [7, 7, 4, 7, 4, 6, 7, 3, 8, 2, 4, 2, 4, 6, 5, 1, 6, 5, 2, 3], "spend": [0.2, 0.2, -0.1, 0.2, -0.1, 0.1, 0.2, -0.2, 0.3, -0.3, -0.1, -0.3, -0.1, 0.1, 0.0, -0.4, 0.1, 0.0, -0.3, -0.2]}
+      },
+      "again": {
+        "stances": [0.29, 0.43, -0.25, 0.42, -0.17, 0.18, 0.46, -0.46, 0.51, -0.72, -0.19, -0.67, -0.08, 0.12, -0.03, -0.88, 0.16, -0.02, -0.55, -0.48],
+        "moods": [0.2, 0.3, -0.17, 0.29, -0.12, 0.13, 0.32, -0.32, 0.36, -0.5, -0.13, -0.47, -0.06, 0.08, -0.02, -0.62, 0.11, -0.01, -0.39, -0.34],
+        "emotions": ["curious", "curious", "anxious", "curious", "skeptical", "neutral", "curious", "anxious", "hopeful", "frustrated", "skeptical", "frustrated", "skeptical", "neutral", "skeptical", "angry", "neutral", "skeptical", "frustrated", "anxious"],
+        "confidence": [0.57, 0.68, 0.86, 0.53, 0.46, 0.66, 0.52, 0.45, 0.48, 0.43, 0.5, 0.56, 0.55, 0.78, 0.54, 0.65, 0.49, 0.57, 0.41, 0.53],
+        "answers": {"visit": ["Walk in", "Walk in", "Take the bus", "Walk in", "Take the bus", "Take the bus", "Walk in", "Stay at home", "Walk in", "Stay at home", "Take the bus", "Stay at home", "Take the bus", "Take the bus", "Take the bus", "Stay at home", "Take the bus", "Take the bus", "Stay at home", "Stay at home"], "fair": [6, 7, 4, 7, 4, 6, 7, 3, 8, 1, 4, 2, 5, 6, 5, 1, 6, 5, 2, 3], "spend": [0.1, 0.2, -0.1, 0.2, -0.1, 0.1, 0.2, -0.2, 0.3, -0.4, -0.1, -0.3, -0.0, 0.1, -0.0, -0.4, 0.1, -0.0, -0.3, -0.2]}
+      },
+      "rounds": [
+        {"stances": [0.29, 0.45, -0.16, 0.41, -0.14, 0.31, 0.47, -0.41, 0.53, -0.64, -0.19, -0.68, -0.11, 0.22, 0.07, -0.81, 0.19, 0.06, -0.47, -0.45], "moods": [0.2, 0.32, -0.11, 0.29, -0.1, 0.22, 0.33, -0.29, 0.37, -0.45, -0.13, -0.48, -0.08, 0.15, 0.05, -0.57, 0.13, 0.04, -0.33, -0.32], "actions": ["disagree", "reply", "reply", "pass", "post", "pass", "agree", "agree", "post", "reply", "agree", "post", "disagree", "disagree", "post", "agree", "reply", "disagree", "reply", "agree"]},
+        {"stances": [0.33, 0.45, -0.11, 0.4, -0.08, 0.3, 0.51, -0.39, 0.54, -0.6, -0.2, -0.61, -0.05, 0.21, 0.14, -0.75, 0.23, 0.11, -0.42, -0.42], "moods": [0.23, 0.32, -0.08, 0.28, -0.06, 0.21, 0.36, -0.27, 0.38, -0.42, -0.14, -0.43, -0.03, 0.15, 0.1, -0.52, 0.16, 0.08, -0.29, -0.29], "actions": ["agree", "pass", "pass", "reply", "post", "agree", "post", "reply", "disagree", "pass", "idle", "post", "post", "agree", "agree", "idle", "reply", "reply", "reply", "idle"]},
+        {"stances": [0.39, 0.51, -0.11, 0.45, -0.08, 0.34, 0.53, -0.33, 0.52, -0.53, -0.19, -0.63, -0.01, 0.21, 0.18, -0.74, 0.27, 0.16, -0.38, -0.43], "moods": [0.27, 0.36, -0.08, 0.32, -0.06, 0.24, 0.37, -0.23, 0.36, -0.37, -0.13, -0.44, -0.01, 0.15, 0.13, -0.52, 0.19, 0.11, -0.27, -0.3], "actions": ["idle", "idle", "reply", "idle", "agree", "idle", "reply", "agree", "reply", "post", "idle", "idle", "pass", "agree", "reply", "agree", "reply", "agree", "disagree", "idle"]}
+      ],
+      "last": {
+        "stances": [0.39, 0.51, -0.11, 0.45, -0.08, 0.34, 0.53, -0.33, 0.52, -0.53, -0.19, -0.63, -0.01, 0.21, 0.18, -0.74, 0.27, 0.16, -0.38, -0.43],
+        "moods": [0.27, 0.36, -0.08, 0.32, -0.06, 0.24, 0.37, -0.23, 0.36, -0.37, -0.13, -0.44, -0.01, 0.15, 0.13, -0.52, 0.19, 0.11, -0.27, -0.3],
+        "emotions": ["curious", "hopeful", "skeptical", "curious", "skeptical", "curious", "hopeful", "anxious", "hopeful", "frustrated", "skeptical", "frustrated", "skeptical", "neutral", "neutral", "frustrated", "curious", "neutral", "anxious", "anxious"],
+        "confidence": [0.6, 0.48, 0.87, 0.74, 0.6, 0.76, 0.61, 0.59, 0.46, 0.57, 0.56, 0.57, 0.6, 0.87, 0.5, 0.41, 0.77, 0.53, 0.43, 0.6],
+        "answers": {"visit": ["Walk in", "Walk in", "Take the bus", "Walk in", "Take the bus", "Walk in", "Walk in", "Take the bus", "Walk in", "Stay at home", "Take the bus", "Stay at home", "Take the bus", "Take the bus", "Take the bus", "Stay at home", "Walk in", "Take the bus", "Stay at home", "Stay at home"], "fair": [7, 8, 4, 7, 5, 7, 8, 3, 8, 2, 4, 2, 5, 6, 6, 1, 6, 6, 3, 3], "spend": [0.2, 0.3, -0.1, 0.2, -0.0, 0.2, 0.3, -0.2, 0.3, -0.3, -0.1, -0.3, -0.0, 0.1, 0.1, -0.4, 0.1, 0.1, -0.2, -0.2]}
+      },
+      "posts": [
+        {"by": 0, "round": 0, "text": "The vans need a place to unload before nine, says person 1 in post 1.", "theme": 0},
+        {"by": 1, "round": 0, "text": "I could open a window at night, says person 2 in post 2.", "theme": 1},
+        {"by": 2, "round": 0, "text": "There is no bus after my shift, says person 3 in post 3.", "theme": 2},
+        {"by": 3, "round": 0, "text": "My street gets the traffic, says person 4 in post 4."},
+        {"by": 4, "round": 0, "text": "Nobody asked the shops about it, says person 5 in post 5.", "theme": 0},
+        {"by": 5, "round": 0, "text": "I walk there every day, says person 6 in post 6.", "unsorted": true},
+        {"by": 6, "round": 0, "text": "The vans need a place to unload before nine, says person 7 in post 7.", "theme": 2},
+        {"by": 7, "round": 0, "text": "I could open a window at night, says person 8 in post 8."},
+        {"by": 8, "round": 0, "text": "There is no bus after my shift, says person 9 in post 9.", "theme": 0},
+        {"by": 9, "round": 0, "text": "My street gets the traffic, says person 10 in post 10.", "theme": 1},
+        {"by": 10, "round": 0, "text": "Nobody asked the shops about it, says person 11 in post 11.", "theme": 2},
+        {"by": 11, "round": 0, "text": "I walk there every day, says person 12 in post 12."},
+        {"by": 12, "round": 0, "text": "The vans need a place to unload before nine, says person 13 in post 13.", "theme": 0},
+        {"by": 13, "round": 0, "text": "I could open a window at night, says person 14 in post 14.", "theme": 1},
+        {"by": 14, "round": 0, "text": "There is no bus after my shift, says person 15 in post 15.", "theme": 2},
+        {"by": 15, "round": 0, "text": "My street gets the traffic, says person 16 in post 16."},
+        {"by": 16, "round": 0, "text": "Nobody asked the shops about it, says person 17 in post 17.", "theme": 0},
+        {"by": 17, "round": 0, "text": "I walk there every day, says person 18 in post 18.", "theme": 1},
+        {"by": 18, "round": 0, "text": "The vans need a place to unload before nine, says person 19 in post 19.", "theme": 2},
+        {"by": 19, "round": 0, "text": "I could open a window at night, says person 20 in post 20."},
+        {"by": 1, "round": 1, "text": "There is no bus after my shift, says person 2 in post 21.", "to": 0, "theme": 0},
+        {"by": 2, "round": 1, "text": "My street gets the traffic, says person 3 in post 22.", "to": 8, "theme": 1},
+        {"by": 4, "round": 1, "text": "Nobody asked the shops about it, says person 5 in post 23.", "theme": 2},
+        {"by": 8, "round": 1, "text": "I walk there every day, says person 9 in post 24."},
+        {"by": 9, "round": 1, "text": "The vans need a place to unload before nine, says person 10 in post 25.", "to": 5, "theme": 0},
+        {"by": 11, "round": 1, "text": "I could open a window at night, says person 12 in post 26.", "theme": 1},
+        {"by": 14, "round": 1, "text": "There is no bus after my shift, says person 15 in post 27.", "theme": 2},
+        {"by": 16, "round": 1, "text": "My street gets the traffic, says person 17 in post 28.", "to": 0},
+        {"by": 18, "round": 1, "text": "Nobody asked the shops about it, says person 19 in post 29.", "to": 15, "theme": 0},
+        {"by": 3, "round": 2, "text": "I walk there every day, says person 4 in post 30.", "to": 16, "theme": 1},
+        {"by": 4, "round": 2, "text": "The vans need a place to unload before nine, says person 5 in post 31.", "theme": 2},
+        {"by": 6, "round": 2, "text": "I could open a window at night, says person 7 in post 32."},
+        {"by": 7, "round": 2, "text": "There is no bus after my shift, says person 8 in post 33.", "to": 20, "theme": 0},
+        {"by": 11, "round": 2, "text": "My street gets the traffic, says person 12 in post 34.", "theme": 1},
+        {"by": 12, "round": 2, "text": "Nobody asked the shops about it, says person 13 in post 35.", "theme": 2},
+        {"by": 16, "round": 2, "text": "I walk there every day, says person 17 in post 36.", "to": 23},
+        {"by": 17, "round": 2, "text": "The vans need a place to unload before nine, says person 18 in post 37.", "to": 21, "theme": 0},
+        {"by": 18, "round": 2, "text": "I could open a window at night, says person 19 in post 38.", "to": 23, "theme": 1},
+        {"by": 2, "round": 3, "text": "There is no bus after my shift, says person 3 in post 39.", "to": 13, "theme": 2},
+        {"by": 6, "round": 3, "text": "My street gets the traffic, says person 7 in post 40.", "to": 35},
+        {"by": 8, "round": 3, "text": "Nobody asked the shops about it, says person 9 in post 41.", "to": 30, "theme": 0},
+        {"by": 9, "round": 3, "text": "I walk there every day, says person 10 in post 42.", "theme": 1},
+        {"by": 14, "round": 3, "text": "The vans need a place to unload before nine, says person 15 in post 43.", "to": 9, "theme": 2},
+        {"by": 16, "round": 3, "text": "I could open a window at night, says person 17 in post 44.", "to": 32}
+      ],
+      "reactions": [
+        {"by": 0, "round": 1, "to": 1, "kind": "disagree"},
+        {"by": 6, "round": 1, "to": 19, "kind": "agree"},
+        {"by": 7, "round": 1, "to": 9, "kind": "agree"},
+        {"by": 10, "round": 1, "to": 14, "kind": "agree"},
+        {"by": 12, "round": 1, "to": 10, "kind": "disagree"},
+        {"by": 13, "round": 1, "to": 7, "kind": "disagree"},
+        {"by": 15, "round": 1, "to": 11, "kind": "agree"},
+        {"by": 17, "round": 1, "to": 12, "kind": "disagree"},
+        {"by": 19, "round": 1, "to": 16, "kind": "agree"},
+        {"by": 0, "round": 2, "to": 23, "kind": "agree"},
+        {"by": 5, "round": 2, "to": 2, "kind": "agree"},
+        {"by": 8, "round": 2, "to": 3, "kind": "disagree"},
+        {"by": 13, "round": 2, "to": 15, "kind": "agree"},
+        {"by": 14, "round": 2, "to": 0, "kind": "agree"},
+        {"by": 4, "round": 3, "to": 29, "kind": "agree"},
+        {"by": 7, "round": 3, "to": 19, "kind": "agree"},
+        {"by": 13, "round": 3, "to": 4, "kind": "agree"},
+        {"by": 15, "round": 3, "to": 23, "kind": "agree"},
+        {"by": 17, "round": 3, "to": 7, "kind": "agree"},
+        {"by": 18, "round": 3, "to": 14, "kind": "disagree"}
+      ],
+      "themes": ["Where deliveries stop", "A quieter street", "Buses after eleven"],
+      "open": [
+        {"outcome": "mind", "by": 0, "text": "Answer 1.", "group": "A place to unload"},
+        {"outcome": "mind", "by": 1, "text": "Answer 2.", "unsorted": true},
+        {"outcome": "mind", "by": 2, "text": "Answer 3."},
+        {"outcome": "mind", "by": 3, "text": "Answer 4.", "group": "A place to unload"},
+        {"outcome": "mind", "by": 4, "text": "Answer 5.", "group": "A late bus"},
+        {"outcome": "mind", "by": 5, "text": "Answer 6."},
+        {"outcome": "mind", "by": 6, "text": "Answer 7.", "group": "A place to unload"},
+        {"outcome": "mind", "by": 7, "text": "Answer 8.", "group": "A late bus"},
+        {"outcome": "mind", "by": 8, "text": "Answer 9."},
+        {"outcome": "mind", "by": 9, "text": "Answer 10.", "group": "A place to unload"},
+        {"outcome": "mind", "by": 10, "text": "Answer 11.", "group": "A late bus"},
+        {"outcome": "mind", "by": 11, "text": "Answer 12."},
+        {"outcome": "mind", "by": 12, "text": "Answer 13.", "group": "A place to unload"},
+        {"outcome": "mind", "by": 13, "text": "Answer 14.", "group": "A late bus"},
+        {"outcome": "mind", "by": 14, "text": "Answer 15."},
+        {"outcome": "mind", "by": 15, "text": "Answer 16.", "group": "A place to unload"},
+        {"outcome": "mind", "by": 16, "text": "Answer 17.", "group": "A late bus"},
+        {"outcome": "mind", "by": 17, "text": "Answer 18."},
+        {"outcome": "mind", "by": 18, "text": "Answer 19.", "group": "A place to unload"},
+        {"outcome": "mind", "by": 19, "text": "Answer 20.", "group": "A late bus"}
+      ],
+      "steps": 128,
+      "report": true
+    },
+    {
+      "name": "stopped after two rounds",
+      "status": "cancelled",
+      "segments": [6, 6],
+      "factors": [
+        {"id": "factor-1", "name": "Closure", "value": "Every night"},
+        {"id": "factor-2", "name": "Buses", "value": "Free after 18"}
+      ],
+      "outcomes": [
+        {"id": "visit", "kind": "choice", "prompt": "What would you do on the first Saturday?", "options": ["Walk in", "Take the bus", "Stay at home"]},
+        {"id": "fair", "kind": "scale", "prompt": "How fair is it?", "scaleMin": 0, "scaleMax": 10, "minLabel": "Not fair", "maxLabel": "Fair"},
+        {"id": "spend", "kind": "scale", "prompt": "How would your spending change?", "scaleMin": -1, "scaleMax": 1},
+        {"id": "mind", "kind": "open", "prompt": "What would change your mind?"}
+      ],
+      "plannedRounds": 3,
+      "first": {
+        "stances": [0.26, -0.68, -0.16, -0.1, -0.3, 0.29, -0.67, -0.45, 0.58, -0.31, 0.52, 0.09],
+        "moods": [0.18, -0.48, -0.11, -0.07, -0.21, 0.2, -0.47, -0.32, 0.41, -0.22, 0.36, 0.06],
+        "emotions": ["curious", "frustrated", "skeptical", "skeptical", "anxious", "curious", "frustrated", "anxious", "hopeful", "anxious", "hopeful", "neutral"],
+        "confidence": [0.55, 0.77, 0.89, 0.53, 0.73, 0.55, 0.68, 0.6, 0.48, 0.48, 0.5, 0.85],
+        "answers": {"visit": ["Walk in", "Stay at home", "Take the bus", "Take the bus", "Take the bus", "Walk in", "Stay at home", "Stay at home", "Walk in", "Take the bus", "Walk in", "Take the bus"], "fair": [6, 2, 4, 4, 4, 6, 2, 3, 8, 3, 8, 5], "spend": [0.1, -0.3, -0.1, -0.1, -0.1, 0.1, -0.3, -0.2, 0.3, -0.2, 0.3, 0.0]}
+      },
+      "again": {
+        "stances": [0.29, -0.73, -0.13, -0.11, -0.27, 0.31, -0.7, -0.5, 0.63, -0.35, 0.52, 0.07],
+        "moods": [0.2, -0.51, -0.09, -0.08, -0.19, 0.22, -0.49, -0.35, 0.44, -0.24, 0.36, 0.05],
+        "emotions": ["curious", "frustrated", "skeptical", "skeptical", "anxious", "curious", "frustrated", "frustrated", "hopeful", "anxious", "hopeful", "neutral"],
+        "confidence": [0.65, 0.51, 0.85, 0.9, 0.62, 0.47, 0.5, 0.45, 0.57, 0.45, 0.52, 0.53],
+        "answers": {"visit": ["Walk in", "Stay at home", "Take the bus", "Take the bus", "Take the bus", "Walk in", "Stay at home", "Stay at home", "Walk in", "Stay at home", "Walk in", "Take the bus"], "fair": [6, 1, 4, 4, 4, 7, 2, 2, 8, 3, 8, 5], "spend": [0.1, -0.4, -0.1, -0.1, -0.1, 0.2, -0.3, -0.2, 0.3, -0.2, 0.3, 0.0]}
+      },
+      "rounds": [
+        {"stances": [0.4, -0.51, -0.0, 0.02, -0.18, 0.43, -0.55, -0.33, 0.67, -0.2, 0.7, 0.19], "moods": [0.28, -0.36, -0.0, 0.01, -0.13, 0.3, -0.39, -0.23, 0.47, -0.14, 0.49, 0.13], "actions": ["agree", "agree", "pass", "idle", "agree", "reply", "pass", "idle", "idle", "reply", "idle", "agree"]},
+        {"stances": [0.51, -0.41, 0.18, 0.11, -0.01, 0.58, -0.38, -0.16, 0.76, -0.04, 0.78, 0.29], "moods": [0.36, -0.29, 0.13, 0.08, -0.01, 0.41, -0.27, -0.11, 0.53, -0.03, 0.55, 0.2], "actions": ["post", "agree", "agree", "pass", "reply", "reply", "pass", "agree", "post", "agree", "agree", "agree"]}
+      ],
+      "posts": [
+        {"by": 0, "round": 0, "text": "The vans need a place to unload before nine, says person 1 in post 1."},
+        {"by": 1, "round": 0, "text": "I could open a window at night, says person 2 in post 2."},
+        {"by": 2, "round": 0, "text": "There is no bus after my shift, says person 3 in post 3."},
+        {"by": 3, "round": 0, "text": "My street gets the traffic, says person 4 in post 4."},
+        {"by": 4, "round": 0, "text": "Nobody asked the shops about it, says person 5 in post 5."},
+        {"by": 5, "round": 0, "text": "I walk there every day, says person 6 in post 6."},
+        {"by": 6, "round": 0, "text": "The vans need a place to unload before nine, says person 7 in post 7."},
+        {"by": 7, "round": 0, "text": "I could open a window at night, says person 8 in post 8."},
+        {"by": 8, "round": 0, "text": "There is no bus after my shift, says person 9 in post 9."},
+        {"by": 9, "round": 0, "text": "My street gets the traffic, says person 10 in post 10."},
+        {"by": 10, "round": 0, "text": "Nobody asked the shops about it, says person 11 in post 11."},
+        {"by": 11, "round": 0, "text": "I walk there every day, says person 12 in post 12."},
+        {"by": 5, "round": 1, "text": "The vans need a place to unload before nine, says person 6 in post 13.", "to": 0},
+        {"by": 9, "round": 1, "text": "I could open a window at night, says person 10 in post 14.", "to": 6},
+        {"by": 0, "round": 2, "text": "There is no bus after my shift, says person 1 in post 15."},
+        {"by": 4, "round": 2, "text": "My street gets the traffic, says person 5 in post 16.", "to": 1},
+        {"by": 5, "round": 2, "text": "Nobody asked the shops about it, says person 6 in post 17.", "to": 4},
+        {"by": 8, "round": 2, "text": "I walk there every day, says person 9 in post 18."}
+      ],
+      "reactions": [
+        {"by": 0, "round": 1, "to": 1, "kind": "agree"},
+        {"by": 1, "round": 1, "to": 3, "kind": "agree"},
+        {"by": 4, "round": 1, "to": 0, "kind": "agree"},
+        {"by": 11, "round": 1, "to": 1, "kind": "agree"},
+        {"by": 1, "round": 2, "to": 2, "kind": "agree"},
+        {"by": 2, "round": 2, "to": 8, "kind": "agree"},
+        {"by": 7, "round": 2, "to": 3, "kind": "agree"},
+        {"by": 9, "round": 2, "to": 7, "kind": "agree"},
+        {"by": 10, "round": 2, "to": 5, "kind": "agree"},
+        {"by": 11, "round": 2, "to": 7, "kind": "agree"}
+      ],
+      "steps": 80,
+      "report": false
+    },
+    {
+      "name": "failed in the final poll",
+      "status": "failed",
+      "segments": [6, 6],
+      "factors": [
+        {"id": "factor-1", "name": "Closure", "value": "Every summer"},
+        {"id": "factor-2", "name": "Buses", "value": "Free after 18"}
+      ],
+      "outcomes": [
+        {"id": "visit", "kind": "choice", "prompt": "What would you do on the first Saturday?", "options": ["Walk in", "Take the bus", "Stay at home"]},
+        {"id": "fair", "kind": "scale", "prompt": "How fair is it?", "scaleMin": 0, "scaleMax": 10, "minLabel": "Not fair", "maxLabel": "Fair"},
+        {"id": "spend", "kind": "scale", "prompt": "How would your spending change?", "scaleMin": -1, "scaleMax": 1},
+        {"id": "mind", "kind": "open", "prompt": "What would change your mind?"}
+      ],
+      "plannedRounds": 3,
+      "first": {
+        "stances": [-0.81, 0.64, -0.46, -0.13, 0.11, -0.18, 0.29, 0.4, -0.34, -0.49, -0.68, 0.17],
+        "moods": [-0.57, 0.45, -0.32, -0.09, 0.08, -0.13, 0.2, 0.28, -0.24, -0.34, -0.48, 0.12],
+        "emotions": ["angry", "hopeful", "anxious", "skeptical", "neutral", "skeptical", "curious", "curious", "anxious", "anxious", "frustrated", "neutral"],
+        "confidence": [0.5, 0.58, 0.85, 0.42, 0.61, 0.81, 0.78, 0.42, 0.42, 0.43, 0.86, 0.53],
+        "answers": {"visit": ["Stay at home", "Walk in", "Stay at home", "Take the bus", "Take the bus", "Take the bus", "Walk in", "Walk in", "Take the bus", "Stay at home", "Stay at home", "Take the bus"], "fair": [1, 8, 3, 4, 6, 4, 6, 7, 3, 3, 2, 6], "spend": [-0.4, 0.3, -0.2, -0.1, 0.1, -0.1, 0.1, 0.2, -0.2, -0.2, -0.3, 0.1]}
+      },
+      "again": {
+        "stances": [-0.76, 0.59, -0.4, -0.17, 0.09, -0.14, 0.33, 0.39, -0.39, -0.49, -0.7, 0.22],
+        "moods": [-0.53, 0.41, -0.28, -0.12, 0.06, -0.1, 0.23, 0.27, -0.27, -0.34, -0.49, 0.15],
+        "emotions": ["angry", "hopeful", "anxious", "skeptical", "neutral", "skeptical", "curious", "curious", "anxious", "anxious", "frustrated", "neutral"],
+        "confidence": [0.77, 0.85, 0.57, 0.54, 0.88, 0.71, 0.53, 0.76, 0.56, 0.54, 0.4, 0.78],
+        "answers": {"visit": ["Stay at home", "Walk in", "Stay at home", "Take the bus", "Take the bus", "Take the bus", "Walk in", "Walk in", "Stay at home", "Stay at home", "Stay at home", "Take the bus"], "fair": [1, 8, 3, 4, 5, 4, 7, 7, 3, 3, 2, 6], "spend": [-0.4, 0.3, -0.2, -0.1, 0.0, -0.1, 0.2, 0.2, -0.2, -0.2, -0.3, 0.1]}
+      },
+      "rounds": [
+        {"stances": [-0.64, 0.79, -0.28, -0.04, 0.22, -0.05, 0.47, 0.58, -0.22, -0.38, -0.55, 0.3], "moods": [-0.45, 0.55, -0.2, -0.03, 0.15, -0.03, 0.33, 0.41, -0.15, -0.27, -0.39, 0.21], "actions": ["idle", "post", "agree", "reply", "agree", "disagree", "disagree", "reply", "agree", "reply", "pass", "post"]},
+        {"stances": [-0.5, 0.91, -0.1, 0.13, 0.4, 0.06, 0.56, 0.67, -0.09, -0.23, -0.42, 0.41], "moods": [-0.35, 0.64, -0.07, 0.09, 0.28, 0.04, 0.39, 0.47, -0.06, -0.16, -0.29, 0.29], "actions": ["pass", "agree", "agree", "agree", "disagree", "agree", "idle", "pass", "agree", "agree", "disagree", "pass"]},
+        {"stances": [-0.32, 1, 0.01, 0.29, 0.55, 0.24, 0.65, 0.8, 0.08, -0.06, -0.25, 0.5], "moods": [-0.22, 0.7, 0.01, 0.2, 0.39, 0.17, 0.45, 0.56, 0.06, -0.04, -0.17, 0.35], "actions": ["agree", "pass", "agree", "reply", "reply", "agree", "reply", "agree", "disagree", "reply", "agree", "post"]}
+      ],
+      "last": {
+        "stances": [-0.32, 1, 0.01, 0.29, 0.55, 0.24, 0.65, 0.8, 0.08],
+        "moods": [-0.22, 0.7, 0.01, 0.2, 0.39, 0.17, 0.45, 0.56, 0.06],
+        "emotions": ["anxious", "enthusiastic", "neutral", "curious", "hopeful", "neutral", "hopeful", "enthusiastic", "neutral"],
+        "confidence": [0.81, 0.81, 0.6, 0.59, 0.71, 0.44, 0.42, 0.65, 0.64],
+        "answers": {"visit": ["Take the bus", "Walk in", "Take the bus", "Walk in", "Walk in", "Take the bus", "Walk in", "Walk in", "Take the bus"], "fair": [3, 10, 5, 6, 8, 6, 8, 9, 5], "spend": [-0.2, 0.5, 0.0, 0.1, 0.3, 0.1, 0.3, 0.4, 0.0]}
+      },
+      "posts": [
+        {"by": 0, "round": 0, "text": "The vans need a place to unload before nine, says person 1 in post 1."},
+        {"by": 1, "round": 0, "text": "I could open a window at night, says person 2 in post 2."},
+        {"by": 2, "round": 0, "text": "There is no bus after my shift, says person 3 in post 3."},
+        {"by": 3, "round": 0, "text": "My street gets the traffic, says person 4 in post 4."},
+        {"by": 4, "round": 0, "text": "Nobody asked the shops about it, says person 5 in post 5."},
+        {"by": 5, "round": 0, "text": "I walk there every day, says person 6 in post 6."},
+        {"by": 6, "round": 0, "text": "The vans need a place to unload before nine, says person 7 in post 7."},
+        {"by": 7, "round": 0, "text": "I could open a window at night, says person 8 in post 8."},
+        {"by": 8, "round": 0, "text": "There is no bus after my shift, says person 9 in post 9."},
+        {"by": 9, "round": 0, "text": "My street gets the traffic, says person 10 in post 10."},
+        {"by": 10, "round": 0, "text": "Nobody asked the shops about it, says person 11 in post 11."},
+        {"by": 11, "round": 0, "text": "I walk there every day, says person 12 in post 12."},
+        {"by": 1, "round": 1, "text": "The vans need a place to unload before nine, says person 2 in post 13."},
+        {"by": 3, "round": 1, "text": "I could open a window at night, says person 4 in post 14.", "to": 9},
+        {"by": 7, "round": 1, "text": "There is no bus after my shift, says person 8 in post 15.", "to": 8},
+        {"by": 9, "round": 1, "text": "My street gets the traffic, says person 10 in post 16.", "to": 3},
+        {"by": 11, "round": 1, "text": "Nobody asked the shops about it, says person 12 in post 17."},
+        {"by": 3, "round": 3, "text": "I walk there every day, says person 4 in post 18.", "to": 11},
+        {"by": 4, "round": 3, "text": "The vans need a place to unload before nine, says person 5 in post 19.", "to": 14},
+        {"by": 6, "round": 3, "text": "I could open a window at night, says person 7 in post 20.", "to": 11},
+        {"by": 9, "round": 3, "text": "There is no bus after my shift, says person 10 in post 21.", "to": 1},
+        {"by": 11, "round": 3, "text": "My street gets the traffic, says person 12 in post 22."}
+      ],
+      "reactions": [
+        {"by": 2, "round": 1, "to": 11, "kind": "agree"},
+        {"by": 4, "round": 1, "to": 5, "kind": "agree"},
+        {"by": 5, "round": 1, "to": 7, "kind": "disagree"},
+        {"by": 6, "round": 1, "to": 9, "kind": "disagree"},
+        {"by": 8, "round": 1, "to": 6, "kind": "agree"},
+        {"by": 1, "round": 2, "to": 3, "kind": "agree"},
+        {"by": 2, "round": 2, "to": 9, "kind": "agree"},
+        {"by": 3, "round": 2, "to": 8, "kind": "agree"},
+        {"by": 4, "round": 2, "to": 8, "kind": "disagree"},
+        {"by": 5, "round": 2, "to": 6, "kind": "agree"},
+        {"by": 8, "round": 2, "to": 4, "kind": "agree"},
+        {"by": 9, "round": 2, "to": 6, "kind": "agree"},
+        {"by": 10, "round": 2, "to": 2, "kind": "disagree"},
+        {"by": 0, "round": 3, "to": 7, "kind": "agree"},
+        {"by": 2, "round": 3, "to": 6, "kind": "agree"},
+        {"by": 5, "round": 3, "to": 0, "kind": "agree"},
+        {"by": 7, "round": 3, "to": 1, "kind": "agree"},
+        {"by": 8, "round": 3, "to": 10, "kind": "disagree"},
+        {"by": 10, "round": 3, "to": 8, "kind": "agree"}
+      ],
+      "steps": 80,
+      "report": false
+    },
+    {
+      "name": "failed early in the final poll",
+      "status": "failed",
+      "segments": [6, 6],
+      "factors": [
+        {"id": "factor-1", "name": "Closure", "value": "Every summer"},
+        {"id": "factor-2", "name": "Buses", "value": "Free after 18"}
+      ],
+      "outcomes": [
+        {"id": "visit", "kind": "choice", "prompt": "What would you do on the first Saturday?", "options": ["Walk in", "Take the bus", "Stay at home"]},
+        {"id": "fair", "kind": "scale", "prompt": "How fair is it?", "scaleMin": 0, "scaleMax": 10, "minLabel": "Not fair", "maxLabel": "Fair"},
+        {"id": "spend", "kind": "scale", "prompt": "How would your spending change?", "scaleMin": -1, "scaleMax": 1},
+        {"id": "mind", "kind": "open", "prompt": "What would change your mind?"}
+      ],
+      "plannedRounds": 3,
+      "first": {
+        "stances": [-0.42, 0.39, 0.21, -0.66, 0.53, -0.32, -0.06, 0.05, -0.1, 0.36, -0.34, -0.85],
+        "moods": [-0.29, 0.27, 0.15, -0.46, 0.37, -0.22, -0.04, 0.03, -0.07, 0.25, -0.24, -0.59],
+        "emotions": ["anxious", "curious", "neutral", "frustrated", "hopeful", "anxious", "skeptical", "neutral", "skeptical", "curious", "anxious", "angry"],
+        "confidence": [0.71, 0.59, 0.65, 0.47, 0.54, 0.66, 0.86, 0.45, 0.65, 0.8, 0.88, 0.5],
+        "answers": {"visit": ["Stay at home", "Walk in", "Take the bus", "Stay at home", "Walk in", "Take the bus", "Take the bus", "Take the bus", "Take the bus", "Walk in", "Take the bus", "Stay at home"], "fair": [3, 7, 6, 2, 8, 3, 5, 5, 4, 7, 3, 1], "spend": [-0.2, 0.2, 0.1, -0.3, 0.3, -0.2, -0.0, 0.0, -0.1, 0.2, -0.2, -0.4]}
+      },
+      "again": {
+        "stances": [-0.37, 0.38, 0.25, -0.67, 0.58, -0.32, -0.1, -0.01, -0.09, 0.38, -0.29, -0.9],
+        "moods": [-0.26, 0.27, 0.17, -0.47, 0.41, -0.22, -0.07, -0.01, -0.06, 0.27, -0.2, -0.63],
+        "emotions": ["anxious", "curious", "neutral", "frustrated", "hopeful", "anxious", "skeptical", "skeptical", "skeptical", "curious", "anxious", "angry"],
+        "confidence": [0.46, 0.87, 0.89, 0.64, 0.43, 0.86, 0.59, 0.85, 0.71, 0.81, 0.48, 0.79],
+        "answers": {"visit": ["Stay at home", "Walk in", "Take the bus", "Stay at home", "Walk in", "Take the bus", "Take the bus", "Take the bus", "Take the bus", "Walk in", "Take the bus", "Stay at home"], "fair": [3, 7, 6, 2, 8, 3, 4, 5, 5, 7, 4, 0], "spend": [-0.2, 0.2, 0.1, -0.3, 0.3, -0.2, -0.1, -0.0, -0.0, 0.2, -0.1, -0.5]}
+      },
+      "rounds": [
+        {"stances": [-0.31, 0.51, 0.38, -0.49, 0.63, -0.21, 0.06, 0.19, 0.02, 0.46, -0.23, -0.69], "moods": [-0.22, 0.36, 0.27, -0.34, 0.44, -0.15, 0.04, 0.13, 0.01, 0.32, -0.16, -0.48], "actions": ["pass", "post", "disagree", "pass", "idle", "agree", "pass", "agree", "pass", "disagree", "idle", "post"]},
+        {"stances": [-0.16, 0.64, 0.49, -0.33, 0.79, -0.08, 0.16, 0.32, 0.11, 0.56, -0.1, -0.6], "moods": [-0.11, 0.45, 0.34, -0.23, 0.55, -0.06, 0.11, 0.22, 0.08, 0.39, -0.07, -0.42], "actions": ["idle", "post", "reply", "disagree", "reply", "pass", "reply", "reply", "reply", "reply", "agree", "reply"]},
+        {"stances": [0.0, 0.82, 0.58, -0.21, 0.95, 0.02, 0.33, 0.43, 0.27, 0.66, 0.03, -0.42], "moods": [0.0, 0.57, 0.41, -0.15, 0.66, 0.01, 0.23, 0.3, 0.19, 0.46, 0.02, -0.29], "actions": ["agree", "agree", "agree", "disagree", "agree", "pass", "agree", "disagree", "pass", "reply", "post", "disagree"]}
+      ],
+      "last": {
+        "stances": [0.0, 0.82, 0.58],
+        "moods": [0.0, 0.57, 0.41],
+        "emotions": ["skeptical", "enthusiastic", "hopeful"],
+        "confidence": [0.68, 0.69, 0.84],
+        "answers": {"visit": ["Take the bus", "Walk in", "Walk in"], "fair": [5, 9, 8], "spend": [0.0, 0.4, 0.3]}
+      },
+      "posts": [
+        {"by": 0, "round": 0, "text": "The vans need a place to unload before nine, says person 1 in post 1."},
+        {"by": 1, "round": 0, "text": "I could open a window at night, says person 2 in post 2."},
+        {"by": 2, "round": 0, "text": "There is no bus after my shift, says person 3 in post 3."},
+        {"by": 3, "round": 0, "text": "My street gets the traffic, says person 4 in post 4."},
+        {"by": 4, "round": 0, "text": "Nobody asked the shops about it, says person 5 in post 5."},
+        {"by": 5, "round": 0, "text": "I walk there every day, says person 6 in post 6."},
+        {"by": 6, "round": 0, "text": "The vans need a place to unload before nine, says person 7 in post 7."},
+        {"by": 7, "round": 0, "text": "I could open a window at night, says person 8 in post 8."},
+        {"by": 8, "round": 0, "text": "There is no bus after my shift, says person 9 in post 9."},
+        {"by": 9, "round": 0, "text": "My street gets the traffic, says person 10 in post 10."},
+        {"by": 10, "round": 0, "text": "Nobody asked the shops about it, says person 11 in post 11."},
+        {"by": 11, "round": 0, "text": "I walk there every day, says person 12 in post 12."},
+        {"by": 1, "round": 1, "text": "The vans need a place to unload before nine, says person 2 in post 13."},
+        {"by": 11, "round": 1, "text": "I could open a window at night, says person 12 in post 14."},
+        {"by": 1, "round": 2, "text": "There is no bus after my shift, says person 2 in post 15."},
+        {"by": 2, "round": 2, "text": "My street gets the traffic, says person 3 in post 16.", "to": 1},
+        {"by": 4, "round": 2, "text": "Nobody asked the shops about it, says person 5 in post 17.", "to": 0},
+        {"by": 6, "round": 2, "text": "I walk there every day, says person 7 in post 18.", "to": 0},
+        {"by": 7, "round": 2, "text": "The vans need a place to unload before nine, says person 8 in post 19.", "to": 9},
+        {"by": 8, "round": 2, "text": "I could open a window at night, says person 9 in post 20.", "to": 3},
+        {"by": 9, "round": 2, "text": "There is no bus after my shift, says person 10 in post 21.", "to": 7},
+        {"by": 11, "round": 2, "text": "My street gets the traffic, says person 12 in post 22.", "to": 10},
+        {"by": 9, "round": 3, "text": "Nobody asked the shops about it, says person 10 in post 23.", "to": 16},
+        {"by": 10, "round": 3, "text": "I walk there every day, says person 11 in post 24."}
+      ],
+      "reactions": [
+        {"by": 2, "round": 1, "to": 1, "kind": "disagree"},
+        {"by": 5, "round": 1, "to": 10, "kind": "agree"},
+        {"by": 7, "round": 1, "to": 6, "kind": "agree"},
+        {"by": 9, "round": 1, "to": 7, "kind": "disagree"},
+        {"by": 3, "round": 2, "to": 12, "kind": "disagree"},
+        {"by": 10, "round": 2, "to": 12, "kind": "agree"},
+        {"by": 0, "round": 3, "to": 18, "kind": "agree"},
+        {"by": 1, "round": 3, "to": 19, "kind": "agree"},
+        {"by": 2, "round": 3, "to": 10, "kind": "agree"},
+        {"by": 3, "round": 3, "to": 1, "kind": "disagree"},
+        {"by": 4, "round": 3, "to": 5, "kind": "agree"},
+        {"by": 6, "round": 3, "to": 21, "kind": "agree"},
+        {"by": 7, "round": 3, "to": 12, "kind": "disagree"},
+        {"by": 11, "round": 3, "to": 14, "kind": "disagree"}
+      ],
+      "steps": 80,
+      "report": false
+    },
+    {
+      "name": "many without a clear answer",
+      "status": "completed",
+      "segments": [7, 7],
+      "factors": [
+        {"id": "factor-1", "name": "Closure", "value": "Every morning"},
+        {"id": "factor-2", "name": "Buses", "value": "Free after 18"}
+      ],
+      "outcomes": [
+        {"id": "visit", "kind": "choice", "prompt": "What would you do on the first Saturday?", "options": ["Walk in", "Take the bus", "Stay at home"]},
+        {"id": "fair", "kind": "scale", "prompt": "How fair is it?", "scaleMin": 0, "scaleMax": 10, "minLabel": "Not fair", "maxLabel": "Fair"},
+        {"id": "spend", "kind": "scale", "prompt": "How would your spending change?", "scaleMin": -1, "scaleMax": 1},
+        {"id": "mind", "kind": "open", "prompt": "What would change your mind?"}
+      ],
+      "plannedRounds": 3,
+      "first": {
+        "stances": [null, null, -0.09, -0.42, -0.57, -0.78, -0.44, -0.15, 0.37, 0.06, -0.34, 0.26, 0.51, 0.05],
+        "moods": [0.35, -0.5, null, null, null, -0.55, -0.31, -0.1, 0.26, 0.04, -0.24, 0.18, 0.36, 0.03],
+        "emotions": ["curious", "frustrated", null, null, null, "angry", "anxious", "skeptical", "curious", "neutral", "anxious", "curious", "hopeful", "neutral"],
+        "confidence": [0.53, 0.81, 0.88, 0.43, 0.81, null, null, 0.69, 0.7, 0.66, 0.65, 0.48, 0.4, 0.43],
+        "answers": {"visit": ["Walk in", "Stay at home", "Take the bus", null, null, "Stay at home", "Stay at home", "Take the bus", "Walk in", "Take the bus", "Take the bus", "Walk in", "Walk in", "Take the bus"], "fair": [null, 1, 5, 3, 2, 1, 3, 4, 7, null, 3, 6, 8, 5], "spend": [0.2, -0.4, -0.0, -0.2, -0.3, -0.4, -0.2, -0.1, 0.2, 0.0, -0.2, 0.1, 0.3, 0.0]}
+      },
+      "again": {
+        "stances": [null, null, -0.11, -0.46, -0.59, -0.74, -0.48, -0.21, 0.41, 0.08, -0.35, 0.21, 0.47, 0.07],
+        "moods": [0.35, -0.5, null, null, null, -0.52, -0.34, -0.15, 0.29, 0.06, -0.24, 0.15, 0.33, 0.05],
+        "emotions": ["curious", "frustrated", null, null, null, "frustrated", "anxious", "skeptical", "curious", "neutral", "anxious", "neutral", "curious", "neutral"],
+        "confidence": [0.41, 0.49, 0.48, 0.86, 0.45, null, null, 0.5, 0.61, 0.66, 0.72, 0.72, 0.61, 0.71],
+        "answers": {"visit": ["Walk in", "Stay at home", "Take the bus", null, null, "Stay at home", "Stay at home", "Take the bus", "Walk in", "Take the bus", "Stay at home", "Take the bus", "Walk in", "Take the bus"], "fair": [null, 1, 4, 3, 2, 1, 3, 4, 7, null, 3, 6, 7, 5], "spend": [0.2, -0.4, -0.1, -0.2, -0.3, -0.4, -0.2, -0.1, 0.2, 0.0, -0.2, 0.1, 0.2, 0.0]}
+      },
+      "rounds": [
+        {"stances": [null, null, 0.06, -0.24, -0.41, -0.65, -0.3, -0.03, 0.5, 0.23, -0.25, 0.41, 0.61, 0.23], "moods": [0.44, -0.43, null, null, null, -0.45, -0.21, -0.02, 0.35, 0.16, -0.17, 0.29, 0.43, 0.16], "actions": ["agree", "post", "disagree", "agree", "post", "pass", "agree", "agree", "post", "agree", "agree", "disagree", "pass", "agree"]},
+        {"stances": [null, null, 0.21, -0.09, -0.23, -0.52, -0.13, 0.12, 0.67, 0.36, -0.09, 0.55, 0.72, 0.33], "moods": [0.56, -0.33, null, null, null, -0.36, -0.09, 0.08, 0.47, 0.25, -0.06, 0.39, 0.5, 0.23], "actions": ["reply", "pass", "post", "reply", "pass", "post", "post", "post", "post", "disagree", "reply", "reply", "agree", "reply"]},
+        {"stances": [null, null, 0.37, 0.06, -0.06, -0.37, -0.02, 0.21, 0.76, 0.52, 0.01, 0.67, 0.85, "no reply"], "moods": [0.62, -0.21, null, null, null, -0.26, -0.01, 0.15, 0.53, 0.36, 0.01, 0.47, 0.59, 0.29], "actions": ["agree", "post", "disagree", "idle", "post", "pass", "pass", "reply", "idle", "post", "agree", "reply", "agree", "pass"]}
+      ],
+      "last": {
+        "stances": [null, null, 0.37, 0.06, -0.06, -0.37, -0.02, 0.21, 0.76, 0.52, 0.01, 0.67, 0.85, "no reply"],
+        "moods": [0.62, -0.21, null, null, null, -0.26, -0.01, 0.15, 0.53, 0.36, 0.01, 0.47, 0.59, 0.29],
+        "emotions": ["enthusiastic", "anxious", null, null, null, "anxious", "skeptical", "neutral", "enthusiastic", "hopeful", "neutral", "hopeful", "enthusiastic", "curious"],
+        "confidence": [0.66, 0.54, 0.78, 0.43, 0.57, null, null, 0.81, 0.88, 0.7, 0.88, 0.66, 0.69, 0.48],
+        "answers": {"visit": ["Walk in", "Take the bus", "Walk in", null, null, "Stay at home", "Take the bus", "Take the bus", "Walk in", "Walk in", "Take the bus", "Walk in", "Walk in", "Walk in"], "fair": [null, 4, 7, 5, 5, 3, 5, 6, 9, null, 5, 8, 9, 7], "spend": [0.4, -0.1, 0.2, 0.0, -0.0, -0.2, -0.0, 0.1, 0.4, 0.3, 0.0, 0.3, 0.4, 0.2]}
+      },
+      "posts": [
+        {"by": 0, "round": 0, "text": "The vans need a place to unload before nine, says person 1 in post 1.", "theme": 0},
+        {"by": 1, "round": 0, "text": "I could open a window at night, says person 2 in post 2.", "theme": 1},
+        {"by": 2, "round": 0, "text": "There is no bus after my shift, says person 3 in post 3.", "theme": 2},
+        {"by": 3, "round": 0, "text": "My street gets the traffic, says person 4 in post 4."},
+        {"by": 4, "round": 0, "text": "Nobody asked the shops about it, says person 5 in post 5.", "theme": 0},
+        {"by": 5, "round": 0, "text": "I walk there every day, says person 6 in post 6.", "unsorted": true},
+        {"by": 6, "round": 0, "text": "The vans need a place to unload before nine, says person 7 in post 7.", "theme": 2},
+        {"by": 7, "round": 0, "text": "I could open a window at night, says person 8 in post 8."},
+        {"by": 8, "round": 0, "text": "There is no bus after my shift, says person 9 in post 9.", "theme": 0},
+        {"by": 9, "round": 0, "text": "My street gets the traffic, says person 10 in post 10.", "theme": 1},
+        {"by": 10, "round": 0, "text": "Nobody asked the shops about it, says person 11 in post 11.", "theme": 2},
+        {"by": 11, "round": 0, "text": "I walk there every day, says person 12 in post 12."},
+        {"by": 12, "round": 0, "text": "The vans need a place to unload before nine, says person 13 in post 13.", "theme": 0},
+        {"by": 13, "round": 0, "text": "I could open a window at night, says person 14 in post 14.", "theme": 1},
+        {"by": 1, "round": 1, "text": "There is no bus after my shift, says person 2 in post 15.", "theme": 2},
+        {"by": 4, "round": 1, "text": "My street gets the traffic, says person 5 in post 16."},
+        {"by": 8, "round": 1, "text": "Nobody asked the shops about it, says person 9 in post 17.", "theme": 0},
+        {"by": 0, "round": 2, "text": "I walk there every day, says person 1 in post 18.", "to": 5, "theme": 1},
+        {"by": 2, "round": 2, "text": "The vans need a place to unload before nine, says person 3 in post 19.", "theme": 2},
+        {"by": 3, "round": 2, "text": "I could open a window at night, says person 4 in post 20.", "to": 5},
+        {"by": 5, "round": 2, "text": "There is no bus after my shift, says person 6 in post 21.", "theme": 0},
+        {"by": 6, "round": 2, "text": "My street gets the traffic, says person 7 in post 22.", "theme": 1},
+        {"by": 7, "round": 2, "text": "Nobody asked the shops about it, says person 8 in post 23.", "theme": 2},
+        {"by": 8, "round": 2, "text": "I walk there every day, says person 9 in post 24."},
+        {"by": 10, "round": 2, "text": "The vans need a place to unload before nine, says person 11 in post 25.", "to": 12, "theme": 0},
+        {"by": 11, "round": 2, "text": "I could open a window at night, says person 12 in post 26.", "to": 7, "theme": 1},
+        {"by": 13, "round": 2, "text": "There is no bus after my shift, says person 14 in post 27.", "to": 1, "theme": 2},
+        {"by": 1, "round": 3, "text": "My street gets the traffic, says person 2 in post 28."},
+        {"by": 4, "round": 3, "text": "Nobody asked the shops about it, says person 5 in post 29.", "theme": 0},
+        {"by": 7, "round": 3, "text": "I walk there every day, says person 8 in post 30.", "to": 11, "theme": 1},
+        {"by": 9, "round": 3, "text": "The vans need a place to unload before nine, says person 10 in post 31.", "theme": 2},
+        {"by": 11, "round": 3, "text": "I could open a window at night, says person 12 in post 32.", "to": 18}
+      ],
+      "reactions": [
+        {"by": 0, "round": 1, "to": 3, "kind": "agree"},
+        {"by": 2, "round": 1, "to": 11, "kind": "disagree"},
+        {"by": 3, "round": 1, "to": 11, "kind": "agree"},
+        {"by": 6, "round": 1, "to": 4, "kind": "agree"},
+        {"by": 7, "round": 1, "to": 1, "kind": "agree"},
+        {"by": 9, "round": 1, "to": 3, "kind": "agree"},
+        {"by": 10, "round": 1, "to": 2, "kind": "agree"},
+        {"by": 11, "round": 1, "to": 3, "kind": "disagree"},
+        {"by": 13, "round": 1, "to": 6, "kind": "agree"},
+        {"by": 9, "round": 2, "to": 6, "kind": "disagree"},
+        {"by": 12, "round": 2, "to": 6, "kind": "agree"},
+        {"by": 0, "round": 3, "to": 9, "kind": "agree"},
+        {"by": 2, "round": 3, "to": 10, "kind": "disagree"},
+        {"by": 10, "round": 3, "to": 22, "kind": "agree"},
+        {"by": 12, "round": 3, "to": 5, "kind": "agree"}
+      ],
+      "themes": ["Where deliveries stop", "A quieter street", "Buses after eleven"],
+      "open": [
+        {"outcome": "mind", "by": 0, "text": "Answer 1.", "group": "A place to unload"},
+        {"outcome": "mind", "by": 1, "text": "Answer 2.", "unsorted": true},
+        {"outcome": "mind", "by": 2, "text": "Answer 3."},
+        {"outcome": "mind", "by": 3, "text": "Answer 4.", "group": "A place to unload"},
+        {"outcome": "mind", "by": 4, "text": "Answer 5.", "group": "A late bus"},
+        {"outcome": "mind", "by": 5, "text": "Answer 6."},
+        {"outcome": "mind", "by": 6, "text": "Answer 7.", "group": "A place to unload"},
+        {"outcome": "mind", "by": 7, "text": "Answer 8.", "group": "A late bus"},
+        {"outcome": "mind", "by": 8, "text": "Answer 9."},
+        {"outcome": "mind", "by": 9, "text": "Answer 10.", "group": "A place to unload"},
+        {"outcome": "mind", "by": 10, "text": "Answer 11.", "group": "A late bus"},
+        {"outcome": "mind", "by": 11, "text": "Answer 12."},
+        {"outcome": "mind", "by": 12, "text": "Answer 13.", "group": "A place to unload"},
+        {"outcome": "mind", "by": 13, "text": "Answer 14.", "group": "A late bus"}
+      ],
+      "steps": 92,
+      "report": true,
+      "failedSteps": 1
+    },
+    {
+      "name": "no analysis",
+      "status": "completed",
+      "segments": [5, 5],
+      "factors": [
+        {"id": "factor-1", "name": "Closure", "value": "Every day"},
+        {"id": "factor-2", "name": "Buses", "value": "Free after 18"}
+      ],
+      "outcomes": [
+        {"id": "visit", "kind": "choice", "prompt": "What would you do on the first Saturday?", "options": ["Walk in", "Take the bus", "Stay at home"]},
+        {"id": "fair", "kind": "scale", "prompt": "How fair is it?", "scaleMin": 0, "scaleMax": 10, "minLabel": "Not fair", "maxLabel": "Fair"},
+        {"id": "spend", "kind": "scale", "prompt": "How would your spending change?", "scaleMin": -1, "scaleMax": 1},
+        {"id": "mind", "kind": "open", "prompt": "What would change your mind?"}
+      ],
+      "plannedRounds": 3,
+      "first": {
+        "stances": [-0.35, 0.53, 0.24, -0.53, -0.83, 0.05, 0.31, -0.52, -0.22, 0.2],
+        "moods": [-0.24, 0.37, 0.17, -0.37, -0.58, 0.03, 0.22, -0.36, -0.15, 0.14],
+        "emotions": ["anxious", "hopeful", "neutral", "frustrated", "angry", "neutral", "curious", "frustrated", "skeptical", "neutral"],
+        "confidence": [0.56, 0.48, 0.82, 0.73, 0.77, 0.48, 0.62, 0.79, 0.69, 0.46],
+        "answers": {"visit": ["Stay at home", "Walk in", "Take the bus", "Stay at home", "Stay at home", "Take the bus", "Walk in", "Stay at home", "Take the bus", "Take the bus"], "fair": [3, 8, 6, 2, 1, 5, 7, 2, 4, 6], "spend": [-0.2, 0.3, 0.1, -0.3, -0.4, 0.0, 0.2, -0.3, -0.1, 0.1]}
+      },
+      "again": {
+        "stances": [-0.35, 0.52, 0.29, -0.56, -0.83, 0.05, 0.34, -0.49, -0.2, 0.18],
+        "moods": [-0.24, 0.36, 0.2, -0.39, -0.58, 0.03, 0.24, -0.34, -0.14, 0.13],
+        "emotions": ["anxious", "hopeful", "curious", "frustrated", "angry", "neutral", "curious", "anxious", "skeptical", "neutral"],
+        "confidence": [0.63, 0.84, 0.52, 0.5, 0.55, 0.75, 0.82, 0.48, 0.48, 0.52],
+        "answers": {"visit": ["Stay at home", "Walk in", "Walk in", "Stay at home", "Stay at home", "Take the bus", "Walk in", "Stay at home", "Take the bus", "Take the bus"], "fair": [3, 8, 6, 2, 1, 5, 7, 3, 4, 6], "spend": [-0.2, 0.3, 0.1, -0.3, -0.4, 0.0, 0.2, -0.2, -0.1, 0.1]}
+      },
+      "rounds": [
+        {"stances": [-0.23, 0.67, 0.34, -0.41, -0.73, 0.23, 0.47, -0.43, -0.04, 0.29], "moods": [-0.16, 0.47, 0.24, -0.29, -0.51, 0.16, 0.33, -0.3, -0.03, 0.2], "actions": ["pass", "reply", "agree", "pass", "reply", "agree", "pass", "post", "pass", "agree"]},
+        {"stances": [-0.05, 0.78, 0.43, -0.3, -0.57, 0.31, 0.58, -0.26, 0.11, 0.43], "moods": [-0.03, 0.55, 0.3, -0.21, -0.4, 0.22, 0.41, -0.18, 0.08, 0.3], "actions": ["pass", "pass", "reply", "reply", "pass", "agree", "pass", "pass", "pass", "reply"]},
+        {"stances": [0.12, 0.91, 0.52, -0.13, -0.43, 0.46, 0.75, -0.09, 0.23, 0.51], "moods": [0.08, 0.64, 0.36, -0.09, -0.3, 0.32, 0.52, -0.06, 0.16, 0.36], "actions": ["idle", "post", "agree", "agree", "reply", "agree", "post", "disagree", "idle", "reply"]}
+      ],
+      "last": {
+        "stances": [0.12, 0.91, 0.52, -0.13, -0.43, 0.46, 0.75, -0.09, 0.23, 0.51],
+        "moods": [0.08, 0.64, 0.36, -0.09, -0.3, 0.32, 0.52, -0.06, 0.16, 0.36],
+        "emotions": ["neutral", "enthusiastic", "hopeful", "skeptical", "anxious", "curious", "hopeful", "skeptical", "neutral", "hopeful"],
+        "confidence": [0.66, 0.87, 0.76, 0.71, 0.72, 0.53, 0.59, 0.43, 0.44, 0.86],
+        "answers": {"visit": ["Take the bus", "Walk in", "Walk in", "Take the bus", "Stay at home", "Walk in", "Walk in", "Take the bus", "Take the bus", "Walk in"], "fair": [6, 10, 8, 4, 3, 7, 9, 5, 6, 8], "spend": [0.1, 0.5, 0.3, -0.1, -0.2, 0.2, 0.4, -0.0, 0.1, 0.3]}
+      },
+      "posts": [
+        {"by": 0, "round": 0, "text": "The vans need a place to unload before nine, says person 1 in post 1."},
+        {"by": 1, "round": 0, "text": "I could open a window at night, says person 2 in post 2."},
+        {"by": 2, "round": 0, "text": "There is no bus after my shift, says person 3 in post 3."},
+        {"by": 3, "round": 0, "text": "My street gets the traffic, says person 4 in post 4."},
+        {"by": 4, "round": 0, "text": "Nobody asked the shops about it, says person 5 in post 5."},
+        {"by": 5, "round": 0, "text": "I walk there every day, says person 6 in post 6."},
+        {"by": 6, "round": 0, "text": "The vans need a place to unload before nine, says person 7 in post 7."},
+        {"by": 7, "round": 0, "text": "I could open a window at night, says person 8 in post 8."},
+        {"by": 8, "round": 0, "text": "There is no bus after my shift, says person 9 in post 9."},
+        {"by": 9, "round": 0, "text": "My street gets the traffic, says person 10 in post 10."},
+        {"by": 1, "round": 1, "text": "Nobody asked the shops about it, says person 2 in post 11.", "to": 4},
+        {"by": 4, "round": 1, "text": "I walk there every day, says person 5 in post 12.", "to": 1},
+        {"by": 7, "round": 1, "text": "The vans need a place to unload before nine, says person 8 in post 13."},
+        {"by": 2, "round": 2, "text": "I could open a window at night, says person 3 in post 14.", "to": 10},
+        {"by": 3, "round": 2, "text": "There is no bus after my shift, says person 4 in post 15.", "to": 7},
+        {"by": 9, "round": 2, "text": "My street gets the traffic, says person 10 in post 16.", "to": 4},
+        {"by": 1, "round": 3, "text": "Nobody asked the shops about it, says person 2 in post 17."},
+        {"by": 4, "round": 3, "text": "I walk there every day, says person 5 in post 18.", "to": 14},
+        {"by": 6, "round": 3, "text": "The vans need a place to unload before nine, says person 7 in post 19."},
+        {"by": 9, "round": 3, "text": "I could open a window at night, says person 10 in post 20.", "to": 12}
+      ],
+      "reactions": [
+        {"by": 2, "round": 1, "to": 6, "kind": "agree"},
+        {"by": 5, "round": 1, "to": 3, "kind": "agree"},
+        {"by": 9, "round": 1, "to": 8, "kind": "agree"},
+        {"by": 5, "round": 2, "to": 10, "kind": "agree"},
+        {"by": 2, "round": 3, "to": 5, "kind": "agree"},
+        {"by": 3, "round": 3, "to": 11, "kind": "agree"},
+        {"by": 5, "round": 3, "to": 15, "kind": "agree"},
+        {"by": 7, "round": 3, "to": 13, "kind": "disagree"}
+      ],
+      "steps": 68,
+      "report": false
+    },
+    {
+      "name": "copies of the example, one answer in ten",
+      "status": "completed",
+      "first": {"stances": [1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1], "copied": [0, 1]}
+    },
+    {
+      "name": "copies of the example, fewer",
+      "status": "completed",
+      "first": {"stances": [1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1], "copied": [0, 1]}
+    },
+    {
+      "name": "a fifth of posts repeated",
+      "status": "completed",
+      "posts": [
+        {"by": 0, "round": 0, "text": "aaaaaaaaaaaaaaaaaaaa"},
+        {"by": 1, "round": 0, "text": "bbbbbbbbbbbbbbbbbbbb"},
+        {"by": 2, "round": 0, "text": "cccccccccccccccccccc"},
+        {"by": 3, "round": 0, "text": "dddddddddddddddddddd"},
+        {"by": 4, "round": 0, "text": "eeeeeeeeeeeeeeeeeeee"},
+        {"by": 0, "round": 0, "text": "ffffffffffffffffffff"},
+        {"by": 1, "round": 0, "text": "gggggggggggggggggggg"},
+        {"by": 2, "round": 0, "text": "hhhhhhhhhhhhhhhhhhhh"},
+        {"by": 3, "round": 0, "text": "iiiiiiiiiiiiiiiiiiii"},
+        {"by": 4, "round": 0, "text": "jjjjjjjjjjjjjjjjjjjj"},
+        {"by": 0, "round": 0, "text": "kkkkkkkkkkkkkkkkkkkk"},
+        {"by": 1, "round": 0, "text": "llllllllllllllllllll"},
+        {"by": 2, "round": 0, "text": "mmmmmmmmmmmmmmmmmmmm"},
+        {"by": 3, "round": 0, "text": "nnnnnnnnnnnnnnnnnnnn"},
+        {"by": 4, "round": 0, "text": "oooooooooooooooooooo"},
+        {"by": 0, "round": 0, "text": "pppppppppppppppppppp"},
+        {"by": 1, "round": 0, "text": "qqqqqqqqqqqqqqqqqqqq"},
+        {"by": 2, "round": 0, "text": "rrrrrrrrrrrrrrrrrrrr"},
+        {"by": 3, "round": 0, "text": "ssssssssssssssssssss"},
+        {"by": 4, "round": 0, "text": "tttttttttttttttttttt"},
+        {"by": 0, "round": 0, "text": "aaaaaaaaaaaaaaaaaaaa"},
+        {"by": 1, "round": 0, "text": "aaaaaaaaaaaaaaaaaaaa"},
+        {"by": 2, "round": 0, "text": "aaaaaaaaaaaaaaaaaaaa"},
+        {"by": 3, "round": 0, "text": "aaaaaaaaaaaaaaaaaaaa"},
+        {"by": 4, "round": 0, "text": "aaaaaaaaaaaaaaaaaaaa"}
+      ],
+      "first": {"stances": [1, -1, 1, -1, 1]}
+    },
+    {
+      "name": "more than a fifth of posts repeated",
+      "status": "completed",
+      "posts": [
+        {"by": 0, "round": 0, "text": "aaaaaaaaaaaaaaaaaaaa"},
+        {"by": 1, "round": 0, "text": "bbbbbbbbbbbbbbbbbbbb"},
+        {"by": 2, "round": 0, "text": "cccccccccccccccccccc"},
+        {"by": 3, "round": 0, "text": "dddddddddddddddddddd"},
+        {"by": 4, "round": 0, "text": "eeeeeeeeeeeeeeeeeeee"},
+        {"by": 0, "round": 0, "text": "ffffffffffffffffffff"},
+        {"by": 1, "round": 0, "text": "gggggggggggggggggggg"},
+        {"by": 2, "round": 0, "text": "hhhhhhhhhhhhhhhhhhhh"},
+        {"by": 3, "round": 0, "text": "iiiiiiiiiiiiiiiiiiii"},
+        {"by": 4, "round": 0, "text": "jjjjjjjjjjjjjjjjjjjj"},
+        {"by": 0, "round": 0, "text": "kkkkkkkkkkkkkkkkkkkk"},
+        {"by": 1, "round": 0, "text": "llllllllllllllllllll"},
+        {"by": 2, "round": 0, "text": "mmmmmmmmmmmmmmmmmmmm"},
+        {"by": 3, "round": 0, "text": "nnnnnnnnnnnnnnnnnnnn"},
+        {"by": 4, "round": 0, "text": "oooooooooooooooooooo"},
+        {"by": 0, "round": 0, "text": "pppppppppppppppppppp"},
+        {"by": 1, "round": 0, "text": "qqqqqqqqqqqqqqqqqqqq"},
+        {"by": 2, "round": 0, "text": "rrrrrrrrrrrrrrrrrrrr"},
+        {"by": 3, "round": 0, "text": "ssssssssssssssssssss"},
+        {"by": 0, "round": 0, "text": "aaaaaaaaaaaaaaaaaaaa"},
+        {"by": 1, "round": 0, "text": "aaaaaaaaaaaaaaaaaaaa"},
+        {"by": 2, "round": 0, "text": "aaaaaaaaaaaaaaaaaaaa"},
+        {"by": 3, "round": 0, "text": "aaaaaaaaaaaaaaaaaaaa"},
+        {"by": 4, "round": 0, "text": "aaaaaaaaaaaaaaaaaaaa"}
+      ],
+      "first": {"stances": [1, -1, 1, -1, 1]}
+    }
+  ],
+  "comparisons": [
+    ["a discussion that hardly changes views", "a discussion that changes views"],
+    ["a discussion that changes views", "stopped after two rounds"],
+    ["a discussion that changes views", "many without a clear answer"],
+    ["failed in the final poll", "failed early in the final poll"],
+    ["a discussion that changes views", "no analysis"],
+    ["a coverage below four fifths", "a coverage of four fifths"],
+    ["a spread of 0.15", "nobody clear"],
+    ["nine of ten the same", "a tie, and then a winner"]
+  ]
+}

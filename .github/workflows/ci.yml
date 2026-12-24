@@ -70,6 +70,9 @@ jobs:
       - name: Check that the generated API types are up to date
         if: runner.os == 'Linux'
         run: cargo run --package current-core --example export_types --locked -- --check
+      - name: Check that the results for the interface's tests are up to date
+        if: runner.os == 'Linux' && (success() || failure())
+        run: cargo run --package current-core --example engine_results --locked -- --check
       - name: Check that the version is the same everywhere
         if: runner.os == 'Linux'
         run: packaging/version.sh

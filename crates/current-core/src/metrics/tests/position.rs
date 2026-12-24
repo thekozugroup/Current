@@ -118,7 +118,7 @@ fn every_point_has_its_own_agreement() {
     let scores: Vec<_> = r.opinion.iter().map(|p| p.consensus.score).collect();
     assert_eq!(scores, [Some(0.0), Some(1.0), Some(0.5)]);
     assert_eq!(r.opinion[2].consensus, r.consensus);
-    let export = crate::report::export::markdown(&crate::model::test_simulation(), &r);
+    let export = crate::report::export::markdown(&crate::model::nothing_in_it(), &r);
     let (_, table) = export
         .split_once("| Point | Support | Neutral | Oppose | Consensus | News |")
         .unwrap();
@@ -224,7 +224,7 @@ fn moods_have_the_limits_of_the_label() {
         let shares = [mood.positive, mood.neutral, mood.negative];
         assert_eq!(shares.map(|share| share.unwrap().count), expected);
     }
-    let export = crate::report::export::markdown(&crate::model::test_simulation(), &run(&d));
+    let export = crate::report::export::markdown(&crate::model::nothing_in_it(), &run(&d));
     for row in [
         "| Sentiment: positive | 1 of 5 (20%) (in doubt) |",
         "| Sentiment: neutral | 2 of 5 (40%) (in doubt) |",

@@ -257,7 +257,7 @@ fn notable_posts_have_a_reason_that_holds() {
             disagrees: 1,
         }]
     );
-    let export = crate::report::export::markdown(&crate::model::test_simulation(), &r);
+    let export = crate::report::export::markdown(&crate::model::nothing_in_it(), &r);
     for part in [
         "| Agent 3, Baker | 100% | 1 | 2 | 1 | 1.00 |",
         "Most replies: 1 replies, 2 agree, 1 disagree.",

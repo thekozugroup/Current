@@ -150,6 +150,21 @@ To check that they are up to date without writing:
 cargo run -p current-core --example export_types -- --check
 ```
 
+## Regenerate the engine's results for the interface's tests
+
+The interface's tests work out results by themselves, in `tests/results/engine-rules.ts`. So that these rules cannot drift from the engine's, two files have the same runs for both:
+
+- `tests/results/engine-cases.json` is written by hand. Each entry of `runs` has the answers of a small group: `first`, `again` (the first answers asked twice), `rounds` and `last` (the final poll). Every list in them has one value for each person, in the same order. `null` is an answer that was not clear, and `"no reply"` stands for none at all. Whoever is missing at the end of a list was not asked before the run ended. People, posts and themes are named by their place, counted from 0. `comparisons` names pairs of runs. What a field means when it is left out is in `crates/current-core/src/cases.rs`.
+- `tests/results/engine-results.json` is what the engine makes of them: `runs` has the results and `headlines` the row in the list, by the name of the run, and `comparisons` has the pairs by `first / second`. Ids are counted from 1, such as `person-1`. Do not edit it by hand.
+
+After changing a rule of the engine or a run:
+
+```sh
+cargo run -p current-core --example engine_results
+```
+
+Add `-- --check` to only see whether the file is up to date.
+
 ## Rebuild the icon
 
 The icons in `assets/icon/` are generated from the SVG files there. The script needs Node 18 or later and the `resvg` renderer:

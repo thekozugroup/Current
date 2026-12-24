@@ -10,6 +10,8 @@
 
 mod api;
 #[cfg(feature = "contract")]
+pub mod cases;
+#[cfg(feature = "contract")]
 pub mod contract;
 mod core;
 mod engine;

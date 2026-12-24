@@ -856,8 +856,8 @@ pub struct Issue {
 }
 
 /// A finished simulation with nothing in it.
-#[cfg(test)]
-pub(crate) fn test_simulation() -> Simulation {
+#[cfg(any(test, feature = "contract"))]
+pub(crate) fn nothing_in_it() -> Simulation {
     Simulation {
         id: "s".into(),
         space_id: "sp".into(),

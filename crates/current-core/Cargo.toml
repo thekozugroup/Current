@@ -24,7 +24,8 @@ unicode-normalization = "0.1"
 uuid = { version = "1", features = ["v4"] }
 
 [features]
-# Writes the TypeScript contract. Only the example and the tests need it.
+# Writes the TypeScript contract and the results that the interface's tests compare with. Only
+# the examples and the tests need it.
 contract = []
 # Lets the tests of the MCP server count how often a whole run is loaded.
 testing = []

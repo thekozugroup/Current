@@ -176,7 +176,7 @@ fn decreases_can_be_clear() {
     many.push(-1.0);
     let mut few = vec![-1.0; 9];
     few.push(1.0);
-    let s = || crate::model::test_simulation();
+    let s = || crate::model::nothing_in_it();
     let down = compare((&s(), &one(&many)), (&s(), &one(&few)));
     let sides = |found: &Comparison| (found.support.a.count, found.support.b.count);
     assert_eq!((sides(&down), down.support.delta), ((9, 1), Some(-0.8)));

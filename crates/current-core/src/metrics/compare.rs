@@ -565,7 +565,7 @@ mod tests {
     use super::*;
     use crate::{
         metrics::{Responses, stats::share},
-        model::{Event, OutcomeKind, Segment, test_simulation},
+        model::{Event, OutcomeKind, Segment, nothing_in_it},
     };
 
     #[test]
@@ -693,7 +693,7 @@ mod tests {
     }
 
     fn setup() -> Simulation {
-        let mut s = test_simulation();
+        let mut s = nothing_in_it();
         let c = &mut s.config;
         c.question = "Should we?".into();
         c.context = "It rains.".into();

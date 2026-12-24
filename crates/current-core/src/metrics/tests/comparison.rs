@@ -5,7 +5,7 @@ use super::*;
 /// Results that should not be used say so, and no difference to them is called clear.
 #[test]
 fn an_unusable_result_is_marked_and_never_clear() {
-    let setup = crate::model::test_simulation();
+    let setup = crate::model::nothing_in_it();
     let against = run(&data(&[-1.0; 40], &[-1.0; 40]));
     let mut d = data(&[1.0; 40], &[1.0; 40]);
     let good = run(&d);
@@ -56,7 +56,7 @@ fn an_unusable_result_is_marked_and_never_clear() {
 /// A comparison covers scales, and names every question that it leaves out.
 #[test]
 fn a_comparison_covers_scales_and_names_the_rest() {
-    let setup = crate::model::test_simulation();
+    let setup = crate::model::nothing_in_it();
     let outcome = |id: &str, kind: OutcomeKind, max: f64| Outcome {
         id: id.into(),
         kind,
@@ -224,7 +224,7 @@ fn a_comparison_covers_scales_and_names_the_rest() {
 /// Two runs with one seed have the same mix of people, so they show less of the variation.
 #[test]
 fn a_shared_seed_is_said() {
-    let mut setup = crate::model::test_simulation();
+    let mut setup = crate::model::nothing_in_it();
     let r = run(&data(&[0.0; 4], &[1.0; 4]));
     let note = |a: &Simulation, b: &Simulation| compare((a, &r), (b, &r)).note;
     setup.config.seed = Some(7);
@@ -244,7 +244,7 @@ fn a_shared_seed_is_said() {
 fn compare_names_what_each_side_measured() {
     use FinalSource::{Baseline, LastRound, Poll};
     use SimulationStatus::{Cancelled, Completed, Failed};
-    let setup = crate::model::test_simulation();
+    let setup = crate::model::nothing_in_it();
     let note = |a: (FinalSource, SimulationStatus), b: (FinalSource, SimulationStatus)| {
         let side = |(source, status)| {
             let mut r = run(&data(&[0.0; 4], &[1.0; 4]));
@@ -310,7 +310,7 @@ fn compare_names_what_each_side_measured() {
 
 #[test]
 fn a_comparison_with_a_side_in_doubt_claims_nothing() {
-    let setup = crate::model::test_simulation();
+    let setup = crate::model::nothing_in_it();
     let mut other = setup.clone();
     other.config.factors = vec![crate::model::Factor {
         name: "Price".into(),
@@ -412,7 +412,7 @@ fn a_comparison_with_a_side_in_doubt_claims_nothing() {
 /// Two runs of 40 with one factor changed: 20 of 20 clear positions against 20 of 40.
 #[test]
 fn a_comparison_names_every_difference_the_missing_people_could_explain() {
-    let setup = crate::model::test_simulation();
+    let setup = crate::model::nothing_in_it();
     let mut other = setup.clone();
     other.config.factors = vec![crate::model::Factor {
         name: "Price".into(),

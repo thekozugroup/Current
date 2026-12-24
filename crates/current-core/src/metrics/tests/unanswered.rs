@@ -199,7 +199,7 @@ fn no_data_is_never_a_number() {
     let short = headline(&r);
     assert_eq!((short.sentiment, short.sentiment_label), (None, None));
 
-    let export = crate::report::export::markdown(&crate::model::test_simulation(), &r);
+    let export = crate::report::export::markdown(&crate::model::nothing_in_it(), &r);
     assert!(export.contains("| Sentiment | no data | |"), "{export}");
     assert!(export.contains("Mean confidence no data"), "{export}");
     assert!(!export.contains("Mixed (0.00)"), "{export}");
@@ -262,7 +262,7 @@ fn people_without_a_clear_answer_are_counted_beside_the_number() {
     assert_eq!(short.top_decision_responses, Some(last));
     assert_eq!(short.support_responses, Some(r.support.responses));
 
-    let export = crate::report::export::markdown(&crate::model::test_simulation(), &r);
+    let export = crate::report::export::markdown(&crate::model::nothing_in_it(), &r);
     assert!(
         export.contains(
             "Answers in the final poll: 24 asked, 13 clear, 9 unclear, 2 without a reply, so the result is in doubt. First answers: 24 asked, 24 clear, 0 unclear, 0 without a reply."
@@ -313,7 +313,7 @@ fn nobodys_clear_answer_is_no_result() {
             ),
         ]
     );
-    let export = crate::report::export::markdown(&crate::model::test_simulation(), &r);
+    let export = crate::report::export::markdown(&crate::model::nothing_in_it(), &r);
     assert_eq!(
         export
             .matches("Answers in the final poll: 11 asked, 0 clear, 9 unclear, 2 without a reply, so there is no result.")
@@ -368,7 +368,7 @@ fn nobodys_clear_answer_is_no_result() {
     );
 
     // Nor is there anything the missing people could explain.
-    let setup = crate::model::test_simulation();
+    let setup = crate::model::nothing_in_it();
     let mut other = setup.clone();
     other.config.factors = vec![crate::model::Factor {
         name: "Price".into(),
@@ -444,7 +444,7 @@ fn nothing_is_made_from_no_answers() {
     assert!(mean.is_some() && change.is_none());
     // Posts that were never sorted are not "0 other posts".
     assert_eq!(r.themes.other_posts, None);
-    let export = crate::report::export::markdown(&crate::model::test_simulation(), &r);
+    let export = crate::report::export::markdown(&crate::model::nothing_in_it(), &r);
     for line in [
         "| Change in support | no answers | |",
         "| Minds changed | no answers | |",
@@ -483,7 +483,7 @@ fn nothing_is_made_from_no_answers() {
         );
         assert_eq!(score.note, None);
     }
-    let export = crate::report::export::markdown(&crate::model::test_simulation(), &r);
+    let export = crate::report::export::markdown(&crate::model::nothing_in_it(), &r);
     for line in [
         "| Support | no clear answers |  |",
         "| Consensus | No clear answers | |",
@@ -492,7 +492,7 @@ fn nothing_is_made_from_no_answers() {
         assert!(export.contains(line), "{line}: {export}");
     }
     let one = data(&[1.0; 4], &[1.0; 4]);
-    let s = crate::model::test_simulation;
+    let s = crate::model::nothing_in_it;
     let both = compare((&s(), &run(&one)), (&s(), &r));
     assert_eq!(both.support.delta, None);
     assert_eq!(both.support_responses.b, Some(r.support.responses));

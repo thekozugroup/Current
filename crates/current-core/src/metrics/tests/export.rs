@@ -3,7 +3,7 @@
 use super::*;
 
 fn export(results: &Results) -> String {
-    crate::report::export::markdown(&crate::model::test_simulation(), results)
+    crate::report::export::markdown(&crate::model::nothing_in_it(), results)
 }
 
 /// Four people in two segments. The last one, in the second segment, says nothing clear at the
