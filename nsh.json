@@ -74,7 +74,11 @@
       "categories": [
         "Science"
       ],
-      "homepage": "https://github.com/thekozugroup/Current"
+      "homepage": "https://github.com/thekozugroup/Current",
+      "screenshots": [
+        "https://raw.githubusercontent.com/thekozugroup/Current/main/docs/screenshots/linux-overview.png",
+        "https://raw.githubusercontent.com/thekozugroup/Current/main/docs/screenshots/linux-new-simulation.png"
+      ]
     }
   }
 }

@@ -40,7 +40,16 @@ def main() -> None:
         if homepage not in text:
             sys.exit(f"{metainfo} has a new form: it does not name the home page")
         issues = f'<url type="bugtracker">{store["linux"]["homepage"]}/issues</url>'
-        metainfo.write_text(text.replace(homepage, f"{homepage}\n  {issues}"), encoding="utf-8")
+        text = text.replace(homepage, f"{homepage}\n  {issues}")
+        metainfo.write_text(text, encoding="utf-8")
+
+    # A software centre shows an entry without a picture last, or not at all. Each picture named in nsh.json has to
+    # be in the package's entry and in the repository, where its address points.
+    for address in store["linux"].get("screenshots", []):
+        if address not in text:
+            sys.exit(f"{metainfo} does not name the screenshot {address}")
+        if not (root / "docs/screenshots" / address.rsplit("/", 1)[-1]).is_file():
+            sys.exit(f"docs/screenshots has no file for {address}")
 
 
 if __name__ == "__main__":
