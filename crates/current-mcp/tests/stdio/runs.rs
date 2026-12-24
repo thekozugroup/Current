@@ -757,8 +757,7 @@ async fn an_interrupted_run_does_not_send_anyone_to_the_endpoint() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failed_run_says_when_to_change_its_setup() {
     let setup_first = "If the error asks for another model or question, change that with update_simulation first. ";
-    let place =
-        "Only the user can correct its address. A wrong model is changed with update_simulation. ";
+    let place = "Ask the user whether the endpoint is running and its address is right. A wrong model is changed with update_simulation. ";
     for (status, said) in [(401, ""), (404, place), (422, setup_first)] {
         let endpoint = Endpoint::start(Behaviour {
             error: Some(status),
@@ -775,4 +774,24 @@ async fn a_failed_run_says_when_to_change_its_setup() {
             "{status}: {failed}"
         );
     }
+}
+
+/// A test of the endpoint costs money and finds nothing when the fault is on this computer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_could_not_store_its_answers_does_not_lead_to_the_endpoint() {
+    let endpoint = Endpoint::start(Behaviour::default()).await;
+    let (dir, mut client) = setup(&endpoint);
+    rusqlite::Connection::open(dir.path().join("current.db"))
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER no_people BEFORE INSERT ON agents
+             BEGIN SELECT RAISE(ABORT, 'disk trouble'); END",
+        )
+        .unwrap();
+    let failed = client.fail("simulate", small("Fails"));
+    assert!(
+        failed.contains("Next: run_simulation starts again"),
+        "{failed}"
+    );
+    assert!(!failed.contains("test_provider"), "{failed}");
 }

@@ -122,22 +122,34 @@ fn next_step(
                 ""
             }
         )),
-        // The endpoint is not to blame for a program that was closed.
-        SimulationStatus::Failed if simulation.error_reason != Some(ErrorReason::Interrupted) => {
-            let step = match simulation.error_reason {
-                Some(ErrorReason::KeyRejected) => TEST.to_owned(),
-                // The sentence of the error names the address and the model.
-                Some(ErrorReason::EndpointSetup) => format!(
-                    "{TEST} Only the user can correct its address. A wrong model is changed with update_simulation."
-                ),
-                _ => format!(
-                    "If the error asks for another model or question, change that with update_simulation first. Otherwise: {TEST}"
-                ),
-            };
-            Some(format!("{step} {}", run_again(status, results)))
+        SimulationStatus::Failed => {
+            let first = before_another_try(simulation.error_reason);
+            Some(first + &run_again(status, results))
         }
-        SimulationStatus::Failed | SimulationStatus::Cancelled => Some(run_again(status, results)),
+        SimulationStatus::Cancelled => Some(run_again(status, results)),
         SimulationStatus::Completed => None,
+    }
+}
+
+/// What to do before a failed run is started again, with a space after it.
+fn before_another_try(reason: Option<ErrorReason>) -> String {
+    match reason {
+        // Nothing that anyone could change.
+        Some(ErrorReason::Interrupted | ErrorReason::DatabaseBusy | ErrorReason::Internal) => {
+            String::new()
+        }
+        Some(ErrorReason::DiskFull) => {
+            "Ask the user to free some space on the disk that holds the data folder first. "
+                .to_owned()
+        }
+        Some(ErrorReason::KeyRejected) => format!("{TEST} "),
+        // The sentence of the error names the address and the model.
+        Some(ErrorReason::EndpointSetup) => format!(
+            "{TEST} Ask the user whether the endpoint is running and its address is right. A wrong model is changed with update_simulation. "
+        ),
+        _ => format!(
+            "If the error asks for another model or question, change that with update_simulation first. Otherwise: {TEST} "
+        ),
     }
 }
 
@@ -352,4 +364,31 @@ pub(super) fn delete(server: &Server, args: input::ById) -> Result<Reply, ToolEr
         deleted: true,
     };
     reply(format!("Deleted “{}”.", line(&result.name)), &result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only a failure of the endpoint leads to the endpoint.
+    #[test]
+    fn a_fault_on_this_computer_has_a_step_of_its_own() {
+        let step = before_another_try(Some(ErrorReason::DiskFull));
+        assert!(step.contains("free some space") && !step.contains("test_provider"));
+        for reason in [
+            ErrorReason::Interrupted,
+            ErrorReason::DatabaseBusy,
+            ErrorReason::Internal,
+        ] {
+            assert_eq!(before_another_try(Some(reason)), "");
+        }
+        for reason in [
+            None,
+            Some(ErrorReason::KeyRejected),
+            Some(ErrorReason::Timeout),
+            Some(ErrorReason::EndpointSetup),
+        ] {
+            assert!(before_another_try(reason).contains("test_provider"));
+        }
+    }
 }

@@ -188,8 +188,12 @@ impl Run {
         });
         let ended = pipeline.await.unwrap_or_else(|error| {
             self.trace_panic(error);
-            let message = "Something went wrong inside Current. Run the simulation again.";
-            Err(Stop::Failed(message.to_owned().into()))
+            Err(Stop::Failed(Failure {
+                message: "Something went wrong inside Current. Run the simulation again."
+                    .to_owned(),
+                reason: Some(ErrorReason::Internal),
+                ..Failure::default()
+            }))
         });
 
         let fatal = {

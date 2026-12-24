@@ -93,6 +93,7 @@ maps each route name to `{ request, response }`.
 | `key_rejected` | The endpoint rejected the key |
 | `timeout` | The endpoint did not reply in time |
 | `endpoint_setup` | The address, the model or another setting of the endpoint is wrong, or nothing answers there. Another try fails the same way until somebody corrects it or starts the endpoint |
+| `internal` | A run failed because Current could not use its data or because of a bug in it. The endpoint has nothing to do with it |
 | `interrupted` | The program stopped before its run was finished, for example in a crash |
 | `revision_changed` | The simulation is not as it was when you read it |
 | `already_running`, `already_completed` | The simulation is running, or finished |

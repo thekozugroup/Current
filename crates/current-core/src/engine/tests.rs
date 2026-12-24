@@ -99,6 +99,7 @@ async fn why_a_run_broke_off_is_on_record() {
         ended.error.as_deref(),
         Some("Something went wrong inside Current. Run the simulation again.")
     );
+    assert_eq!(ended.error_reason, Some(ErrorReason::Internal));
     let record = std::fs::read_to_string(dir.path().join(crate::trace::FILE)).unwrap();
     let line =
         "a run, in the phase Preparing: It broke off. (byte 1 is no boundary with [hidden] in)";

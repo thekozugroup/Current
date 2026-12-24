@@ -455,7 +455,7 @@ export type ErrorCode = "invalid" | "not_found" | "conflict" | "provider" | "bus
  * What exactly went wrong, where a program does something about it. The sentences beside it
  * are for people and may be reworded at any time.
  */
-export type ErrorReason = "newer_data" | "disk_full" | "database_busy" | "looks_like_key" | "parts_in_url" | "stored_key_new_host" | "key_rejected" | "timeout" | "endpoint_setup" | "interrupted" | "revision_changed" | "already_running" | "already_completed";
+export type ErrorReason = "newer_data" | "disk_full" | "database_busy" | "looks_like_key" | "parts_in_url" | "stored_key_new_host" | "key_rejected" | "timeout" | "endpoint_setup" | "internal" | "interrupted" | "revision_changed" | "already_running" | "already_completed";
 
 /** Expected cost of a run. */
 export type Estimate = {

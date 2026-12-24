@@ -52,6 +52,9 @@ pub enum ErrorReason {
     /// No request can work with the address, the model or another setting of the endpoint, or
     /// nothing answers at the address.
     EndpointSetup,
+    /// Current could not use its own data, or something went wrong inside it. The endpoint has
+    /// nothing to do with it.
+    Internal,
     /// The run lost its process, or looked like it to another one.
     Interrupted,
     /// The simulation has another revision than the one the request was made for.
@@ -181,7 +184,11 @@ impl From<ApiError> for Failure {
         Self {
             message: error.message,
             remote: error.remote_text,
-            reason: error.reason,
+            // A failure has no code, which says this in an error.
+            reason: error.reason.or(match error.code {
+                ErrorCode::Storage | ErrorCode::Internal => Some(ErrorReason::Internal),
+                _ => None,
+            }),
         }
     }
 }
@@ -386,6 +393,7 @@ mod tests {
             ErrorReason::KeyRejected,
             ErrorReason::Timeout,
             ErrorReason::EndpointSetup,
+            ErrorReason::Internal,
             ErrorReason::Interrupted,
             ErrorReason::RevisionChanged,
             ErrorReason::AlreadyRunning,
