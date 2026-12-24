@@ -83,7 +83,7 @@ export function sinceFirstOnWidget(change: number, beyondNoise: boolean | null):
   const points = inPoints(change);
   if (points === 0) return { note: `No change ${sinceFirstAnswers}`, shortNote: "No change" };
   if (isShareNoise(change, beyondNoise)) {
-    return { note: `${moved(points)}, ${mayBeChance}`, shortNote: `${points > 0 ? "Up" : "Down"} ${Math.abs(points)}, ${mayBeChance}` };
+    return { note: `${moved(points)}, ${mayBeChance}`, shortNote: chanceNote };
   }
   return { note: `${moved(points)} ${sinceFirstAnswers}`, shortNote: moved(points) };
 }

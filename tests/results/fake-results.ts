@@ -57,6 +57,8 @@ export interface FakeRun {
   refused?: boolean;
   /** The same for one whose address nothing answers at. */
   unreachable?: boolean;
+  /** The same for one whose endpoint took too long. */
+  tooSlow?: boolean;
   /** Set for a run that is over while its end cannot be stored. With a `pace` it gets there with the answers of its final poll. */
   unsaved?: boolean;
   /** What keeps the end from being stored: another program that holds the data. It is a full disk otherwise. */
@@ -423,6 +425,7 @@ class Run {
       unsaved: false,
       heldUp: false,
       unreachable: false,
+      tooSlow: false,
       unsorted: {},
       leftOut: 0,
       pace: 0,
@@ -583,6 +586,7 @@ class Run {
   private failure(): Pick<Simulation, "error" | "errorReason" | "remoteText"> {
     if (this.run.refused) return { error: KEY_REFUSED, errorReason: "key_rejected", remoteText: null };
     if (this.run.unreachable) return { error: fill(failures.unreachable, failures.isItRunning), errorReason: "endpoint_setup", remoteText: null };
+    if (this.run.tooSlow) return { error: fill(failures.timeout, "120"), errorReason: "timeout", remoteText: null };
     return { error: serverError, errorReason: null, remoteText: "upstream connect error: connection refused (model gpt-5-mini, attempt 4)" };
   }
 

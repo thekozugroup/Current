@@ -2,7 +2,7 @@ import { signal, Text, View, type ViewRef } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Ellipsis, Minus } from "nsh-icon-lucide";
 import type { Results, Simulation } from "../../../api/types";
-import { captionText, ContextMenu, CornerButton, Cut, focusRing, grown, Icon, Menu, type MenuEntry, safeWidth, Tooltip } from "../../../ui";
+import { captionSize, captionText, ContextMenu, CornerButton, Cut, focusRing, grown, Icon, Menu, type MenuEntry, safeWidth, Tooltip } from "../../../ui";
 import { leftOutSentence } from "../../../viz/format";
 import type { RunStore } from "../run-store";
 import { readDecision } from "../words/decisions";
@@ -30,7 +30,7 @@ const removedText = (title: string): string => `Removed: ${title}`;
 /** Kept free beside a title, for the button that opens the menu. */
 const MORE_ROOM = 20;
 /** How many lines a title takes. A question gives its answers their meaning, so it may take a second one. */
-export const titleLines = (title: string, width: number): number => (safeWidth(title, grown(12)) > innerWidth(width) - grown(MORE_ROOM) ? 2 : 1);
+export const titleLines = (title: string, width: number): number => (safeWidth(title, captionSize()) > innerWidth(width) - grown(MORE_ROOM) ? 2 : 1);
 
 /** The parts of a widget that can have the focus. */
 export type WidgetPart = "open" | "more" | "remove";

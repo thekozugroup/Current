@@ -1,16 +1,23 @@
 import { batch, computed, signal } from "nsh";
 import { dismissFootMessage, type FootMessage, footMessage, showFootMessage } from "../../../state/foot-message";
 import { dashboardLayout, preferencesReady } from "../../../state/preferences";
-import { type Arranged, arrangedAfter, defaultFor, defaultLayout, readLayout, type Unfilled, type Widget, writeLayout } from "./layout";
+import {
+  type Arranged, arrangedAfter, defaultFor, defaultLayout, inOrderOf, nameOfLayout, readLayout, sameUnfilled, type Unfilled, type Widget, writeLayout,
+} from "./layout";
 
 /** How many changes can be taken back. */
 const HISTORY = 100;
 
 /** An arrangement of one's own, or `"default"`, which follows the number of columns. */
 type Kept = Widget[] | "default";
-/** An arrangement to go back to, and what is said of the change that lies between. */
-interface Step {
+/** What is kept, and how a dashboard showed it, which can differ while a run goes on. */
+interface State {
   kept: Kept;
+  page: Source | null;
+  seen: Arranged | null;
+}
+/** A state to go back to, and what is said of the change that lies between. */
+interface Step extends State {
   words: string;
   /** The widget that was changed, or `null` for all of them. */
   id: string | null;
@@ -55,12 +62,12 @@ const ownLayout = (): Widget[] | null => {
   const now = current();
   return now === "default" ? null : now;
 };
-/** In a text, so that the same kinds do not lead to another arrangement. */
-const unfilledText = computed(() => JSON.stringify(unfilled()?.of(ownLayout() ?? defaultLayout) ?? null));
+/** What the dashboard on screen does not fill. It stays the same while the same widgets are in it. */
+const lacks = computed<Unfilled | null>(() => unfilled()?.of(ownLayout() ?? defaultLayout) ?? null, { equals: sameUnfilled });
 /** The arrangement for the dashboard on screen, or `null` without one. */
 export const arranged = computed<Arranged | null>(() => {
-  const lacks = JSON.parse(unfilledText()) as Unfilled | null;
-  return lacks && arrangedAfter(onScreen(), ownLayout(), columns(), lacks);
+  const now = lacks();
+  return now && arrangedAfter(onScreen(), ownLayout(), columns(), now);
 });
 /** Takes the arrangement as it is now for what is on screen. The dashboard calls it when another one was drawn. */
 export const keepArranged = (): void => onScreen.set(arranged());
@@ -78,7 +85,16 @@ export const editing = (): boolean => editMode();
 export const canUndo = (): boolean => past().length > 0;
 export const canRedo = (): boolean => future().length > 0;
 
-const show = (next: Kept): void => dashboardLayout.set(next === "default" ? null : writeLayout(next));
+/** How it is now, or `null` before the kept layout has been read. */
+function stateNow(): State | null {
+  const kept = current();
+  return kept && { kept, page: unfilled(), seen: arranged() };
+}
+/** Keeps an arrangement and shows it as its dashboard did. Another dashboard shows it as it is kept. */
+function show({ kept, page, seen }: State): void {
+  dashboardLayout.set(kept === "default" ? null : writeLayout(kept));
+  onScreen.set(page === unfilled() ? seen : null);
+}
 
 /** Puts the focus on a widget, and says whether there is a dashboard on screen to have it. */
 function focusOn(id: string | null): boolean {
@@ -87,11 +103,11 @@ function focusOn(id: string | null): boolean {
   return source !== null;
 }
 
-function change(next: Kept, id: string | null, words: string): void {
-  const before = current();
+function change(next: State, id: string | null, words: string): void {
+  const before = stateNow();
   if (!before) return;
   batch(() => {
-    past.set([...past(), { kept: before, words, id }].slice(-HISTORY));
+    past.set([...past(), { ...before, words, id }].slice(-HISTORY));
     future.set([]);
     show(next);
     // The bar of edit mode has Undo. Without it, the change brings its own.
@@ -104,39 +120,44 @@ function change(next: Kept, id: string | null, words: string): void {
 }
 
 /**
- * Changes the widget `id` in the layout and keeps it for every simulation and the next launch. `words` says what the change was, for the
- * foot message that takes it back and for those who do not see it.
+ * Changes the widget `id` in the layout and keeps it for every simulation and the next launch. What came late in a run
+ * is further back on screen than in the kept order, so each of the two is changed in its own. `words` says what the change
+ * was, for the foot message that takes it back and for those who do not see it.
  */
 export function changeLayout(id: string, to: (layout: Widget[]) => Widget[], words: (next: Widget[]) => string): void {
   const before = layout();
   if (!before) return;
   const next = to(before);
-  if (JSON.stringify(next) !== JSON.stringify(before)) change(next, id, words(next));
+  if (nameOfLayout(next, columns()) === nameOfLayout(before, columns())) return;
+  const kept = to(inOrderOf(ownLayout() ?? defaultLayout, before));
+  const page = unfilled();
+  const seen = page && { from: nameOfLayout(kept, columns()), gone: page.of(kept).gone, layout: next };
+  change({ kept, page, seen }, id, words(next));
 }
 
 /** Goes back to the default, which is the only arrangement that follows the number of columns. */
 export function resetLayout(): void {
-  if (current() !== "default") change("default", null, "Default widgets");
+  if (current() !== "default") change({ kept: "default", page: null, seen: null }, null, "Default widgets");
 }
 
 export function undo(): void {
-  const [last, now] = [past().at(-1), current()];
+  const [last, now] = [past().at(-1), stateNow()];
   if (!last || !now) return;
   batch(() => {
     past.set(past().slice(0, -1));
-    future.set([...future(), { ...last, kept: now }]);
-    show(last.kept);
+    future.set([...future(), { ...last, ...now }]);
+    show(last);
     lastWords.set(`Undone: ${last.words}`);
   });
 }
 
 export function redo(): void {
-  const [next, now] = [future().at(-1), current()];
+  const [next, now] = [future().at(-1), stateNow()];
   if (!next || !now) return;
   batch(() => {
     future.set(future().slice(0, -1));
-    past.set([...past(), { ...next, kept: now }]);
-    show(next.kept);
+    past.set([...past(), { ...next, ...now }]);
+    show(next);
     lastWords.set(`Redone: ${next.words}`);
   });
 }

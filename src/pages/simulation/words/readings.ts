@@ -8,7 +8,7 @@ import { drewText } from "./drew";
 import { tonesOf } from "./moods";
 import { behind, ifInDoubt, isMissing, type Missing, type Reading, sinceFirstOnWidget } from "./reading";
 import { isMoodNoise, mayBeChance, chanceNote } from "../../../viz/noise";
-import { asOf, reasonFor, sampleModel } from "./run";
+import { asOf, asOfInShort, reasonFor, sampleModel } from "./run";
 import { noSegments, readSegments } from "./segments";
 import type { Topic } from "./subject";
 
@@ -44,7 +44,7 @@ function read(topic: Topic, simulation: Simulation, results: Results): Reading |
       const first = baselineMean === null ? "unknown" : signed(baselineMean);
       if (isMoodNoise(results.sentiment)) {
         const note = `First\u00a0answers:\u00a0${first}. Change ${mayBeChance}`;
-        return behind({ ...reading, note, shortNote: `Change ${mayBeChance}`, tooltip: scale, spokenNote: `${first} in the first answers. The change ${mayBeChance}` }, responses);
+        return behind({ ...reading, note, shortNote: chanceNote, tooltip: scale, spokenNote: `${first} in the first answers. The change ${mayBeChance}` }, responses);
       }
       return behind({ ...reading, note: `\u22121 to +1. First\u00a0answers:\u00a0${first}`, shortNote: `First\u00a0answers:\u00a0${first}`, spokenNote: `${scale.toLowerCase()}, ${first} in the first answers` }, responses);
     }
@@ -151,7 +151,11 @@ export function readingOf(topic: Topic, simulation: Simulation, results: Results
     if (!decision) return { missing: noOutcomes };
     return readDecision(decision, simulation.status === "running");
   }
-  return (results && read(topic, simulation, results)) ?? { missing: reasonFor(topic.kind, simulation, results) };
+  const reading = results && read(topic, simulation, results);
+  if (!reading) return { missing: reasonFor(topic.kind, simulation, results) };
+  // Many of them say up to where the numbers go.
+  const point = asOf(simulation, results);
+  return !isMissing(reading) && point !== null && reading.note === point ? { ...reading, shortNote: asOfInShort(simulation, results) } : reading;
 }
 
 /** Whether a run that goes on has nothing on a subject so far. */

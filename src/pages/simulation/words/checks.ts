@@ -36,7 +36,7 @@ export function readChecks({ sample, status }: Simulation, results: Results): Re
   const fact =
     complete && noise && noise.count > 0
       ? `${ofTotal(noise)} changed when asked twice`
-      : `${answered} of ${planned} gave some clear answer${running ? " so far" : ""}`;
+      : `${answered} of ${planned} answered something${running ? " so far" : ""}`;
   const about = { note: limitOfMethod, shortNote: limitInShort };
   // Without a warning its count would be the largest thing here, and read as a promise.
   if (warnings.length === 0) {
@@ -47,7 +47,7 @@ export function readChecks({ sample, status }: Simulation, results: Results): Re
     figure: whole(warnings.length),
     unit: warnings.length === 1 ? "warning" : "warnings",
     meaning: unusable ? notToUse : fact,
-    ...(unusable ? { note: fact } : about),
+    ...(unusable ? { note: fact, shortNote: `${answered} of ${planned} answered` } : about),
     tooltip: running ? checksToCome : fact,
   };
 }
@@ -65,12 +65,37 @@ export const nobodyClear = ({ support, decisions }: Results): boolean =>
   everyone(support.responses) > 0 && support.responses.clear === 0 && decisions.every((decision) => (pollOf(decision)?.clear ?? 0) === 0);
 
 /** Whether a warning is about a question that has answers, and not one that is clear. */
-export const isSilent = ({ support, decisions }: Results, { kind, outcomeId }: Warning): boolean => {
+const isSilent = ({ support, decisions }: Results, { kind, outcomeId }: Warning): boolean => {
   if (kind !== "missingAnswers") return false;
   const decision = decisions.find((one) => one.outcomeId === outcomeId);
   return (outcomeId === null ? support.responses : decision && pollOf(decision))?.clear === 0;
 };
 export const silentQuestions = (results: Results): Warning[] => results.reliability.warnings.filter((warning) => isSilent(results, warning));
+
+/** Where the questions are that a line only counts. */
+const listedInChecks = "Checks lists them.";
+
+/** How many questions `warnings` are about, and whether the statement is with them, which no other place calls a question. */
+function subjectsOf(warnings: readonly Warning[]): { questions: number; statement: boolean } {
+  const questions = warnings.filter(({ outcomeId }) => outcomeId !== null).length;
+  return { questions, statement: questions < warnings.length };
+}
+
+/** The questions nobody was clear on, when there are several. */
+export function silentText(silent: readonly Warning[]): string {
+  const { questions, statement } = subjectsOf(silent);
+  const which = `${statement ? "on the statement or " : ""}to ${counted(questions, "question", "questions")}`;
+  return `Nobody gave a clear answer ${which}, so they have no results. ${listedInChecks}`;
+}
+
+/** The questions with missing answers that have no line of their own. `more` where others have one. */
+export function restText(rest: readonly Warning[], more: boolean): string {
+  const { questions, statement } = subjectsOf(rest);
+  if (questions === 0) return `The statement has missing answers. ${listedInChecks}`;
+  const which = counted(questions, `${more ? "more " : ""}question`, `${more ? "more " : ""}questions`);
+  const verb = questions === 1 && !statement ? "has" : "have";
+  return `${statement ? "The statement and " : ""}${which} ${verb} missing answers. ${listedInChecks}`;
+}
 
 /**
  * How many clear answers are behind each question that somebody is missing from, the one that misses most first. Counts
@@ -126,7 +151,7 @@ export function checksOf(results: Results): Check[] {
   const { answered, planned, failedCallRate, failedPollRate, repeatedPosts, unclearAnswers, copiedExamples, keptStances, baselineSpread } =
     reliability;
   const checks: Check[] = [
-    { name: "Some clear answer", value: `${answered} of ${planned}`, why: "People who were clear on at least one question. The numbers leave out the rest." },
+    { name: "Answered something", short: "Answered", value: `${answered} of ${planned}`, why: "People who were clear on at least one question. The numbers leave out the rest." },
     ...clearAnswers(results),
   ];
   if (failedPollRate !== null) {

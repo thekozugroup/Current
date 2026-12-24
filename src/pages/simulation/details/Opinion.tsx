@@ -11,7 +11,7 @@ import { ifInDoubt } from "../words/reading";
 import { Detail } from "./Detail";
 
 /** The news of a run, each under the round it reached people in. */
-export function EventList(props: { points: OpinionPoint[] }) {
+function EventList(props: { points: OpinionPoint[] }) {
   const events = () =>
     props.points.flatMap((point) => point.events.map((text, index) => ({ key: `${point.round}-${index}`, point, text })));
   return (

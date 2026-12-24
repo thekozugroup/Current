@@ -1,13 +1,13 @@
 import { computed, Text, View } from "nsh";
 import type { Decision, Responses } from "../../../../api/types";
-import { captionText, counted, Cut, exact, grown, safeWidth, shareAndCount, textWidth } from "../../../../ui";
+import { captionSize, captionText, counted, Cut, exact, safeWidth, shareAndCount, textSize, textWidth } from "../../../../ui";
 import { known, scaleRange } from "../../../../viz/format";
 import { binName } from "../../../../viz/Histogram";
 import { hasLeftOut, ifLeftOut, type LeftOutForm, LeftOutLine, leftOutWidth } from "../../../../viz/LeftOut";
 import { DotOnLine } from "../../../../viz/marks";
 import { planHeight, planLists, planRows, type RowPlan } from "../../../../viz/share-rows";
 import { answersOf, isFirstOnly, meanOf, noOutcomes, ofKind, readDecision, type Scale, sinceFirstMean } from "../../words/decisions";
-import { isMissing, sinceFirstAnswers } from "../../words/reading";
+import { isMissing } from "../../words/reading";
 import { captionLine, type FaceProps, FigureFace, Foot, FOOT_GAP, Nothing, ShareList, SplitFace, textLine, textOf } from "../parts";
 
 const asItems = (decision: Decision) =>
@@ -55,7 +55,7 @@ const promptOf = (decision: Decision): string => `${isFirstOnly(decision) ? "Fir
 function promptLines(decision: Decision, running: boolean, width: number): number {
   const reading = readDecision(decision, running);
   const beside = !isMissing(reading) && hasLeftOut(reading.responses) ? leftOutWidth(reading.responses, besideForm(reading.responses)) + PROMPT_SPACE : 0;
-  return safeWidth(promptOf(decision), grown(12)) > width - beside ? 2 : 1;
+  return safeWidth(promptOf(decision), captionSize()) > width - beside ? 2 : 1;
 }
 
 /** One outcome of the large widget: its question and what people answered. */
@@ -106,10 +106,9 @@ const TRACK_GAP = 10;
 const meanText = (decision: Scale): string => `${exact(meanOf(decision) ?? 0)} ${scaleRange(decision)} on average`;
 /** How far a mean moved: in fewer words where they do not fit beside it, and on a line of its own where those do not either, so that neither is cut. */
 function changeBeside(decision: Scale, width: number): { text: string; stacked: boolean } {
-  const whole = sinceFirstMean(decision);
-  const fits = (text: string) => textWidth(meanText(decision), grown(13)) + TRACK_GAP * 2 + textWidth(text, grown(12)) <= width;
-  const beside = [whole, whole.replace(sinceFirstAnswers, "since first answers")].find(fits);
-  return beside === undefined ? { text: whole, stacked: true } : { text: beside, stacked: false };
+  const fits = (text: string) => textWidth(meanText(decision), textSize()) + TRACK_GAP * 2 + textWidth(text, captionSize()) <= width;
+  const beside = [sinceFirstMean(decision), sinceFirstMean(decision, "tight")].find(fits);
+  return beside === undefined ? { text: sinceFirstMean(decision), stacked: true } : { text: beside, stacked: false };
 }
 
 /** The mean of a scale and how far it moved, with where it lies between the ends in what they leave. */
@@ -117,7 +116,7 @@ function ScaleLine(props: { decision: Scale; width: number }) {
   const stacked = () => changeBeside(props.decision, props.width).stacked;
   const change = () => changeBeside(props.decision, props.width).text;
   const hasTrack = () =>
-    safeWidth(meanText(props.decision), grown(13)) + TRACK_GAP * 2 + TRACK + (stacked() ? 0 : TRACK_GAP + safeWidth(change(), grown(12))) <= props.width;
+    safeWidth(meanText(props.decision), textSize()) + TRACK_GAP * 2 + TRACK + (stacked() ? 0 : TRACK_GAP + safeWidth(change(), captionSize())) <= props.width;
   const at = (mean: number) => (mean - props.decision.min) / Math.max(1e-9, props.decision.max - props.decision.min);
   return (
     <If when={known(meanOf(props.decision))}>
@@ -220,7 +219,7 @@ function OneOutcome(props: FaceProps & { decision: Decision }) {
   const before = () => [plan().rest > 0 ? `and ${plan().rest} more` : "", isFirstOnly(props.decision) ? "First answers" : ""].filter(Boolean).join(" · ");
   const form = () => {
     const { responses } = reading();
-    return hasLeftOut(responses) && safeWidth(before(), grown(12)) + PROMPT_SPACE + leftOutWidth(responses, "parts") <= props.room.width ? "parts" : "count";
+    return hasLeftOut(responses) && safeWidth(before(), captionSize()) + PROMPT_SPACE + leftOutWidth(responses, "parts") <= props.room.width ? "parts" : "count";
   };
   return (
     <If

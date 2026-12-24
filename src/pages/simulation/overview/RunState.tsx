@@ -1,12 +1,12 @@
 import { Text, View } from "nsh";
 import { CircleAlert } from "nsh-icon-lucide";
-import type { ErrorReason, Results, Simulation, Warning } from "../../../api/types";
-import { askFor } from "../../../state/arrival";
+import type { ErrorReason, Results, Simulation } from "../../../api/types";
+import { fromHere } from "../../../endpoints/testing";
 import { openSetup } from "../../../state/router";
 import { editEndpoint, providers } from "../../../state/providers";
-import { Button, captionText, counted, Icon, Notice, readingWidth, RemoteText, slideTransition } from "../../../ui";
+import { Button, captionText, Icon, Notice, readingWidth, RemoteText, slideTransition } from "../../../ui";
 import { phaseText } from "../../../viz/format";
-import { isSilent, nobodyClear, silentQuestions, unusableBecause } from "../words/checks";
+import { nobodyClear, restText, silentQuestions, silentText, unusableBecause } from "../words/checks";
 import { stoppedText, timeLeft } from "../words/run";
 
 /** How far a run is, over the numbers it has so far. */
@@ -60,30 +60,6 @@ function Unsaved(props: { reason: string }) {
 }
 
 const SHOWN_DOUBTS = 3;
-/** Where the questions are that a line only counts. */
-const listedInChecks = "Checks lists them.";
-
-/** How many questions `warnings` are about, and whether the statement is with them, which no other place calls a question. */
-function subjectsOf(warnings: readonly Warning[]): { questions: number; statement: boolean } {
-  const questions = warnings.filter(({ outcomeId }) => outcomeId !== null).length;
-  return { questions, statement: questions < warnings.length };
-}
-
-/** The questions nobody was clear on, when there are several. */
-function silentText(silent: readonly Warning[]): string {
-  const { questions, statement } = subjectsOf(silent);
-  const which = `${statement ? "on the statement or " : ""}to ${counted(questions, "question", "questions")}`;
-  return `Nobody gave a clear answer ${which}, so they have no results. ${listedInChecks}`;
-}
-
-/** The questions with missing answers that have no line of their own. `more` where others have one. */
-function restText(rest: readonly Warning[], more: boolean): string {
-  const { questions, statement } = subjectsOf(rest);
-  if (questions === 0) return `The statement has missing answers. ${listedInChecks}`;
-  const which = counted(questions, `${more ? "more " : ""}question`, `${more ? "more " : ""}questions`);
-  const verb = questions === 1 && !statement ? "has" : "have";
-  return `${statement ? "The statement and " : ""}${which} ${verb} missing answers. ${listedInChecks}`;
-}
 
 /**
  * What to know before the numbers below, in the core's words: that they should not be used at all, and the questions
@@ -94,7 +70,7 @@ export function Doubts(props: { results: Results | null }) {
   const all = () => (props.results?.reliability.warnings ?? []).filter(({ kind }) => kind === "missingAnswers");
   /** The questions without any clear answer, which are one line when there are several. */
   const silent = () => (props.results && unusable().length === 0 ? silentQuestions(props.results) : []);
-  const doubts = () => (silent().length > 1 ? all().filter((warning) => !isSilent(props.results!, warning)) : all());
+  const doubts = () => (silent().length > 1 ? all().filter((warning) => !silent().includes(warning)) : all());
   /** Where nothing is to be used, one line about the questions is enough. */
   const listed = () => (unusable().length > 0 ? [] : doubts().slice(0, SHOWN_DOUBTS));
   const rest = () => doubts().slice(listed().length);
@@ -130,6 +106,10 @@ export function Doubts(props: { results: Results | null }) {
   );
 }
 
+/** What went wrong, and what to do about it with the button “Edit endpoint…” under it. */
+const besideButton = (failure: Parameters<typeof fromHere>[0]): string =>
+  fromHere(failure, { key: "Choose Edit endpoint… to check the key", timeout: "Choose Edit endpoint… to raise the timeout, or pick a faster model" });
+
 /** The failures that a change to the endpoint can put right. */
 const ENDPOINT_CAUSES: readonly ErrorReason[] = ["key_rejected", "timeout", "endpoint_setup"];
 
@@ -144,7 +124,11 @@ export function Ended(props: { simulation: Simulation; results: Results | null }
       : undefined;
   };
   const reason = () => {
-    if (failed()) return props.simulation.error ?? "The run ended before it was complete.";
+    if (failed()) {
+      const { error, errorReason } = props.simulation;
+      const message = error ?? "The run ended before it was complete.";
+      return endpoint() ? besideButton({ message, reason: errorReason }) : message;
+    }
     return props.results ? "The numbers below are partial." : "It had no answers yet.";
   };
   return (
@@ -166,10 +150,7 @@ export function Ended(props: { simulation: Simulation; results: Results | null }
           </If>
           <Button
             label="Edit setup"
-            onPress={() => {
-              askFor("page", props.simulation.id);
-              openSetup(props.simulation.id);
-            }}
+            onPress={() => openSetup(props.simulation.id)}
           />
         </View>
       </View>

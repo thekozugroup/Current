@@ -1,10 +1,10 @@
 import { Text, View, type JSX } from "nsh";
 import type { Results, Simulation } from "../../../api/types";
-import { captionText, Cut, grown, safeWidth, textWidth } from "../../../ui";
+import { captionSize, captionText, Cut, grown, safeWidth, textSize, textWidth } from "../../../ui";
 import type { Position } from "../../../viz/format";
 import { hasLeftOut, type LeftOutForm, LeftOutLine, leftOutWidth } from "../../../viz/LeftOut";
 import { Bar, BandMark } from "../../../viz/marks";
-import { REST_GAP, ROW_GAP, ROW_SPACE, type RowForm, type RowPlan } from "../../../viz/share-rows";
+import { figureWidth, REST_GAP, ROW_GAP, ROW_SPACE, type RowForm, type RowPlan } from "../../../viz/share-rows";
 import type { RunStore } from "../run-store";
 import { isMissing, type Reading } from "../words/reading";
 import { readingOf } from "../words/readings";
@@ -43,7 +43,16 @@ export const figureText = "text-(length:--text-figure) font-semibold leading-(--
 export const widgetCorner = "rounded-(--radius-widget)";
 
 /** How many lines a text takes at most, as lines break between words. */
-export const linesOf = (text: string, width: number): number => Math.ceil(safeWidth(text, grown(13)) / (width * 0.92));
+export function linesOf(text: string, width: number): number {
+  let lines = 1;
+  let line = "";
+  for (const word of text.split(" ")) {
+    const longer = `${line} ${word}`;
+    if (line === "" || safeWidth(longer, textSize()) <= width) line = longer;
+    else [lines, line] = [lines + 1, word];
+  }
+  return lines;
+}
 
 /** The least space between a list and what is said under it, more than between its rows, so that it is no row itself. */
 export const FOOT_GAP = 10;
@@ -81,7 +90,7 @@ export function FigureFace(props: Omit<FaceProps, "results" | "run"> & { results
     const now = reading();
     if (isMissing(now)) return null;
     // Figures have one size, so a count without room beside its figure goes under it.
-    const wide = now.countUnit && now.unit && textWidth(now.figure, grown(FIGURE_SIZE)) + textWidth(now.unit, grown(13)) + 4 > width();
+    const wide = now.countUnit && now.unit && textWidth(now.figure, grown(FIGURE_SIZE)) + textWidth(now.unit, textSize()) + 4 > width();
     return wide ? { ...now, unit: undefined, note: [now.note, now.unit].filter(Boolean).join(", ") } : now;
   };
   const missing = () => {
@@ -111,7 +120,7 @@ function Words(props: { reading: Reading; width: number; form: LeftOutForm }) {
   const lines = () => {
     const { meaning, note, responses } = props.reading;
     const free = WORD_LINES - (hasLeftOut(responses) ? 1 : 0);
-    const long = safeWidth(meaning, grown(13)) > props.width;
+    const long = safeWidth(meaning, textSize()) > props.width;
     const first = meaning === "" ? 0 : Math.min(long ? 2 : 1, free - (note === "" ? 0 : 1));
     return { meaning: first, note: note === "" ? 0 : free - first };
   };
@@ -119,7 +128,7 @@ function Words(props: { reading: Reading; width: number; form: LeftOutForm }) {
     const { note: whole, shortNote } = props.reading;
     // Two lines break between words, so they hold less than twice as much.
     const room = lines().note > 1 ? props.width * 1.8 : props.width;
-    return shortNote && safeWidth(whole, grown(12)) > room ? shortNote : whole;
+    return shortNote && figureWidth(whole, captionSize()) > room ? shortNote : whole;
   };
   /** The reasons need more room than the count, and half a reason says nothing. */
   const form = (): LeftOutForm => {

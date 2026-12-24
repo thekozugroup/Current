@@ -2,6 +2,7 @@
 import type { SegmentResult } from "../../../api/types";
 import { isEmpty, ofTotal } from "../../../viz/format";
 import { inPoints, percent } from "../../../ui/numbers";
+import { chanceNote } from "../../../viz/noise";
 import type { Reading } from "./reading";
 
 /** Why there is nothing about segments: the setup had none. */
@@ -56,6 +57,7 @@ export function readSegments(segments: readonly SegmentResult[], now: string | n
       unit: "segments",
       meaning: "No clear difference",
       note: now ?? (doubted ? "Some views are missing" : "Gaps may be chance"),
+      shortNote: doubted ? "Views are missing" : chanceNote,
       tooltip: `${doubted ? someMissing : gapsMayBeChance} Most support: ${most.name}, ${supportOf(most)}. Least: ${least.name}, ${supportOf(least)}.`,
     };
   }

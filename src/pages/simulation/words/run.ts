@@ -65,8 +65,16 @@ export function asOf(simulation: Simulation, results: Results | null): string | 
   return partly ? stoppedText(simulation, results) : `After round ${last.round} of ${rounds}`;
 }
 
+/** The same in at most three words. The page says over its numbers how the run stands. */
+export function asOfInShort({ status, config }: Simulation, results: Results | null): string | undefined {
+  const last = results?.opinion.at(-1);
+  if (status === "completed" || !last) return undefined;
+  if (last.stage === "final") return "Final poll";
+  return last.stage === "round" ? `Round ${last.round} of ${config.rounds}` : "First answers only";
+}
+
 /** When there is something that only a whole run has. */
-export const whenFinished = "When the run finishes";
+const whenFinished = "When the run finishes";
 
 const firstShown: Record<Subject, string> = {
   support: "After the first answers",

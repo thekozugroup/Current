@@ -1,6 +1,6 @@
 /** What a person can read and do without knowing how it was made, with pictures of the places that say it. */
 import { expect, test, type App } from "nsh/test";
-import { type Widget } from "../../src/pages/simulation/dashboard/layout";
+import { readLayout, type Widget } from "../../src/pages/simulation/dashboard/layout";
 import { textWidth } from "../../src/ui/cut";
 import { popupsGone } from "../open-fake";
 import type { FakeRun } from "./fake-results";
@@ -26,7 +26,7 @@ test("the checks count what was found, grade nothing, and say that nobody real w
     await app.waitFor("id:open-trust >> text:/changed when asked twice$/");
     await app.waitFor(`id:open-trust >> text:${size === "large" ? "Simulated people, not a forecast" : "Not a forecast"}`);
     await app.press("role:treeitem[Halfway]");
-    await app.waitFor("id:open-trust >> text:28 of 28 gave some clear answer so far");
+    await app.waitFor("id:open-trust >> text:28 of 28 answered something so far");
     await app.press("id:open-trust");
     await app.waitFor("id:widget-detail >> text:/The rest is checked when the run finishes\\.$/");
     await app.press("role:button[Done]");
@@ -208,7 +208,7 @@ test("the share of a leading voice is the same on the widget and in its detail, 
   await app.waitFor("id:widget-detail >> role:header[Leading voices]");
   await app.waitFor("id:widget-detail >> text:Share of responses, weighted. It measures attention, not persuasion.");
   await app.press("id:widget-detail >> role:button[How this is measured]");
-  await app.waitFor("id:widget-detail >> text:/^A reply counts 2, an agreement 1 and a disagreement a half/");
+  await app.waitFor("id:widget-detail >> text:/^A reply counts 2, an agreement 1 and a disagreement 0\.5\./");
   expect(app.accessibility("id:widget-detail >> text:/^\\d+%$/ >> nth=0")!.name).toBe(share);
   // The core names up to eight.
   expect(app.count("id:widget-detail >> role:button[/^Show .* in the simulation$/]")).toBe(8);
@@ -307,6 +307,13 @@ test("an arrangement of one's own stays where it is too, and is kept as it was m
   const before = places();
   await app.waitFor("id:widget-themes", { timeout: 60_000 });
   expect(places()).toEqual(before);
+  // What is kept of a change is the change alone, and not where the themes are for now.
+  await app.press("id:more-tone");
+  await app.press("role:menuitemcheckbox[Small]");
+  await app.waitFor("text:Tone is now small");
+  expect(places().slice(0, 3)).toEqual(before.slice(0, 3));
+  const kept = own.map((widget) => (widget.kind === "tone" ? { ...widget, size: "small" } : widget));
+  expect(readLayout(JSON.parse(app.storage()["dashboard.layout"]))).toEqual(kept);
   // The next time the page opens, the themes are where they were put.
   await app.press("role:treeitem[Harbour district]");
   await openRun(app, run.name);
@@ -434,6 +441,16 @@ test("a long question takes a second line, and first answers are called that bef
   await app.waitFor("id:outputs >> text:/^first answers · \\d+ of 28 · /");
 }, 400_000);
 
+test("the filter of the posts shows its first choice whole with larger text", async () => {
+  const app = await openResults({ runs: [full] }, { fontScale: 1.3 });
+  await openRun(app, full.name, "Simulation");
+  const choice = "id:theme-filter >> text:/./";
+  await app.waitFor(choice);
+  const name = app.accessibility(choice)!.name!;
+  // Room for a font that is wider than the estimate.
+  expect(app.layout(choice)!.width >= textWidth(name, 13 * 1.3) * 1.15).toBe(true);
+}, 60_000);
+
 test("a change says what it is compared with, and in which unit", async () => {
   const large = await openResults({ runs: [full] }, only("decisions", "large"));
   await openRun(large, full.name);
@@ -442,9 +459,9 @@ test("a change says what it is compared with, and in which unit", async () => {
   const missing: FakeRun = { ...full, unclear: { views: 1 } };
   const support = await openResults({ runs: [missing] }, only("support", "small"));
   await openRun(support, missing.name);
-  const short = "id:open-support >> text:/^(Up|Down) \\d+, may be chance$/";
+  const short = "id:open-support >> text:May be chance";
   await support.waitFor(short);
-  const words = support.texts().find((text) => /may be chance$/.test(text))!;
+  const words = support.texts().find((text) => /^May be chance$/.test(text))!;
   // The card's edges take 34 points.
   expect(textWidth(words, 12) * 1.04 <= support.layout("id:open-support")!.width - 34).toBe(true);
 }, 400_000);

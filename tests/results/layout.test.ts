@@ -5,8 +5,8 @@ import {
   addWidget, arrangedAfter, columnsFor, defaultFor, defaultLayout, GAP, missingWidgets, moveWidget, outcomeSettings, place, readLayout, removeWidget,
   resizeWidget, sizesOf, spanOf, type Unfilled, type Widget, widgetId, type WidgetKind, widgetKinds, type WidgetSize, writeLayout,
 } from "../../src/pages/simulation/dashboard/layout";
-import { followDashboard, keepArranged, layout, setColumns } from "../../src/pages/simulation/dashboard/layout-store";
-import { isStoredLayout } from "../../src/state/preferences";
+import { changeLayout, followDashboard, keepArranged, layout, redo, setColumns, setEditing, undo } from "../../src/pages/simulation/dashboard/layout-store";
+import { dashboardLayout, isStoredLayout } from "../../src/state/preferences";
 
 const ids = (layout: readonly Widget[]) => layout.map(widgetId);
 const mixes: WidgetSize[][] = [
@@ -155,6 +155,69 @@ test("reading the default leaves no trace, and what was drawn is what later widg
   expect(read().slice(-3)).toEqual(["voices", "themes", "posts"]);
   leave();
   expect(read()).toEqual(ids(defaultFor(5)));
+});
+
+describe("a change while a run goes on", () => {
+  const small = (...kinds: WidgetKind[]) => kinds.map((kind): Widget => ({ kind, size: "small", outcome: null }));
+  const stored = () => ids(readLayout(dashboardLayout.get()) ?? []);
+  const shown = () => ids(layout()!);
+  /** A dashboard on which the voices, and then the themes, came after the rest. */
+  function late(own: Widget[] | null): () => void {
+    dashboardLayout.set(own && writeLayout(own));
+    setColumns(5);
+    const gone = signal<Unfilled["gone"]>(["themes", "voices"]);
+    const leave = followDashboard((widgets) => ({ drawn: {}, gone: gone().filter((id) => ids(widgets).includes(id)) }), () => {});
+    keepArranged();
+    for (const left of [["themes"], []]) {
+      gone.set(left);
+      keepArranged();
+    }
+    setEditing(true);
+    return () => {
+      leave();
+      setEditing(false);
+      dashboardLayout.set(null);
+    };
+  }
+  const own = small("themes", "support", "voices", "tone");
+  const changes: { name: string; id: string; to: (now: Widget[]) => Widget[]; kept: string[]; seen: string[] }[] = [
+    { name: "resizing", id: "tone", to: (now) => resizeWidget(now, "tone", "medium"), kept: ["themes", "support", "voices", "tone"], seen: ["support", "tone", "voices", "themes"] },
+    { name: "removing", id: "support", to: (now) => removeWidget(now, "support"), kept: ["themes", "voices", "tone"], seen: ["tone", "voices", "themes"] },
+    { name: "adding", id: "activity", to: (now) => addWidget(now, small("activity")[0]), kept: ["themes", "support", "voices", "tone", "activity"], seen: ["support", "tone", "voices", "themes", "activity"] },
+    { name: "moving", id: "tone", to: (now) => moveWidget(now, "tone", "support", "before"), kept: ["themes", "tone", "support", "voices"], seen: ["tone", "support", "voices", "themes"] },
+  ];
+  for (const { name, id, to, kept, seen } of changes) {
+    test(`${name} a widget keeps the others in the order they were kept in, and on screen where they are`, () => {
+      const leave = late(own);
+      const before = ["support", "tone", "voices", "themes"];
+      expect(shown()).toEqual(before);
+      changeLayout(id, to, () => name);
+      expect([stored(), shown()]).toEqual([kept, seen]);
+      undo();
+      expect([stored(), shown()]).toEqual([ids(own), before]);
+      redo();
+      expect([stored(), shown()]).toEqual([kept, seen]);
+      leave();
+    });
+  }
+  test("of the default keeps its order too", () => {
+    const leave = late(null);
+    const before = shown();
+    expect(before.slice(-2)).toEqual(["voices", "themes"]);
+    changeLayout("run", (now) => removeWidget(now, "run"), () => "removing");
+    const others = (all: string[]) => all.filter((id) => id !== "run");
+    expect([stored(), shown()]).toEqual([others(ids(defaultLayout)), others(before)]);
+    leave();
+  });
+  test("is taken back on another dashboard as it was kept, not as the first one showed it", () => {
+    const leave = late(own);
+    changeLayout("tone", (now) => resizeWidget(now, "tone", "medium"), () => "resizing");
+    const leaveNext = followDashboard(() => ({ drawn: {}, gone: [] }), () => {});
+    undo();
+    expect(shown()).toEqual(ids(own));
+    leaveNext();
+    leave();
+  });
 });
 
 describe("changing the layout", () => {

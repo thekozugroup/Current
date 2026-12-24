@@ -1,9 +1,10 @@
 /** What a person must not misread: results that should not be used, people a run did not get to, changes that may be chance, and what was left out. */
 import { expect, test, type App } from "nsh/test";
-import { type Widget, type WidgetSize } from "../../src/pages/simulation/dashboard/layout";
+import { sizesOf, type Widget, type WidgetSize } from "../../src/pages/simulation/dashboard/layout";
+import { textWidth } from "../../src/ui";
 import { shootStill } from "../shoot";
 import type { FakeRun } from "./fake-results";
-import { openResults, openRun, storedLayout } from "./open-results";
+import { openResults, openRun, storedLayout, TOOLTIP_WAIT } from "./open-results";
 
 /** Stopped while it asked its only poll, with an eighth of the people still to come. */
 const stopped: FakeRun = { name: "Stopped while asking", people: 24, rounds: 0, status: "cancelled", phase: "baseline", reached: 0, notReached: 3, unclear: { views: 2, noReply: 1 } };
@@ -91,7 +92,7 @@ test("a change that may be chance says so, and its detail says why wherever it i
   const app = await openResults({ runs: [calm, moved] }, shown(widgets));
   await openRun(app, calm.name);
   await app.waitFor("id:open-support >> text:/^(Up|Down) \\d+ points?, may be chance$/");
-  await app.waitFor("id:open-sentiment >> text:/may be chance$/");
+  await app.waitFor("id:open-sentiment >> text:/may be chance$/i");
   await app.waitFor("id:open-segments >> text:/may be chance$/");
   await app.waitFor("id:open-changed >> text:/^May be chance/");
   await openDetail(app, "support");
@@ -152,6 +153,43 @@ test("a run that is over but not saved shows why, and offers no Stop", async () 
   await app.waitFor("role:button[Stop…]");
   await app.waitFor("role:progressbar[Progress of the run]");
 }, 60_000);
+
+/** What a widget says to be careful with, why it has no more, and who is missing. */
+const caveats = /chance|clear change|missing|left out|unclear|no reply|not asked|forecast|^Stopped|^After |^First answers$/i;
+test("no caveat, reason or count of who is missing is cut on a widget, whatever its size", async () => {
+  const split: FakeRun = { name: "Thirteen clear answers", people: 24, unclear: { views: 2, noReply: 1, outcome: 11 } };
+  const early: FakeRun = { ...split, name: "Stopped early", status: "cancelled", reached: 4 };
+  const kinds = ["support", "sentiment", "changed", "agreement", "tone", "segments", "trust", "opinion"] as const;
+  const layouts: Record<WidgetSize, Widget[]> = {
+    small: [...kinds.map((kind) => widget(kind, "small")), widget("decisions", "small", 0), widget("decisions", "small", 1)],
+    medium: [...kinds.map((kind) => widget(kind, "medium")), widget("decisions", "medium", 0), widget("decisions", "medium", 1)],
+    large: [widget("decisions", "large"), widget("segments", "large"), widget("trust", "large"), widget("opinion", "large"), widget("sentiment", "large")],
+  };
+  const cut: string[] = [];
+  for (const [size, widgets] of Object.entries(layouts)) {
+    const app = await openResults({ runs: [calm, gaps, split, early], size: { width: 1180, height: 1700 } }, shown(widgets.filter((one) => sizesOf(one).includes(one.size))));
+    for (const { name } of [calm, gaps, split, early]) {
+      await app.press(`role:treeitem[/^${name}/]`);
+      await app.waitFor(`role:header[${name}]`);
+      await app.waitFor("id:open-trust");
+      const cautions = "id:widget-grid >> text:/./";
+      const texts = Array.from({ length: app.count(cautions) }, (_, nth) => `${cautions} >> nth=${nth}`);
+      for (const text of texts) {
+        const words = app.accessibility(text)?.name ?? "";
+        if (!caveats.test(words)) continue;
+        const said = app.texts().filter((one) => one === words).length;
+        await app.hover(text);
+        await app.clock!.runFor(TOOLTIP_WAIT);
+        // Only a text that was cut has a tooltip that says it again.
+        const { width, height } = app.layout(text)!;
+        // A short last line can pass for one that was cut, but not on lines with this much room.
+        const roomy = height > 20 && textWidth(words, 12) * 1.1 < width * Math.round(height / 16) * 0.85;
+        if (!roomy && app.texts().filter((one) => one === words).length > said) cut.push(`${name}, ${size}: ${words}`);
+      }
+    }
+  }
+  expect(cut).toEqual([]);
+}, 400_000);
 
 for (const colorScheme of ["light", "dark"] as const) {
   test(`pictures of what must not be misread, ${colorScheme}`, async () => {

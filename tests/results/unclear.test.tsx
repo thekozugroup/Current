@@ -4,7 +4,7 @@ import { type Widget, type WidgetSize } from "../../src/pages/simulation/dashboa
 import { textWidth } from "../../src/ui";
 import type { FakeRun } from "./fake-results";
 import { shootStill } from "../shoot";
-import { atPoint, openResults, openRun, pastTheirWidget, storedLayout } from "./open-results";
+import { atPoint, openResults, openRun, pastTheirWidget, storedLayout, TOOLTIP_WAIT } from "./open-results";
 
 /** Everyone who said something clear chose the first option. Eleven others are in no share: ten unclear, one without a reply. */
 const split: FakeRun = { name: "Thirteen clear answers", people: 24, unclear: { views: 2, noReply: 1, outcome: 11 } };
@@ -180,12 +180,27 @@ test("a run where nobody was clear says so in one line, and Checks lists the que
   await app.waitFor("id:doubts >> text:Nobody gave a clear answer on the statement or to 2 questions, so they have no results. Checks lists them.");
   expect(app.count("id:doubts >> text:/./")).toBe(1);
   expect(app.count("text:No result")).toBe(0);
-  await app.waitFor("id:open-trust >> text:28 of 28 gave some clear answer");
+  await app.waitFor("id:open-trust >> text:28 of 28 answered something");
   await app.press("role:treeitem[Harbour district]");
   await openRun(app, noViews.name);
   await app.waitFor("id:doubts >> text:Nobody gave a clear answer on whether they support the statement, so there is no result for it.");
   expect(app.count("text:/^Nobody gave a clear answer to any question/")).toBe(0);
 }, 120_000);
+
+test("Checks says how many of its lines it leaves out, at every size that has a list", async () => {
+  const onlyOpen: FakeRun = { name: "Only the open question", silent: true };
+  const going: FakeRun = { name: "Halfway", status: "running", reached: 3, unclear: { views: 2 } };
+  for (const size of ["medium", "large"] as const) {
+    const app = await openOn([onlyOpen, going], size);
+    for (const { name } of [onlyOpen, going]) {
+      await app.press(`role:treeitem[/^${name}/]`);
+      await app.waitFor(`role:header[${name}]`);
+      const rest = "id:open-trust >> text:/^and \\d+ more/";
+      await app.waitFor(rest);
+      expect(pastTheirWidget(app, ["trust"])).toEqual([]);
+    }
+  }
+}, 60_000);
 
 test("Checks tells which question nobody was clear on, whole on the widget too", async () => {
   const onlyOpen: FakeRun = { name: "Only the open question", silent: true };
@@ -194,7 +209,11 @@ test("Checks tells which question nobody was clear on, whole on the widget too",
     await openRun(app, onlyOpen.name);
     const line = `id:open-trust >> text:/What would you do on the first Saturday\\?/`;
     await app.waitFor(line);
-    // More than one line of 16 points, of which the last is not cut.
+    // A name that was cut has a tooltip, which would say it a second time.
+    await app.hover(line);
+    await app.clock!.runFor(TOOLTIP_WAIT);
+    expect(app.count(line)).toBe(1);
+    // More than one line of 16 points.
     const { width, height } = app.layout(line)!;
     expect(height >= 32).toBe(true);
     const text = app.texts().find((one) => one.includes("What would you do on the first Saturday?"))!;

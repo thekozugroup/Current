@@ -55,7 +55,7 @@ import {
   type Answers,
   rangeOf,
 } from "./engine-rules";
-import { SMALL_SEGMENT } from "../../src/viz/limits";
+import { RESPONSE_WEIGHTS, SMALL_SEGMENT } from "../../src/viz/limits";
 import { caveat } from "./engine-sentences";
 
 /** One time at which everyone was asked, or a round. The answers are in the order of the people. */
@@ -135,7 +135,7 @@ interface Received {
   agrees: number;
   disagrees: number;
 }
-const scoreOf = ({ replies, agrees, disagrees }: Received): number => replies * 2 + agrees + disagrees / 2;
+const scoreOf = ({ replies, agrees, disagrees }: Received): number => replies * RESPONSE_WEIGHTS.reply + agrees * RESPONSE_WEIGHTS.agree + disagrees * RESPONSE_WEIGHTS.disagree;
 
 /** What each post drew from others than its author. A post that drew nothing is not in it. */
 function receivedBy(posts: readonly RecordedPost[], reactions: readonly RecordedReaction[]): Map<string, Received> {

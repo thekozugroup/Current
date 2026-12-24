@@ -1,8 +1,8 @@
 import { signal, Text, View, type JSX, type ViewRef } from "nsh";
 import type { Results, Simulation } from "../../../api/types";
 import { exportSimulation } from "../../../state/simulation-actions";
-import { Dialog, Disclosure, readingWidth, signed, WebLink } from "../../../ui";
-import { STANCE_LIMIT, responseWeights } from "../../../viz/limits";
+import { decimal, Dialog, Disclosure, readingWidth, signed, WebLink } from "../../../ui";
+import { RESPONSE_WEIGHTS, STANCE_LIMIT } from "../../../viz/limits";
 import { METRICS_GUIDE } from "../../settings/links";
 import { Activity } from "../details/Activity";
 import { Agreement, AgreementWords } from "../details/Agreement";
@@ -24,6 +24,9 @@ import type { RunStore } from "../run-store";
 import { asOf, reasonFor } from "../words/run";
 import { kindName, type Widget, type WidgetKind } from "./layout";
 import { revealSoon } from "./reveal";
+
+const { reply, agree, disagree } = RESPONSE_WEIGHTS;
+const responseWeights = `A reply counts ${reply}, an agreement ${agree} and a disagreement ${decimal(disagree, 1)}.`;
 
 /** How a number is measured, where its detail does not say so already. `docs/metrics.md` has all of it. */
 const measures: Partial<Record<WidgetKind, string>> = {

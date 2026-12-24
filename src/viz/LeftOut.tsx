@@ -1,9 +1,10 @@
 import { context, View } from "nsh";
 import { TriangleAlert } from "nsh-icon-lucide";
 import type { Responses } from "../api/types";
-import { captionText, Cut, grown, Icon, safeWidth, whole } from "../ui";
+import { captionSize, captionText, Cut, grown, Icon, whole } from "../ui";
 import { leftOut, leftOutOf, leftOutText } from "./format";
 import { BandMark } from "./marks";
+import { figureWidth } from "./share-rows";
 
 /** Whether each number has its own mark of caution. They are `plain` on a page that has said not to use any. */
 export const CautionMarks = context<"marked" | "plain">("marked");
@@ -11,14 +12,18 @@ export const CautionMarks = context<"marked" | "plain">("marked");
 /** What the mark of caution says to those who do not see it. */
 export const beCareful = "Be careful";
 
-/** A line with the mark that says to be careful with a number. */
-export function Caution(props: { children: string; lines?: number }) {
+/** The size of that mark, and the space after it. */
+const MARK = 13;
+const MARK_GAP = 6;
+
+/** A line with the mark that says to be careful with a number. `atEnd` puts both against the right edge. */
+export function Caution(props: { children: string; lines?: number; atEnd?: boolean }) {
   return (
-    <View testID="caution" class="flex-row items-start gap-1.5">
+    <View testID="caution" class={`flex-row items-start ${props.atEnd ? "justify-end" : ""}`} style={{ gap: MARK_GAP }}>
       <View class="pt-px">
-        <Icon icon={TriangleAlert} size={13} class="text-warning" label={beCareful} />
+        <Icon icon={TriangleAlert} size={MARK} class="text-warning" label={beCareful} />
       </View>
-      <Cut class={`${captionText} min-w-0 flex-1 tabular-nums text-foreground`} lines={props.lines}>{props.children}</Cut>
+      <Cut class={`${captionText} min-w-0 ${props.atEnd ? "shrink" : "flex-1"} tabular-nums text-foreground`} lines={props.lines}>{props.children}</Cut>
     </View>
   );
 }
@@ -37,7 +42,7 @@ function lineText(responses: Responses, form: LeftOutForm): string {
 }
 
 /** How wide the line gets at most, with the mark of a caution. */
-export const leftOutWidth = (responses: Responses, form: LeftOutForm): number => (responses.inDoubt ? 21 : 0) + Math.ceil(safeWidth(lineText(responses, form), grown(12)));
+export const leftOutWidth = (responses: Responses, form: LeftOutForm): number => (responses.inDoubt ? grown(MARK) + MARK_GAP : 0) + Math.ceil(figureWidth(lineText(responses, form), captionSize()));
 
 /**
  * The people who are missing from a number, on one line under it: "4 left out" where there is little room, "3 unclear,
@@ -58,7 +63,7 @@ export function LeftOutLine(props: { responses: Responses | null | undefined; fo
             </View>
           }
         >
-          <Caution>{lineText(responses(), props.form)}</Caution>
+          <Caution atEnd={props.atEnd}>{lineText(responses(), props.form)}</Caution>
         </If>
       )}
     </If>

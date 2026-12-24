@@ -6,7 +6,7 @@ import { KEY_REFUSED } from "../fake-core";
 import { popupsGone } from "../open-fake";
 import type { FakeRun } from "./fake-results";
 import { atPoint, openResults, openRun } from "./open-results";
-import { pressAndSee, shootStill } from "../shoot";
+import { pressAndSee, shootStill, still } from "../shoot";
 
 const full: FakeRun = { name: "Close the street all week" };
 
@@ -14,7 +14,9 @@ for (const colorScheme of ["light", "dark"] as const) {
   test(`a run that its endpoint refused has the steps that solve it, and they lead back to it, ${colorScheme}`, async () => {
     const app = await openResults({ runs: [{ name: "Refused", status: "failed", reached: 2, refused: true }], endpoints: 1 }, { colorScheme });
     await openRun(app, "Refused");
-    await app.waitFor(`text:${KEY_REFUSED}`);
+    // The words lead to the button under them, not to another place.
+    await app.waitFor("text:/^The endpoint rejected the API key \\(\\d+\\)\\. Choose Edit endpoint… to check the key\\.$/");
+    expect(app.count("text:/in Settings/")).toBe(0);
     await shootStill(app, `results-refused-${colorScheme}`);
     await app.press("role:button[Edit endpoint…]");
     await app.waitFor("id:endpoint-key");
@@ -38,10 +40,19 @@ test("a failure that the endpoint's settings cannot solve does not lead to them,
   expect(app.shows("role:button[Edit endpoint…]")).toBe(false);
   await app.press("role:button[Edit setup]");
   await app.waitFor("id:setup-question");
+  await still(app);
   // The button is gone, so the setup has the focus, and the next stop is its first field, the space.
   await pressAndSee(app, "tab");
   await app.keyboard.press("enter");
   await app.waitFor("role:option[Harbour district]");
+}, 60_000);
+
+test("a run that waited too long for its endpoint leads to the button that raises the timeout", async () => {
+  const app = await openResults({ runs: [{ name: "Too slow", status: "failed", reached: 2, tooSlow: true }], endpoints: 1 });
+  await openRun(app, "Too slow");
+  await app.waitFor("text:The endpoint did not reply within 120 seconds. Choose Edit endpoint… to raise the timeout, or pick a faster model.");
+  await app.press("role:button[Edit endpoint…]");
+  await app.waitFor("id:endpoint-key");
 }, 60_000);
 
 test("a failure that the endpoint's address can put right leads to it", async () => {
@@ -60,6 +71,18 @@ test("nobody is sent to an endpoint that is no longer there", async () => {
   await app.press("role:treeitem[Refused]");
   await app.waitFor(`text:${KEY_REFUSED}`);
   expect(app.shows("role:button[Edit endpoint…]")).toBe(false);
+}, 60_000);
+
+test("the outcomes that the graph has no room for lead to the Overview, which has the focus then", async () => {
+  const app = await openResults({ runs: [{ name: "Everything", outcomes: 8 }] });
+  await openRun(app, "Everything", "Simulation");
+  await app.press("role:button[Show 3 more outcomes on the Overview]");
+  await app.waitFor("id:widget-grid");
+  await still(app);
+  // The stop before the page is the last one of its title bar, its menu.
+  await pressAndSee(app, "shift+tab");
+  await app.keyboard.press("enter");
+  await app.waitFor("role:menuitem[Edit Widgets]");
 }, 60_000);
 
 test("a run says how long it has left once the first answers are in", async () => {

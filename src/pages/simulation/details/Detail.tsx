@@ -36,8 +36,8 @@ export function Entry(props: { title: string; detail?: string; first: boolean; a
     <View class={`gap-x-10 gap-y-3 py-5 @[760px]:flex-row ${props.first ? "pt-1" : "border-t border-border"}`}>
       <View class="gap-1 @[760px]:w-[300px]">
         <Text class="text-sm font-semibold text-foreground">{props.title}</Text>
-        <If when={!!props.detail}>
-          <Text class="text-sm leading-5 text-muted-foreground">{props.detail!}</Text>
+        <If when={props.detail}>
+          {(detail) => <Text class="text-sm leading-5 text-muted-foreground">{detail()}</Text>}
         </If>
         {props.aside}
       </View>

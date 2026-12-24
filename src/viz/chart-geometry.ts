@@ -65,8 +65,9 @@ export function axisLabels(
           .filter((_, at) => at >= start && (at - start) % step === 0)
           .map(({ round, index }, at) => inside(index, at === 0 ? `Round ${round}` : String(round)));
         const last = points.at(-1)?.stage === "round" ? undefined : named.at(-1);
+        const highest = numbers.at(-1);
         // The last number gives way to the name of the end.
-        if (last && numbers.length > 1 && !apart(numbers.at(-1)!, last)) numbers.pop();
+        if (last && highest && numbers.length > 1 && !apart(highest, last)) numbers.pop();
         const labels = [...named, ...numbers].sort((a, b) => a.index - b.index);
         if (labels.every((label, at) => at === 0 || apart(labels[at - 1], label))) return labels;
       }
@@ -108,7 +109,8 @@ export function stretches(has: readonly boolean[]): number[][] {
   const found: number[][] = [];
   has.forEach((one, index) => {
     if (!one) return;
-    if (index > 0 && has[index - 1]) found.at(-1)!.push(index);
+    const last = found.at(-1);
+    if (last && has[index - 1]) last.push(index);
     else found.push([index]);
   });
   return found;

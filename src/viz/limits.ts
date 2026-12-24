@@ -19,4 +19,4 @@ export const agreementSteps = [
 ] as const;
 
 /** What an answer to a post counts, in the scores that rank voices and posts. */
-export const responseWeights = "A reply counts 2, an agreement 1 and a disagreement a half.";
+export const RESPONSE_WEIGHTS = { reply: 2, agree: 1, disagree: 0.5 } as const;

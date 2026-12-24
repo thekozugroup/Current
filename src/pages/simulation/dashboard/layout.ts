@@ -136,9 +136,15 @@ export function defaultFor(columns: number, { drawn, gone }: Unfilled = { drawn:
   return best;
 }
 
+export const sameUnfilled = (one: Unfilled | null, other: Unfilled | null): boolean => JSON.stringify(one) === JSON.stringify(other);
+
+/** What names an arrangement: the one somebody made, or the default for so many columns. */
+export const nameOfLayout = (own: readonly Widget[] | null, columns: number): string =>
+  own ? own.map((one) => `${widgetId(one)}/${one.size}`).join() : `${columns} columns`;
+
 /** An arrangement that is on screen, with what it followed. */
 export interface Arranged {
-  /** What it was made from: the arrangement somebody made, or the default for so many columns. */
+  /** The name of the one it was made from. */
   from: string;
   gone: readonly string[];
   layout: Widget[];
@@ -150,7 +156,7 @@ export interface Arranged {
  * a change to it, or for the default in another number of columns, everything has another place, so it starts over.
  */
 export function arrangedAfter(before: Arranged | null, own: Widget[] | null, columns: number, unfilled: Unfilled): Arranged {
-  const from = own ? JSON.stringify(own) : `${columns} columns`;
+  const from = nameOfLayout(own, columns);
   const { gone } = unfilled;
   if (before?.from === from && JSON.stringify(before.gone) === JSON.stringify(gone)) return before;
   const layout = own ?? defaultFor(columns, unfilled);
@@ -236,6 +242,10 @@ export function moveWidget(layout: readonly Widget[], id: string, target: string
   rest.splice(indexOf(rest, target) + (side === "after" ? 1 : 0), 0, moved);
   return rest;
 }
+
+/** The widgets of `layout` in the order they have in `like`, which has the same ones. */
+export const inOrderOf = (like: readonly Widget[], layout: readonly Widget[]): Widget[] =>
+  [...layout].sort((one, other) => indexOf(like, widgetId(one)) - indexOf(like, widgetId(other)));
 
 /** The outcome settings Decisions can have for a simulation with `outcomes` outcomes, all of them together first. */
 export const outcomeSettings = (outcomes: number): (number | null)[] => [

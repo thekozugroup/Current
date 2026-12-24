@@ -5,7 +5,7 @@ import { dayText, duration } from "../../../viz/format";
 import { endpointOf, sampleOrigin } from "../words/run";
 
 /** Who was asked, how long, by which model and when. */
-export function metaLine(simulation: Simulation): string {
+function metaLine(simulation: Simulation): string {
   const { config, model, sample, status, startedAt, finishedAt } = simulation;
   const parts = [counted(config.population.size, "simulated person", "simulated people"), counted(config.rounds, "round", "rounds")];
   if (sample) return [...parts, sampleOrigin].join(" · ");

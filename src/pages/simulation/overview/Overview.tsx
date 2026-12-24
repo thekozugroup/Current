@@ -23,9 +23,9 @@ export function Overview(props: { run: RunStore }) {
   const news = signal("");
   let before: SimulationStatus | undefined;
   effect(() => {
-    const status = simulation()?.status;
-    if (before === "running" && status !== undefined && status !== "running") {
-      const over = untracked(simulation)!;
+    const over = simulation();
+    const status = over?.status;
+    if (before === "running" && over && status !== "running") {
       const words = status === "completed" ? "The run is finished" : status === "failed" ? `This run failed. ${over.error ?? ""}` : stoppedText(over, untracked(results));
       queueMicrotask(() => news.set(words));
     }

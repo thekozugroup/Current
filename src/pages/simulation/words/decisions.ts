@@ -2,7 +2,7 @@
 import type { Decision, Responses, Share } from "../../../api/types";
 import { intervalText, nobodyAnswered, ofTotal, scaleRange } from "../../../viz/format";
 import { exact, percent, signed } from "../../../ui/numbers";
-import { hasMoved, isMeanNoise, mayBeChance } from "../../../viz/noise";
+import { chanceNote, hasMoved, isMeanNoise, mayBeChance } from "../../../viz/noise";
 import { behind, type Missing, type Reading, sinceFirstAnswers } from "./reading";
 
 /** Why there is nothing about outcomes: the setup had none. */
@@ -43,16 +43,17 @@ export const meanOf = (decision: Scale): number | null => decision.mean ?? decis
 
 /**
  * How far a scale's mean is from that of the first answers: "+1.1 since the first answers". Where that may be
- * chance, a detail adds it, and a widget, which has no room for both, says that instead. Empty where there is nothing to
- * compare.
+ * chance, a detail adds it, and a widget, which has no room for both, says that instead: `tight` in the fewest words.
+ * Empty where there is nothing to compare.
  */
-export function sinceFirstMean(scale: Scale, form: "short" | "full" = "short"): string {
+export function sinceFirstMean(scale: Scale, form: "tight" | "short" | "full" = "short"): string {
   const { change, decimals } = scale;
+  const since = form === "tight" ? "since first answers" : sinceFirstAnswers;
   if (change === null) return "";
-  if (!hasMoved(scale)) return `No change ${sinceFirstAnswers}`;
+  if (!hasMoved(scale)) return `No change ${since}`;
   const moved = signed(change, decimals);
-  if (!isMeanNoise(scale)) return `${moved} ${sinceFirstAnswers}`;
-  return form === "short" ? `${moved}, ${mayBeChance}` : `${moved} ${sinceFirstAnswers}, ${mayBeChance}`;
+  if (!isMeanNoise(scale)) return `${moved} ${since}`;
+  return form === "full" ? `${moved} ${since}, ${mayBeChance}` : `${moved}, ${mayBeChance}`;
 }
 
 /** Who the most common answer shares its place with: ", tied with Take the bus", ", tied with 2 others". */
@@ -86,7 +87,7 @@ function figureOf(decision: Decision, running: boolean): Reading | Missing {
       unit: scaleRange(decision),
       meaning: firstOnly ? "Mean of the first answers" : `Mean of ${decision.answered} answers`,
       note: sinceFirstMean(decision),
-      shortNote: decision.baselineMean === null || decision.change === null || isMeanNoise(decision) ? undefined : `First answers: ${exact(decision.baselineMean)}`,
+      shortNote: isMeanNoise(decision) ? chanceNote : decision.baselineMean === null || decision.change === null ? undefined : `First answers: ${exact(decision.baselineMean)}`,
       tooltip: decision.prompt,
     };
   }
