@@ -91,7 +91,8 @@ export function FigureFace(props: Omit<FaceProps, "results" | "run"> & { results
     if (isMissing(now)) return null;
     // Figures have one size, so a count without room beside its figure goes under it.
     const wide = now.countUnit && now.unit && textWidth(now.figure, grown(FIGURE_SIZE)) + textWidth(now.unit, textSize()) + 4 > width();
-    return wide ? { ...now, unit: undefined, note: [now.note, now.unit].filter(Boolean).join(", ") } : now;
+    if (!wide) return now;
+    return { ...now, unit: undefined, note: [now.note, now.unit].filter(Boolean).join(", "), shortNote: now.firstOnly ? `First: ${now.unit}` : now.shortNote };
   };
   const missing = () => {
     const now = reading();

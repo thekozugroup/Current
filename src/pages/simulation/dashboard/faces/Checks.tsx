@@ -1,5 +1,5 @@
 import { Text, View } from "nsh";
-import { captionText, Cut, safeWidth, textSize } from "../../../../ui";
+import { captionSize, captionText, Cut, safeWidth, textSize } from "../../../../ui";
 import { type Check, checksOf } from "../../words/checks";
 import { captionLine, type FaceProps, figureHead, FigureFace, Foot, FOOT_GAP, linesOf, SplitFace, textLine } from "../parts";
 
@@ -15,6 +15,9 @@ interface Line extends Check {
   /** Whether the value of a name too long to stand beside it has a line of its own, so that the name has all of the width. */
   under: boolean;
 }
+/** All of an explanation where one line holds it, or its first sentence, which says enough by itself. The detail has all of it. */
+const whyIn = (width: number, why: string): string =>
+  safeWidth(why, captionSize()) <= width || !why.includes(". ") ? why : why.slice(0, why.indexOf(". ") + 1);
 const heightOf = ({ lines, under }: Line): number => (lines + (under ? 1 : 0)) * textLine();
 
 /** The checks that fit in `height`, one of them at least, each with the lines of its name. */
@@ -95,7 +98,7 @@ export function ChecksFace(props: FaceProps) {
               {(check) => (
                 <View>
                   <CheckLine check={check()} />
-                  <Cut class={`${captionText} text-muted-foreground`}>{check().why}</Cut>
+                  <Cut class={`${captionText} text-muted-foreground`}>{whyIn(props.room.width, check().why)}</Cut>
                 </View>
               )}
             </Each>

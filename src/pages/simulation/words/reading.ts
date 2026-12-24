@@ -2,7 +2,7 @@
 import type { OpinionPoint, Responses } from "../../../api/types";
 import { inList, leftOut, leftOutSentence, leftOutText, pointName } from "../../../viz/format";
 import { counted, decimal, inPoints, signed } from "../../../ui/numbers";
-import { chanceNote, isShareNoise, mayBeChance, whyChance } from "../../../viz/noise";
+import { chanceNote, isShareNoise, mayBeChance, noClearChange, whyChance } from "../../../viz/noise";
 
 /** Who is not in a widget's figure. `inDoubt` tells whether they could change what it says. */
 interface Behind {
@@ -83,7 +83,7 @@ export function sinceFirstOnWidget(change: number, beyondNoise: boolean | null):
   const points = inPoints(change);
   if (points === 0) return { note: `No change ${sinceFirstAnswers}`, shortNote: "No change" };
   if (isShareNoise(change, beyondNoise)) {
-    return { note: `${moved(points)}, ${mayBeChance}`, shortNote: chanceNote };
+    return { note: `${moved(points)}, ${mayBeChance}`, shortNote: noClearChange };
   }
   return { note: `${moved(points)} ${sinceFirstAnswers}`, shortNote: moved(points) };
 }

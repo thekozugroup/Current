@@ -7,7 +7,7 @@ import { noOutcomes, readDecision } from "./decisions";
 import { drewText } from "./drew";
 import { tonesOf } from "./moods";
 import { behind, ifInDoubt, isMissing, type Missing, type Reading, sinceFirstOnWidget } from "./reading";
-import { isMoodNoise, mayBeChance, chanceNote } from "../../../viz/noise";
+import { chanceNote, isMoodNoise, mayBeChance, noClearChange } from "../../../viz/noise";
 import { asOf, asOfInShort, reasonFor, sampleModel } from "./run";
 import { noSegments, readSegments } from "./segments";
 import type { Topic } from "./subject";
@@ -44,7 +44,7 @@ function read(topic: Topic, simulation: Simulation, results: Results): Reading |
       const first = baselineMean === null ? "unknown" : signed(baselineMean);
       if (isMoodNoise(results.sentiment)) {
         const note = `First\u00a0answers:\u00a0${first}. Change ${mayBeChance}`;
-        return behind({ ...reading, note, shortNote: chanceNote, tooltip: scale, spokenNote: `${first} in the first answers. The change ${mayBeChance}` }, responses);
+        return behind({ ...reading, note, shortNote: noClearChange, tooltip: scale, spokenNote: `${first} in the first answers. The change ${mayBeChance}` }, responses);
       }
       return behind({ ...reading, note: `\u22121 to +1. First\u00a0answers:\u00a0${first}`, shortNote: `First\u00a0answers:\u00a0${first}`, spokenNote: `${scale.toLowerCase()}, ${first} in the first answers` }, responses);
     }

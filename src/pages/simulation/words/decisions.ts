@@ -2,7 +2,7 @@
 import type { Decision, Responses, Share } from "../../../api/types";
 import { intervalText, nobodyAnswered, ofTotal, scaleRange } from "../../../viz/format";
 import { exact, percent, signed } from "../../../ui/numbers";
-import { chanceNote, hasMoved, isMeanNoise, mayBeChance } from "../../../viz/noise";
+import { hasMoved, isMeanNoise, mayBeChance, noClearChange } from "../../../viz/noise";
 import { behind, type Missing, type Reading, sinceFirstAnswers } from "./reading";
 
 /** Why there is nothing about outcomes: the setup had none. */
@@ -87,7 +87,7 @@ function figureOf(decision: Decision, running: boolean): Reading | Missing {
       unit: scaleRange(decision),
       meaning: firstOnly ? "Mean of the first answers" : `Mean of ${decision.answered} answers`,
       note: sinceFirstMean(decision),
-      shortNote: isMeanNoise(decision) ? chanceNote : decision.baselineMean === null || decision.change === null ? undefined : `First answers: ${exact(decision.baselineMean)}`,
+      shortNote: isMeanNoise(decision) ? noClearChange : decision.baselineMean === null || decision.change === null ? undefined : `First answers: ${exact(decision.baselineMean)}`,
       tooltip: decision.prompt,
     };
   }

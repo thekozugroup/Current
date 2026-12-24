@@ -8,6 +8,8 @@ import { signed, inPoints } from "../ui/numbers";
 /** Said of such a change, in a sentence and on its own. "Noise" is the measure's name, and no word for a reader. */
 export const mayBeChance = "may be chance";
 export const chanceNote = "May be chance";
+/** The same of a change that is not on screen, where "May be chance" would seem to speak of the result. */
+export const noClearChange = "No clear change";
 /** Why, for a detail. */
 export const whyChance = "People answer a little differently each time they are asked.";
 

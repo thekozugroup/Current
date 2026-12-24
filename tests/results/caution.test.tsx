@@ -1,7 +1,7 @@
 /** What a person must not misread: results that should not be used, people a run did not get to, changes that may be chance, and what was left out. */
 import { expect, test, type App } from "nsh/test";
 import { sizesOf, type Widget, type WidgetSize } from "../../src/pages/simulation/dashboard/layout";
-import { textWidth } from "../../src/ui";
+import { safeWidth, textWidth } from "../../src/ui";
 import { shootStill } from "../shoot";
 import type { FakeRun } from "./fake-results";
 import { openResults, openRun, storedLayout, TOOLTIP_WAIT } from "./open-results";
@@ -92,7 +92,7 @@ test("a change that may be chance says so, and its detail says why wherever it i
   const app = await openResults({ runs: [calm, moved] }, shown(widgets));
   await openRun(app, calm.name);
   await app.waitFor("id:open-support >> text:/^(Up|Down) \\d+ points?, may be chance$/");
-  await app.waitFor("id:open-sentiment >> text:/may be chance$/i");
+  await app.waitFor("id:open-sentiment >> text:/(may be chance|^No clear change)$/");
   await app.waitFor("id:open-segments >> text:/may be chance$/");
   await app.waitFor("id:open-changed >> text:/^May be chance/");
   await openDetail(app, "support");
@@ -154,8 +154,8 @@ test("a run that is over but not saved shows why, and offers no Stop", async () 
   await app.waitFor("role:progressbar[Progress of the run]");
 }, 60_000);
 
-/** What a widget says to be careful with, why it has no more, and who is missing. */
-const caveats = /chance|clear change|missing|left out|unclear|no reply|not asked|forecast|^Stopped|^After |^First answers$/i;
+/** What a widget says to be careful with, why it has no more, and who is missing. Not a question, which may take more than its lines. */
+const caveats = /chance|clear change|missing|left out|unclear|no reply|not asked|forecast|^Stopped|^After |^First answers(, |$)|^First: |^People who/i;
 test("no caveat, reason or count of who is missing is cut on a widget, whatever its size", async () => {
   const split: FakeRun = { name: "Thirteen clear answers", people: 24, unclear: { views: 2, noReply: 1, outcome: 11 } };
   const early: FakeRun = { ...split, name: "Stopped early", status: "cancelled", reached: 4 };
@@ -175,6 +175,9 @@ test("no caveat, reason or count of who is missing is cut on a widget, whatever 
       await app.waitFor("id:open-trust");
       const cautions = "id:widget-grid >> text:/./";
       const texts = Array.from({ length: app.count(cautions) }, (_, nth) => `${cautions} >> nth=${nth}`);
+      await app.hover("text:Spaces");
+      await app.clock!.runFor(TOOLTIP_WAIT);
+      const quiet = app.texts().length;
       let looked = 0;
       for (const text of texts) {
         const words = app.accessibility(text)?.name ?? "";
@@ -183,11 +186,15 @@ test("no caveat, reason or count of who is missing is cut on a widget, whatever 
         const said = app.texts().filter((one) => one === words).length;
         await app.hover(text);
         await app.clock!.runFor(TOOLTIP_WAIT);
-        // Only a text that was cut has a tooltip that says it again.
         const { width, height } = app.layout(text)!;
-        // A short last line can pass for one that was cut, but not on lines with this much room.
-        const roomy = height > 20 && textWidth(words, 12) * 1.1 < width * Math.round(height / 16) * 0.85;
-        if (!roomy && app.texts().filter((one) => one === words).length > said) cut.push(`${name}, ${size}: ${words}`);
+        const lines = Math.round(height / 16);
+        // A text that was cut has a tooltip that says it again. A short last line can pass for one, but not on lines with much room.
+        const roomy = lines > 1 && textWidth(words, 12) * 1.1 < width * lines * 0.85;
+        const again = !roomy && app.texts().filter((one) => one === words).length > said;
+        // In a widget with a tooltip of its own that one is shown instead. There a text has to fit in the widest font.
+        const other = app.texts().length > quiet && app.texts().at(-1) !== words;
+        const wide = safeWidth(words, height > 15 * lines ? 13 : 12) > width * lines * (lines > 1 ? 0.95 : 1);
+        if (again || (other && wide)) cut.push(`${name}, ${size}: ${words}`);
       }
       if (looked === 0) unread.push(`${name}, ${size}`);
     }

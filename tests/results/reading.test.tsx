@@ -441,15 +441,16 @@ test("a long question takes a second line, and first answers are called that bef
   await app.waitFor("id:outputs >> text:/^first answers · \\d+ of 28 · /");
 }, 400_000);
 
-test("the filter of the posts shows its first choice whole with larger text", async () => {
-  const app = await openResults({ runs: [full] }, { fontScale: 1.3 });
-  await openRun(app, full.name, "Simulation");
-  const choice = "id:theme-filter >> text:/./";
-  await app.waitFor(choice);
-  const name = app.accessibility(choice)!.name!;
-  // Room for a font that is wider than the estimate.
-  expect(app.layout(choice)!.width >= textWidth(name, 13 * 1.3) * 1.15).toBe(true);
-}, 60_000);
+for (const [fontScale, name] of [[1, "All themes"], [1.3, "All"]] as const) {
+  test(`the filter of the posts shows its first choice whole at a text size of ${fontScale}`, async () => {
+    const app = await openResults({ runs: [full] }, { fontScale });
+    await openRun(app, full.name, "Simulation");
+    const choice = `id:theme-filter >> text:${name}`;
+    await app.waitFor(choice);
+    // Room for a font that is wider than the estimate.
+    expect(app.layout(choice)!.width >= textWidth(name, 13 * fontScale) * 1.15).toBe(true);
+  }, 60_000);
+}
 
 test("a change says what it is compared with, and in which unit", async () => {
   const large = await openResults({ runs: [full] }, only("decisions", "large"));
@@ -459,9 +460,9 @@ test("a change says what it is compared with, and in which unit", async () => {
   const missing: FakeRun = { ...full, unclear: { views: 1 } };
   const support = await openResults({ runs: [missing] }, only("support", "small"));
   await openRun(support, missing.name);
-  const short = "id:open-support >> text:May be chance";
+  const short = "id:open-support >> text:No clear change";
   await support.waitFor(short);
-  const words = support.texts().find((text) => /^May be chance$/.test(text))!;
+  const words = support.texts().find((text) => /^No clear change$/.test(text))!;
   // The card's edges take 34 points.
   expect(textWidth(words, 12) * 1.04 <= support.layout("id:open-support")!.width - 34).toBe(true);
 }, 400_000);

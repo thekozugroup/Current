@@ -82,7 +82,7 @@ test("the posts of a theme open from the Overview and can be left", async () => 
   const ofTheme = postsShown(app);
   // The theme they are about has the focus, so Return opens the list of themes.
   await app.keyboard.press("enter");
-  await choose(app, "role:option[All]");
+  await choose(app, "role:option[All themes]");
   // All the posts of the run again, which are more than any theme has.
   await app.waitUntil(() => postsShown(app) > ofTheme);
 }, 120_000);
