@@ -110,6 +110,22 @@ test("the comparison starts with the two newest runs, the newest as what the cha
   expect(pairOf("a", [runs[2]])).toBe(null);
 });
 
+test("a run whose result must not be used is a side only when there is no other", () => {
+  const run = (id: string, day: number, unusable?: boolean | null, original?: string) =>
+    ({ id, finishedAt: `2026-01-0${day}`, headline: { unusable }, copiedFrom: original ? { id: original, name: original } : null }) as SimulationSummary;
+  const [a, b, bad] = [run("a", 1, false), run("b", 2, false), run("bad", 3, true)];
+  expect(latestPair([a, b, bad])).toEqual({ from: "a", to: "b" });
+  // Not known is not a reason to pass one over.
+  expect(latestPair([a, run("old", 4, null), run("older", 2), bad])).toEqual({ from: "older", to: "old" });
+  // Neither being its original nor its copy makes up for it.
+  expect(pairOf("copy", [a, bad, run("copy", 4, false, "bad")])).toEqual({ from: "a", to: "copy" });
+  expect(pairOf("a", [a, b, run("bad", 3, true, "a")])).toEqual({ from: "a", to: "b" });
+  // Asked for from itself, it is a side all the same, beside one that can be used.
+  expect(pairOf("bad", [a, bad, run("worse", 4, true)])).toEqual({ from: "a", to: "bad" });
+  expect(latestPair([a, bad])).toEqual({ from: "a", to: "bad" });
+  expect(latestPair([bad, run("worse", 4, true)])).toEqual({ from: "bad", to: "worse" });
+});
+
 test("a copy is compared with its original first, whichever of them finished last", () => {
   const run = (id: string, finishedAt: string, original?: string) =>
     ({ id, finishedAt, copiedFrom: original ? { id: original, name: original } : null }) as SimulationSummary;

@@ -59,6 +59,42 @@ test("with a side that must not be used, there is a warning and no number", asyn
   await app.waitFor("role:tabpanel");
 }, 120_000);
 
+test("a row whose result must not be used says so in the words of its overview, and has no number", async () => {
+  const early: FakeRun = { name: "Stopped too early", people: 24, rounds: 0, status: "cancelled", phase: "baseline", reached: 0, notReached: 9 };
+  const stored: FakeRun = { ...unusable, name: "From before it was stored", uncounted: true };
+  const app = await openResults({ runs: [week, weekends, early, stored, unusable], size: { width: 1176, height: 776 } });
+  const words = "Do not use this result";
+  for (const { name } of [unusable, early]) {
+    const row = `role:button[Open ${name}]`;
+    await app.waitFor(`${row} >> id:caution >> text:${words}`);
+    // Who is missing says why, without a second mark.
+    expect(app.count(`${row} >> id:caution`)).toBe(1);
+    expect(app.count(`${row} >> text:/of 24 left out$/`)).toBe(1);
+    expect(app.count(`${row} >> text:/%|points|noise|partial/`)).toBe(0);
+    const said = app.accessibility(row)!.description!;
+    expect(said.startsWith(`${words}. `)).toBe(true);
+    expect(said).toContain("of 24 left out.");
+    expect(/%|points|Support|Sentiment|Top choice|partial/.test(said)).toBe(false);
+  }
+  await app.waitFor(`role:button[Open ${early.name}] >> text:Stopped`);
+  // Not known is no verdict: the numbers stand as they do elsewhere.
+  for (const { name } of [stored, week]) {
+    expect(app.count(`role:button[Open ${name}] >> text:${words}`)).toBe(0);
+    expect(app.count(`role:button[Open ${name}] >> text:/%/`) > 0).toBe(true);
+  }
+  await openRun(app, unusable.name);
+  await app.waitFor(`id:open-trust >> text:${words}`);
+}, 120_000);
+
+test("the comparison starts with two results that can be used, and the others can still be chosen", async () => {
+  const app = await openResults({ runs: [week, weekends, unusable] });
+  await app.waitFor("id:support-difference");
+  expect(app.count("id:comparison-unusable")).toBe(0);
+  await compare(app, week.name, unusable.name);
+  await app.waitFor("id:comparison-unusable");
+  expect(app.count("id:support-difference")).toBe(0);
+}, 120_000);
+
 test("the table and the comparison name who is missing, and the table says nothing of a run from before the counts", async () => {
   const everyone: FakeRun = { name: "Everyone clear", people: 24 };
   const app = await openResults({ runs: [everyone, split] });
@@ -129,6 +165,8 @@ for (const colorScheme of ["light", "dark"] as const) {
       { name: "Two free buses", people: 24, drift: 0.7 },
     ];
     const app = await openResults({ runs }, { colorScheme });
+    await app.waitFor("id:support-difference");
+    await compare(app, week.name, unusable.name);
     await app.waitFor("id:comparison-unusable");
     await shoot(app, `graph-space-unusable-${colorScheme}`);
     await compare(app, week.name, weekends.name);

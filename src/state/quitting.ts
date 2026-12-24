@@ -28,10 +28,15 @@ export function guardQuit(guard: QuitGuard): () => void {
 export const running = computed<SimulationSummary[]>(() => simulations().filter((one) => one.status === "running"));
 
 /** What the person is asked about the runs that end with the app, and how far that is. */
-interface Question {
+export interface Question {
   way: WayOut;
   /** Ids of the simulations it is about. */
   runs: readonly string[];
+  /**
+   * Those of them that are over while their end is not saved. After quitting they count as cut off: the next start
+   * lists them as failed, with their answers.
+   */
+  over: readonly string[];
   /** `late`: these runs were stopped and have not kept their end in time. */
   step: "asking" | "stopping" | "late";
 }
@@ -44,11 +49,13 @@ export const quitQuestion = (): Question | null => question();
 export async function answerQuit(how: "go" | "stay"): Promise<void> {
   const asked = untracked(question);
   if (asked === null || asked.step === "stopping") return;
-  const { way, runs, step } = asked;
+  const { way, runs, over, step } = asked;
   if (how === "go" && step === "asking") {
-    question.set({ way, runs, step: "stopping" });
-    const late = await request("app/runs/stop").then(({ stillRunning }) => stillRunning, () => runs);
-    if (late.length > 0) return void question.set({ way, runs: late, step: "late" });
+    question.set({ way, runs, over, step: "stopping" });
+    const left = await request("app/runs/stop").then(({ stillRunning }) => stillRunning, () => runs);
+    // What an end that is not saved costs was said before.
+    const late = left.filter((id) => !over.includes(id));
+    if (late.length > 0) return void question.set({ way, runs: late, over: [], step: "late" });
   }
   question.set(null);
   way[how]();
@@ -71,7 +78,8 @@ async function leave(finish: () => void, stay: () => void, asked: readonly QuitG
   // While the question is on screen, asking to quit again changes nothing.
   if (untracked(question) !== null) return;
   // A run belongs to the app, not to its window. Without the app there is nothing left to do it.
-  question.set({ way: { go: () => Application.quit(), stay }, runs, step: "asking" });
+  const over = untracked(running).filter(({ id, endUnsaved }) => endUnsaved && runs.includes(id)).map(({ id }) => id);
+  question.set({ way: { go: () => Application.quit(), stay }, runs, over, step: "asking" });
 }
 
 /** Asks before the window closes or the app quits while something would be lost. Belongs to the window's component. */

@@ -124,6 +124,10 @@ function Controls() {
               </View>
             )}
           </Each>
+          <View class="flex-row items-center gap-2">
+            <StatusDot status="running" endUnsaved />
+            <Text class="text-sm text-foreground">Not saved yet</Text>
+          </View>
         </Group>
         <Group title="Rounds">
           <RoundTicks size="page" progress={{ round: 4, totalRounds: 8 }} />

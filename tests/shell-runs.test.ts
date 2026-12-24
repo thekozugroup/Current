@@ -1,6 +1,6 @@
 /** What the shell does about runs: quitting while one goes on, and telling that one has ended. */
 import { describe, expect, test, type App } from "nsh/test";
-import { headless, onPlatform, openFake } from "./open-fake";
+import { choose, headless, onPlatform, openFake } from "./open-fake";
 import type { Setting } from "./FakeApp";
 import { shoot, shootStill } from "./shoot";
 
@@ -164,5 +164,106 @@ describe("a run that ends", () => {
     await app.setLifecycle("background");
     await app.clock.runFor(60_000);
     expect(told(app).map(({ title, body }) => [title, body])).toEqual([[GOING, "The run is finished."]]);
+  });
+});
+
+const REASON = "The run is over, but its end could not be saved yet. Current keeps trying. Reason: The disk is full.";
+/** One run is over and cannot be saved, also not while the app quits. */
+const UNSAVED: Setting = { instead: { running: { endUnsaved: true, error: REASON } }, runs: { stuck: [GOING] } };
+const FAILS = "text:If you quit now, it counts as failed. Its answers are kept.";
+/** The kit's mark, in place of the progress of a run. */
+const MARK = `label:Not saved yet: ${REASON}`;
+
+describe("a run that is over while its end is not saved", () => {
+  const over = "id:end-not-saved";
+
+  test("is not called running on the way out, and is asked about once", async () => {
+    if (onPlatform()) return;
+    const app = await library(UNSAVED);
+    if (!headless(app)) return;
+    await app.quitRequest();
+    await app.waitFor(`text:“${GOING}” is not saved yet`);
+    expect(app.shows(FAILS)).toBe(true);
+    await app.press("role:button[Stay]");
+    await app.waitFor("role:alertdialog", { state: "gone" });
+    await app.quitRequest();
+    await app.press("role:button[Quit anyway]");
+    await app.waitFor("role:alertdialog", { state: "gone" });
+  });
+
+  test("is told from a run that still goes on", async () => {
+    if (onPlatform()) return;
+    const app = await library({ ...UNSAVED, insteadOf: GOING });
+    if (!headless(app)) return;
+    await app.press(row("Contactless fares only"));
+    await app.keyboard.press("mod+r");
+    await app.press("role:button[Delete and run]");
+    await app.waitUntil(() => app.count("label:Stopped") === 0);
+    await app.quitRequest();
+    await app.waitFor(`text:“Contactless fares only” is still running, and “${GOING}” is not saved yet`);
+    expect(app.shows("text:Quitting stops what is running. The rest counts as failed, with its answers kept.")).toBe(true);
+    await app.press("role:button[Stop and quit]");
+    await app.waitFor("role:alertdialog", { state: "gone" });
+    expect(asked(app, "simulations/cancel")).toBe(1);
+  });
+
+  test("is not said to stop when it is deleted", async () => {
+    const app = await library(UNSAVED);
+    await app.press(row(GOING));
+    await app.press("id:page-menu");
+    await choose(app, "role:menuitem[Delete…]");
+    await app.waitFor("text:Its setup and results are deleted. This cannot be undone.");
+  });
+
+  test("has a mark instead of its progress, in the sidebar and in its space", async () => {
+    const app = await library(UNSAVED);
+    expect(app.count(MARK)).toBe(1);
+    expect(app.count("label:Round 4 of 8")).toBe(0);
+    await app.press(row("Pricing changes"));
+    await app.waitFor(`role:button[Open ${GOING}]`);
+    expect(app.count("role:image[Not saved yet]")).toBe(1);
+    // The cell has the short form, as the other rows do. The whole sentence is on the run's own page.
+    await app.waitFor(`role:button[Open ${GOING}] >> text:Not saved yet`);
+    expect(app.count(`role:button[Open ${GOING}] >> text:/could not be saved/`)).toBe(0);
+    expect(app.accessibility(`role:button[Open ${GOING}]`)!.description!.startsWith("Not saved yet. ")).toBe(true);
+    expect(app.count("role:progressbar")).toBe(0);
+  });
+
+  for (const colorScheme of ["light", "dark"] as const) {
+    test(`has pictures in ${colorScheme}`, async () => {
+      const app = await openFake("./FakeApp.tsx", { endpoints: 1, library: true, ...UNSAVED }, { colorScheme });
+      await app.press(row("Pricing changes"));
+      await app.waitFor(MARK);
+      await shootStill(app, `shell-unsaved-space-${colorScheme}`);
+      await app.press(row(GOING));
+      await app.press("id:page-menu");
+      await choose(app, "role:menuitem[Delete…]");
+      await app.waitFor("role:alertdialog");
+      await shootStill(app, `shell-unsaved-delete-${colorScheme}`);
+      await app.keyboard.press("escape");
+      await app.waitFor("role:alertdialog", { state: "gone" });
+      await app.window("main").pressClose();
+      await app.waitFor(FAILS);
+      await shootStill(app, `shell-unsaved-quitting-${colorScheme}`);
+    }, 90_000);
+  }
+
+  test("says so on its page as soon as it happens, and can no longer be stopped", async () => {
+    const app = await library({ instead: { running: { endUnsaved: true, error: REASON } }, insteadFrom: 1 });
+    await app.press(row(GOING));
+    await app.waitFor("role:button[Stop]");
+    expect(app.count(over)).toBe(0);
+    await app.waitFor(`${over} >> text:${REASON}`);
+    await app.waitFor("role:button[Stop]", { state: "gone" });
+  }, 60_000);
+
+  // The core always gives a reason. Without one it shows that the state is read, not guessed from the reason.
+  test("is told by its own field, not by the reason", async () => {
+    const app = await library({ instead: { running: { endUnsaved: true } } });
+    await app.press(row(GOING));
+    await app.waitFor(over);
+    expect(app.count("role:button[Stop]")).toBe(0);
+    await app.keyboard.press("mod+.");
+    expect(app.count("role:alertdialog")).toBe(0);
   });
 });

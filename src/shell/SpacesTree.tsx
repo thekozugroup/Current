@@ -3,14 +3,15 @@ import { Button as BaseButton, Input, Tree, type TreeItem, type TreeRef } from "
 import { ChevronRight, Ellipsis, Plus } from "nsh-icon-lucide";
 import { LIMITS } from "../api/limits";
 import type { SimulationSummary, Space } from "../api/types";
-import { renameSimulation, renameSpace, simulations, simulationsIn, spaces } from "../state/library";
+import { renameSimulation, renameSpace, spaces } from "../state/library";
 import { unseenNote } from "../state/finished-runs";
 import { openSpaces } from "../state/preferences";
 import { currentSimulation, openNewSimulation, openSimulation, openSpace, route } from "../state/router";
 import { ContextMenu, Cut, grown, Icon, IconButton, markSize, Menu, rowSurface, RoundTicks, StatusDot, Tooltip, turning } from "../ui";
 import { simulationMenu, spaceMenu } from "./entry-menus";
-import { partsOfName } from "./names";
+import type { NameParts } from "./names";
 import { renamingId, startRenaming, stopRenaming } from "./renaming";
+import { createTreeRows } from "./tree-rows";
 
 function toggleSpace(id: string): void {
   const open = openSpaces.get();
@@ -47,9 +48,7 @@ function RenameField(props: { name: string; maxLength: number; onFinish: (name: 
   );
 }
 
-/** The end of the name that is always in view, for a simulation that another one of its space starts like. */
-const partsAmongItsOwn = ({ id, name, spaceId }: SimulationSummary) =>
-  partsOfName(name, simulationsIn(spaceId).filter((other) => other.id !== id).map((other) => other.name));
+const rows = createTreeRows();
 
 const nameText = "text-sm text-foreground group-selected:font-medium";
 
@@ -59,7 +58,7 @@ function RowName(props: {
   name: string;
   maxLength: number;
   /** The name in two parts, of which only the first is cut. */
-  parts?: ReturnType<typeof partsOfName>;
+  parts?: NameParts | null;
   rename: (id: string, name: string) => Promise<unknown>;
 }) {
   return (
@@ -129,8 +128,8 @@ function SpaceRow(props: { space: Space }) {
 }
 
 function SimulationRow(props: { simulation: SimulationSummary }) {
-  /** A run without rounds has no ticks, so it keeps a dot. */
-  const ticking = () => props.simulation.status === "running" && props.simulation.progress.totalRounds > 0;
+  /** A run without rounds has no ticks, so it keeps a mark, and so does one that is over. */
+  const ticking = () => props.simulation.status === "running" && !props.simulation.endUnsaved && props.simulation.progress.totalRounds > 0;
   const menuOpen = signal(false);
   return (
     <ContextMenu
@@ -139,10 +138,10 @@ function SimulationRow(props: { simulation: SimulationSummary }) {
         <View class="flex-row items-center pl-8 pr-0.5" style={{ height: grown(28) }}>
           <View class="mr-[7px]">
             <If when={!ticking()} else={<View class={markSize} />}>
-              <StatusDot status={props.simulation.status} detail={props.simulation.error} remoteText={props.simulation.remoteText} />
+              <StatusDot status={props.simulation.status} endUnsaved={props.simulation.endUnsaved} detail={props.simulation.error} remoteText={props.simulation.remoteText} />
             </If>
           </View>
-          <RowName parts={partsAmongItsOwn(props.simulation)} id={props.simulation.id} name={props.simulation.name} maxLength={LIMITS.simulationName} rename={renameSimulation} />
+          <RowName parts={rows.parts(props.simulation.spaceId, props.simulation.name)} id={props.simulation.id} name={props.simulation.name} maxLength={LIMITS.simulationName} rename={renameSimulation} />
           <If when={ticking()}>
             <View class="pl-0.5 pr-1.5">
               <RoundTicks progress={props.simulation.progress} />
@@ -186,7 +185,7 @@ export function SpacesTree() {
       id: space.id,
       label: space.name,
       expandable: true,
-      children: simulationsIn(space.id).map((simulation) => ({ id: simulation.id, label: simulation.name })),
+      children: rows.namesIn(space.id).map(({ id, name }) => ({ id, label: name })),
     })),
   );
   const selected = computed<string | null>(() => {
@@ -242,8 +241,8 @@ export function SpacesTree() {
         itemClass={`mb-0.5 ${rowSurface}`}
         itemStyle={{ height: grown(28) }}
         renderItem={(entry) => {
-          const space = () => spaces().find((s) => s.id === entry.id);
-          const simulation = () => simulations().find((s) => s.id === entry.id);
+          const space = () => rows.space(entry.id);
+          const simulation = () => rows.simulation(entry.id);
           return (
             <>
               <If when={space()}>{(shown) => <SpaceRow space={shown()} />}</If>

@@ -11,7 +11,9 @@ import { stoppedText, timeLeft } from "../words/run";
 /** How far a run is, over the numbers it has so far. */
 export function Running(props: { simulation: Simulation; plannedCalls: number | null; partial: boolean }) {
   return (
-    <If when={props.simulation.error} else={<Working {...props} />}>{(reason) => <Unsaved reason={reason()} />}</If>
+    <If when={props.simulation.endUnsaved} else={<Working {...props} />}>
+      <Unsaved reason={props.simulation.error ?? ""} />
+    </If>
   );
 }
 

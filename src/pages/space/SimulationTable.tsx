@@ -1,7 +1,7 @@
 import { signal, Text, View } from "nsh";
 import type { Headline, Responses, SimulationSummary } from "../../api/types";
 import { openSimulation } from "../../state/router";
-import { changeText, counted, Cut, grown, markSize, people, RoundTicks, StatusDot, statusNames } from "../../ui";
+import { changeText, counted, Cut, grown, markSize, notSavedYet, people, RoundTicks, StatusDot, statusNames } from "../../ui";
 import { Cell, DataTable, HeadCell, TableLine, TableLink, WideCell } from "../../viz/DataTable";
 import { dayText, endedEarly, isEmpty, leftOut, leftOutOf, phaseText, shareText } from "../../viz/format";
 import { Bar } from "../../viz/marks";
@@ -27,9 +27,17 @@ const FINISHED = 60;
 /** The numbers of a run that has ended. */
 const measured = ({ headline, status }: SimulationSummary): Headline | null => (status === "running" ? null : headline);
 /** How far a run without numbers is, or why there are none. */
-const stateText = ({ status, progress, error }: SimulationSummary): string =>
-  error ?? (status === "running" ? phaseText(progress) : statusNames[status]);
-const partialText = ({ status }: SimulationSummary): string => `${statusNames[status]}, numbers are partial`;
+const stateText = ({ status, progress, endUnsaved, error }: SimulationSummary): string =>
+  endUnsaved ? notSavedYet : error ?? (status === "running" ? phaseText(progress) : statusNames[status]);
+/** Said in place of the numbers of a result that must not be used, in the words of its overview (`words/checks.ts`). */
+const unusableText = "Do not use this result";
+/** Whether the engine says so. A run from before it was stored does not say, and shows its numbers. */
+const isUnusable = (simulation: SimulationSummary): boolean => measured(simulation)?.unusable === true;
+/** The numbers of a row that can be shown as a result. */
+const shownNumbers = (simulation: SimulationSummary): Headline | null => (isUnusable(simulation) ? null : measured(simulation));
+/** What a run that ended early says under its name. */
+const earlyText = (simulation: SimulationSummary): string =>
+  `${statusNames[simulation.status]}${isUnusable(simulation) ? "" : ", numbers are partial"}`;
 const changeOf = ({ supportChange }: Headline): string => (supportChange === null ? "" : changeText(supportChange));
 /** Whether a change could be answers that vary by themselves. */
 const isNoise = ({ supportChange, supportChangeBeyondNoise }: Headline): boolean =>
@@ -40,31 +48,41 @@ const finishedText = ({ finishedAt }: SimulationSummary): string => (finishedAt 
 export function spokenRow(simulation: SimulationSummary): string {
   const numbers = measured(simulation);
   const missing = (responses: Responses | null) => (hasLeftOut(responses) ? `, ${leftOut(responses)} left out` : "");
-  const results = numbers
-    ? [
-        endedEarly(simulation.status) && partialText(simulation),
-        `Support ${shareText(numbers.support)}${missing(numbers.supportResponses)}`,
-        changeOf(numbers) && `${changeOf(numbers)} since the first answers${isNoise(numbers) ? ", may be noise" : ""}`,
-        numbers.sentimentLabel && `Sentiment ${numbers.sentimentLabel.toLowerCase()}${missing(numbers.sentimentResponses)}`,
-        numbers.topDecision && `Top choice: ${numbers.topDecision.option}${missing(numbers.topDecisionResponses)}`,
-      ]
-    : [stateText(simulation)];
+  const results = (): (string | false | null | undefined)[] => {
+    if (!numbers) return [stateText(simulation)];
+    const early = endedEarly(simulation.status) && earlyText(simulation);
+    if (numbers.unusable) return [unusableText, early, missingIn(numbers, wide)?.text];
+    return [
+      early,
+      `Support ${shareText(numbers.support)}${missing(numbers.supportResponses)}`,
+      changeOf(numbers) && `${changeOf(numbers)} since the first answers${isNoise(numbers) ? ", may be noise" : ""}`,
+      numbers.sentimentLabel && `Sentiment ${numbers.sentimentLabel.toLowerCase()}${missing(numbers.sentimentResponses)}`,
+      numbers.topDecision && `Top choice: ${numbers.topDecision.option}${missing(numbers.topDecisionResponses)}`,
+    ];
+  };
   const size = `${people(simulation.populationSize)}, ${counted(simulation.rounds, "round", "rounds")}`;
   const finished = finishedText(simulation);
-  return [...results, size, finished && `Finished ${finished}`]
+  return [...results(), size, finished && `Finished ${finished}`]
     .filter((text) => !!text)
     .map((text) => `${String(text).replace(/\.$/, "")}.`)
     .join(" ");
 }
 
-/** The end of a row whose simulation has no numbers. */
+/** The end of a row whose simulation has no numbers, or none to go by. */
 function State(props: { simulation: SimulationSummary; columns: Columns }) {
   return (
     <WideCell width={props.columns.all}>
-      <If when={props.simulation.status === "running"}>
+      <If when={props.simulation.status === "running" && !props.simulation.endUnsaved}>
         <RoundTicks progress={props.simulation.progress} />
       </If>
-      <Cut class="min-w-0 flex-1 text-sm text-subtle-foreground">{stateText(props.simulation)}</Cut>
+      <If
+        when={isUnusable(props.simulation)}
+        else={<Cut class="min-w-0 flex-1 text-sm text-subtle-foreground">{stateText(props.simulation)}</Cut>}
+      >
+        <View class="min-w-0 flex-1">
+          <Caution>{unusableText}</Caution>
+        </View>
+      </If>
     </WideCell>
   );
 }
@@ -82,12 +100,12 @@ export function missingIn(headline: Headline, columns: Pick<Columns, "sentiment"
   return { text: `${same ? "" : "Up to "}${leftOutOf(most)}`, inDoubt: shown.some(({ inDoubt }) => inDoubt) };
 }
 
-/** Who is missing from the results of a row, said once under its name. */
+/** Who is missing from the results of a row, said once under its name. A row that must not be used has its caution already. */
 function Missing(props: { headline: Headline; columns: Columns }) {
   return (
     <If when={missingIn(props.headline, props.columns)}>
       {(missing) => (
-        <If when={missing().inDoubt} else={<Text class="text-xs text-subtle-foreground">{missing().text}</Text>}>
+        <If when={missing().inDoubt && !props.headline.unusable} else={<Text class="text-xs text-subtle-foreground">{missing().text}</Text>}>
           <Caution>{missing().text}</Caution>
         </If>
       )}
@@ -157,20 +175,20 @@ export function SimulationTable(props: { simulations: SimulationSummary[] }) {
               <View class="min-w-0 flex-1 flex-row items-center gap-2.5">
                 <View class={markSize}>
                   <If when={simulation().status !== "completed"}>
-                    <StatusDot status={simulation().status} />
+                    <StatusDot status={simulation().status} endUnsaved={simulation().endUnsaved} />
                   </If>
                 </View>
                 <View class="min-w-0 flex-1">
                   <Text class="text-sm font-medium text-foreground">{simulation().name}</Text>
                   <If when={endedEarly(simulation().status) && measured(simulation())}>
-                    <Text class="text-xs text-subtle-foreground">{partialText(simulation())}</Text>
+                    <Text class="text-xs text-subtle-foreground">{earlyText(simulation())}</Text>
                   </If>
                   <If when={measured(simulation())}>
                     {(headline) => <Missing headline={headline()} columns={columns()} />}
                   </If>
                 </View>
               </View>
-              <If when={measured(simulation())} else={<State simulation={simulation()} columns={columns()} />}>
+              <If when={shownNumbers(simulation())} else={<State simulation={simulation()} columns={columns()} />}>
                 {(headline) => <Numbers headline={headline()} columns={columns()} />}
               </If>
               <Cell width={COUNT} align="right">{String(simulation().populationSize)}</Cell>

@@ -62,14 +62,15 @@ export function createRunStore(id: string): RunStore {
   const newest = createNewest();
   const newestEstimate = createNewest();
 
-  const step = ({ status, progress }: Pick<RunState, "status" | "progress">): string =>
-    `${status}/${progress.phase}/${progress.round}`;
+  /** Where a run stands. Its last answers can come together with an end that is not saved, in the same phase and round. */
+  const step = ({ status, progress, endUnsaved }: Pick<RunState, "status" | "progress" | "endUnsaved">): string =>
+    `${status}/${progress.phase}/${progress.round}/${endUnsaved ? "over" : ""}`;
 
   const place = (state: RunState): void => {
     openRun.set(state);
     const known = simulation();
     if (known) {
-      simulation.set({ ...known, status: state.status, progress: state.progress, usage: state.usage, error: state.error, errorReason: state.errorReason, remoteText: state.remoteText });
+      simulation.set({ ...known, status: state.status, progress: state.progress, usage: state.usage, endUnsaved: state.endUnsaved, error: state.error, errorReason: state.errorReason, remoteText: state.remoteText });
     }
   };
 
@@ -132,7 +133,7 @@ export function createRunStore(id: string): RunStore {
             graph.set(nextGraph);
             graphStep = step(nextSimulation);
           }
-          openRun.set({ id, status, progress, usage, headline, error: nextSimulation.error, errorReason: nextSimulation.errorReason, remoteText, revision });
+          openRun.set({ id, status, progress, usage, headline, endUnsaved: nextSimulation.endUnsaved, error: nextSimulation.error, errorReason: nextSimulation.errorReason, remoteText, revision });
           error.set(null);
         });
         if (status === "running") follow();

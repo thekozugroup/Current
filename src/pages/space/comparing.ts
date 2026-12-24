@@ -10,7 +10,7 @@ export interface Pair {
   to: string;
 }
 
-type Finished = Pick<SimulationSummary, "id" | "finishedAt" | "copiedFrom">;
+type Finished = Pick<SimulationSummary, "id" | "finishedAt" | "copiedFrom" | "headline">;
 
 /** The finished simulations of a space, which are all that can be compared. */
 export const comparable = (spaceId: string): SimulationSummary[] =>
@@ -19,16 +19,23 @@ export const comparable = (spaceId: string): SimulationSummary[] =>
 const newestFirst = (runs: readonly Finished[]): Finished[] =>
   [...runs].sort((a, b) => (b.finishedAt ?? "").localeCompare(a.finishedAt ?? ""));
 
+/** Those whose result can be used, or is not known to be one that must not be. All of them where there is none. */
+function usableOf(runs: readonly Finished[]): readonly Finished[] {
+  const usable = runs.filter(({ headline }) => !headline?.unusable);
+  return usable.length > 0 ? usable : runs;
+}
+
 const isCopyOf = (copy: Finished, original: Finished): boolean => copy.copiedFrom?.id === original.id;
 
 /**
  * A simulation with what it is best compared with: the one it was copied from, else its newest copy, else the newest
- * other one. What came first is first: an original before its copy, and otherwise the older of the two.
+ * other one. One whose result must not be used is taken only when there is no other. What came first is first: an
+ * original before its copy, and otherwise the older of the two.
  */
 export function pairOf(id: string, finished: readonly Finished[]): Pair | null {
   const own = finished.find((one) => one.id === id);
   if (!own) return null;
-  const others = newestFirst(finished).filter((one) => one.id !== id);
+  const others = newestFirst(usableOf(finished.filter((one) => one.id !== id)));
   const original = others.find((one) => isCopyOf(own, one));
   if (original) return { from: original.id, to: id };
   const copy = others.find((one) => isCopyOf(one, own));
@@ -37,9 +44,9 @@ export function pairOf(id: string, finished: readonly Finished[]): Pair | null {
   return to && from ? { from: from.id, to: to.id } : null;
 }
 
-/** The newest with what it is best compared with. */
+/** The newest whose result can be used with what it is best compared with. */
 export function latestPair(finished: readonly Finished[]): Pair | null {
-  const [newest] = newestFirst(finished);
+  const [newest] = newestFirst(usableOf(finished));
   return newest ? pairOf(newest.id, finished) : null;
 }
 

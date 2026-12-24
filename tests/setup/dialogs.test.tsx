@@ -343,7 +343,7 @@ describe("the app's dialogs", () => {
   });
 
   test("a run whose end is not saved yet cannot be stopped", async () => {
-    const on = await app({ instead: { running: { error: "The disk is full." } } });
+    const on = await app({ instead: { running: { endUnsaved: true, error: "The disk is full." } } });
     await on.press(row("Remove the free tier"));
     await on.keyboard.press("mod+.");
     expect(on.count("role:alertdialog")).toBe(0);

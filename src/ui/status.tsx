@@ -15,6 +15,9 @@ export const statusNames: Record<SimulationStatus, string> = {
   cancelled: "Stopped",
 };
 
+/** What a run is called that is over while its end is not saved, though its status is still that it runs. */
+export const notSavedYet = "Not saved yet";
+
 /** The size of the mark, for a place that keeps its room without one. */
 export const markSize = "size-[7px]";
 
@@ -25,20 +28,26 @@ const drawn: Partial<Record<SimulationStatus, string>> = {
   draft: `${markSize} rounded-full border border-subtle-foreground`,
   cancelled: "h-0.5 w-[7px] rounded-full bg-subtle-foreground",
 };
+/** Drawn like the ring of a draft, with corners. */
+const unsaved = `${markSize} rounded-[1px] border border-subtle-foreground`;
 
 /**
  * A simulation's status as a small mark, each with a shape of its own: hollow before a run, a triangle during one,
- * a dash for one that was stopped and a cross for one that failed. A completed simulation is the usual case and has
+ * a dash for one that was stopped, a cross for one that failed and a square for one whose end is not saved yet. A completed simulation is the usual case and has
  * none. Resting the pointer on a mark says what it means.
  */
 export function StatusDot(props: {
   status: SimulationStatus;
+  /** The run is over while its end is not saved, though its status is still that it runs. */
+  endUnsaved?: boolean;
   /** More about the status, on hover, such as why a run failed. */
   detail?: string | null;
   /** What the endpoint said about it, in its own words. */
   remoteText?: string | null;
 }) {
-  const says = () => (props.detail ? `${statusNames[props.status]}: ${props.detail}` : statusNames[props.status]);
+  const name = () => (props.endUnsaved ? notSavedYet : statusNames[props.status]);
+  const look = () => (props.endUnsaved ? unsaved : drawn[props.status]);
+  const says = () => (props.detail ? `${name()}: ${props.detail}` : name());
   const note = () => (props.remoteText ? remoteSays(props.remoteText) : undefined);
   return (
     <View class={`${markSize} shrink-0 items-center justify-center`}>
@@ -50,8 +59,8 @@ export function StatusDot(props: {
           tooltip={<Tooltip label={says()} note={note()} placement="top" />}
           class="-m-1 items-center justify-center p-1"
         >
-          <If when={drawn[props.status]}>{(look) => <View class={look()} />}</If>
-          <If when={props.status === "running"}>
+          <If when={look()}>{(shape) => <View class={shape()} />}</If>
+          <If when={props.status === "running" && !props.endUnsaved}>
             <Icon icon={Going} size={9} class="-m-px text-control" />
           </If>
           <If when={props.status === "failed"}>

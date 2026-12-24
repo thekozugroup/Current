@@ -77,7 +77,7 @@ const commands = {
   stop: {
     label: "Stop…",
     shortcut: shortcuts.stop,
-    run: onSimulation(({ status, error }) => canStop(status, error), askToStop),
+    run: onSimulation(canStop, askToStop),
   },
   duplicate: {
     label: "Duplicate",

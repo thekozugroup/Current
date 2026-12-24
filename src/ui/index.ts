@@ -35,7 +35,7 @@ export { createResting } from "./resting";
 export { Row, rowSurface } from "./row";
 export { SectionHeader } from "./section-header";
 export { Select, type Option } from "./select";
-export { markSize, RoundTicks, StatusDot, statusNames } from "./status";
+export { markSize, notSavedYet, RoundTicks, StatusDot, statusNames } from "./status";
 export { captionText, focusRing, quick, readingWidth, slideTransition, steady, Surface, turning } from "./styles";
 export { SuggestField } from "./suggest-field";
 export { Switch } from "./switch";

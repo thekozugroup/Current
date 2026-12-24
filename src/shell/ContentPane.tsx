@@ -20,7 +20,7 @@ import {
   duplicateAndOpen,
   exportSimulation,
 } from "../state/simulation-actions";
-import { Button, captionText, Cut, Icon, IconButton, Menu, type MenuEntry, type Option, RoundTicks, Tabs } from "../ui";
+import { Button, captionText, Cut, Icon, IconButton, Menu, type MenuEntry, notSavedYet, type Option, RoundTicks, StatusDot, Tabs } from "../ui";
 import { askToRun, askToStop } from "./dialogs";
 import { simulationMenu, spaceMenu } from "./entry-menus";
 import { shortcuts } from "./shortcuts";
@@ -98,16 +98,28 @@ function SimulationActions(props: { simulation: SimulationSummary; tab: Simulati
       <If when={run().status === "running"}>
         <If when={props.tab === "simulation"}>
           <View class="min-w-0 shrink flex-row items-center gap-2 pr-1">
-            <RoundTicks progress={run().progress} />
-            <View testID="toolbar-phase" class="hidden min-w-0 shrink flex-row @[760px]/toolbar:flex">
-              <Cut class={`${captionText} min-w-0 shrink text-muted-foreground`}>{phaseParts(run().progress).words}</Cut>
-              <If when={phaseParts(run().progress).count !== ""}>
-                <Text class={`${captionText} shrink-0 pl-1 tabular-nums text-muted-foreground`}>{phaseParts(run().progress).count}</Text>
-              </If>
-            </View>
+            <If
+              when={run().endUnsaved}
+              else={
+                <>
+                  <RoundTicks progress={run().progress} />
+                  <View testID="toolbar-phase" class="hidden min-w-0 shrink flex-row @[760px]/toolbar:flex">
+                    <Cut class={`${captionText} min-w-0 shrink text-muted-foreground`}>{phaseParts(run().progress).words}</Cut>
+                    <If when={phaseParts(run().progress).count !== ""}>
+                      <Text class={`${captionText} shrink-0 pl-1 tabular-nums text-muted-foreground`}>{phaseParts(run().progress).count}</Text>
+                    </If>
+                  </View>
+                </>
+              }
+            >
+              <StatusDot status={run().status} endUnsaved detail={run().error} />
+              <View testID="toolbar-phase" class="hidden min-w-0 shrink flex-row @[760px]/toolbar:flex">
+                <Cut class={`${captionText} min-w-0 shrink text-muted-foreground`}>{notSavedYet}</Cut>
+              </View>
+            </If>
           </View>
         </If>
-        <If when={canStop(run().status, run().error)}>
+        <If when={canStop(run())}>
           <Button label="Stop" shortcut={shortcuts.stop} onPress={() => askToStop(props.simulation)} />
         </If>
       </If>

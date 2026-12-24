@@ -28,17 +28,21 @@ export interface Setting extends Scenario {
   /** Whose the runs are that go on, and which do not stop in time. */
   runs?: Runs;
   /** What simulations of a status say instead of what the fake core says. */
-  instead?: { [S in SimulationStatus]?: Partial<Pick<Simulation, "error" | "usage">> };
+  instead?: { [S in SimulationStatus]?: Partial<Pick<Simulation, "endUnsaved" | "error" | "usage">> };
+  /** The name of the only simulation that says it, in the lists. Without it, all of that status do. */
+  insteadOf?: string;
+  /** From which reading of a run's progress on they say it. Without it, from the start. */
+  insteadFrom?: number;
 }
 
 const text = await Storage.getItem("test.setting");
-const { size, failing = {}, ending, instead, runs, tellsTextSize, mcpServer = null, flatpak = false, ...scenario } = JSON.parse(text ?? "{}") as Setting;
+const { size, failing = {}, ending, instead, insteadOf, insteadFrom = 0, runs, tellsTextSize, mcpServer = null, flatpak = false, ...scenario } = JSON.parse(text ?? "{}") as Setting;
 const saved: string[] = [];
 const told: News[] = [];
 const core = fakeCore(scenario);
 /** An answer of the core with what the test wants said `instead`. */
 const corrected = (answer: string): string =>
-  JSON.stringify(JSON.parse(answer), (_, value) => (typeof value?.status === "string" ? { ...value, ...instead?.[value.status as SimulationStatus] } : value));
+  JSON.stringify(JSON.parse(answer), (_, value) => (typeof value?.status === "string" && (insteadOf === undefined || value.name === insteadOf) ? { ...value, ...instead?.[value.status as SimulationStatus] } : value));
 /** How often the app asked for each route. */
 const asked: Record<string, number> = {};
 useTransport(withLibrary((route, body) => {
@@ -46,7 +50,9 @@ useTransport(withLibrary((route, body) => {
   void Storage.setItem("test.asked", JSON.stringify(asked));
   const message = failing[route]?.shift();
   if (message) return Promise.reject(new Error(JSON.stringify({ code: "internal", message, fields: [], remoteText: null })));
-  const answer = instead ? core(route, body).then(corrected) : core(route, body);
+  // The fake core has no results. This is what the core says before the first answers, and it brings up the page of the run.
+  if (instead && route === "simulations/results") return Promise.resolve("null");
+  const answer = instead && (asked["simulations/progress"] ?? 0) >= insteadFrom ? core(route, body).then(corrected) : core(route, body);
   if (route !== "simulations/list" || !ending || asked[route]! < ending.at) return answer;
   return answer.then((list) => list.replaceAll('"status":"running"', `"status":"${ending.status}"`));
 }, runs));

@@ -122,7 +122,7 @@ function removalTitle(task: Removal | null): string {
 
 function removalMessage(task: Removal | null): string {
   if (task?.kind === "simulation") {
-    return task.simulation.status === "running"
+    return task.simulation.status === "running" && !task.simulation.endUnsaved
       ? "The run stops, and its setup and results are deleted. This cannot be undone."
       : "Its setup and results are deleted. This cannot be undone.";
   }

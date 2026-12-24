@@ -1,14 +1,26 @@
 /**
  * Makes the same changes on the real core and on a fake one with `withLibrary`, and shows every step after which they say
- * something else about the lists or the app's own runs, for `lists.test.tsx`.
+ * something else about the lists or the app's own runs, for `lists.test.tsx`. On both, a row of the list has to say of
+ * the use of its result what the result itself says.
  */
 import { mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { Current } from "current-native";
 import { request, useTransport } from "../../src/api/client";
-import type { SimulationStatus } from "../../src/api/types";
+import type { SimulationStatus, SimulationSummary } from "../../src/api/types";
 import { fakeCore } from "../fake-core";
 import { withLibrary } from "../fake-library";
+import { fakeResults } from "../results/fake-results";
+
+/** What each row with a result says of its use, beside what the warnings of that result say. */
+async function verdicts(): Promise<{ name: string; row: string; results: string }[]> {
+  const rows = (await request("simulations/list", {})).filter(({ headline }) => headline !== null);
+  const of = async ({ id, name, headline }: SimulationSummary) => {
+    const results = await request("simulations/results", { id });
+    return { name, row: String(headline?.unusable), results: String(results?.reliability.warnings.some(({ unusable }) => unusable)) };
+  };
+  return Promise.all(rows.map(of));
+}
 
 /** How a run on a closed port ends, stopped or on its own, is a matter of moments. */
 const stage = (status: SimulationStatus): string => (status === "failed" || status === "cancelled" ? "ended" : status);
@@ -20,7 +32,7 @@ async function changeAll(): Promise<Map<string, string>> {
   const read = async (what: string, from = since): Promise<void> => {
     const { version, whole, spaces, simulations } = await request("library/read", { since: from });
     since = version;
-    const changed = simulations.map(({ name, status }) => `${name}: ${stage(status)}`);
+    const changed = simulations.map(({ name, status, endUnsaved, headline }) => `${name}: ${stage(status)}, end unsaved ${endUnsaved}, unusable ${headline?.unusable}`);
     const counts = spaces?.map(({ name, simulationCount }) => `${name}: ${simulationCount}`) ?? null;
     steps.set(what, JSON.stringify({ whole, spaces: counts, simulations: changed.sort() }));
   };
@@ -68,11 +80,18 @@ const lines = signal<string[]>([]);
 async function compare(): Promise<void> {
   useTransport((route, body) => Current.request(route, body));
   const real = await changeAll();
+  await request("app/sample/load");
+  const realRows = await verdicts();
   useTransport(withLibrary(fakeCore()));
   const fake = await changeAll();
+  useTransport(fakeResults({ runs: [{ name: "Everyone replied" }, { name: "A third did not", people: 24, unclear: { views: 9, noReply: 9 } }] }));
+  const fakeRows = await verdicts();
+  const wrong = [...realRows, ...fakeRows].filter(({ row, results }) => row !== results);
   const different = [...real].filter(([step, answer]) => fake.get(step) !== answer);
   lines.set([
     ...different.map(([step, answer]) => `${step}: core ${answer} | fake ${fake.get(step)}`),
+    ...wrong.map(({ name, row, results }) => `${name}: unusable ${row} in the list | ${results} in its results`),
+    `Unusable in the list: core ${realRows.map(({ row }) => row).join(", ")} | fake ${fakeRows.map(({ row }) => row).sort().join(", ")}.`,
     `${real.size} steps compared, ${different.length} differ.`,
   ]);
 }

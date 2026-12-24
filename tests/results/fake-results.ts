@@ -86,7 +86,7 @@ export interface FakeRun {
   notReached?: number;
   /** For a run that failed: set when the endpoint refused its key. It had a server error otherwise. */
   refused?: boolean;
-  /** Set for a run that is over while its end cannot be stored. */
+  /** Set for a run that is over while its end cannot be stored. With a `pace` it gets there with the answers of its final poll. */
   unsaved?: boolean;
   /** Set for a run that asked otherwise than the others: its scale has other ends, and its last question is one that only it asks. */
   otherQuestions?: boolean;
@@ -522,8 +522,10 @@ class Run {
 
   /** Lets time pass for a run that moves. */
   tick(): void {
-    if (this.status !== "running" || this.run.pace === 0 || ++this.asked % this.run.pace !== 0) return;
-    if (this.points < this.world.points.length) {
+    if (this.status !== "running" || this.unsaved || this.run.pace === 0 || ++this.asked % this.run.pace !== 0) return;
+    if (this.run.unsaved && this.points === this.world.points.length - 1 && this.phase !== "final") {
+      this.phase = "final";
+    } else if (this.points < this.world.points.length) {
       this.points++;
       this.phase = this.points === 1 ? "baseline" : this.points === this.world.points.length ? "final" : "rounds";
     } else if (this.phase !== "report") {
@@ -569,6 +571,8 @@ class Run {
       topDecision: decision && top?.latest ? { outcomeId: decision.outcomeId, option: top.option, share: top.latest } : null,
       topDecisionResponses: counted && top?.latest && decision ? decision.responses : null,
       text: report?.headline ?? null,
+      // Stored with the counts, and not known in a run from before.
+      unusable: counted ? results.reliability.warnings.some((warning) => warning.unusable) : null,
     };
   }
 
@@ -582,7 +586,8 @@ class Run {
 
   /** What is said while the end of the run cannot be stored. */
   private get unsaved(): string | null {
-    return this.run.unsaved && this.status === "running" ? endNotSaved("Your disk is full.") : null;
+    const over = this.run.pace === 0 || this.points === this.world.points.length;
+    return this.run.unsaved && over && this.status === "running" ? endNotSaved("Your disk is full.") : null;
   }
 
   state(): RunState {
@@ -593,6 +598,7 @@ class Run {
       progress: this.progress(),
       usage: this.usage(),
       headline: this.headline(),
+      endUnsaved: this.unsaved !== null,
       error: this.status !== "failed" ? this.unsaved : this.run.refused ? KEY_REFUSED : serverError,
       errorReason: this.status === "failed" && this.run.refused ? "key_rejected" : null,
       remoteText: this.status === "failed" && !this.run.refused ? "upstream connect error: connection refused (model gpt-5-mini, attempt 4)" : null,

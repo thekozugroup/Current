@@ -49,6 +49,21 @@ test("the legend names the shapes and lines that are on screen, and no others", 
   await app.waitFor("id:graph-legend >> text:Follows");
 }, 120_000);
 
+test("a run that is over but not saved has no progress over its graph, and all its points", async () => {
+  const run: FakeRun = { name: "Disk full", status: "running", rounds: 2, reached: 2, pace: 1, unsaved: true };
+  const app = await openGraph(run);
+  await app.waitFor("role:progressbar[/^Round /] >> nth=0");
+  await app.waitFor("id:toolbar-phase >> text:Not saved yet");
+  await app.waitFor("role:image[/^Not saved yet: The run is over, /] >> nth=1");
+  expect(app.count("role:progressbar")).toBe(0);
+  expect(app.count("role:button[Stop]")).toBe(0);
+  // Its last answers came with the end.
+  await app.press("id:frame-3");
+  await atPoint(app, "Final poll");
+  await app.press("id:frame-0");
+  await atPoint(app, "First answers");
+}, 120_000);
+
 test("in a crowd the legend names follow lines only when a person's are shown", async () => {
   const app = await openGraph(crowd);
   await app.waitFor("id:graph-legend >> text:Select a person to see who they follow");
@@ -196,6 +211,14 @@ test("with larger text everything keeps its room", async () => {
 }, 120_000);
 
 for (const colorScheme of ["light", "dark"] as const) {
+  test(`a picture of a run that is over but not saved, ${colorScheme}`, async () => {
+    const run: FakeRun = { name: "Disk full", status: "running", phase: "report", reached: 7, unsaved: true };
+    const app = await openResults({ runs: [run] }, { colorScheme });
+    await openRun(app, run.name, "Simulation");
+    await app.waitFor("id:toolbar-phase >> text:Not saved yet");
+    await shootStill(app, `graph-unsaved-${colorScheme}`);
+  }, 400_000);
+
   test(`pictures of the graph through a run, ${colorScheme}`, async () => {
     const app = await openResults({ runs: [full] }, { colorScheme });
     await openRun(app, full.name, "Simulation");
