@@ -100,6 +100,8 @@ fn run_result(
     })
 }
 
+const TEST: &str = "Check the endpoint with test_provider and this simulation’s `model`.";
+
 /// What to call next. Nothing after a completed run, whose results are in the reply.
 fn next_step(
     server: &Server,
@@ -120,10 +122,17 @@ fn next_step(
         )),
         // The endpoint is not to blame for a program that was closed.
         SimulationStatus::Failed if simulation.error_reason != Some(ErrorReason::Interrupted) => {
-            Some(format!(
-                "Check the endpoint with test_provider and this simulation’s `model`. {}",
-                run_again(status, results)
-            ))
+            let step = match simulation.error_reason {
+                Some(ErrorReason::KeyRejected) => TEST.to_owned(),
+                // The sentence of the error names the address and the model.
+                Some(ErrorReason::EndpointSetup) => format!(
+                    "{TEST} Only the user can correct its address. A wrong model is changed with update_simulation."
+                ),
+                _ => format!(
+                    "If the error asks for another model or question, change that with update_simulation first. Otherwise: {TEST}"
+                ),
+            };
+            Some(format!("{step} {}", run_again(status, results)))
         }
         SimulationStatus::Failed | SimulationStatus::Cancelled => Some(run_again(status, results)),
         SimulationStatus::Completed => None,

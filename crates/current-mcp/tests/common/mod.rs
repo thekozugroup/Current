@@ -204,6 +204,8 @@ pub struct Behaviour {
     pub hostile: bool,
     /// Refuses the key with this message.
     pub refuse: Option<String>,
+    /// Answers every request with this error.
+    pub error: Option<u16>,
     /// Answers requests with these words in them with a server error. All, when empty.
     pub broken: Option<String>,
     /// Every third person takes no clear position.
@@ -286,6 +288,10 @@ impl Respond for Model {
         if let Some(message) = behaviour.refuse {
             return ResponseTemplate::new(401)
                 .set_body_json(json!({"error": {"message": message}}));
+        }
+        if let Some(status) = behaviour.error {
+            return ResponseTemplate::new(status)
+                .set_body_json(json!({"error": {"message": "No"}}));
         }
         if let Some(rate) = behaviour.rate {
             let now = self.started.elapsed().as_millis() / 100;

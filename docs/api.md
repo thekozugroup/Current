@@ -92,6 +92,7 @@ maps each route name to `{ request, response }`.
 | `stored_key_new_host` | A stored key or header value would go to another host, or to the same one without encryption. `host` names it, `heldBack` what would go |
 | `key_rejected` | The endpoint rejected the key |
 | `timeout` | The endpoint did not reply in time |
+| `endpoint_setup` | The address, the model or another setting of the endpoint is wrong, or nothing answers there. Another try fails the same way until somebody corrects it or starts the endpoint |
 | `interrupted` | The program stopped before its run was finished, for example in a crash |
 | `revision_changed` | The simulation is not as it was when you read it |
 | `already_running`, `already_completed` | The simulation is running, or finished |

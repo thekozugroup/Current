@@ -711,3 +711,27 @@ async fn an_interrupted_run_does_not_send_anyone_to_the_endpoint() {
     assert!(!said.contains("test_provider"), "{said}");
     client.close();
 }
+
+/// Running the same setup again helps only when the setup was not what failed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_run_says_when_to_change_its_setup() {
+    let setup_first = "If the error asks for another model or question, change that with update_simulation first. ";
+    let place =
+        "Only the user can correct its address. A wrong model is changed with update_simulation. ";
+    for (status, said) in [(401, ""), (404, place), (422, setup_first)] {
+        let endpoint = Endpoint::start(Behaviour {
+            error: Some(status),
+            ..Behaviour::default()
+        })
+        .await;
+        let (_dir, mut client) = setup(&endpoint);
+        let failed = client.fail("simulate", small("Fails"));
+        assert!(failed.contains(said), "{status}: {failed}");
+        assert!(failed.contains("test_provider"), "{status}: {failed}");
+        assert_eq!(
+            failed.contains("update_simulation"),
+            !said.is_empty(),
+            "{status}: {failed}"
+        );
+    }
+}

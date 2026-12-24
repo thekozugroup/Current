@@ -161,7 +161,20 @@ impl ProviderError {
         match self {
             Self::Auth { .. } => Some(ErrorReason::KeyRejected),
             Self::Timeout { .. } => Some(ErrorReason::Timeout),
-            _ => None,
+            Self::NotFound { .. }
+            | Self::Redirected { .. }
+            | Self::Unreachable { .. }
+            | Self::Setup(_) => Some(ErrorReason::EndpointSetup),
+            // Not a matter of the endpoint's settings, or nobody can tell.
+            Self::Reported { .. }
+            | Self::RateLimited { .. }
+            | Self::Quota { .. }
+            | Self::Rejected { .. }
+            | Self::Server { .. }
+            | Self::Blocked { .. }
+            | Self::Refused { .. }
+            | Self::BadReply { .. }
+            | Self::NotSent(_) => None,
         }
     }
 
@@ -381,10 +394,58 @@ mod tests {
 
     #[test]
     fn what_a_program_acts_on_has_a_word() {
-        let timeout = ProviderError::Timeout { secs: 5 };
-        assert_eq!(timeout.reason(), Some(ErrorReason::Timeout));
-        let refused = ProviderError::Setup("No URL.".into());
-        assert_eq!(refused.reason(), None);
+        use ProviderError as E;
+        let said = || "said".to_owned();
+        let setup = Some(ErrorReason::EndpointSetup);
+        for (error, reason) in [
+            (
+                E::Auth {
+                    status: 401,
+                    remote: said(),
+                },
+                Some(ErrorReason::KeyRejected),
+            ),
+            (E::Timeout { secs: 5 }, Some(ErrorReason::Timeout)),
+            (
+                E::NotFound {
+                    hint: said(),
+                    remote: said(),
+                },
+                setup,
+            ),
+            (E::Redirected { remote: said() }, setup),
+            (
+                E::Unreachable {
+                    advice: "said",
+                    detail: said(),
+                },
+                setup,
+            ),
+            (E::Setup(said()), setup),
+            (E::Reported { remote: said() }, None),
+            (E::RateLimited { remote: said() }, None),
+            (E::Quota { remote: said() }, None),
+            (
+                E::Rejected {
+                    status: 422,
+                    remote: said(),
+                },
+                None,
+            ),
+            (
+                E::Server {
+                    status: 500,
+                    remote: said(),
+                },
+                None,
+            ),
+            (E::Blocked { status: 403 }, None),
+            (E::Refused { remote: said() }, None),
+            (E::BadReply { detail: said() }, None),
+            (E::NotSent(said()), None),
+        ] {
+            assert_eq!(error.reason(), reason, "{error:?}");
+        }
     }
 
     #[test]

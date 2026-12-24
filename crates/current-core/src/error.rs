@@ -49,6 +49,9 @@ pub enum ErrorReason {
     KeyRejected,
     /// The endpoint did not reply in time.
     Timeout,
+    /// No request can work with the address, the model or another setting of the endpoint, or
+    /// nothing answers at the address.
+    EndpointSetup,
     /// The run lost its process, or looked like it to another one.
     Interrupted,
     /// The simulation has another revision than the one the request was made for.
@@ -382,6 +385,7 @@ mod tests {
             ErrorReason::StoredKeyNewHost,
             ErrorReason::KeyRejected,
             ErrorReason::Timeout,
+            ErrorReason::EndpointSetup,
             ErrorReason::Interrupted,
             ErrorReason::RevisionChanged,
             ErrorReason::AlreadyRunning,

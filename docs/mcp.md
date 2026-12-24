@@ -314,6 +314,11 @@ longer than `latency_ms` in `test_provider`, which is the time for one word.
   server started are stopped at once and saved as cancelled, with what they had collected.
   If the process is killed outright, the run is shown as running for up to 90 seconds and
   then as failed, with a sentence that says Current stopped before the run was finished.
+- When a run fails, `error` says why and `next` what to do. If the address, the model or
+  another setting of the endpoint is wrong, or nothing answers there (`endpoint_setup` in the
+  [engine’s API](api.md#errors)), the same run fails again: only the user can correct the
+  endpoint, and `update_simulation` sets another model. If the model did not accept the request
+  or declined, change the model or the question the same way first.
 - Running a failed or cancelled simulation again deletes what it had collected. So does a new
   setup. Both `run_simulation` and `update_simulation` ask for `discard_previous: true`
   first. Another name or space deletes nothing.

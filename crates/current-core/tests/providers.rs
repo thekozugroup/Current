@@ -1004,6 +1004,14 @@ async fn words_of_the_endpoint_stand_apart() {
         let state = lab.finish(&id).await;
         assert_eq!(state["status"], "failed");
         apart(&state, "error");
+        let reason = match status {
+            401 | 403 => json!("key_rejected"),
+            404 => json!("endpoint_setup"),
+            _ => json!(null),
+        };
+        for found in [&tested, &state] {
+            assert_eq!(found["errorReason"], reason, "{status}");
+        }
         apart(
             &lab.call("simulations/get", json!({"id": id})).await,
             "error",
