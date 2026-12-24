@@ -84,7 +84,7 @@ function SupportDifference(props: { comparison: Comparison; names: Names }) {
         <If when={found()}>
           {(difference) => (
             <Text class="text-sm font-medium text-foreground">
-              {verdict(difference(), props.comparison.supportResponses, props.comparison.caveat)}
+              {verdict(support(), difference(), props.comparison.supportResponses, props.comparison.caveat)}
             </Text>
           )}
         </If>

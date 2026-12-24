@@ -28,11 +28,11 @@ const scale = {
 } satisfies ScaleDelta;
 
 test("a comparison says whether chance could have made the difference, and when answers are missing", () => {
-  expect(verdict({ clear: true, hidden: null }, both, null)).toBe("Larger than chance among these people would explain");
-  expect(verdict({ clear: false, hidden: null }, both, null)).toBe("The difference could be chance");
-  expect(verdict({ clear: false, hidden: null }, both, "partialRun")).toBe("The difference could be chance. At least one of the runs did not finish");
-  expect(verdict({ clear: true, hidden: null }, { a: all, b: few }, null)).toBe("Larger than chance among these people would explain, counting clear answers only");
-  expect(verdict({ clear: false, hidden: null }, { a: all, b: some }, "missingAnswers")).toBe("Too many answers are missing to call this a clear difference");
+  expect(verdict(share, { clear: true, hidden: null }, both, null)).toBe("Larger than chance among these people would explain");
+  expect(verdict(share, { clear: false, hidden: null }, both, null)).toBe("The difference could be chance");
+  expect(verdict(share, { clear: false, hidden: null }, both, "partialRun")).toBe("The difference could be chance. At least one of the runs did not finish");
+  expect(verdict(share, { clear: true, hidden: null }, { a: all, b: few }, null)).toBe("Larger than chance among these people would explain, counting clear answers only");
+  expect(verdict(share, { clear: false, hidden: null }, { a: all, b: some }, "missingAnswers")).toBe("Too many answers are missing to call this a clear difference");
 });
 
 test("every difference has its interval and whether it could be chance beside it", () => {
@@ -47,17 +47,20 @@ test("every difference has its interval and whether it could be chance beside it
   expect(sideText(shareOf(0, 0))).toBe("None clear");
 });
 
-test("where there is no difference, nothing under it speaks of one, but of what could be hidden", () => {
+test("where there is no difference, the line under it says how large one may not show", () => {
   const none = (low: number, high: number) => shareDifference({ ...share, delta: 0, low, high, clear: false })!;
-  expect(verdict(none(-0.24, 0.24), both, null)).toBe("A real one of up to 24 points could be hidden");
-  expect(verdict(none(-0.004, 0.012), both, null)).toBe("A real one of up to 1 point could be hidden");
-  expect(verdict(none(-0.002, 0.002), both, null)).toBe("A real one of less than 1 point could be hidden");
-  expect(verdict(none(-0.24, 0.24), { a: all, b: few }, null)).toBe("A real one of up to 24 points could be hidden, counting clear answers only");
-  expect(verdict(none(-0.24, 0.24), both, "partialRun")).toBe("A real one of up to 24 points could be hidden. At least one of the runs did not finish");
-  expect(verdict(none(-0.24, 0.24), { a: all, b: some }, "missingAnswers")).toBe("Too many answers are missing to call this a clear difference");
-  expect(differenceNote(none(-0.24, 0.24), null)).toBe("−24 to +24, one could be hidden");
+  expect(verdict(share, none(-0.24, 0.24), both, null)).toBe("With 24 people in each, a difference of up to 24 points may not show");
+  expect(verdict(share, none(-0.004, 0.012), both, null)).toBe("With 24 people in each, a difference of up to 1 point may not show");
+  expect(verdict(share, none(-0.002, 0.002), both, null)).toBe("With 24 people in each, a difference of less than 1 point may not show");
+  expect(verdict(share, none(-0.24, 0.24), { a: all, b: few }, null)).toBe("With 24 clear answers in each, a difference of up to 24 points may not show");
+  expect(verdict(share, none(-0.24, 0.24), both, "partialRun")).toBe("With 24 people in each, a difference of up to 24 points may not show. At least one of the runs did not finish");
+  expect(verdict(share, none(-0.24, 0.24), { a: all, b: some }, "missingAnswers")).toBe("Too many answers are missing to call this a clear difference");
+  const uneven = { a: shareOf(12, 24), b: shareOf(14, 28) };
+  expect(verdict(uneven, none(-0.24, 0.24), both, null)).toBe("With 24 and 28 people, a difference of up to 24 points may not show");
+  expect(verdict(uneven, none(-0.24, 0.24), { a: all, b: few }, null)).toBe("With 24 and 28 clear answers, a difference of up to 24 points may not show");
+  expect(differenceNote(none(-0.24, 0.24), null)).toBe("−24 to +24");
   expect(differenceNote(none(-0.24, 0.24), "missingAnswers")).toBe("−24 to +24");
-  expect(differenceNote(scaleDifference({ ...scale, delta: 0.02, low: -0.9, high: 0.94 })!, null)).toBe("−0.9 to +0.9, one could be hidden");
+  expect(differenceNote(scaleDifference({ ...scale, delta: 0.02, low: -0.9, high: 0.94 })!, null)).toBe("−0.9 to +0.9");
 });
 
 test("a difference that is more than chance never shows 0 as an end of its interval", () => {
@@ -74,7 +77,7 @@ test("a difference that is more than chance never shows 0 as an end of its inter
   // Where chance is not ruled out, 0 is in the interval and stays.
   expect(points(0.12, -0.003, 0.24, false)).toBe("+12 points: 0 to +24, could be chance");
   expect(points(0.01, -0.005, 0.125, false)).toBe("+1 point: −1 to +13, could be chance");
-  expect(points(-0.001, -0.125, 0.12, false)).toBe("No difference: −13 to +12, one could be hidden");
+  expect(points(-0.001, -0.125, 0.12, false)).toBe("No difference: −13 to +12");
   expect(scaleDifference({ ...scale, delta: 0.7, low: 0.04, high: 1.35, clear: true })?.interval).toBe("+0.04 to +1.4");
   expect(scaleDifference({ ...scale, delta: -0.7, low: -1.35, high: -0.04, clear: true })?.interval).toBe("−1.4 to −0.04");
   expect(scaleDifference({ ...scale, delta: 0.7, low: -0.04, high: 1.44, clear: false })?.interval).toBe("0.0 to +1.4");

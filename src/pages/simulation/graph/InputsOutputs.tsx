@@ -1,8 +1,9 @@
 import { Text, View } from "nsh";
 import { ChevronDown, ChevronUp } from "nsh-icon-lucide";
 import type { Results, Simulation } from "../../../api/types";
+import { askFor } from "../../../state/arrival";
 import { openSetup, setTab } from "../../../state/router";
-import { Button, captionText, counted, Cut, grown, IconButton, people } from "../../../ui";
+import { Button, captionText, controlHeight, counted, Cut, grown, IconButton, people } from "../../../ui";
 import { leftOut } from "../../../viz/format";
 import { Caution, hasLeftOut, LeftOutLine } from "../../../viz/LeftOut";
 import { readDecision } from "../words/decisions";
@@ -200,14 +201,23 @@ export function InputsOutputs(props: {
       >
         <View class="flex-row" testID="inputs-outputs">
           <View class="min-w-0 gap-2 pb-3 pl-6 pr-6 pt-2.5" style={column(50)}>
-            <View class="flex-row items-center justify-between" style={{ minHeight: grown(28) }}>
+            <View class="flex-row items-center justify-between" style={{ minHeight: controlHeight() }}>
               <Title>Inputs</Title>
-              <Button label="Show all" look="quiet" flush="end" testID="show-setup" onPress={() => openSetup(props.simulation.id)} />
+              <Button
+                label="Show all"
+                look="quiet"
+                flush="end"
+                testID="show-setup"
+                onPress={() => {
+                  askFor("page", props.simulation.id);
+                  openSetup(props.simulation.id);
+                }}
+              />
             </View>
             <Inputs simulation={props.simulation} />
           </View>
           <View class="min-w-0 gap-2 border-l border-border pb-3 pl-6 pr-4 pt-2.5" style={column(50)}>
-            <View class="flex-row items-center pr-10" style={{ minHeight: grown(28) }}>
+            <View class="flex-row items-center pr-10" style={{ minHeight: controlHeight() }}>
               <Title note={asOf(props.simulation, props.results)}>Outputs</Title>
             </View>
             <If when={unusable()}>{(why) => <Caution lines={3}>{why()}</Caution>}</If>

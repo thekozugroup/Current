@@ -11,6 +11,7 @@ test("the lists of the fakes change as the real core's do", async () => {
   await app.waitUntil(() => app.texts().length > 0, { timeout: 60_000 });
   // One line for each difference, then what the rows say of their results, then the sum.
   const lines = app.texts();
+  expect(lines.filter((line) => line.startsWith("stopped: "))).toEqual([]);
   expect(lines.slice(0, -3)).toEqual([]);
   // Without `endpoint.mjs` the run fails.
   expect(lines.at(-3)).toContain('"said":"Top choice: Tied."');

@@ -1,4 +1,5 @@
 import { computed, signal } from "nsh";
+import { holdAsked } from "./arrival";
 import { loadSample, simulations, spaces } from "./library";
 import { expandSpace } from "./preferences";
 import type { SimulationSummary, Space } from "../api/types";
@@ -36,7 +37,11 @@ export function guardNavigation(next: NavigationGuard): () => void {
 
 /** Shows `next`, unless the page on screen has unsaved work and the person decides to stay. */
 export function navigate(next: Route): void {
-  const go = () => current.set(next);
+  const askAgain = holdAsked();
+  const go = () => {
+    askAgain();
+    current.set(next);
+  };
   if (guard === null || guard(next, go)) go();
 }
 

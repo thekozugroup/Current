@@ -4,6 +4,7 @@ import type { RouteName } from "../../src/api/types";
 import type { FakeRun } from "./fake-results";
 import { atPoint, openResults, openRun, requestsOf } from "./open-results";
 import { choose } from "../open-fake";
+import { pressAndSee, still } from "../shoot";
 
 const full: FakeRun = { name: "Close the street all week" };
 
@@ -144,7 +145,7 @@ test("a run on screen goes on by itself until it is finished", async () => {
   await app.waitFor("text:Numbers appear after the first answers.");
   await app.waitFor("text:The numbers are partial until the run finishes.", { timeout: 20_000 });
   await app.waitFor("text:Read report", { timeout: 60_000 });
-  expect(app.shows("role:button[Stop]")).toBe(false);
+  expect(app.shows("role:button[Stop…]")).toBe(false);
   expect(app.shows("id:export-menu")).toBe(true);
 }, 120_000);
 
@@ -173,7 +174,7 @@ test("a run is followed with about one request a second, and left alone when it 
 test("a run can be stopped, and what it collected stays", async () => {
   const app = await openResults({ runs: [{ name: "Standing", status: "running", reached: 3 }] });
   await openRun(app, "Standing");
-  await app.press("role:button[Stop]");
+  await app.press("role:button[Stop…]");
   await app.press("id:stop-run-action");
   await app.waitFor("text:Stopped after round 3 of 6 >> nth=0");
   expect(app.shows("id:opinion-chart")).toBe(true);
@@ -187,7 +188,7 @@ test("a failed run says why, and running it again asks first", async () => {
   await app.waitFor("text:Run “Broken off” again?");
   await app.press("role:button[Delete and run]");
   await app.waitFor("text:Preparing the scenario");
-  await app.waitFor("role:button[Stop]");
+  await app.waitFor("role:button[Stop…]");
   expect(app.shows("id:opinion-chart")).toBe(false);
   await app.waitFor("text:Numbers appear after the first answers.");
 }, 120_000);
@@ -328,6 +329,55 @@ test("from a form whose draft was run somewhere else, the results are one questi
   await app.press("role:button[Leave without saving]");
   await app.waitFor("id:widget-grid");
   expect(app.count("id:setup-question")).toBe(0);
+}, 60_000);
+
+test("the results take the focus from the form that was in their place on the same page", async () => {
+  const app = await editedAndRun("completed");
+  await app.press("role:button[Show results]");
+  await app.press("role:button[Leave without saving]");
+  await app.waitFor("id:widget-grid");
+  await app.waitFor("text:Save your changes?", { state: "gone" });
+  // One stop back from the page is the menu in the title bar.
+  await pressAndSee(app, "shift+tab");
+  await app.keyboard.press("enter");
+  await app.waitFor("text:Rename…");
+}, 60_000);
+
+test("the setup takes the focus from the button beside the inputs that shows all of it", async () => {
+  const app = await openResults({ runs: [{ name: "Stopped", status: "cancelled", reached: 3 }] });
+  await openRun(app, "Stopped", "Simulation");
+  await app.press("id:show-setup");
+  await app.waitFor("id:setup-question");
+  // The first field, the space.
+  await pressAndSee(app, "tab");
+  await app.keyboard.press("enter");
+  await app.waitFor("role:option[Harbour district]");
+}, 60_000);
+
+test("a page that was asked for and not opened does not take the focus from the sidebar later", async () => {
+  const app = await openResults({ runs: [{ name: "Draft", status: "draft" }, { name: "First" }, { name: "Second" }] });
+  await app.press("role:treeitem[Draft]");
+  await app.waitFor("id:setup-question");
+  await app.type("id:setup-question", " And at night?");
+  await app.press("role:button[Search]");
+  await app.waitFor("id:search-field");
+  await app.type("id:search-field", "Second");
+  await app.keyboard.press("enter");
+  await app.waitFor("text:Save your changes?");
+  await app.press("role:button[Cancel]");
+  await app.waitFor("text:Save your changes?", { state: "gone" });
+  await app.press("role:treeitem[First]");
+  await app.press("role:button[Leave without saving]");
+  await app.waitFor("role:header[First]");
+  await app.press("role:treeitem[Second]");
+  await app.waitFor("role:header[Second]");
+  await app.waitFor("id:widget-grid");
+  await still(app);
+  // From the page, these two keys open the menu in the title bar, as above.
+  await pressAndSee(app, "shift+tab");
+  await app.keyboard.press("enter");
+  await still(app);
+  expect(app.shows("text:Rename…")).toBe(false);
 }, 60_000);
 
 test("loading what was run somewhere else, in place of the own changes, shows its results", async () => {

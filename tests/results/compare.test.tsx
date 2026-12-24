@@ -2,7 +2,8 @@
 import { textWidth } from "../../src/ui/cut";
 import { expect, open, test, type App } from "nsh/test";
 import { choose } from "../open-fake";
-import { shoot, shootStill } from "../shoot";
+import { pressAndSee, shoot, shootStill } from "../shoot";
+import { comparison as engine } from "./engine-sentences";
 import type { FakeRun } from "./fake-results";
 import { openResults, openRun } from "./open-results";
 
@@ -14,6 +15,15 @@ const split: FakeRun = { name: "Thirteen clear answers", people: 24, unclear: { 
 
 /** Two in which everyone ends in favour, and as many chose the first answer to a question as the second. */
 const same: FakeRun[] = [1, 2].map((nth) => ({ name: `All in favour ${nth}`, people: 24, drift: 6, tied: true }));
+
+/** Opens the app as a menu asks to compare the first of these, which leads to the page of their space. */
+async function askToCompare(runs: FakeRun[]): Promise<App> {
+  const size = { width: 1180, height: 780 };
+  const app = await open("./CompareApp.tsx", { platform: "linux", ...size, storage: { "test.setting": JSON.stringify({ size, runs }), "test.compare": "run-1" } });
+  await app.waitFor("id:support-difference");
+  return app;
+}
+const isAtTop = (app: App): boolean => Math.abs(app.layout("id:compare")!.y - app.layout("id:space-page")!.y) <= 1;
 
 const comparison = "id:comparison >> ";
 const clear = "Larger than chance among these people would explain";
@@ -36,6 +46,28 @@ test("the comparison says whether a difference is clear, for support and for eve
   // Four options and two sides for each: a difference never stands without its interval.
   const verdicts = app.count(`${comparison}text:/^[+−]?[\\d.]+ to [+−]?[\\d.]+, (more than|could be) chance$/`);
   expect(verdicts >= 5).toBe(true);
+}, 120_000);
+
+test("with several factors changed, or none, the comparison says how far its numbers can be read", async () => {
+  const setup = { closure: "Every day", buses: "Free after 18", seed: 7 };
+  const runs: FakeRun[] = [
+    { ...week, setup },
+    { ...weekends, setup: { closure: "Weekends only", buses: "Free all day", seed: 7 } },
+    { name: "Every day, run again", people: 100, setup },
+  ];
+  const app = await openResults({ runs });
+  await compare(app, week.name, weekends.name);
+  await app.waitFor(`${comparison}text:Closure: Every day → Weekends only`);
+  await app.waitFor(`${comparison}text:Buses: Free after 18 → Free all day`);
+  // The numbers are there, and so is why none of them belongs to one of the two factors.
+  await app.waitFor(`${comparison}text:${clear}`);
+  const note = () => app.texts().filter((text) => text.startsWith(engine.severalFactors) || text.startsWith(engine.sameSetupAndSeed));
+  expect(note().map((text) => text.slice(0, engine.severalFactors.length))).toEqual([engine.severalFactors]);
+
+  await compare(app, week.name, "Every day, run again");
+  await app.waitFor(`${comparison}text:None`);
+  expect(app.count(`${comparison}text:/ → /`)).toBe(0);
+  expect(note().map((text) => text.slice(0, engine.sameSetupAndSeed.length))).toEqual([engine.sameSetupAndSeed]);
 }, 120_000);
 
 test("a scale is compared, and what is not compared has its reason and the way to its answers", async () => {
@@ -154,8 +186,8 @@ test("a row of the table is called by its name and says its numbers, and names f
 test("two equal sides have no line that speaks of a difference", async () => {
   const app = await openResults({ runs: same });
   await app.waitFor("id:support-difference >> text:No difference");
-  await app.waitFor("id:support-difference >> text:/^A real one of up to \\d+ points could be hidden$/");
-  await app.waitFor(`${comparison}text:/^−\\d+ to \\+\\d+, one could be hidden$/ >> nth=0`);
+  await app.waitFor("id:support-difference >> text:/^With 24 people in each, a difference of up to \\d+ points may not show$/");
+  await app.waitFor(`${comparison}text:/^−\\d+ to \\+\\d+$/ >> nth=0`);
 }, 120_000);
 
 test("a tie for the top choice is called one", async () => {
@@ -186,6 +218,51 @@ test("a row opens its simulation with the focus on its page", async () => {
     await app.waitFor("id:widget-detail", { timeout: 700 }).catch(() => {});
   }
   expect(app.count("id:widget-detail")).toBe(1);
+}, 120_000);
+
+/** More than a window has room for, by far. Every third has not run. */
+const many: FakeRun[] = Array.from({ length: 300 }, (_, index) => ({
+  name: `Variant ${index + 1}`, people: 4, rounds: 1, ...(index % 3 === 1 ? { status: "draft" } : {}),
+}));
+const rowsBuilt = (app: App): number => app.count("role:button[/^Open Variant/]");
+
+test("a space of hundreds opens on its first, and builds the others only near the window", async () => {
+  const app = await openResults({ runs: many });
+  await app.waitFor("id:support-difference");
+  expect(rowsBuilt(app)).toBe(20);
+  await app.scroll("id:space-page", 600);
+  await shootStill(app, "graph-space-many");
+  // The first of the others takes the focus of the button, so Return opens it.
+  await app.press("role:button[Show 280 more simulations]");
+  await app.waitFor("role:button[Open Variant 21]");
+  await app.keyboard.press("enter");
+  await app.waitFor("role:header[Variant 21]");
+  await app.press("role:treeitem[Harbour district]");
+  await app.press("role:button[Show 280 more simulations]");
+  await app.waitFor("role:button[Open Variant 21]");
+  await app.waitFor("id:show-rest", { state: "gone" });
+  expect(rowsBuilt(app) < 100).toBe(true);
+  // Tab goes on to rows that were not there.
+  expect(app.count("role:button[Open Variant 60]")).toBe(0);
+  for (let step = 0; step < 60 && app.count("role:button[Open Variant 60]") === 0; step++) {
+    await pressAndSee(app, "tab");
+  }
+  expect(app.count("role:button[Open Variant 60]")).toBe(1);
+  expect(rowsBuilt(app) < 100).toBe(true);
+  expect(app.accessibility("role:button[Open Variant 60]")!.description!).toMatch(/^Support .* 4 people, 1 round\. Finished \d+ \w+\.$/);
+  await app.keyboard.press("enter");
+  await app.waitFor("role:tabpanel");
+  expect(app.shows("role:header[/^Variant ([3-6]\\d)$/]")).toBe(true);
+}, 120_000);
+
+test("the comparison asked for in a space of hundreds is at the top, with both sides marked in their lists", async () => {
+  const app = await askToCompare(many);
+  await app.waitUntil(() => isAtTop(app));
+  await app.keyboard.press("enter");
+  // The newest of the two hundred that finished, far down in the list.
+  await app.waitUntil(() => app.accessibility("role:option[Variant 300]")?.selected === true);
+  expect(app.count("role:option") < 100).toBe(true);
+  expect(isAtTop(app)).toBe(true);
 }, 120_000);
 
 test("the description of a space can be changed and removed where it is read", async () => {
@@ -223,18 +300,15 @@ test("a change that could be chance says so in the table", async () => {
 
 test("asked for from a simulation, the comparison has both sides, is at the top and has the focus", async () => {
   const runs: FakeRun[] = [week, ...Array.from({ length: 14 }, (_, index) => ({ name: `Variant ${index + 1}`, people: 12 }))];
-  const size = { width: 1180, height: 780 };
-  const app = await open("./CompareApp.tsx", { platform: "linux", ...size, storage: { "test.setting": JSON.stringify({ size, runs }), "test.compare": "run-1" } });
-  await app.waitFor("id:support-difference");
+  const app = await askToCompare(runs);
   await app.waitFor(`text:/in “${week.name}”.* in “Variant 14”/ >> nth=0`);
-  const isAtTop = (): boolean => Math.abs(app.layout("id:compare")!.y - app.layout("id:space-page")!.y) <= 1;
-  await app.waitUntil(isAtTop);
+  await app.waitUntil(() => isAtTop(app));
   // The focus is on the second of the two, so Return opens its list.
   await app.keyboard.press("enter");
   await app.waitFor("role:option[Variant 1]");
   expect(app.accessibility(`role:option[${week.name}]`)?.disabled).toBe(true);
   // It stays there: the field that takes the focus must not scroll the page once more.
-  expect(isAtTop()).toBe(true);
+  expect(isAtTop(app)).toBe(true);
 }, 120_000);
 
 for (const colorScheme of ["light", "dark"] as const) {

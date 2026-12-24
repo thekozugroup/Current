@@ -1,7 +1,9 @@
 import { Text, View } from "nsh";
+import { createArrivals } from "../state/arrival";
 import { simulationsIn } from "../state/library";
-import { openNewSimulation, selectedSpace } from "../state/router";
+import { openNewSimulation, route, selectedSpace } from "../state/router";
 import { Button, EmptyState, PageScroll, readingWidth } from "../ui";
+import { ArrivalView } from "./ArrivalView";
 import { Compare } from "./space/Compare";
 import { comparable } from "./space/comparing";
 import { DescriptionDialog } from "./space/DescriptionDialog";
@@ -23,8 +25,12 @@ export function SpacePage() {
   const space = () => selectedSpace();
   const simulations = () => simulationsIn(space()?.id ?? "");
   const completed = () => comparable(space()?.id ?? "");
+  const arrivals = createArrivals(() => {
+    const here = route();
+    return here.page === "space" ? here.spaceId : null;
+  });
   return (
-    <View class="min-h-0 flex-1">
+    <ArrivalView arrivals={arrivals()} label={space()?.name ?? "Space"}>
       <DescriptionDialog />
       <If
         when={simulations().length > 0}
@@ -40,13 +46,13 @@ export function SpacePage() {
         <PageScroll testID="space-page">
           <View class="w-full max-w-[1040px] gap-8 px-6 pb-12 pt-5">
             <Description />
-            <SimulationTable simulations={simulations()} />
+            <SimulationTable spaceId={space()?.id ?? ""} simulations={simulations()} />
             <If when={completed().length > 1}>
               <Compare spaceId={space()?.id ?? ""} completed={completed()} />
             </If>
           </View>
         </PageScroll>
       </If>
-    </View>
+    </ArrivalView>
   );
 }

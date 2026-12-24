@@ -30,6 +30,9 @@ function choice(row: SimulationSummary): string {
   return JSON.stringify({ status: row.status, error: row.error, topDecision, topDecisionResponses, said });
 }
 
+/** Longer than such a run takes on a busy machine, and shorter than the test waits for the first line. */
+const RUN_LIMIT = 30_000;
+
 /** Runs a simulation of four people on `endpoint.mjs`, who split evenly over two options. Its space stays, for the test to open. */
 async function runTie(): Promise<string> {
   const { id: spaceId } = await request("spaces/create", { name: "Even" });
@@ -45,9 +48,11 @@ async function runTie(): Promise<string> {
   };
   const { id } = await request("simulations/create", { spaceId, name: "Split", config });
   await request("simulations/run", { id });
+  const end = Date.now() + RUN_LIMIT;
   for (;;) {
     const row = (await request("simulations/list", { spaceId })).find((one) => one.id === id)!;
     if (row.status !== "running") return choice(row);
+    if (Date.now() > end) throw new Error(`the run on endpoint.mjs did not end in ${RUN_LIMIT / 1000} s, its phase is ${row.progress.phase}`);
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
 }

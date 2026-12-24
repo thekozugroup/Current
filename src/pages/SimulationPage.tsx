@@ -1,11 +1,11 @@
-import { cleanup, computed, effect, signal, untracked, View, type ViewRef } from "nsh";
+import { cleanup, computed, effect, signal, untracked, View } from "nsh";
 import type { SimulationSummary } from "../api/types";
 import { libraryState, refreshLibrary } from "../state/library";
-import { wasAsked } from "../state/arrival";
+import { askFor, createArrivals } from "../state/arrival";
 import { openForm } from "../state/open-form";
 import { openSimulation, type Route, route, selectedSimulation } from "../state/router";
 import { Button, Column, EmptyState, Notice } from "../ui";
-import { focusRingInside } from "../ui/styles";
+import { ArrivalView } from "./ArrivalView";
 import { SetupForm } from "./setup/SetupForm";
 import { GraphTab } from "./simulation/graph/GraphTab";
 import { Overview } from "./simulation/overview/Overview";
@@ -19,8 +19,11 @@ const tab = () => {
 /** One simulation on two tabs, which share what is selected, or its setup before its first run. */
 function OpenSimulation(props: { simulation: SimulationSummary }) {
   const run = createRunStore(props.simulation.id);
-  /** Opened from a page that is gone now, so the focus comes here, before all there is on this one. */
-  const asked = wasAsked("page", props.simulation.id);
+  // A visit to another page is for that one to take, also while this one is still here.
+  const arrivals = createArrivals(() => {
+    const here = route();
+    return here.page === "simulation" && here.simulationId === props.simulation.id ? here.simulationId : null;
+  });
   const draft = () => props.simulation.status === "draft";
   const unsaved = () => openForm()?.unsaved() ?? false;
   /** The form that was shown last and is not needed any more. */
@@ -46,15 +49,7 @@ function OpenSimulation(props: { simulation: SimulationSummary }) {
   });
   const unreadable = () => run.simulation() === null && run.error() !== null;
   return (
-    <View
-      ref={(view: ViewRef) => {
-        if (asked) setTimeout(() => view.focus(), 0);
-      }}
-      role={editing() ? (asked ? "group" : undefined) : "tabpanel"}
-      accessibilityLabel={asked ? props.simulation.name : undefined}
-      focusable={asked ? true : undefined}
-      class={`flex-1 ${asked ? focusRingInside : ""}`}
-    >
+    <ArrivalView arrivals={arrivals()} label={props.simulation.name} role={editing() ? undefined : "tabpanel"}>
       <View role="header" accessibilityLabel={editing() ? "Setup" : tab() === "overview" ? "Overview" : "Simulation"} class="h-px" />
       <If
         when={editing()}
@@ -77,13 +72,19 @@ function OpenSimulation(props: { simulation: SimulationSummary }) {
           <Column class="py-3" testID="ran-elsewhere">
             <Notice tone="warning" live center message="This was run somewhere else. Your changes are not saved.">
               {/* The form asks about its changes first, as on every way out of it. */}
-              <Button label="Show results" onPress={() => openSimulation(props.simulation.id)} />
+              <Button
+                label="Show results"
+                onPress={() => {
+                  askFor("page", props.simulation.id);
+                  openSimulation(props.simulation.id);
+                }}
+              />
             </Notice>
           </Column>
         </If>
         <SetupForm simulationId={props.simulation.id} spaceId={props.simulation.spaceId} />
       </If>
-    </View>
+    </ArrivalView>
   );
 }
 

@@ -22,7 +22,7 @@ export interface Difference {
   /** "−3 to +27". */
   interval: string;
   clear: boolean;
-  /** Where none was found: how large a real one could still be, "up to 24 points". */
+  /** Where none was found: how large one could still be, "up to 24 points". */
   hidden: string | null;
 }
 
@@ -93,22 +93,39 @@ export const caveats: Record<ComparisonCaveat, string> = {
   partialRun: "At least one of the runs did not finish",
 };
 
+/** Those behind the two sides of a difference: "28 people in each", "28 and 24 clear answers". */
+function behind({ a, b }: Pick<ShareDelta, "a" | "b">, onlyClear: boolean): string {
+  const [one, many] = onlyClear ? ["clear answer", "clear answers"] : ["person", "people"];
+  return a.total === b.total ? `${counted(a.total, one, many)} in each` : `${whole(a.total)} and ${counted(b.total, one, many)}`;
+}
+
 /**
- * Whether chance could have made the difference, or how large a real one could be where there is none, and what else
- * speaks against taking it as it is. The interval only knows the people of the two runs, and of these the clear
- * answers, which is said when some are missing.
+ * Whether chance could have made the difference in support, or how large one may not show with so few people where there
+ * is none, and what else speaks against taking it as it is. The interval only knows the people of the two runs, and of
+ * these the clear answers, which is said when some are missing.
  */
-export function verdict({ clear, hidden }: Pick<Difference, "clear" | "hidden">, responses: ResponsesPair, caveat: ComparisonCaveat | null): string {
+export function verdict(
+  sides: Pick<ShareDelta, "a" | "b">,
+  { clear, hidden }: Pick<Difference, "clear" | "hidden">,
+  responses: ResponsesPair,
+  caveat: ComparisonCaveat | null,
+): string {
   if (caveat === "missingAnswers") return caveats.missingAnswers;
-  const found = clear ? "Larger than chance among these people would explain" : hidden ? `A real one of ${hidden} could be hidden` : "The difference could be chance";
-  const counting = sidesOf(responses).length > 0 ? `${found}, counting clear answers only` : found;
+  const onlyClear = sidesOf(responses).length > 0;
+  const found = clear ? "Larger than chance among these people would explain" : "The difference could be chance";
+  const counting = hidden
+    ? `With ${behind(sides, onlyClear)}, a difference of ${hidden} may not show`
+    : `${found}${onlyClear ? ", counting clear answers only" : ""}`;
   return caveat === null ? counting : `${counting}. ${caveats[caveat]}`;
 }
 
-/** The line under a difference in a table. With too many answers missing, the line over the table says so. */
+/**
+ * The line under a difference in a table. With too many answers missing, the line over the table says so. Where there is
+ * no difference, there is nothing that chance could have made.
+ */
 export function differenceNote({ interval, clear, hidden }: Difference, caveat: ComparisonCaveat | null): string {
-  if (caveat === "missingAnswers") return interval;
-  return `${interval}, ${clear ? "more than chance" : hidden ? "one could be hidden" : "could be chance"}`;
+  if (caveat === "missingAnswers" || hidden) return interval;
+  return `${interval}, ${clear ? "more than chance" : "could be chance"}`;
 }
 
 /**

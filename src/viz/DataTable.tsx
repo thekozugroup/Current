@@ -1,4 +1,4 @@
-import { Text, View, type JSX } from "nsh";
+import { Text, View, type JSX, type ViewRef } from "nsh";
 import { Button as BaseButton, Table, TableBody, TableCell, TableHead, TableRow } from "nsh/base";
 import { createCuts, Cut, grown } from "../ui";
 import { focusRingInside, washTransition } from "../ui/styles";
@@ -27,6 +27,7 @@ export function TableLink(props: {
   label: string;
   /** What the cells say, for screen readers, which hear a row that is one button by its name alone. */
   description: string;
+  ref?: (row: ViewRef) => void;
   onPress: () => void;
   children: JSX.Element;
 }) {
@@ -34,6 +35,7 @@ export function TableLink(props: {
   return (
     <TableRow class="border-b border-border">
       <BaseButton
+        ref={(row: ViewRef) => props.ref?.(row)}
         accessibilityLabel={props.label}
         accessibilityDescription={props.description}
         onPress={() => props.onPress()}

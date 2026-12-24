@@ -1,14 +1,15 @@
-import { signal, Text, View } from "nsh";
+import { List, signal, Text, View, type ViewRef } from "nsh";
 import { isGoing } from "../../api/status";
 import type { Headline, Responses, SimulationSummary } from "../../api/types";
 import { askFor } from "../../state/arrival";
 import { openSimulation } from "../../state/router";
-import { changeText, counted, Cut, grown, markSize, notSavedYet, people, RoundTicks, StatusDot, statusNames } from "../../ui";
+import { Button, changeText, counted, Cut, grown, markSize, notSavedYet, people, RoundTicks, StatusDot, statusNames } from "../../ui";
 import { Cell, DataTable, HeadCell, TableLine, TableLink, WideCell } from "../../viz/DataTable";
 import { dayText, endedEarly, isEmpty, leftOut, leftOutOf, notToUse, phaseText, shareText } from "../../viz/format";
 import { Bar } from "../../viz/marks";
+import { sinceFirstAnswers } from "../simulation/words/reading";
 import { beCareful, Caution, hasLeftOut } from "../../viz/LeftOut";
-import { isShareNoise, mayBeChance, chanceNote } from "../../viz/noise";
+import { chanceNote, isSupportNoise, mayBeChance } from "../../viz/noise";
 
 /** How wide the columns between the name, which takes what is left, and the counts are. */
 interface Columns {
@@ -27,6 +28,10 @@ const WIDE = 880;
 /** These hold their heads with room to spare, as the fonts of some systems are wider. */
 const COUNT = 50;
 const FINISHED = 66;
+/** How many simulations a space opens with. */
+const SHOWN = 20;
+/** How high a row is with one line in each cell, until it is drawn. */
+const ROW = 41;
 
 /** The numbers of a run that has ended. */
 const measured = ({ headline, status }: SimulationSummary): Headline | null => (status === "running" ? null : headline);
@@ -41,7 +46,6 @@ const shownNumbers = (simulation: SimulationSummary): Headline | null => (isUnus
 const earlyText = (simulation: SimulationSummary): string =>
   `${statusNames[simulation.status]}${isUnusable(simulation) ? "" : ", numbers are partial"}`;
 const changeOf = ({ supportChange }: Headline): string => (supportChange === null ? "" : changeText(supportChange));
-const isNoise = ({ supportChange, supportChangeBeyondNoise }: Headline): boolean => isShareNoise(supportChange, supportChangeBeyondNoise);
 /** The answer most people chose, that several share the first place, or that nobody chose clearly. Empty without a question that has one. */
 const topChoice = ({ topDecision, topDecisionResponses }: Headline): string =>
   topDecision?.option ?? (topDecisionResponses === null ? "" : topDecisionResponses.clear > 0 ? "Tied" : "None clear");
@@ -50,7 +54,7 @@ const finishedText = ({ finishedAt }: SimulationSummary): string => (finishedAt 
 /** What the cells of a row say, in short sentences. */
 export function spokenRow(simulation: SimulationSummary): string {
   const numbers = measured(simulation);
-  const missing = (responses: Responses | null) => 
+  const missing = (responses: Responses | null) =>
     hasLeftOut(responses) ? `, ${responses.inDoubt ? `${beCareful.toLowerCase()}, ` : ""}${leftOut(responses)} left out` : "";
   const results = (): (string | false | null | undefined)[] => {
     if (!numbers) return [stateText(simulation)];
@@ -59,7 +63,7 @@ export function spokenRow(simulation: SimulationSummary): string {
     return [
       early,
       `Support ${shareText(numbers.support)}${missing(numbers.supportResponses)}`,
-      changeOf(numbers) && `${changeOf(numbers)} since the first answers${isNoise(numbers) ? `, ${mayBeChance}` : ""}`,
+      changeOf(numbers) && `${changeOf(numbers)} ${sinceFirstAnswers}${isSupportNoise(numbers) ? `, ${mayBeChance}` : ""}`,
       numbers.sentimentLabel && `Sentiment ${numbers.sentimentLabel.toLowerCase()}${missing(numbers.sentimentResponses)}`,
       topChoice(numbers) && `Top choice: ${topChoice(numbers)}${missing(numbers.topDecisionResponses)}`,
     ];
@@ -129,7 +133,7 @@ function Numbers(props: { headline: Headline; columns: Columns }) {
       <WideCell width={props.columns.change}>
         <View class="min-w-0 flex-1">
           <Text class="text-sm tabular-nums text-foreground">{changeOf(props.headline)}</Text>
-          <If when={isNoise(props.headline)}>
+          <If when={isSupportNoise(props.headline)}>
             <Text class="text-xs text-subtle-foreground">{chanceNote}</Text>
           </If>
         </View>
@@ -152,10 +156,66 @@ function Numbers(props: { headline: Headline; columns: Columns }) {
   );
 }
 
-/** The simulations of a space side by side, each with its result or where its run stands. */
-export function SimulationTable(props: { simulations: SimulationSummary[] }) {
+/** A simulation, which the row opens. */
+function SimulationRow(props: { simulation: SimulationSummary; columns: Columns; ref?: (row: ViewRef) => void }) {
+  return (
+    <TableLink
+      ref={(row) => props.ref?.(row)}
+      label={`Open ${props.simulation.name}`}
+      description={spokenRow(props.simulation)}
+      onPress={() => {
+        askFor("page", props.simulation.id);
+        openSimulation(props.simulation.id);
+      }}
+    >
+      <View class="min-w-0 flex-1 flex-row items-center gap-2.5">
+        <View class={markSize}>
+          <If when={props.simulation.status !== "completed"}>
+            <StatusDot status={props.simulation.status} endUnsaved={props.simulation.endUnsaved} />
+          </If>
+        </View>
+        <View class="min-w-0 flex-1">
+          <Text class="text-sm font-medium text-foreground">{props.simulation.name}</Text>
+          <If when={endedEarly(props.simulation.status) && measured(props.simulation)}>
+            <Text class="text-xs text-subtle-foreground">{earlyText(props.simulation)}</Text>
+          </If>
+          <If when={measured(props.simulation)}>
+            {(headline) => <Missing headline={headline()} columns={props.columns} />}
+          </If>
+        </View>
+      </View>
+      <If when={shownNumbers(props.simulation)} else={<State simulation={props.simulation} columns={props.columns} />}>
+        {(headline) => <Numbers headline={headline()} columns={props.columns} />}
+      </If>
+      <Cell width={COUNT} align="right">{String(props.simulation.populationSize)}</Cell>
+      <Cell width={COUNT} align="right">{String(props.simulation.rounds)}</Cell>
+      <Cell width={FINISHED} class="pl-2" muted>{finishedText(props.simulation)}</Cell>
+    </TableLink>
+  );
+}
+
+/**
+ * The simulations of a space side by side, each with its result or where its run stands. A space can have any number of
+ * them: the page opens on the first `SHOWN`, so that the comparison under them is near and stays in its place. Of the
+ * others, which come on demand, only the rows near the window are built.
+ */
+export function SimulationTable(props: { spaceId: string; simulations: SimulationSummary[] }) {
   const width = signal(0);
   const columns = () => (width() >= grown(WIDE) ? wide : narrow);
+  /** The space whose others were asked for. The next one opens on its first again. */
+  const asked = signal<string | null>(null);
+  const whole = () => asked() === props.spaceId;
+  const rest = () => props.simulations.slice(SHOWN);
+  /** The row in the place of the button takes its focus. */
+  let takesFocus = false;
+  const showRest = () => {
+    takesFocus = true;
+    asked.set(props.spaceId);
+  };
+  const focusFirst = (row: ViewRef) => {
+    if (takesFocus) setTimeout(() => row.focus(), 0);
+    takesFocus = false;
+  };
   return (
     <View onLayout={({ bounds }) => width.set(bounds.size.width)}>
       <DataTable label="Simulations in this space">
@@ -169,42 +229,26 @@ export function SimulationTable(props: { simulations: SimulationSummary[] }) {
           <HeadCell width={COUNT} align="right">Rounds</HeadCell>
           <HeadCell width={FINISHED} class="pl-2">Finished</HeadCell>
         </TableLine>
-        <Each of={props.simulations} key={(simulation) => simulation.id}>
-          {(simulation) => (
-            <TableLink
-              label={`Open ${simulation().name}`}
-              description={spokenRow(simulation())}
-              onPress={() => {
-                askFor("page", simulation().id);
-                openSimulation(simulation().id);
-              }}
-            >
-              <View class="min-w-0 flex-1 flex-row items-center gap-2.5">
-                <View class={markSize}>
-                  <If when={simulation().status !== "completed"}>
-                    <StatusDot status={simulation().status} endUnsaved={simulation().endUnsaved} />
-                  </If>
-                </View>
-                <View class="min-w-0 flex-1">
-                  <Text class="text-sm font-medium text-foreground">{simulation().name}</Text>
-                  <If when={endedEarly(simulation().status) && measured(simulation())}>
-                    <Text class="text-xs text-subtle-foreground">{earlyText(simulation())}</Text>
-                  </If>
-                  <If when={measured(simulation())}>
-                    {(headline) => <Missing headline={headline()} columns={columns()} />}
-                  </If>
-                </View>
-              </View>
-              <If when={shownNumbers(simulation())} else={<State simulation={simulation()} columns={columns()} />}>
-                {(headline) => <Numbers headline={headline()} columns={columns()} />}
-              </If>
-              <Cell width={COUNT} align="right">{String(simulation().populationSize)}</Cell>
-              <Cell width={COUNT} align="right">{String(simulation().rounds)}</Cell>
-              <Cell width={FINISHED} class="pl-2" muted>{finishedText(simulation())}</Cell>
-            </TableLink>
-          )}
+        <Each of={props.simulations.slice(0, SHOWN)} key={(simulation) => simulation.id}>
+          {(simulation) => <SimulationRow simulation={simulation()} columns={columns()} />}
         </Each>
+        <If when={whole()}>
+          <List viewport="parent" each={rest()} keyExtractor={(simulation) => simulation.id} estimatedItemSize={grown(ROW)}>
+            {(simulation) => <SimulationRow simulation={simulation()} columns={columns()} ref={focusFirst} />}
+          </List>
+        </If>
       </DataTable>
+      <If when={!whole() && rest().length > 0}>
+        <View class="items-start pt-2">
+          <Button
+            look="quiet"
+            flush="start"
+            testID="show-rest"
+            label={`Show ${counted(rest().length, "more simulation", "more simulations")}`}
+            onPress={showRest}
+          />
+        </View>
+      </If>
     </View>
   );
 }
