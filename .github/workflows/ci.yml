@@ -183,12 +183,14 @@ jobs:
           one() {
             echo "$1 begins"
             status=0
-            log=$(nsh test "$1" --target linux --headless 2>&1) || status=$?
+            log=$(mktemp)
+            # A file that hangs is ended while the job can still print what it did.
+            timeout --kill-after=10s 25m nsh test "$1" --target linux --headless > "$log" 2>&1 || status=$?
             # Whole and by itself, as three files run at a time.
             {
               flock 9
-              printf '::group::%s\n%s\n::endgroup::\n' "$1" "$log"
-              [ "$status" = 0 ] || echo "::error file=$1::A test failed in $1"
+              printf '::group::%s\n%s\n::endgroup::\n' "$1" "$(< "$log")"
+              [ "$status" = 0 ] || echo "::error file=$1::A test failed in $1 (exit $status)"
             } 9> "$RUNNER_TEMP/one-at-a-time"
             return "$status"
           }
