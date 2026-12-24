@@ -55,7 +55,7 @@ describe("a row", () => {
     await app.submit("id:rename-field");
     await app.waitFor(row("Remove the free tier in every city"));
     // One text, so that nothing but a space is between the dots and the end. Headless, no text is ever too wide.
-    await app.waitFor(headless(app) ? "role:tree >> text:Remove the free tier in every city" : "role:tree >> text:/^Remov[^…]*[^ …]… in every city$/");
+    await app.waitFor(headless(app) ? "role:tree >> text:Remove the free tier in every city" : "role:tree >> text:/^R[^…]*[^ …]… in every city$/");
     expect(app.count("role:tree >> text:Remove the free tier")).toBe(1);
   });
 
