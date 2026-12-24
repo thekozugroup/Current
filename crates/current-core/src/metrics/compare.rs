@@ -117,7 +117,7 @@ fn chance_note(differences: usize) -> String {
     let mut text = "A clear difference is beyond chance among the people in these two runs. Whole runs vary too, so run each setup again to check.".to_owned();
     if differences > 1 {
         text.push_str(&format!(
-            " Of the {differences} differences here, about 1 in 20 can look clear by chance."
+            " With {differences} differences here, one can look clear by chance."
         ));
     }
     text

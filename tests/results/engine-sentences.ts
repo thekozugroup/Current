@@ -161,7 +161,7 @@ export const comparison = {
   neitherCompleted: "Neither run was completed.",
   notCompleted: (which: "first" | "second") => `The ${which} run was not completed.`,
   chance: "A clear difference is beyond chance among the people in these two runs. Whole runs vary too, so run each setup again to check.",
-  chanceOfMany: (differences: number) => `Of the ${differences} differences here, about 1 in 20 can look clear by chance.`,
+  chanceOfMany: (differences: number) => `With ${differences} differences here, one can look clear by chance.`,
 };
 
 /** Why a question is not compared. */

@@ -118,7 +118,7 @@ fn a_comparison_covers_scales_and_names_the_rest() {
     assert_eq!((scale.decimals, scale.prompt.as_str()), (1, "trust?"));
     // Support, two options and one scale.
     assert_eq!(found.differences, 4);
-    let chance = "A clear difference is beyond chance among the people in these two runs. Whole runs vary too, so run each setup again to check. Of the 4 differences here, about 1 in 20 can look clear by chance.";
+    let chance = "A clear difference is beyond chance among the people in these two runs. Whole runs vary too, so run each setup again to check. With 4 differences here, one can look clear by chance.";
     assert_eq!(found.chance_note.as_deref(), Some(chance));
     assert_eq!(
         found.note,
