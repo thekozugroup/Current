@@ -173,6 +173,26 @@ went the other way.
 Without the second asking, neither can be said, and the results leave it open. A run has many
 such changes. About 1 in 20 can look like more than noise by chance.
 
+## Differences between segments
+
+The app names the segments with the most and the least support only when the gap between them is
+wider than chance would make it:
+
+```
+p_most − p_least > f · √((p_most − l_most)² + (u_least − p_least)²)
+```
+
+Here `l` and `u` are the ends of the two 95% intervals, see [Intervals](#intervals). The widest of
+many gaps is often large by chance, so `f` grows with the number of segments that have clear views.
+It is the 95% point of the studentized range divided by the one for two segments:
+
+| Segments | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `f` | 1 | 1.2 | 1.31 | 1.39 | 1.45 | 1.5 | 1.55 | 1.58 | 1.61 | 1.64 | 1.67 |
+
+A narrower gap is shown as "No clear difference", and so is any gap when one of the two segments
+is in doubt.
+
 ## Scales
 
 The mean, the median and the change of a scale have two decimals when its range is 2 or less,
