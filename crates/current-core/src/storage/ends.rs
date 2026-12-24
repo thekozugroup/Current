@@ -57,7 +57,7 @@ fn not_saved(error: &ApiError) -> &'static str {
             "This run is not saved yet because the disk is full. Free some space and Current will save it."
         }
         (_, ErrorCode::Busy) => {
-            "This run is not saved yet because another program is using Current’s data. Close that program and Current will save it."
+            "This run is not saved yet because another program is using Current’s data. Close other programs that use Current, such as an AI agent, and Current will save it."
         }
         _ => {
             "This run is not saved yet because Current could not write to its data. Keep Current open while it tries again."
@@ -109,7 +109,11 @@ mod tests {
         let other = ApiError::from(rusqlite::Error::InvalidQuery);
         for (error, cause, help) in [
             (full, "the disk is full", "Free some space"),
-            (ApiError::busy(), "another program", "Close that program"),
+            (
+                ApiError::busy(),
+                "another program",
+                "Close other programs that use Current, such as an AI agent, and",
+            ),
             (other, "could not write", "Keep Current open"),
         ] {
             let said = not_saved(&error);
