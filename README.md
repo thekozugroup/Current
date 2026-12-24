@@ -11,14 +11,12 @@
 
 <br>
 
-<!-- Preview screenshots are added with the first release.
 <div align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
-    <img src="docs/screenshots/overview-light.png" width="860" alt="The Overview tab of a finished simulation">
+    <img src="docs/screenshots/overview-light.png" width="860" alt="The Overview tab of a finished simulation: a report, support, sentiment, opinion over rounds and decisions as widgets">
   </picture>
 </div>
--->
 
 > [!NOTE]
 > Current has no release yet. Until the first one, [build it from source](#build-from-source). The install steps below describe the first release.
@@ -32,11 +30,11 @@ You write a question, add background and the variables of your scenario, and des
 
 Simulations are kept in spaces, which the sidebar lists with their simulations beneath them. A finished simulation has two tabs. **Overview** is a dashboard of its results. **Simulation** shows the inputs that prompted the run, the outcomes you defined, and the graph of people round by round, with what each of them said.
 
-<!-- Screens are added with the first release.
 | New simulation | Simulation |
 | --- | --- |
-| ![The form for a new simulation](docs/screenshots/new-simulation.png) | ![The graph of people in a simulation](docs/screenshots/simulation-graph.png) |
--->
+| ![The form for a new simulation](docs/screenshots/new-simulation.png) | ![The Simulation tab: inputs, outputs, the graph of people and their posts](docs/screenshots/simulation-graph.png) |
+
+The screens show example data on macOS 26.
 
 ## What you get from a run
 

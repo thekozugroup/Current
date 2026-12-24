@@ -32,8 +32,9 @@ A version tag starts the [Release workflow](../.github/workflows/release.yml). I
    For the first release, also make these changes, which describe a project without one:
 
    - remove the “no release yet” note at the top of `README.md`;
-   - remove the sentences that begin “Until the first release is out” in `README.md` and [mcp.md](mcp.md), and keep the build command where it still applies;
-   - add `overview-light.png`, `overview-dark.png`, `new-simulation.png` and `simulation-graph.png` to `docs/screenshots/`, and uncomment the two picture blocks in `README.md`.
+   - remove the sentences that begin “Until the first release is out” in `README.md` and [mcp.md](mcp.md), and keep the build command where it still applies.
+
+   When screens changed since the last release, replace the four pictures in `docs/screenshots/` (`overview-light.png`, `overview-dark.png`, `new-simulation.png`, `simulation-graph.png`). The **Screens** workflow draws them on macOS and keeps them as the artifact `screens-macos-26`.
 
 3. **Do a dry run.** Merge the change into `main`. A change to `nsh.json`, `nsh.lock`, `assets/icon/`, the release workflow or most of `packaging/` starts a dry run by itself, on a pull request and on `main`, so a new version starts one. To start one by hand, open **Actions**, choose **Release** and **Run workflow**, and leave **dry run** selected. When it has passed, download the `release` artifact from the run and try the files for your own system.
 
