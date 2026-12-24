@@ -11,23 +11,34 @@ use crate::{
     model::{Simulation, SimulationStatus},
 };
 
-/// What keeps each of these ends from being stored, by simulation.
+/// The latest run of a simulation in this process.
+#[derive(Debug)]
+struct Latest {
+    token: String,
+    /// What keeps its end from being stored.
+    missing: Option<Failure>,
+}
+
+/// The runs of this process whose end is not stored, by simulation.
 #[derive(Debug, Default)]
-pub(super) struct MissingEnds(Mutex<BTreeMap<String, Failure>>);
+pub(super) struct MissingEnds(Mutex<BTreeMap<String, Latest>>);
 
 impl MissingEnds {
-    fn all(&self) -> MutexGuard<'_, BTreeMap<String, Failure>> {
+    fn all(&self) -> MutexGuard<'_, BTreeMap<String, Latest>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(super) fn ids(&self) -> Vec<String> {
-        self.all().keys().cloned().collect()
+        let all = self.all();
+        let missing = all.iter().filter(|(_, run)| run.missing.is_some());
+        missing.map(|(id, _)| id.clone()).collect()
     }
 
     /// A simulation as read, with what only this process knows about its end.
     pub(super) fn show(&self, mut simulation: Simulation) -> Simulation {
         if simulation.status == SimulationStatus::Running
-            && let Some(end) = self.all().get(&simulation.id)
+            && let Some(run) = self.all().get(&simulation.id)
+            && let Some(end) = &run.missing
         {
             simulation.end_unsaved = true;
             simulation.progress.message.clone_from(&end.message);
@@ -55,18 +66,35 @@ fn not_saved(error: &ApiError) -> &'static str {
 }
 
 impl Store {
-    /// Keeps in mind why the end of a run is not stored yet, or that it now is.
-    pub(crate) fn end_missing(&self, id: &str, error: Option<&ApiError>) {
-        let Some(error) = error else {
-            self.ends.all().remove(id);
-            return;
+    /// From now on only this run can say that the end of the simulation is not stored.
+    pub(super) fn run_started(&self, id: &str, token: &str) {
+        let run = Latest {
+            token: token.to_owned(),
+            missing: None,
         };
-        let end = Failure {
-            message: not_saved(error).to_owned(),
-            reason: error.reason,
-            ..Failure::default()
-        };
-        self.ends.all().insert(id.to_owned(), end);
+        self.ends.all().insert(id.to_owned(), run);
+    }
+
+    /// Forgets a run that is over, with what kept its end from being stored.
+    pub(crate) fn run_over(&self, id: &str, token: &str) {
+        let mut all = self.ends.all();
+        if all.get(id).is_some_and(|run| run.token == token) {
+            all.remove(id);
+        }
+    }
+
+    /// Keeps in mind why the end of a run is not stored yet. Another process can end a run that
+    /// is still busy here, and then the simulation may have the next one already.
+    pub(crate) fn end_missing(&self, id: &str, token: &str, error: &ApiError) {
+        if let Some(run) = self.ends.all().get_mut(id)
+            && run.token == token
+        {
+            run.missing = Some(Failure {
+                message: not_saved(error).to_owned(),
+                reason: error.reason,
+                ..Failure::default()
+            });
+        }
     }
 }
 

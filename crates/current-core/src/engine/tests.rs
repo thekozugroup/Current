@@ -159,3 +159,38 @@ async fn replies_are_taken_while_a_request_waits_to_be_counted() {
     assert_eq!(calls.await.unwrap(), [true, true]);
     assert_eq!(store.simulation("a").unwrap().usage.calls, 2);
 }
+
+/// Whether the simulation shows as over but not saved belongs to one run. It is gone with that
+/// run, also when another process ended it, and what is left of the run says nothing about
+/// the next one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_run_leaves_no_mark_on_the_next_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(dir.path()).unwrap());
+    let lost = run(&store, |_| Arc::new(Broken("lost".to_owned())));
+    let shown = || store.simulation("a").unwrap().end_unsaved;
+    lost.mark_unsaved(&ApiError::busy());
+    assert!(shown());
+    rusqlite::Connection::open(dir.path().join("current.db"))
+        .unwrap()
+        .execute("UPDATE simulations SET status = 'failed'", [])
+        .unwrap();
+    lost.live().lost = true;
+    Arc::clone(&lost).execute().await;
+    store
+        .start_run(&RunStart {
+            id: "a",
+            token: "next",
+            config: &store.simulation("a").unwrap().config,
+            seed: 1,
+            revision: None,
+            calls: (1, 3),
+            max_calls: None,
+            provider_name: "P",
+            model: "m",
+        })
+        .unwrap();
+    assert!(!shown(), "the mark outlived its run");
+    lost.mark_unsaved(&ApiError::busy());
+    assert!(!shown(), "marked by a run that is over");
+}

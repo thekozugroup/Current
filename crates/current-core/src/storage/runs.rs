@@ -47,7 +47,7 @@ impl Store {
     /// has to be the one that was checked: another process may have changed it since. Only
     /// the seed is written to it. Returns the revision it has now.
     pub(crate) fn start_run(&self, start: &RunStart<'_>) -> Result<u32, ApiError> {
-        self.write(|t| {
+        let revision = self.write(|t| {
             let stored: Option<(SimulationStatus, SimulationConfig, u32)> = t
                 .query_row(
                     "SELECT status, config, revision FROM simulations WHERE id = ?1",
@@ -126,7 +126,9 @@ impl Store {
                 ],
             )?;
             Ok(revision + 1)
-        })
+        })?;
+        self.run_started(start.id, start.token);
+        Ok(revision)
     }
 
     /// Asks the process that owns a run to stop it. `false` when there is no run, `None`

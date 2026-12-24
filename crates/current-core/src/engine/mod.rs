@@ -162,12 +162,17 @@ impl Run {
     /// stored, or when the run is no longer ours. Once [`Run::stop`] is cancelled, that takes
     /// no longer than storing what there is: nothing waits for a reply or for a pause.
     pub(crate) async fn execute(self: Arc<Self>) {
+        self.run_and_store().await;
+        self.store.run_over(&self.id, &self.token);
+    }
+
+    async fn run_and_store(self: &Arc<Self>) {
         // Stops with this function, however that ends. Without a heartbeat another process
         // takes the run for interrupted, so it goes on until the end is stored.
         let mut heart = JoinSet::new();
-        heart.spawn(Arc::clone(&self).beat());
+        heart.spawn(Arc::clone(self).beat());
         let pipeline = tokio::spawn({
-            let run = Arc::clone(&self);
+            let run = Arc::clone(self);
             async move { run.pipeline().await }
         });
         let ended = pipeline.await.unwrap_or_else(|error| {
@@ -239,13 +244,17 @@ impl Run {
                 Err(error) if error.code == ErrorCode::Conflict => break,
                 // Somebody else is writing, which takes a moment as a rule.
                 Err(error) if error.code == ErrorCode::Busy && begun.elapsed() < END_SOON => {}
-                Err(error) => self.store.end_missing(&self.id, Some(&error)),
+                Err(error) => self.mark_unsaved(&error),
                 Ok(()) => break,
             }
             tokio::time::sleep(pause).await;
             pause = (pause * 2).min(END_LONGEST);
         }
-        self.store.end_missing(&self.id, None);
+    }
+
+    /// Keeps in mind that this run is over but its end not stored, and why.
+    fn mark_unsaved(&self, error: &ApiError) {
+        self.store.end_missing(&self.id, &self.token, error);
     }
 
     /// Stores the key numbers, once. Only a busy database is an error: the list can do without
@@ -282,7 +291,7 @@ impl Run {
             };
             // Nothing but this keeps the run from ending.
             if self.stop.is_cancelled() && begun.elapsed() >= END_SOON {
-                self.store.end_missing(&self.id, Some(&error));
+                self.mark_unsaved(&error);
             }
             tokio::time::sleep(pause).await;
         }
