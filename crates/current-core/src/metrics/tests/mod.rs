@@ -5,6 +5,7 @@ mod comparison;
 mod conversation;
 mod decisions;
 mod export;
+mod limits;
 mod noise;
 mod position;
 mod reliability;
