@@ -49,6 +49,8 @@ struct Case {
     /// Rounds that were planned.
     #[serde(default)]
     planned_rounds: u32,
+    /// Not known when left out. A comparison says whether two runs had the same.
+    seed: Option<u32>,
     first: Moment,
     /// The first answers once more.
     again: Option<Moment>,
@@ -186,6 +188,7 @@ impl Case {
             },
             outcomes: self.outcomes.clone(),
             rounds: self.planned_rounds,
+            seed: self.seed,
             ..SimulationConfig::default()
         }
     }
@@ -436,6 +439,27 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
+
+    #[test]
+    fn runs_with_one_setup_and_one_seed_are_compared_as_such() {
+        let note = |seeds: [&str; 2]| {
+            let run = |name: &str, seed: &str| {
+                format!(
+                    r#"{{"name": "{name}", "status": "completed", "plannedRounds": 1{seed},
+                        "first": {{"stances": [1, -1]}}, "last": {{"stances": [1, 1]}}}}"#
+                )
+            };
+            let (a, b) = (run("a", seeds[0]), run("b", seeds[1]));
+            let cases = format!(r#"{{"runs": [{a}, {b}], "comparisons": [["a", "b"]]}}"#);
+            let found: Value = serde_json::from_str(&engine_results(&cases).unwrap()).unwrap();
+            found["comparisons"]["a / b"]["note"].to_string()
+        };
+        let [seven, eight] = [r#", "seed": 7"#, r#", "seed": 8"#];
+        assert!(note([seven, seven]).contains("The setups and seeds are the same, "));
+        for seeds in [[seven, eight], ["", ""]] {
+            assert!(note(seeds).contains("The setups are the same, "));
+        }
+    }
 
     /// Otherwise the interface could have a rule of its own that no run shows.
     #[test]
