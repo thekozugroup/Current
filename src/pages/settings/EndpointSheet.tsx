@@ -101,8 +101,8 @@ function Address(props: { form: EndpointForm; input?: (field: Focusable) => void
           {(held) => (
             <View class="flex-row">
               <Button
-                label={`Send saved ${held().thing} there`}
-                spokenLabel={`Send saved ${held().thing} to ${held().host}`}
+                label={`Send saved ${held().thing} ${held().open ? "unencrypted" : "there"}`}
+                spokenLabel={`Send saved ${held().thing} to ${held().host}${held().open ? " unencrypted" : ""}`}
                 testID="endpoint-send-saved"
                 onPress={form.sendSaved}
               />

@@ -96,6 +96,11 @@ export const endpoint = {
     "The saved header values belong to {old}. Enter those for {new}, or confirm that the saved ones may be sent there.",
   bothHeldBack:
     "The saved key and header values belong to {old}. Enter those for {new}, or confirm that the saved ones may be sent there.",
+  /** After any of these, when others on the way can read what is sent to the new place. */
+  nothingEncrypted: " Nothing sent there is encrypted.",
+  /** The same host, no longer encrypted. */
+  losesEncryption:
+    "At {new}, the saved {what} would be sent without encryption. Keep https, or confirm that {they} may be sent this way.",
   headerValue: "Enter a value for the header {}",
 };
 

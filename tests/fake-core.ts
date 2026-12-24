@@ -144,6 +144,21 @@ const hostOf = (url: string): string => {
   return host.toLowerCase().replace(scheme?.toLowerCase() === "https" ? /:443$/ : /:80$/, "");
 };
 const isLoopback = (host: string): boolean => /^(localhost|127\.[\d.]+|\[::1\])(:\d+)?$/.test(host);
+/** Whether others on the way can read what is sent to an address. */
+const isOpen = (url: string): boolean => /^http:/i.test(url) && !isLoopback(hostOf(url));
+/** An address as the core names it to be confirmed. An open one has its scheme, so that nobody confirms it for the encrypted one. */
+const placeOf = (url: string): string => `${isOpen(url) ? "http://" : ""}${hostOf(url)}`;
+const nameOf = (url: string): string => hostOf(url).replace(/:\d+$/, "");
+const portOf = (url: string): string => /:(\d+)$/.exec(hostOf(url))?.[1] ?? (/^https:/i.test(url) ? "443" : "80");
+/** Whether what was saved for one address may go to another without a question: to the same place, or to the same server once it has encryption. */
+const covers = (old: string, next: string): boolean =>
+  nameOf(old) === nameOf(next) && (portOf(old) === portOf(next) || hostOf(old) === hostOf(next)) && (!isOpen(next) || isOpen(old));
+/** What is held back, as the sentence about lost encryption names it. */
+const UNENCRYPTED: Record<HeldBack, [what: string, they: string]> = {
+  key: ["key", "it"],
+  headers: ["header values", "they"],
+  both: ["key and header values", "they"],
+};
 /** Headers that never carry a secret. */
 const PUBLIC_HEADERS = ["anthropic-beta", "anthropic-version", "http-referer", "openai-organization", "openai-project", "user-agent", "x-title"];
 
@@ -187,6 +202,7 @@ const defaults: SimulationConfig = {
 /** What a simulation has of a run before there is one. */
 const NO_RUN = {
   status: "draft",
+  endUnsaved: false,
   error: null,
   errorReason: null,
   remoteText: null,
@@ -267,6 +283,7 @@ export function fakeCore({
       status,
       config: whole,
       progress: progress(status, round, whole.rounds),
+      endUnsaved: false,
       error: status === "failed" ? KEY_REFUSED : null,
       errorReason: status === "failed" ? "key_rejected" : null,
       usage: status === "draft" ? noUsage : { ...noUsage, calls: 24 * (round + 1), steps: 24 * (round + 1), failedCalls: status === "failed" ? 24 : 0 },
@@ -304,6 +321,7 @@ export function fakeCore({
     progress: rest.progress,
     rounds: config.rounds,
     populationSize: config.population.size,
+    endUnsaved: rest.endUnsaved,
     error: rest.error,
     errorReason: rest.errorReason,
     headline: rest.headline,
@@ -331,7 +349,7 @@ export function fakeCore({
     secrets.set(made, secrets.get(one) ?? { key: null, headers: {} });
     return made;
   };
-  /** An endpoint with a draft put on top. What was saved for one host goes to another only when `sendKeyTo` names it. */
+  /** An endpoint with a draft put on top. What was saved for one place goes to another only when `sendKeyTo` names it. */
   const provider = (draft: ProviderDraft, before?: Provider, sendKeyTo?: string | null): Provider => {
     const problems: FieldError[] = [];
     const need = (ok: boolean, field: string, message: string, reason: ErrorReason | null = null): void => {
@@ -372,10 +390,13 @@ export function fakeCore({
     const what = stored ? (secretHeaders ? sent.both : sent.key) : secretHeaders ? sent.headers : sent.prompts;
     const keptHeaders = secret.some(([, value]) => isKept(value));
     const heldBack: HeldBack | null = stored && keepsKey ? (keptHeaders ? "both" : "key") : keptHeaders ? "headers" : null;
-    if (before && heldBack && hostOf(before.baseUrl) !== host && sendKeyTo?.trim().toLowerCase() !== host) {
+    const place = placeOf(baseUrl);
+    if (before && heldBack && !covers(before.baseUrl, baseUrl) && sendKeyTo?.trim().toLowerCase() !== place) {
       const words = { key: endpointWords.keyHeldBack, headers: endpointWords.headersHeldBack, both: endpointWords.bothHeldBack };
-      const message = fill(words[heldBack], hostOf(before.baseUrl), host);
-      refuse([{ field: "baseUrl", message, reason: "stored_key_new_host" }], { host, heldBack });
+      const moves = fill(words[heldBack], hostOf(before.baseUrl), place) + (isOpen(baseUrl) ? endpointWords.nothingEncrypted : "");
+      const loses = isOpen(baseUrl) && !isOpen(before.baseUrl) && nameOf(before.baseUrl) === nameOf(baseUrl);
+      const message = loses ? fill(endpointWords.losesEncryption, place, ...UNENCRYPTED[heldBack]) : moves;
+      refuse([{ field: "baseUrl", message, reason: "stored_key_new_host" }], { host: place, heldBack });
     }
     const warnings: ProviderWarning[] = [
       ...(baseUrl.startsWith("http:") && !isLoopback(host)
@@ -434,13 +455,14 @@ export function fakeCore({
     const failure = failureOf(from, wantsList);
     return failure ? fail({ code: "provider", ...failure }) : answer;
   };
-  const runState = ({ id, status, progress: at, usage, headline, error, errorReason, remoteText, revision }: Simulation): RunState => ({
+  const runState = ({ id, status, progress: at, usage, headline, endUnsaved, error, errorReason, remoteText, revision }: Simulation): RunState => ({
     id,
     revision,
     status,
     progress: at,
     usage,
     headline,
+    endUnsaved,
     error,
     errorReason,
     remoteText,
@@ -628,6 +650,7 @@ export function fakeCore({
         .map(summary)
         .reverse(),
     "simulations/get": ({ id }) => shown(found(simulations, id, "simulation")),
+    "simulations/progress": ({ id }) => runState(found(simulations, id, "simulation")),
     "simulations/create": ({ spaceId, name, config }) => {
       const kept = named(name, LIMITS.simulationName);
       const setup = checked(config ?? {});

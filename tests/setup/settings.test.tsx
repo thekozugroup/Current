@@ -226,6 +226,30 @@ describe("endpoints", () => {
     expect(app.shows("text:Key saved")).toBe(true);
   });
 
+  test("asks before a saved key goes to the same host without encryption, whatever would send it", async () => {
+    for (const act of ["role:button[Test connection]", "role:button[Fetch models]", "id:endpoint-save"]) {
+      const app = await moveTo("http://api.openai.com/v1");
+      await app.press(act);
+      await app.waitFor("text:/^At http:\\/\\/api.openai.com, the saved key would be sent without encryption/");
+      expect(app.shows("text:Send saved key unencrypted")).toBe(true);
+      expect(app.accessibility("id:endpoint-send-saved")?.label).toBe("Send saved key to api.openai.com unencrypted");
+      // Encrypted again, it asks nothing more.
+      await setAddress(app, "https://api.openai.com/v1");
+      expect(app.shows("id:endpoint-send-saved")).toBe(false);
+      await setAddress(app, "http://api.openai.com/v1");
+      await app.press(act);
+      await app.waitFor("id:endpoint-send-saved");
+      await still(app);
+      await app.press("id:endpoint-send-saved");
+      if (act === "id:endpoint-save") {
+        await app.waitFor("role:dialog", { state: "gone" });
+      } else {
+        await app.waitFor("id:endpoint-send-saved", { state: "gone" });
+        await app.waitFor(act === "role:button[Fetch models]" ? "text:/models? found/" : "text:gpt-5-mini replied in 640 ms.");
+      }
+    }
+  }, 120_000);
+
   test("refuses a pasted key where it was typed, without repeating it", async () => {
     const app = await settings("Endpoints");
     const pasted = "sk-not-a-real-key";
@@ -510,5 +534,16 @@ describe("the other sections", () => {
     await app.waitFor("text:Version 0.1.0");
     await app.press("role:link[Source code]");
     expect(app.openedUrls()).toEqual(["https://github.com/thekozugroup/Current"]);
+  });
+
+  test("open the page of all versions when asked, and look for none by themselves", async () => {
+    const app = await settings("About");
+    await app.waitFor("text:Version 0.1.0");
+    const asked = app.storage()["test.asked"];
+    expect(app.openedUrls()).toEqual([]);
+    await app.press("role:link[See all versions]");
+    expect(app.openedUrls()).toEqual(["https://github.com/thekozugroup/Current/releases"]);
+    expect(app.requests()).toEqual([]);
+    expect(app.storage()["test.asked"]).toBe(asked);
   });
 });

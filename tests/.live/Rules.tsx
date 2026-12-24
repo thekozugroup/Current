@@ -174,7 +174,21 @@ async function askAll(): Promise<Steps> {
   await moves("one whose key is entered, but not its header", { ...moved, apiKey: "k" });
   await moves("one whose header is not entered", { ...moved, apiKey: "k", headers: { ...headers, "X-Team": "[hidden]" } });
   await moves("one with both entered", { ...moved, apiKey: "k", headers });
-  await moves("one that is allowed", { baseUrl: "http://models.example.com:8000/v1", sendKeyTo: "models.example.com:8000" });
+  await moves("one confirmed by the host alone", { baseUrl: "http://models.example.com:8000/v1", sendKeyTo: "models.example.com:8000" });
+  await moves("one that is allowed", { baseUrl: "http://models.example.com:8000/v1", sendKeyTo: "http://models.example.com:8000" });
+  // It has both of these now, and is encrypted. Losing that is asked about too, by a name that says so.
+  await moves("the same server, encrypted", { baseUrl: "https://models.example.com:8000/v1" });
+  await moves("one that would lose encryption", { baseUrl: "http://models.example.com:8000/v1" });
+  await moves("one that would lose it, confirmed by the host alone", { baseUrl: "http://models.example.com:8000/v1", sendKeyTo: "models.example.com:8000" });
+  await moves("one allowed without encryption", { baseUrl: "http://models.example.com:8000/v1", sendKeyTo: "http://models.example.com:8000" });
+  await moves("one unencrypted elsewhere", { baseUrl: "http://other.example.com/v1" });
+  await moves("one allowed unencrypted elsewhere", { baseUrl: "http://other.example.com/v1", sendKeyTo: " HTTP://other.example.com " });
+  await moves("the port of http, encrypted", { baseUrl: "https://other.example.com:80/v1" });
+  await moves("the usual port of http", { baseUrl: "http://other.example.com/v1", sendKeyTo: "http://other.example.com" });
+  await moves("the usual port of https", { baseUrl: "https://other.example.com/v1" });
+  await moves("the usual port of http again", { baseUrl: "http://other.example.com/v1" });
+  await moves("this computer", { baseUrl: "http://localhost:8000/v1" });
+  await moves("this computer, allowed", { baseUrl: "http://localhost:8000/v1", sendKeyTo: "localhost:8000" });
   await moves("one without its key and header", { ...moved, apiKey: "", headers: {} });
   await step("the same later", request("providers/list"), (all) => all.map(seenProvider));
   await step("an endpoint that is gone", request("providers/delete", { id: "gone" }));

@@ -195,7 +195,8 @@ test("running again and what comes late", async () => {
   await app.press(`role:treeitem[${run}]`);
   await app.waitFor("role:button[Run again…]");
   await app.waitFor("role:tabpanel >> text:/^Support/");
-  await app.keyboard.press("mod+r");
+  // By the button: on macOS the program that runs the tests keeps ⌘R to load the app again. The app itself has the shortcut.
+  await app.press("role:button[Run again…]");
   await app.waitFor("text:/^About .* model calls/");
   await take(app, "run-again");
   const late = await newForm({ endpoints: 1, delays: { "population/suggest": 4_000 } });
@@ -359,6 +360,11 @@ test("a saved key held back from a new host", async () => {
   await app.press("id:endpoint-save");
   await app.waitFor("id:endpoint-send-saved");
   await take(app, "sheet-held-back");
+  await app.clear("id:endpoint-url");
+  await app.type("id:endpoint-url", "http://api.openai.com/v1");
+  await app.press("id:endpoint-save");
+  await app.waitFor("text:/would be sent without encryption/");
+  await take(app, "sheet-unencrypted");
 }, 120_000);
 
 test("the other settings", async () => {

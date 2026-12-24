@@ -8,8 +8,11 @@ import { type EndpointResult, foundText, fromHere, serviceAt, testMessage } from
 /** What the core shows for a header value it keeps secret, and takes to mean "as it was". */
 const HIDDEN = "[hidden]";
 const DEFAULT_TIMEOUT = 120;
-/** What of a saved endpoint is held back from a new host, as the button that allows it says. */
+/** What of a saved endpoint is held back from another place, as the button that allows it says. */
 const HELD: Record<HeldBack, string> = { key: "key", headers: "headers", both: "key and headers" };
+
+/** How the core marks a place that is reached without encryption. */
+const OPEN = /^http:\/\//;
 
 export interface HeaderRow {
   id: number;
@@ -90,9 +93,9 @@ export function createEndpointForm(provider: Provider | null, onSaved: (saved: P
   const errors = signal<Record<string, string>>({});
   const result = signal<EndpointResult | null>(null);
   const warning = signal<string | null>(provider?.warning ?? null);
-  /** A refusal to send what the core has saved to a new host, with the request to ask again once that is allowed. */
+  /** A refusal to send what the core has saved to another place, with the request to ask again once that is allowed. */
   const heldBack = signal<{ host: string; thing: string; again: () => void } | null>(null);
-  /** The new host that may get it. The core takes this for that host only. */
+  /** The place that may get it, as the core named it. The core takes this for that place only. */
   let sendKeyTo: string | undefined;
   const busy = signal<"test" | "models" | "save" | null>(null);
 
@@ -209,8 +212,11 @@ export function createEndpointForm(provider: Provider | null, onSaved: (saved: P
     warning,
     busy,
     headerRow,
-    /** What was saved for another host, and the one that would get it, or `null` when nothing is held back. */
-    heldBack: (): { host: string; thing: string } | null => heldBack(),
+    /** What was saved for another place, and the one that would get it, or `null` when nothing is held back. */
+    heldBack: (): { host: string; thing: string; /** Others on the way could read it. */ open: boolean } | null => {
+      const held = heldBack();
+      return held && { host: held.host.replace(OPEN, ""), thing: held.thing, open: OPEN.test(held.host) };
+    },
     /** Allows that, and asks again for what was refused. */
     sendSaved: (): void => {
       const held = heldBack();
