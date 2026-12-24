@@ -329,7 +329,9 @@ pub enum Decision {
         /// Answers that are in no group. All of them when grouping did not run.
         ungrouped: Vec<Quote>,
         /// How many of `ungrouped` could not be sorted, because the model gave no usable
-        /// reply for them or skipped them. The others fit no group. The shares of the groups leave them out.
+        /// reply for them or skipped them. The shares of the groups leave them out. The others
+        /// are there because grouping did not run, or because they fit no group, which only
+        /// runs of an earlier version can say.
         unsorted: u32,
         /// How many of the people asked are behind the final numbers. Null when there was no
         /// poll that asked this and gives the result.

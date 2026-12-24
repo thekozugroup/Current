@@ -287,9 +287,11 @@ Numbers made from the stance only carry the verdict: `inDoubt` in `consensus`, `
 `mindsChanged` and `voices.gap`, and `leanInDoubt` and `sentimentInDoubt` in a theme.
 
 **What could not be sorted.** When the model gives no usable reply for some posts or answers,
-or skips some in its reply, they are left out of the shares. `themes.unsortedPosts` counts the posts. `unsorted` of an open
-question counts the answers, whose texts are in `ungrouped`. Each comes with an
-`unsortedText` warning. Posts and answers that fit no theme or group are not counted there.
+or skips some in its reply, they are left out of the shares. `themes.unsortedPosts` counts the
+posts. `unsorted` of an open question counts the answers, whose texts are in `ungrouped`. Each
+comes with an `unsortedText` warning. Posts that fit no theme are `themes.otherPosts` and not counted
+there. `ungrouped` can also have answers that are not counted: all of them when no answer was
+grouped, and in a run of an earlier version those that fit no group.
 
 **The report.** `report.leftOut` is the number of sentences left out because the model stated
 numbers that the results do not have.
