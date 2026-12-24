@@ -46,7 +46,7 @@ pub mod words {
         figures::{fixed, percent, points, signed},
         keys::starts_like_a_key,
         report::{
-            export::{counts, share},
+            export::{counts, doubt, share},
             left_out,
         },
     };

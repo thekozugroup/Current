@@ -119,7 +119,8 @@ between the first and the second emotion. What is computed from the stance is ma
 support is in doubt: consensus, polarization, minds changed and the voice gap. Each segment
 and each point of the opinion chart is judged by its own people. The lean of a theme is marked
 when at least 10% of the people who raised it have no clear stance, and its mood when at least
-10% of its posts have none behind them.
+10% of its posts have none behind them. The app, the export, the MCP server and the text the report
+is written from all show these marks.
 
 What is computed from no answers is shown as no answers or no data, not as 0. A change needs
 clear answers on both sides.

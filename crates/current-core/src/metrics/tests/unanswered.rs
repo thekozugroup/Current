@@ -322,7 +322,9 @@ fn nobodys_clear_answer_is_no_result() {
         "{export}"
     );
     for word in [
-        "in doubt",
+        // Of what nobody answered. The mood that some gave is in doubt.
+        "0 clear, 9 unclear, 2 without a reply, so the result is in doubt",
+        "clear answers (in doubt)",
         "real split",
         "real one",
         "left out of the shares",

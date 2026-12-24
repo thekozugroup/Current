@@ -6,7 +6,8 @@ use super::escape::{paragraphs, text};
 use crate::{
     figures::{fixed, percent, points, signed},
     metrics::{
-        Decision, FinalSource, NotableReason, Quote, Responses, Results, Share, may_be_noise,
+        Decision, FinalSource, NotableReason, Quote, Responses, Results, SegmentAnswer,
+        SegmentResult, Share, may_be_noise,
     },
     model::{Simulation, Stage},
     storage::RunData,
@@ -53,6 +54,21 @@ fn interval(share: &Share) -> String {
         return String::new();
     }
     format!("{} to {}", percent(share.low), percent(share.high))
+}
+
+/// Said after a number that people without a clear answer could change.
+pub fn doubt(in_doubt: bool) -> &'static str {
+    if in_doubt { " (in doubt)" } else { "" }
+}
+
+/// A share with [`doubt`]. Without anyone behind it there is nothing to doubt.
+fn of_doubted(share: &Share, in_doubt: bool) -> String {
+    format!("{}{}", of(share), doubt(share.total > 0 && in_doubt))
+}
+
+/// The same for a mean.
+fn mean_doubted(value: Option<f64>, in_doubt: bool) -> String {
+    format!("{}{}", mean(value), doubt(value.is_some() && in_doubt))
 }
 
 /// Who is behind a result, in words.
@@ -126,6 +142,10 @@ fn quote(out: &mut String, quote: &Quote) {
 /// Who wrote what, under the parts a model wrote.
 const WRITTEN: &str = "The model wrote this summary, the findings and the names of themes and groups. Current computed the numbers in the tables.";
 
+/// What the mark of [`doubt`] means, once below everything.
+const DOUBT: &str =
+    "“In doubt” means that the people without a clear answer could change the number.";
+
 fn bullets(out: &mut String, title: &str, items: &[String]) {
     if !items.is_empty() {
         let _ = writeln!(out, "### {title}\n");
@@ -151,6 +171,9 @@ pub(crate) fn markdown(simulation: &Simulation, results: &Results) -> String {
     voices(&mut out, results);
     findings(&mut out, results);
     reliability(&mut out, results);
+    if out.contains(doubt(true)) {
+        let _ = writeln!(out, "\n{DOUBT}");
+    }
     out
 }
 
@@ -183,7 +206,12 @@ fn measures(out: &mut String, simulation: &Simulation, results: &Results) {
         ("Neutral", &bands.neutral),
         ("Oppose", &bands.oppose),
     ] {
-        let _ = writeln!(out, "| {name} | {} | {} |", of(share), interval(share));
+        let _ = writeln!(
+            out,
+            "| {name} | {} | {} |",
+            of_doubted(share, results.support.responses.in_doubt),
+            interval(share)
+        );
     }
     let _ = writeln!(
         out,
@@ -202,20 +230,25 @@ fn measures(out: &mut String, simulation: &Simulation, results: &Results) {
         Some(&results.support.responses),
         Some(&results.support.baseline_responses),
     );
+    let feelings = &results.sentiment.responses;
+    if feelings.left_out() > 0 {
+        let _ = writeln!(out, "\nSentiment: {}.", counts(feelings));
+    }
     out.push('\n');
 }
 
 /// Rows for the mood, and for how much people agree.
 fn mood(out: &mut String, results: &Results) {
+    let moods = &results.sentiment;
+    let in_doubt = moods.responses.in_doubt;
     let _ = writeln!(
         out,
         "| Sentiment | {} | |",
-        match &results.sentiment.label {
-            Some(label) => format!("{label} ({})", mean(results.sentiment.mean)),
+        match &moods.label {
+            Some(label) => format!("{label} ({}){}", mean(moods.mean), doubt(in_doubt)),
             None => mean(None),
         }
     );
-    let moods = &results.sentiment;
     for (name, share) in [
         ("positive", &moods.positive),
         ("neutral", &moods.neutral),
@@ -226,7 +259,7 @@ fn mood(out: &mut String, results: &Results) {
                 out,
                 "| Sentiment: {} | {} | {} |",
                 name,
-                of(share),
+                of_doubted(share, in_doubt),
                 interval(share)
             );
         }
@@ -237,7 +270,7 @@ fn mood(out: &mut String, results: &Results) {
     ] {
         let value = score
             .score
-            .map(|score| format!(" ({})", fixed(score, 2)))
+            .map(|value| format!(" ({}){}", fixed(value, 2), doubt(score.in_doubt)))
             .unwrap_or_default();
         let _ = writeln!(out, "| {name} | {}{value} | |", score.label);
     }
@@ -249,7 +282,7 @@ fn minds_changed(out: &mut String, results: &Results) {
         let _ = writeln!(
             out,
             "| Minds changed | {} | {} |",
-            of(&minds.changed),
+            of_doubted(&minds.changed, minds.in_doubt),
             interval(&minds.changed)
         );
         if let Some(noise) = &minds.noise {
@@ -280,11 +313,14 @@ fn opinion(out: &mut String, results: &Results) {
             out,
             "| {} | {} | {} | {} | {} | {} |",
             text(&point.label),
-            share(&point.bands.support),
+            share(&point.bands.support)
+                + doubt(point.bands.support.total > 0 && point.responses.in_doubt),
             share(&point.bands.neutral),
             share(&point.bands.oppose),
-            (point.consensus.score)
-                .map_or_else(|| "no answers".to_owned(), |score| fixed(score, 2)),
+            point.consensus.score.map_or_else(
+                || "no answers".to_owned(),
+                |score| fixed(score, 2) + doubt(point.consensus.in_doubt)
+            ),
             text(&point.events.join(" "))
         );
     }
@@ -304,7 +340,11 @@ fn themes(out: &mut String, results: &Results) {
                 of(&theme.authors),
                 theme
                     .lean
-                    .map(|lean| format!(" Their mean stance is {}.", signed(lean, 2)))
+                    .map(|lean| format!(
+                        " Their mean stance is {}{}.",
+                        signed(lean, 2),
+                        doubt(theme.lean_in_doubt)
+                    ))
                     .unwrap_or_default()
             );
             for item in &theme.quotes {
@@ -317,35 +357,61 @@ fn themes(out: &mut String, results: &Results) {
     }
 }
 
-/// The numbers for each segment.
+/// The numbers for each segment. The last column is for the first choice question, if any.
 fn segments(out: &mut String, results: &Results) {
     if results.segments.is_empty() {
         return;
     }
+    let choice = results
+        .decisions
+        .iter()
+        .find_map(|decision| match decision {
+            Decision::Choice { segments, .. } => Some(segments),
+            _ => None,
+        });
+    let (head, line) = match choice {
+        Some(_) => (" Top choice |", "---|"),
+        None => ("", ""),
+    };
     let _ = writeln!(
         out,
-        "## Segments\n\n| Segment | People | Support | Sentiment | Top choice |\n|---|---|---|---|---|"
+        "## Segments\n\n| Segment | People | Support | Sentiment |{head}\n|---|---|---|---|{line}"
     );
     for segment in &results.segments {
         let support = &segment.bands.support;
-        let _ = writeln!(
+        let in_doubt = segment.responses.in_doubt;
+        let _ = write!(
             out,
-            "| {} | {} | {} | {} | {} |",
+            "| {} | {} | {} | {} |",
             text(&segment.name),
             segment.size,
             if segment.counts_only && support.total > 0 {
-                format!("{} of {}", support.count, support.total)
+                count_of(support) + doubt(in_doubt)
             } else {
-                of(support)
+                of_doubted(support, in_doubt)
             },
-            mean(segment.sentiment),
-            segment
-                .top_decision
-                .as_ref()
-                .map_or_else(|| "No clear winner".to_owned(), |top| text(&top.option))
+            mean_doubted(segment.sentiment, segment.sentiment_responses.in_doubt),
         );
+        if let Some(answers) = choice {
+            let _ = write!(out, " {} |", top_choice(segment, answers));
+        }
+        out.push('\n');
     }
     out.push('\n');
+}
+
+/// What most of a segment chose, or why there is no such option.
+fn top_choice(segment: &SegmentResult, answers: &[SegmentAnswer]) -> String {
+    let behind = answers
+        .iter()
+        .find(|answer| answer.segment_id == segment.id)
+        .and_then(|answer| answer.responses);
+    match (&segment.top_decision, behind) {
+        (_, None) => "No final poll".to_owned(),
+        (Some(top), Some(behind)) => text(&top.option) + doubt(behind.in_doubt),
+        (None, Some(behind)) if behind.clear == 0 => "no clear answers".to_owned(),
+        (None, Some(behind)) => format!("No clear winner{}", doubt(behind.in_doubt)),
+    }
 }
 
 /// The rest of the report.
@@ -387,9 +453,13 @@ fn reliability(out: &mut String, results: &Results) {
         reliability.answered,
         reliability.planned,
         usage.calls,
-        reliability
-            .mean_confidence
-            .map_or_else(|| mean(None), percent)
+        reliability.mean_confidence.map_or_else(
+            || mean(None),
+            |confidence| {
+                let behind = reliability.confidence_responses;
+                percent(confidence) + doubt(behind.is_some_and(|behind| behind.in_doubt))
+            }
+        )
     );
     for warning in &reliability.warnings {
         let _ = writeln!(out, "- {}", text(&warning.message));

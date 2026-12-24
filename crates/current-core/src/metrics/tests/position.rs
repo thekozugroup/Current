@@ -226,9 +226,9 @@ fn moods_have_the_limits_of_the_label() {
     }
     let export = crate::report::export::markdown(&crate::model::test_simulation(), &run(&d));
     for row in [
-        "| Sentiment: positive | 1 of 5 (20%) |",
-        "| Sentiment: neutral | 2 of 5 (40%) |",
-        "| Sentiment: negative | 2 of 5 (40%) |",
+        "| Sentiment: positive | 1 of 5 (20%) (in doubt) |",
+        "| Sentiment: neutral | 2 of 5 (40%) (in doubt) |",
+        "| Sentiment: negative | 2 of 5 (40%) (in doubt) |",
     ] {
         assert!(export.contains(row), "{row} is missing from\n{export}");
     }

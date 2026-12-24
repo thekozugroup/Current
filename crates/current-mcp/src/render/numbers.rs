@@ -3,6 +3,7 @@
 
 use current_core::{self as core, Share, words::counts};
 
+pub(super) use core::words::doubt;
 pub(crate) use core::words::{percent, points};
 
 use crate::output;
@@ -31,11 +32,6 @@ pub(super) fn moved(amount: String, since: &str, beyond_noise: Option<bool>) -> 
 }
 
 pub(super) const SINCE: &str = " from before discussion";
-
-/// Said after a number that people without a clear answer could change.
-pub(super) fn doubt(in_doubt: bool) -> &'static str {
-    if in_doubt { " (in doubt)" } else { "" }
-}
 
 /// A share, whose number is null when there is no one it could be a share of.
 pub(crate) fn share(share: &Share) -> output::Share {
