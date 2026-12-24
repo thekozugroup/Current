@@ -676,6 +676,47 @@ async fn a_run_whose_end_cannot_be_saved_is_explained() {
     client.close();
 }
 
+/// The engine tells the person to close other programs, such as an agent. The one who passes
+/// that on can be the agent that holds the run.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_agent_that_holds_an_unsaved_run_is_to_stay_open() {
+    let endpoint = Endpoint::slow(300).await;
+    let (dir, mut client) = setup(&endpoint);
+    let id = id(&client.ok("create_simulation", small("Locked")));
+    client.ok("run_simulation", json!({"id": id, "wait_seconds": 0}));
+    until("a request", || endpoint.calls() > 0);
+    let db = rusqlite::Connection::open(dir.path().join("current.db")).unwrap();
+    db.busy_timeout(Duration::from_secs(10)).unwrap();
+    db.execute_batch("BEGIN IMMEDIATE").unwrap();
+    client.call("cancel_simulation", json!({"id": id}));
+    let now = json!({"id": id, "wait_seconds": 0});
+    let reason = "another program is using Current’s data";
+    let begun = Instant::now();
+    while !text(&client.call("get_simulation", now.clone())).contains(reason) {
+        assert!(begun.elapsed() < Duration::from_secs(60));
+        thread::sleep(Duration::from_millis(100));
+    }
+    for (tool, args) in [
+        ("get_simulation", now.clone()),
+        ("cancel_simulation", json!({"id": id})),
+        ("list_simulations", json!({})),
+    ] {
+        let said = text(&client.call(tool, args));
+        let next = said.split_once(reason).unwrap().1;
+        for part in [
+            "to keep this agent open until the run is saved",
+            "The programs to close are the others that use Current, not this agent.",
+        ] {
+            assert!(next.contains(part), "{tool}: {said}");
+        }
+    }
+    db.execute_batch("ROLLBACK").unwrap();
+    until("the end", || {
+        client.ok("get_simulation", now.clone())["status"] == "cancelled"
+    });
+    client.close();
+}
+
 /// The endpoint is not to blame for a program that was closed.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_interrupted_run_does_not_send_anyone_to_the_endpoint() {

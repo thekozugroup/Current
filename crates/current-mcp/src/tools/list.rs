@@ -3,7 +3,9 @@
 use current_core::{SimulationPageRequest, SimulationStatus};
 
 use super::{
-    Reply, fitting, more, next_page, reply,
+    Reply, fitting,
+    follow::unsaved,
+    more, next_page, reply,
     spaces::{known_space, space_names},
 };
 use crate::{
@@ -88,6 +90,8 @@ pub(super) fn list_simulations(
         limit,
     })?;
     let total = page.total;
+    let held = page.simulations.iter().find(|s| s.end_unsaved);
+    let held = held.map(|s| unsaved(s.error_reason));
     let rows = page
         .simulations
         .into_iter()
@@ -123,6 +127,9 @@ pub(super) fn list_simulations(
     };
     text.push_str(&lines.concat());
     text.push_str(&more(next_offset));
+    if let Some(next) = held {
+        text.push_str(&format!("\n\nNext: {next}"));
+    }
     let result = output::Simulations {
         total,
         next_offset,

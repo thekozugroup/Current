@@ -6,7 +6,7 @@ use super::{
     Context, Reply, blocking,
     collected::run_again,
     cost::{cost, cost_text, usage_out},
-    follow::{MAY_PAUSE, UNSAVED, WAIT_MORE, follow, progress_out, seconds},
+    follow::{MAY_PAUSE, WAIT_MORE, follow, progress_out, seconds, unsaved},
     problems::{problem_lines, problems},
     providers::provider_of,
     reply,
@@ -168,7 +168,7 @@ fn next_step(
             "Fix the problems with update_simulation.".to_owned()
         }
         SimulationStatus::Draft => "Call run_simulation to run it.".to_owned(),
-        SimulationStatus::Running if simulation.end_unsaved => UNSAVED.to_owned(),
+        SimulationStatus::Running if simulation.end_unsaved => unsaved(simulation.error_reason),
         SimulationStatus::Running => format!("{WAIT_MORE} {MAY_PAUSE}"),
         SimulationStatus::Completed if simulation.copied_from.is_some() => {
             "Call get_results, or compare_simulations with the original.".to_owned()

@@ -9,7 +9,7 @@ use super::{
     Context, Reply, blocking,
     collected::{KEEP, run_again, run_data},
     cost::{cost, cost_text, usage_out},
-    follow::{MAY_PAUSE, UNSAVED, WAIT_MORE, follow, progress_out, seconds},
+    follow::{MAY_PAUSE, WAIT_MORE, follow, progress_out, seconds, unsaved},
     once::{earlier, make, undo},
     problems::warning_lines,
     providers::find_provider,
@@ -111,7 +111,9 @@ fn next_step(
     let status = simulation.status;
     match status {
         SimulationStatus::Draft => Some("Call run_simulation to run it.".to_owned()),
-        SimulationStatus::Running if simulation.end_unsaved => Some(UNSAVED.to_owned()),
+        SimulationStatus::Running if simulation.end_unsaved => {
+            Some(unsaved(simulation.error_reason))
+        }
         SimulationStatus::Running => Some(format!(
             "{WAIT_MORE} {MAY_PAUSE}{}",
             if server.ledger.has(&simulation.id) {
@@ -305,7 +307,8 @@ pub(super) async fn cancel(
     let state = follow(server, &id, STOPPING, context).await?;
     let text = if state.end_unsaved {
         let why = state.error.as_deref().unwrap_or_default();
-        format!("There was nothing to stop in `{id}`. {why}\n\nNext: {UNSAVED}")
+        let next = unsaved(state.error_reason);
+        format!("There was nothing to stop in `{id}`. {why}\n\nNext: {next}")
     } else if state.status == SimulationStatus::Running {
         format!(
             "Asked the run `{id}` to stop. It has not confirmed yet. If the program that started it is gone, it takes up to 90 seconds until the run counts as failed.\n\nNext: {WAIT_MORE}"

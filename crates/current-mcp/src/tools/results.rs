@@ -7,7 +7,7 @@ use super::{
     collected::run_again,
     cost::{cost, cost_text, usage_out},
     count, fitting,
-    follow::{UNSAVED, WAIT_MORE},
+    follow::{WAIT_MORE, unsaved},
     more, next_page, reply,
 };
 use crate::{
@@ -93,8 +93,9 @@ fn next_step(simulation: &Simulation, has_results: bool) -> Option<String> {
     match simulation.status {
         SimulationStatus::Running if simulation.end_unsaved => {
             let why = simulation.error.as_deref().unwrap_or_default();
+            let next = unsaved(simulation.error_reason);
             Some(format!(
-                "Warnings can be missing here until the end is saved. {why} {UNSAVED}"
+                "Warnings can be missing here until the end is saved. {why} {next}"
             ))
         }
         SimulationStatus::Running if has_results => Some(format!(

@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use current_core::{RunState, SimulationStatus};
+use current_core::{ErrorReason, RunState, SimulationStatus};
 use rmcp::model::ProgressNotificationParam;
 
 use super::{Context, blocking};
@@ -25,8 +25,19 @@ pub(super) const MAY_PAUSE: &str =
 const SAVING: Duration = Duration::from_secs(10);
 
 /// What to do about a run that is over and still counts as running, because its end cannot
-/// be saved.
-pub(super) const UNSAVED: &str = "Tell the user the reason. The answers are kept, so do not start another run. Call get_simulation later to see whether the end was saved. If this server closes first, the run counts as failed.";
+/// be saved. The engine's reason is written for the app. When it asks to close programs such as
+/// an agent, whoever reads this can be the agent that holds the run.
+pub(super) fn unsaved(reason: Option<ErrorReason>) -> String {
+    let others = match reason {
+        Some(ErrorReason::DatabaseBusy) => {
+            " The programs to close are the others that use Current, not this agent."
+        }
+        _ => "",
+    };
+    format!(
+        "Tell the user the reason, and to keep this agent open until the run is saved: if this server closes first, the run counts as failed.{others} The answers are kept, so do not start another run. Call get_simulation later to see whether the end was saved."
+    )
+}
 
 pub(super) fn progress_out(state: &RunState) -> output::Progress {
     let progress = &state.progress;
