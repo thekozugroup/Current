@@ -45,7 +45,7 @@ pub use secrets::Secret;
 /// Wording and rules that the MCP server shares with the engine, so that they cannot drift.
 pub mod words {
     pub use crate::{
-        figures::{fixed, percent, points, signed},
+        figures::{difference, fixed, interval, is_nothing, percent, points, signed},
         keys::starts_like_a_key,
         report::{
             export::{counts, doubt, share},

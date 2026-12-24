@@ -2,7 +2,7 @@
 
 use current_core::{
     Comparison, Results, Simulation,
-    words::{fixed, signed},
+    words::{difference, fixed, interval},
 };
 
 use super::{Reply, reply};
@@ -10,10 +10,11 @@ use crate::{
     error::ToolError,
     input,
     output::{self, Caveat},
-    render::{self, ANSWER, AROUND, BASIS, CUTS, clip, line, percent, points, size, word},
+    render::{self, ANSWER, AROUND, BASIS, CUTS, clip, line, percent, size, word},
     server::Server,
 };
 
+const POINTS: &str = " points";
 const NO_ANSWERS: &str = "no clear answers";
 /// Room for the reason in front of a question that is not compared.
 const REASON: usize = 75;
@@ -219,10 +220,9 @@ fn delta_text(change: &output::Delta, caveat: Option<Caveat>, unusable: bool) ->
         return format!("{a} to {b}, so there is no difference to show");
     };
     format!(
-        "{a} to {b}, {} (95% interval {} to {}){}",
-        points(delta),
-        points(low),
-        points(high),
+        "{a} to {b}, {} (95% interval {}){}",
+        difference(delta * 100.0, 0, change.clear, POINTS),
+        interval(low * 100.0, high * 100.0, 0, change.clear, POINTS),
         unless_clear(change.clear, caveat, unusable)
     )
 }
@@ -236,12 +236,10 @@ fn scale_text(scale: &output::ScaleDelta, unusable: bool) -> String {
         return format!("mean {a} to {b} {ends}, so there is no difference to show");
     };
     // The interval has one more decimal.
-    let fine = digits + 1;
     format!(
-        "mean {a} to {b} {ends}, {} (95% interval {} to {}){}",
-        signed(delta, digits),
-        signed(low, fine),
-        signed(high, fine),
+        "mean {a} to {b} {ends}, {} (95% interval {}){}",
+        difference(delta, digits, scale.clear, ""),
+        interval(low, high, digits + 1, scale.clear, ""),
         unless_clear(scale.clear, scale.caveat, unusable)
     )
 }
@@ -313,4 +311,55 @@ fn factors_text(result: &output::Comparison) -> String {
         ));
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The text agrees with `clear`, as in the app.
+    #[test]
+    fn a_clear_difference_reads_as_one() {
+        let share = |share| output::Share {
+            count: 0,
+            total: 1,
+            share: Some(share),
+            low: None,
+            high: None,
+        };
+        let change = |low, clear| output::Delta {
+            a: share(0.2),
+            b: share(0.32),
+            delta: Some(0.12),
+            low: Some(low),
+            high: Some(0.24),
+            clear,
+        };
+        assert_eq!(
+            delta_text(&change(0.003, true), None, false),
+            "20% to 32%, +12 points (95% interval +0.3 points to +24 points)"
+        );
+        assert_eq!(
+            delta_text(&change(-0.003, false), None, false),
+            "20% to 32%, +12 points (95% interval +0 points to +24 points), not clearly different from zero"
+        );
+        let scale = output::ScaleDelta {
+            prompt: "How much?".to_owned(),
+            min: 0.0,
+            max: 10.0,
+            decimals: 1,
+            a: Some(5.0),
+            b: Some(5.04),
+            delta: Some(0.04),
+            low: Some(0.000_01),
+            high: Some(0.08),
+            clear: true,
+            responses: output::ResponsesPair { a: None, b: None },
+            caveat: None,
+        };
+        assert_eq!(
+            scale_text(&scale, false),
+            "mean 5.0 to 5.0 on 0 to 10, +0.04 (95% interval above 0 to +0.08)"
+        );
+    }
 }

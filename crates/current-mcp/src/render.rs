@@ -22,7 +22,7 @@ mod words;
 
 pub(crate) use caution::{BASIS, unusable, warned};
 pub(crate) use full::{joined, parts};
-pub(crate) use numbers::{percent, points, responses, share};
+pub(crate) use numbers::{percent, responses, share};
 pub(crate) use size::{ANSWER, AROUND, CUTS, size};
 pub(crate) use summary::summary;
 pub(crate) use summary_text::summary_text;

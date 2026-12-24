@@ -178,11 +178,11 @@ fn minds_changed(minds: &output::MindsChanged) -> String {
         .over_noise
         .as_ref()
         .map(|over| {
+            let clear = over.low > 0.0 || over.high < 0.0;
             format!(
-                ", a difference of {} (95% interval {} to {})",
-                points(over.delta),
-                points(over.low),
-                points(over.high)
+                ", a difference of {} (95% interval {})",
+                words::difference(over.delta * 100.0, 0, clear, " points"),
+                words::interval(over.low * 100.0, over.high * 100.0, 0, clear, " points")
             )
         })
         .unwrap_or_default();

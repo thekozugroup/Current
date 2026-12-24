@@ -3,8 +3,8 @@
 
 use current_core::{self as core, Share, words::counts};
 
-pub(super) use core::words::doubt;
-pub(crate) use core::words::{percent, points};
+pub(crate) use core::words::percent;
+pub(super) use core::words::{doubt, points};
 
 use crate::output;
 
