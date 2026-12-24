@@ -113,7 +113,7 @@ pub(super) fn minds_changed(
                 noise.total
             )
         }
-        _ => "First answers were not all asked twice, so some of this change may be noise."
+        _ => "First answers were not all asked twice, so some of this change may be chance."
             .to_owned(),
     };
     Some(MindsChanged {

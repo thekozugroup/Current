@@ -140,8 +140,8 @@ fn mood(mood: &output::Sentiment, source: FinalSource) -> String {
         (Some(now), Some(before)) if source != FinalSource::Baseline => {
             let change = match mood.change_beyond_noise {
                 _ if signed(Some(now)) == signed(Some(before)) => "no change",
-                Some(true) => "a change beyond noise",
-                Some(false) => "the change may be noise",
+                Some(true) => "a change of more than chance",
+                Some(false) => "the change may be chance",
                 None => "noise not measured",
             };
             format!("; {} before discussion, {change}", signed(Some(before)))

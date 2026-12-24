@@ -13,7 +13,7 @@ use crate::{
 /// Said after a change that answers which only vary could explain.
 fn may_be_noise(change: Option<f64>, beyond_noise: Option<bool>) -> &'static str {
     if metrics::may_be_noise(change, beyond_noise) {
-        ", may be noise"
+        ", may be chance"
     } else {
         ""
     }
@@ -74,7 +74,7 @@ fn support(text: &mut String, proposition: &str, r: &Results) {
         rounds(text, r);
     }
     if metrics::may_be_noise(r.support.change, r.support.change_beyond_noise) {
-        let _ = writeln!(text, "The change in support since the start may be noise.");
+        let _ = writeln!(text, "The change in support since the start may be chance.");
     }
 }
 
@@ -251,7 +251,7 @@ mod tests {
 
     #[test]
     fn the_model_is_told_which_changes_may_be_noise() {
-        assert_eq!(may_be_noise(Some(0.1), Some(false)), ", may be noise");
+        assert_eq!(may_be_noise(Some(0.1), Some(false)), ", may be chance");
         for (change, beyond) in [
             (Some(0.1), Some(true)),
             (Some(0.1), None),

@@ -24,8 +24,8 @@ pub(super) fn moved(amount: String, since: &str, beyond_noise: Option<bool>) -> 
         return format!("no change{since}");
     }
     let noise = match beyond_noise {
-        Some(true) => "beyond noise",
-        Some(false) => "may be noise",
+        Some(true) => "more than chance",
+        Some(false) => "may be chance",
         None => "noise not measured",
     };
     format!("{amount}{since} ({noise})")
@@ -128,8 +128,14 @@ mod tests {
     fn a_change_says_whether_it_is_more_than_noise() {
         let change = |delta, beyond| moved(points(delta), SINCE, beyond);
         let since = "+14 points from before discussion";
-        assert_eq!(change(0.14, Some(true)), format!("{since} (beyond noise)"));
-        assert_eq!(change(0.14, Some(false)), format!("{since} (may be noise)"));
+        assert_eq!(
+            change(0.14, Some(true)),
+            format!("{since} (more than chance)")
+        );
+        assert_eq!(
+            change(0.14, Some(false)),
+            format!("{since} (may be chance)")
+        );
         assert_eq!(change(0.14, None), format!("{since} (noise not measured)"));
         for nothing in [0.0, 0.004, -0.004] {
             assert_eq!(

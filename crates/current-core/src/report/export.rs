@@ -29,7 +29,7 @@ fn change(change: Option<f64>, beyond_noise: Option<bool>, source: FinalSource) 
         None => "no answers".to_owned(),
         // What rounds to nothing is shown as nothing.
         Some(points) if points == "+0 points" => "no change".to_owned(),
-        Some(points) if beyond_noise == Some(false) => format!("{points} (may be noise)"),
+        Some(points) if beyond_noise == Some(false) => format!("{points} (may be chance)"),
         Some(points) => points,
     }
 }
@@ -610,7 +610,7 @@ fn decision(out: &mut String, decision: &Decision, source: FinalSource) {
             ..
         } => {
             let noise = if may_be_noise(*change, *change_beyond_noise) {
-                " The change may be noise."
+                " The change may be chance."
             } else {
                 ""
             };
@@ -726,7 +726,7 @@ mod tests {
     #[test]
     fn a_change_says_when_it_may_be_noise() {
         let text = |by, beyond| change(by, beyond, FinalSource::Poll);
-        assert_eq!(text(Some(0.14), Some(false)), "+14 points (may be noise)");
+        assert_eq!(text(Some(0.14), Some(false)), "+14 points (may be chance)");
         assert_eq!(text(Some(0.14), Some(true)), "+14 points");
         assert_eq!(text(Some(0.14), None), "+14 points");
         assert_eq!(text(Some(0.0), Some(false)), "no change");

@@ -37,9 +37,9 @@ async fn a_summary_says_what_the_full_result_says() {
         assert_eq!(short, full);
         verdicts.insert(short.as_bool().unwrap());
         if *short == json!(true) {
-            "beyond noise"
+            "more than chance"
         } else {
-            "may be noise"
+            "may be chance"
         }
     };
 
@@ -115,10 +115,10 @@ async fn a_summary_says_what_the_full_result_says() {
         &sentiment["change_beyond_noise"],
         &full["sentiment"]["changeBeyondNoise"],
     );
-    let felt = if felt == "beyond noise" {
-        "a change beyond noise"
+    let felt = if felt == "more than chance" {
+        "a change of more than chance"
     } else {
-        "the change may be noise"
+        "the change may be chance"
     };
     for key in ["consensus", "polarization"] {
         for part in ["score", "label", "note"] {

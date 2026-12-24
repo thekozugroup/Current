@@ -386,8 +386,8 @@ to go on. Answers without pages cut long texts of the setup instead.
   it names the side. The rows of `list_simulations` have it as well, always and first, as
   `true`, `false` or `null`, which means not known. `get_results` says why.
 - **`change_beyond_noise`** goes with every change since the first answers. `true` means more
-  than answers vary when a question is asked twice, `false` that it may be noise, and `null`
-  that this is not known or nothing changed. The text says "beyond noise", "may be noise",
+  than answers vary when a question is asked twice, `false` that it may be chance, and `null`
+  that this is not known or nothing changed. The text says "more than chance", "may be chance",
   "noise not measured" or "no change".
 - **`responses`** says who is behind a number: how many people were asked, gave a clear or an
   unclear answer, or did not reply, and how many a run that ended early did not ask
