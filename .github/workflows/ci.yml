@@ -180,7 +180,19 @@ jobs:
         env:
           PART: ${{ matrix.part }}
         run: |
-          status=0
+          one() {
+            echo "$1 begins"
+            status=0
+            log=$(nsh test "$1" --target linux --headless 2>&1) || status=$?
+            # Whole and by itself, as three files run at a time.
+            {
+              flock 9
+              printf '::group::%s\n%s\n::endgroup::\n' "$1" "$log"
+              [ "$status" = 0 ] || echo "::error file=$1::A test failed in $1"
+            } 9> "$RUNNER_TEMP/one-at-a-time"
+            return "$status"
+          }
+          export -f one
           for file in $(git ls-files 'tests/*.test.ts' 'tests/*.test.tsx' ':!tests/.live'); do
             # A new file is in one part without a change here: whatever no line names is in "rest".
             case $file in
@@ -190,12 +202,8 @@ jobs:
               tests/results/*) part=results ;;
               *) part=rest ;;
             esac
-            [ "$part" = "$PART" ] || continue
-            echo "::group::$file"
-            nsh test "$file" --target linux --headless || { status=1; echo "::error file=$file::A test failed in $file"; }
-            echo "::endgroup::"
-          done
-          exit "$status"
+            [ "$part" != "$PART" ] || echo "$file"
+          done | xargs -P 3 -I {} bash -c 'one "$1"' _ {}
       # The tests above answer the interface from a stand-in for the core. These use the real one, each file with a data
       # folder of its own.
       - name: Test on the real core
