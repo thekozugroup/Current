@@ -210,9 +210,11 @@ The first folder in each row holds the database, its backups and `secrets.json` 
 
 An agent cannot add or change an endpoint or a key: you add endpoints in the app’s Settings or with `/path/to/current-mcp providers add`. The server also caps how many runs an agent has going at once and how many requests it can send to your endpoint, for one run and in total, until you raise the limits.
 
-Every release has the server as a download of its own (`current-mcp-<version>-...`), and the app’s downloads contain it. Until the first release is out, build it from a copy of this repository:
+Every release has the server as a download of its own (`current-mcp-<version>-...`), and the app’s downloads contain it. Until the first release is out, build it from source. You need Git and Rust 1.89 or later:
 
 ```sh
+git clone https://github.com/thekozugroup/Current.git
+cd Current
 cargo build --release -p current-mcp
 ```
 
@@ -232,9 +234,11 @@ Then point your MCP client at the binary, which `cargo` puts in `target/release`
 
 ## Build from source
 
-You need Git, Rust 1.97 or later, the Native Shell command `nsh` 0.10.1 and your platform’s build tools. Then, from the repository folder:
+You need Git, Rust 1.97 or later, the Native Shell command `nsh` 0.10.1 and your platform’s build tools. Then run:
 
 ```sh
+git clone https://github.com/thekozugroup/Current.git
+cd Current
 nsh run
 ```
 

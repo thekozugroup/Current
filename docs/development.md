@@ -110,7 +110,7 @@ node tests/compare-sentences.mjs
 The second runs the interface on the real core. `nsh test` leaves the hidden folder `tests/.live/` out, because these tests write to a data folder. Give each file a folder of its own:
 
 ```sh
-CURRENT_DATA_DIR="$(mktemp -d)" nsh test tests/.live/rules.test.tsx
+CURRENT_DATA_DIR="$(mktemp -d)" nsh test tests/.live/core.test.tsx
 ```
 
 `tests/.live/lists.test.tsx` and `tests/.live/rules.test.tsx` run small simulations too. Start the endpoint they ask first, with `node tests/.live/endpoint.mjs`, and stop it afterwards. It answers on this computer only.

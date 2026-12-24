@@ -9,12 +9,13 @@ All notable changes to this project are documented here. The format is based on 
 - Desktop app for macOS, Windows and Linux, with light and dark appearance.
 - Spaces that group related simulations, listed in the sidebar with their simulations beneath them.
 - Simulations defined by a question, background, factors, segments of people, outcomes, timed events and a number of rounds.
-- Endpoints for the OpenAI chat completions API and the Anthropic Messages API, with presets, a connection test and model lists. Keys are saved apart from the database, in a file that only your user account can read on macOS and Linux.
+- Endpoints for the OpenAI chat completions API and the Anthropic Messages API, with a list of known services and model lists. Keys are saved apart from the database, in a file that only your user account can read on macOS and Linux.
 - A simulation engine with first answers, discussion over a follow network, a private final poll and a check of how much answers change when asked twice.
 - An Overview tab with a dashboard of widgets in three sizes that you can add, remove, resize and reorder: support, opinion over rounds, decisions, sentiment, tone, agreement, minds changed, core themes, segments, leading voices, notable posts, activity, checks, run details and a written report.
 - A Simulation tab with the inputs, the outcomes and the graph of people round by round, with each person’s history.
 - Counts of unclear answers and missing replies beside every share, and a warning where they could change a result.
-- Comparison of two simulations, and export as Markdown or JSON.
+- Comparison of two simulations, with intervals and plain words.
+- Export as Markdown or JSON.
 - An estimate of model calls before a run.
 - A sample space that works without an API key.
 - `current-mcp`, an MCP server that shares data with the app, with limits on runs and on requests to your endpoint.
@@ -22,8 +23,7 @@ All notable changes to this project are documented here. The format is based on 
 - A question before quitting while a run started in the app is still going.
 - A question before stopping a run.
 - A question before a saved key or header goes to a new host.
-- A connection test that works without a model.
-- Comparison of two runs with intervals and plain words.
+- A connection test, which also works without a model.
 - The report at the top of the **Overview** tab.
 - A notice above the numbers when a result must not be used.
 - Marks in `list_simulations` on results that must not be used.
