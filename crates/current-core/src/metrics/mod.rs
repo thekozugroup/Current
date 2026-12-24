@@ -138,28 +138,28 @@ pub(crate) fn compute(
 
 /// The short version for lists.
 pub(crate) fn headline(results: &Results) -> Headline {
-    let top = results
-        .decisions
-        .iter()
-        .find_map(|decision| match decision {
-            Decision::Choice {
-                outcome_id,
-                options,
-                top: Some(top),
-                responses,
-                ..
-            } => {
-                let option = options.iter().find(|option| option.option == *top)?;
-                let top = TopDecision {
+    // The first choice, tie or not. Another one would pass for it.
+    let first = (results.decisions.iter()).find_map(|decision| match decision {
+        Decision::Choice {
+            outcome_id,
+            options,
+            top,
+            responses,
+            ..
+        } => {
+            let most = options.iter().find(|one| Some(&one.option) == top.as_ref());
+            let top = most.and_then(|option| {
+                Some(TopDecision {
                     outcome_id: outcome_id.clone(),
-                    option: top.clone(),
+                    option: option.option.clone(),
                     share: option.latest?,
-                };
-                Some((top, *responses))
-            }
-            _ => None,
-        });
-    let (top_decision, top_decision_responses) = top.unzip();
+                })
+            });
+            Some((top, *responses))
+        }
+        _ => None,
+    });
+    let (top_decision, top_decision_responses) = first.unwrap_or_default();
     Headline {
         unusable: Some(results.unusable()),
         support: results.support.latest.support,
@@ -170,7 +170,7 @@ pub(crate) fn headline(results: &Results) -> Headline {
         sentiment: results.sentiment.mean,
         sentiment_label: results.sentiment.label.clone(),
         top_decision,
-        top_decision_responses: top_decision_responses.flatten(),
+        top_decision_responses,
         text: results.report.as_ref().map(|r| r.headline.clone()),
     }
 }

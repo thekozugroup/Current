@@ -717,8 +717,10 @@ export type Headline = {
   /** Most chosen option of the first `choice` outcome. */
   topDecision: TopDecision | null;
   /**
-   * How many of the people asked are behind `top_decision`. Null without one, and in runs
-   * from before this was counted.
+   * How many of the people asked are behind `top_decision`. Also there without one, when
+   * options tied for the most answers: that question got clear answers, but has no top.
+   * Null without a `choice` outcome or a poll that asked it, and in runs from before this
+   * was counted.
    */
   topDecisionResponses: Responses | null;
   /** The report's headline, once written. */

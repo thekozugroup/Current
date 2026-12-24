@@ -844,8 +844,10 @@ pub struct Headline {
     pub sentiment_label: Option<String>,
     /// Most chosen option of the first `choice` outcome.
     pub top_decision: Option<TopDecision>,
-    /// How many of the people asked are behind `top_decision`. Null without one, and in runs
-    /// from before this was counted.
+    /// How many of the people asked are behind `top_decision`. Also there without one, when
+    /// options tied for the most answers: that question got clear answers, but has no top.
+    /// Null without a `choice` outcome or a poll that asked it, and in runs from before this
+    /// was counted.
     #[serde(default)]
     pub top_decision_responses: Option<Responses>,
     /// The report's headline, once written.

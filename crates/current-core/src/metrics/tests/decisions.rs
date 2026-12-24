@@ -110,6 +110,32 @@ fn decisions_count_answers_not_agents() {
     assert_eq!(headline(&r).top_decision.unwrap().option, "Yes");
 }
 
+/// A row of the list has to tell a tie from a run without a choice. The first question counts,
+/// also when only a later one has a winner.
+#[test]
+fn a_tie_leaves_its_answers_in_the_list() {
+    let mut d = with_outcomes();
+    let clear = |d: &RunData| {
+        let row = headline(&run(d));
+        let option = row.top_decision.map(|top| top.option);
+        (option, row.top_decision_responses.map(|r| r.clear))
+    };
+    assert_eq!(clear(&d), (Some("Yes".to_owned()), Some(4)));
+    let mut second = d.config.outcomes[0].clone();
+    second.id = "more".into();
+    d.config.outcomes.insert(1, second);
+    for s in d.states.iter_mut().filter(|s| s.stage == Stage::Final) {
+        s.answers
+            .insert("more".into(), Answer::Choice("Yes".into()));
+        if s.agent_id == "a2" {
+            s.answers.insert("buy".into(), Answer::Choice("No".into()));
+        }
+    }
+    assert_eq!(clear(&d), (None, Some(4)));
+    d.config.outcomes.retain(|o| o.kind != OutcomeKind::Choice);
+    assert_eq!(clear(&d), (None, None));
+}
+
 #[test]
 fn histograms_cover_fractions_and_wide_scales() {
     let bins = histogram(&[0.0, 0.05, 1.0], 0.0, 1.0);
