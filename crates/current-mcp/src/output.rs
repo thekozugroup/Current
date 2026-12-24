@@ -516,8 +516,9 @@ pub(crate) struct SegmentResult {
     pub support_change_beyond_noise: Option<bool>,
     pub sentiment: Option<f64>,
     pub sentiment_responses: Responses,
-    /// Option most of them chose, by count. Null without final answers.
+    /// Option most of them chose, by count. Null for a tie and without final answers.
     pub top_decision: Option<String>,
+    pub top_decision_tied: bool,
     pub top_decision_in_doubt: Option<bool>,
     /// Too few people for percentages to mean much.
     pub counts_only: bool,

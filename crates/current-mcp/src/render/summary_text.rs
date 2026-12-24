@@ -332,7 +332,7 @@ fn segments(segments: &[output::SegmentResult]) -> String {
     format!("\n### Segments\n{each}")
 }
 
-fn segment(segment: &output::SegmentResult) -> String {
+pub(super) fn segment(segment: &output::SegmentResult) -> String {
     let support = match segment.support.share {
         None => "no clear answers".to_owned(),
         Some(_) if segment.counts_only => {
@@ -340,14 +340,12 @@ fn segment(segment: &output::SegmentResult) -> String {
         }
         Some(share) => percent(share),
     };
-    let top = segment
-        .top_decision
-        .as_ref()
-        .map(|top| {
-            let sure = doubt(segment.top_decision_in_doubt == Some(true));
-            format!(", most chosen “{}”{sure}", line(top))
-        })
-        .unwrap_or_default();
+    let sure = doubt(segment.top_decision_in_doubt == Some(true));
+    let top = match &segment.top_decision {
+        Some(top) => format!(", most chosen “{}”{sure}", line(top)),
+        None if segment.top_decision_tied => format!(", most chosen: a tie{sure}"),
+        None => String::new(),
+    };
     format!(
         "- {} (n={}): support {support}{}, sentiment {}{}{top}\n",
         line(&segment.name),

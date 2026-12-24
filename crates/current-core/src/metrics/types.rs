@@ -539,8 +539,8 @@ pub struct SegmentResult {
     pub sentiment: Option<f64>,
     /// How many people of the segment are behind `sentiment`.
     pub sentiment_responses: Responses,
-    /// Most chosen option of the first `choice` outcome. Null without a final poll. Who is
-    /// behind it is in `segments` of that outcome.
+    /// Most chosen option of the first `choice` outcome. Null for a tie, and without a final
+    /// poll or a clear answer. Who is behind it is in `segments` of that outcome.
     pub top_decision: Option<TopDecision>,
     /// Fewer than 10 people: show counts, not percentages.
     pub counts_only: bool,

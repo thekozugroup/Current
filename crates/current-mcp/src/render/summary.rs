@@ -55,7 +55,9 @@ fn whole(simulation: &Simulation, results: &Results) -> Summary {
         decisions: results.decisions.iter().map(decision).collect(),
         untrusted_themes: results.themes.items.iter().map(theme).collect(),
         unsorted_posts: results.themes.unsorted_posts,
-        segments: segments.map(|one| segment(results, one)).collect(),
+        segments: segments
+            .map(|one| segment(first_choice(results, &one.id), one))
+            .collect(),
         warnings: warnings.map(|warning| warning.message.clone()).collect(),
         untrusted_report: results.report.as_ref().map(report),
     }
@@ -256,8 +258,13 @@ fn theme(theme: &core::ThemeResult) -> output::Theme {
     }
 }
 
-fn segment(results: &Results, segment: &core::SegmentResult) -> output::SegmentResult {
+fn segment(
+    choice: Option<&core::SegmentAnswer>,
+    segment: &core::SegmentResult,
+) -> output::SegmentResult {
     let top = segment.top_decision.as_ref();
+    let behind = choice.and_then(|answer| answer.responses);
+    let behind = behind.filter(|behind| behind.clear > 0);
     output::SegmentResult {
         name: segment.name.clone(),
         size: segment.size,
@@ -268,32 +275,20 @@ fn segment(results: &Results, segment: &core::SegmentResult) -> output::SegmentR
         sentiment: segment.sentiment,
         sentiment_responses: responses(&segment.sentiment_responses),
         top_decision: top.map(|top| top.option.clone()),
-        top_decision_in_doubt: top
-            .and_then(|top| behind_top(results, top, &segment.id))
-            .map(|behind| behind.in_doubt),
+        top_decision_tied: top.is_none() && behind.is_some(),
+        top_decision_in_doubt: behind.map(|behind| behind.in_doubt),
         counts_only: segment.counts_only,
     }
 }
 
-/// Who in a segment answered the question of its most chosen option.
-fn behind_top(
-    results: &Results,
-    top: &core::TopDecision,
-    segment: &str,
-) -> Option<core::Responses> {
-    results
-        .decisions
-        .iter()
-        .find_map(|decision| match decision {
-            Decision::Choice {
-                outcome_id,
-                segments,
-                ..
-            } if *outcome_id == top.outcome_id => {
-                segments.iter().find(|s| s.segment_id == segment)?.responses
-            }
-            _ => None,
-        })
+/// How a segment answered the first question with options, which its most chosen option is for.
+fn first_choice<'a>(results: &'a Results, segment: &str) -> Option<&'a core::SegmentAnswer> {
+    let mut decisions = results.decisions.iter();
+    let segments = decisions.find_map(|decision| match decision {
+        Decision::Choice { segments, .. } => Some(segments),
+        _ => None,
+    })?;
+    segments.iter().find(|answer| answer.segment_id == segment)
 }
 
 fn report(report: &core::Report) -> output::Report {
@@ -311,5 +306,52 @@ fn report(report: &core::Report) -> output::Report {
         recommendations: report.recommendations.clone(),
         confidence_note: report.confidence_note.clone(),
         left_out: report.left_out,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::super::summary_text;
+
+    /// As in the app and in the export.
+    #[test]
+    fn a_tie_in_a_segment_does_not_read_like_no_answers() {
+        let share = json!({"count": 0, "total": 0, "share": 0, "low": 0, "high": 0});
+        let behind = |clear: u32, in_doubt: bool| {
+            json!({"asked": 4, "clear": clear, "unclear": 4 - clear, "noReply": 0,
+                "notReached": 0, "inDoubt": in_doubt})
+        };
+        let segment = |top: Option<&str>, clear, in_doubt| {
+            let result = json!({
+                "id": "s", "name": "Regulars", "size": 4, "countsOnly": true,
+                "bands": {"support": share, "neutral": share, "oppose": share},
+                "supportChange": null, "supportChangeBeyondNoise": null, "sentiment": null,
+                "responses": behind(4, false), "sentimentResponses": behind(4, false),
+                "topDecision": top.map(|option| json!({"outcomeId": "o", "option": option, "share": share})),
+            });
+            let answer = json!({"segmentId": "s", "segmentName": "Regulars", "total": clear,
+                "counts": [], "mean": null, "responses": behind(clear, in_doubt)});
+            let answer = serde_json::from_value(answer).unwrap();
+            let found = super::segment(Some(&answer), &serde_json::from_value(result).unwrap());
+            (found.top_decision_tied, summary_text::segment(&found))
+        };
+        for (top, clear, in_doubt, tied, end) in [
+            (None, 4, false, true, "no data, most chosen: a tie\n"),
+            (
+                None,
+                2,
+                true,
+                true,
+                "no data, most chosen: a tie (in doubt)\n",
+            ),
+            (None, 0, true, false, "no data\n"),
+            (Some("Tea"), 4, false, false, "no data, most chosen “Tea”\n"),
+        ] {
+            let (is_tied, text) = segment(top, clear, in_doubt);
+            assert_eq!(is_tied, tied, "{text}");
+            assert!(text.ends_with(end), "{text}");
+        }
     }
 }

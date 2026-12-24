@@ -1682,8 +1682,8 @@ export type SegmentResult = {
   /** How many people of the segment are behind `sentiment`. */
   sentimentResponses: Responses;
   /**
-   * Most chosen option of the first `choice` outcome. Null without a final poll. Who is
-   * behind it is in `segments` of that outcome.
+   * Most chosen option of the first `choice` outcome. Null for a tie, and without a final
+   * poll or a clear answer. Who is behind it is in `segments` of that outcome.
    */
   topDecision: TopDecision | null;
   /** Fewer than 10 people: show counts, not percentages. */
