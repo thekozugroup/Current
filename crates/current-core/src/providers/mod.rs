@@ -63,7 +63,7 @@ pub(crate) enum ProviderError {
         remote: String,
     },
     /// The endpoint answered with success and an error message inside.
-    #[error("The endpoint reported an error.")]
+    #[error("The endpoint reported an error. Try again in a moment.")]
     Reported {
         /// The endpoint's own words.
         remote: String,
@@ -83,7 +83,7 @@ pub(crate) enum ProviderError {
         remote: String,
     },
     /// Any other 4xx.
-    #[error("The endpoint did not accept the request ({status}).")]
+    #[error("The endpoint did not accept the request ({status}). Try another model.")]
     Rejected {
         /// HTTP status.
         status: u16,
@@ -123,7 +123,7 @@ pub(crate) enum ProviderError {
         status: u16,
     },
     /// The model declined to answer.
-    #[error("The model declined to answer.")]
+    #[error("The model declined to answer. Reword the question or choose another model.")]
     Refused {
         /// Reason given, if any.
         remote: String,

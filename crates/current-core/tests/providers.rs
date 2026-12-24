@@ -127,8 +127,14 @@ async fn misleading_replies_get_a_useful_error() {
         (
             "/v1",
             ResponseTemplate::new(200).set_body_json(json!({"error": "overloaded"})),
-            "reported an error",
+            "reported an error. Try again in a moment.",
             "overloaded",
+        ),
+        (
+            "/v1",
+            ResponseTemplate::new(422),
+            "did not accept the request (422). Try another model.",
+            "base URL",
         ),
     ] {
         let endpoint = server(response).await;
@@ -1041,7 +1047,10 @@ async fn a_refusal_is_quoted_like_an_error() {
         let tested = send(&core, "providers/test", json!({"draft": draft}))
             .await
             .unwrap();
-        assert_eq!(tested["error"], "The model declined to answer.");
+        assert_eq!(
+            tested["error"],
+            "The model declined to answer. Reword the question or choose another model."
+        );
         let quoted = tested["remoteText"].as_str().unwrap();
         assert!(quoted.starts_with("[hidden] word"), "{quoted}");
         assert!(quoted.chars().count() <= 300, "{quoted}");
