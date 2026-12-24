@@ -331,7 +331,7 @@ people will do.
 - Language models tend to produce less varied answers than real populations, to agree
   with each other more readily than people do, and to be more polite. Current reduces
   this (private polls, shuffled feeds with posts from outside a person's network, no
-  visible tallies, randomised option order) but cannot remove it. High consensus is
+  visible tallies, randomised option order) but cannot remove it. High agreement is
   flagged as a possible artefact for this reason.
 - Results depend on the model. The same simulation on two models can differ.
 

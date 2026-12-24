@@ -22,6 +22,7 @@ All notable changes to this project are documented here. The format is based on 
 - Text that follows the system’s text size, and a **Text size** setting on macOS.
 - A question before quitting while a run started in the app is still going.
 - A question before stopping a run.
+- A notification when a run finishes or fails while you use another app.
 - A question before a saved key or header goes to a new host.
 - A connection test, which also works without a model.
 - The report at the top of the **Overview** tab.

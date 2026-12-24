@@ -134,7 +134,7 @@ A run makes many model calls, and a paid endpoint charges for them. [docs/provid
 1. Choose **New simulation**, on the first screen or in the sidebar.
 2. Under **What do you want to find out?**, write your question, for example “How will members react if the co-op raises its annual fee from $40 to $55?” **Background (optional)** and **Factors (optional)** can stay empty.
 3. Check **Model**. A simulation starts with 24 people and 6 rounds, which you can change under **People** and **Discussion**.
-4. Read the estimate of model calls at the bottom, then choose **Run**. **Overview** shows the progress, and **Stop** ends the run after you confirm.
+4. Read the estimate of model calls at the bottom, then choose **Run**. **Overview** shows the progress, and **Stop** ends the run after you confirm. You can use other apps meanwhile: Current notifies you when the run is over.
 5. When the run finishes, read the results on **Overview**: start with **Report** and **Support**, then check **Checks** for anything that limits them. Open **Simulation** and select a person to read what they said.
 
 To keep a copy, use **Export** for a Markdown report or the data as JSON. To compare two finished simulations, open their space.
