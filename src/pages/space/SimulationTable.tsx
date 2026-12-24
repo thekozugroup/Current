@@ -1,11 +1,14 @@
 import { signal, Text, View } from "nsh";
+import { isGoing } from "../../api/status";
 import type { Headline, Responses, SimulationSummary } from "../../api/types";
+import { askFor } from "../../state/arrival";
 import { openSimulation } from "../../state/router";
 import { changeText, counted, Cut, grown, markSize, notSavedYet, people, RoundTicks, StatusDot, statusNames } from "../../ui";
 import { Cell, DataTable, HeadCell, TableLine, TableLink, WideCell } from "../../viz/DataTable";
-import { dayText, endedEarly, isEmpty, leftOut, leftOutOf, phaseText, shareText } from "../../viz/format";
+import { dayText, endedEarly, isEmpty, leftOut, leftOutOf, notToUse, phaseText, shareText } from "../../viz/format";
 import { Bar } from "../../viz/marks";
-import { Caution, hasLeftOut } from "../../viz/LeftOut";
+import { beCareful, Caution, hasLeftOut } from "../../viz/LeftOut";
+import { isShareNoise, mayBeChance, chanceNote } from "../../viz/noise";
 
 /** How wide the columns between the name, which takes what is left, and the counts are. */
 interface Columns {
@@ -17,20 +20,19 @@ interface Columns {
   /** All of them with the gaps between them. */
   all: number;
 }
-const narrow: Columns = { bar: false, support: 104, change: 76, sentiment: null, choice: null, all: 192 };
-const wide: Columns = { bar: true, support: 156, change: 76, sentiment: 72, choice: 124, all: 464 };
+const narrow: Columns = { bar: false, support: 104, change: 84, sentiment: null, choice: null, all: 200 };
+const wide: Columns = { bar: true, support: 156, change: 84, sentiment: 72, choice: 116, all: 464 };
 /** From this width on there is room for all of them beside a name of about thirty letters. */
 const WIDE = 880;
-const COUNT = 44;
-const FINISHED = 60;
+/** These hold their heads with room to spare, as the fonts of some systems are wider. */
+const COUNT = 50;
+const FINISHED = 66;
 
 /** The numbers of a run that has ended. */
 const measured = ({ headline, status }: SimulationSummary): Headline | null => (status === "running" ? null : headline);
 /** How far a run without numbers is, or why there are none. */
 const stateText = ({ status, progress, endUnsaved, error }: SimulationSummary): string =>
   endUnsaved ? notSavedYet : error ?? (status === "running" ? phaseText(progress) : statusNames[status]);
-/** Said in place of the numbers of a result that must not be used, in the words of its overview (`words/checks.ts`). */
-const unusableText = "Do not use this result";
 /** Whether the engine says so. A run from before it was stored does not say, and shows its numbers. */
 const isUnusable = (simulation: SimulationSummary): boolean => measured(simulation)?.unusable === true;
 /** The numbers of a row that can be shown as a result. */
@@ -39,25 +41,27 @@ const shownNumbers = (simulation: SimulationSummary): Headline | null => (isUnus
 const earlyText = (simulation: SimulationSummary): string =>
   `${statusNames[simulation.status]}${isUnusable(simulation) ? "" : ", numbers are partial"}`;
 const changeOf = ({ supportChange }: Headline): string => (supportChange === null ? "" : changeText(supportChange));
-/** Whether a change could be answers that vary by themselves. */
-const isNoise = ({ supportChange, supportChangeBeyondNoise }: Headline): boolean =>
-  supportChangeBeyondNoise === false && Math.round((supportChange ?? 0) * 100) !== 0;
+const isNoise = ({ supportChange, supportChangeBeyondNoise }: Headline): boolean => isShareNoise(supportChange, supportChangeBeyondNoise);
+/** The answer most people chose, that several share the first place, or that nobody chose clearly. Empty without a question that has one. */
+const topChoice = ({ topDecision, topDecisionResponses }: Headline): string =>
+  topDecision?.option ?? (topDecisionResponses === null ? "" : topDecisionResponses.clear > 0 ? "Tied" : "None clear");
 const finishedText = ({ finishedAt }: SimulationSummary): string => (finishedAt === null ? "" : dayText(finishedAt));
 
 /** What the cells of a row say, in short sentences. */
 export function spokenRow(simulation: SimulationSummary): string {
   const numbers = measured(simulation);
-  const missing = (responses: Responses | null) => (hasLeftOut(responses) ? `, ${leftOut(responses)} left out` : "");
+  const missing = (responses: Responses | null) => 
+    hasLeftOut(responses) ? `, ${responses.inDoubt ? `${beCareful.toLowerCase()}, ` : ""}${leftOut(responses)} left out` : "";
   const results = (): (string | false | null | undefined)[] => {
     if (!numbers) return [stateText(simulation)];
     const early = endedEarly(simulation.status) && earlyText(simulation);
-    if (numbers.unusable) return [unusableText, early, missingIn(numbers, wide)?.text];
+    if (numbers.unusable) return [notToUse, early, missingIn(numbers, wide)?.text];
     return [
       early,
       `Support ${shareText(numbers.support)}${missing(numbers.supportResponses)}`,
-      changeOf(numbers) && `${changeOf(numbers)} since the first answers${isNoise(numbers) ? ", may be noise" : ""}`,
+      changeOf(numbers) && `${changeOf(numbers)} since the first answers${isNoise(numbers) ? `, ${mayBeChance}` : ""}`,
       numbers.sentimentLabel && `Sentiment ${numbers.sentimentLabel.toLowerCase()}${missing(numbers.sentimentResponses)}`,
-      numbers.topDecision && `Top choice: ${numbers.topDecision.option}${missing(numbers.topDecisionResponses)}`,
+      topChoice(numbers) && `Top choice: ${topChoice(numbers)}${missing(numbers.topDecisionResponses)}`,
     ];
   };
   const size = `${people(simulation.populationSize)}, ${counted(simulation.rounds, "round", "rounds")}`;
@@ -72,7 +76,7 @@ export function spokenRow(simulation: SimulationSummary): string {
 function State(props: { simulation: SimulationSummary; columns: Columns }) {
   return (
     <WideCell width={props.columns.all}>
-      <If when={props.simulation.status === "running" && !props.simulation.endUnsaved}>
+      <If when={isGoing(props.simulation)}>
         <RoundTicks progress={props.simulation.progress} />
       </If>
       <If
@@ -80,7 +84,7 @@ function State(props: { simulation: SimulationSummary; columns: Columns }) {
         else={<Cut class="min-w-0 flex-1 text-sm text-subtle-foreground">{stateText(props.simulation)}</Cut>}
       >
         <View class="min-w-0 flex-1">
-          <Caution>{unusableText}</Caution>
+          <Caution>{notToUse}</Caution>
         </View>
       </If>
     </WideCell>
@@ -92,7 +96,7 @@ export function missingIn(headline: Headline, columns: Pick<Columns, "sentiment"
   const shown = [
     headline.supportResponses,
     columns.sentiment !== null && headline.sentimentLabel !== null ? headline.sentimentResponses : null,
-    columns.choice !== null && headline.topDecision !== null ? headline.topDecisionResponses : null,
+    columns.choice !== null ? headline.topDecisionResponses : null,
   ].filter((one) => one !== null);
   const [most] = [...shown].sort((a, b) => leftOut(b) - leftOut(a));
   if (!hasLeftOut(most)) return null;
@@ -126,7 +130,7 @@ function Numbers(props: { headline: Headline; columns: Columns }) {
         <View class="min-w-0 flex-1">
           <Text class="text-sm tabular-nums text-foreground">{changeOf(props.headline)}</Text>
           <If when={isNoise(props.headline)}>
-            <Text class="text-xs text-subtle-foreground">May be noise</Text>
+            <Text class="text-xs text-subtle-foreground">{chanceNote}</Text>
           </If>
         </View>
       </WideCell>
@@ -140,7 +144,7 @@ function Numbers(props: { headline: Headline; columns: Columns }) {
       <If when={props.columns.choice}>
         {(width) => (
           <WideCell width={width()}>
-            <Text class="min-w-0 flex-1 text-sm text-foreground">{props.headline.topDecision?.option ?? ""}</Text>
+            <Text class="min-w-0 flex-1 text-sm text-foreground">{topChoice(props.headline)}</Text>
           </WideCell>
         )}
       </If>
@@ -170,7 +174,10 @@ export function SimulationTable(props: { simulations: SimulationSummary[] }) {
             <TableLink
               label={`Open ${simulation().name}`}
               description={spokenRow(simulation())}
-              onPress={() => openSimulation(simulation().id)}
+              onPress={() => {
+                askFor("page", simulation().id);
+                openSimulation(simulation().id);
+              }}
             >
               <View class="min-w-0 flex-1 flex-row items-center gap-2.5">
                 <View class={markSize}>

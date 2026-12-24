@@ -28,16 +28,16 @@ const scale = {
 } satisfies ScaleDelta;
 
 test("a comparison says whether chance could have made the difference, and when answers are missing", () => {
-  expect(verdict({ clear: true }, both, null)).toBe("Larger than chance among these people would explain");
-  expect(verdict({ clear: false }, both, null)).toBe("The difference could be chance");
-  expect(verdict({ clear: false }, both, "partialRun")).toBe("The difference could be chance. At least one of the runs did not finish");
-  expect(verdict({ clear: true }, { a: all, b: few }, null)).toBe("Larger than chance among these people would explain, counting clear answers only");
-  expect(verdict({ clear: false }, { a: all, b: some }, "missingAnswers")).toBe("Too many answers are missing to call this a clear difference");
+  expect(verdict({ clear: true, hidden: null }, both, null)).toBe("Larger than chance among these people would explain");
+  expect(verdict({ clear: false, hidden: null }, both, null)).toBe("The difference could be chance");
+  expect(verdict({ clear: false, hidden: null }, both, "partialRun")).toBe("The difference could be chance. At least one of the runs did not finish");
+  expect(verdict({ clear: true, hidden: null }, { a: all, b: few }, null)).toBe("Larger than chance among these people would explain, counting clear answers only");
+  expect(verdict({ clear: false, hidden: null }, { a: all, b: some }, "missingAnswers")).toBe("Too many answers are missing to call this a clear difference");
 });
 
 test("every difference has its interval and whether it could be chance beside it", () => {
   const found = shareDifference(share)!;
-  expect(found).toEqual({ change: "+71 points", interval: "+45 to +84", clear: true });
+  expect(found).toEqual({ change: "+71 points", interval: "+45 to +84", clear: true, hidden: null });
   expect(differenceNote(found, null)).toBe("+45 to +84, more than chance");
   expect(differenceNote({ ...found, clear: false }, null)).toBe("+45 to +84, could be chance");
   // The line over the table says why nothing is clear here.
@@ -47,8 +47,41 @@ test("every difference has its interval and whether it could be chance beside it
   expect(sideText(shareOf(0, 0))).toBe("None clear");
 });
 
+test("where there is no difference, nothing under it speaks of one, but of what could be hidden", () => {
+  const none = (low: number, high: number) => shareDifference({ ...share, delta: 0, low, high, clear: false })!;
+  expect(verdict(none(-0.24, 0.24), both, null)).toBe("A real one of up to 24 points could be hidden");
+  expect(verdict(none(-0.004, 0.012), both, null)).toBe("A real one of up to 1 point could be hidden");
+  expect(verdict(none(-0.002, 0.002), both, null)).toBe("A real one of less than 1 point could be hidden");
+  expect(verdict(none(-0.24, 0.24), { a: all, b: few }, null)).toBe("A real one of up to 24 points could be hidden, counting clear answers only");
+  expect(verdict(none(-0.24, 0.24), both, "partialRun")).toBe("A real one of up to 24 points could be hidden. At least one of the runs did not finish");
+  expect(verdict(none(-0.24, 0.24), { a: all, b: some }, "missingAnswers")).toBe("Too many answers are missing to call this a clear difference");
+  expect(differenceNote(none(-0.24, 0.24), null)).toBe("−24 to +24, one could be hidden");
+  expect(differenceNote(none(-0.24, 0.24), "missingAnswers")).toBe("−24 to +24");
+  expect(differenceNote(scaleDifference({ ...scale, delta: 0.02, low: -0.9, high: 0.94 })!, null)).toBe("−0.9 to +0.9, one could be hidden");
+});
+
+test("a difference that is more than chance never shows 0 as an end of its interval", () => {
+  const points = (delta: number, low: number, high: number, clear = true) => {
+    const found = shareDifference({ ...share, delta, low, high, clear })!;
+    return `${found.change}: ${differenceNote(found, null)}`;
+  };
+  expect(points(0.12, 0.003, 0.24)).toBe("+12 points: +0.3 to +24, more than chance");
+  expect(points(-0.12, -0.24, -0.0004)).toBe("−12 points: −24 to −0.04, more than chance");
+  // Less than the engine sends has no number.
+  expect(points(0.12, 0, 0.24)).toBe("+12 points: above 0 to +24, more than chance");
+  expect(points(-0.12, -0.24, 0)).toBe("−12 points: −24 to below 0, more than chance");
+  expect(points(0.004, 0.001, 0.007)).toBe("+0.4 points: +0.1 to +1, more than chance");
+  // Where chance is not ruled out, 0 is in the interval and stays.
+  expect(points(0.12, -0.003, 0.24, false)).toBe("+12 points: 0 to +24, could be chance");
+  expect(points(0.01, -0.005, 0.125, false)).toBe("+1 point: −1 to +13, could be chance");
+  expect(points(-0.001, -0.125, 0.12, false)).toBe("No difference: −13 to +12, one could be hidden");
+  expect(scaleDifference({ ...scale, delta: 0.7, low: 0.04, high: 1.35, clear: true })?.interval).toBe("+0.04 to +1.4");
+  expect(scaleDifference({ ...scale, delta: -0.7, low: -1.35, high: -0.04, clear: true })?.interval).toBe("−1.4 to −0.04");
+  expect(scaleDifference({ ...scale, delta: 0.7, low: -0.04, high: 1.44, clear: false })?.interval).toBe("0.0 to +1.4");
+});
+
 test("a scale is compared by its means, in its own unit, with the people behind each", () => {
-  expect(scaleDifference(scale)).toEqual({ change: "−0.4", interval: "−1.4 to +0.6", clear: false });
+  expect(scaleDifference(scale)).toEqual({ change: "−0.4", interval: "−1.4 to +0.6", clear: false, hidden: null });
   expect(scaleDifference({ ...scale, delta: 0 })?.change).toBe("No difference");
   expect(scaleDifference({ ...scale, delta: null, low: null, high: null })).toBe(null);
   expect(meanText(6.7, all, 1)).toBe("6.7 · 24 of 24");

@@ -1,13 +1,14 @@
 /**
  * Makes the same changes on the real core and on a fake one with `withLibrary`, and shows every step after which they say
  * something else about the lists or the app's own runs, for `lists.test.tsx`. On both, a row of the list has to say of
- * the use of its result what the result itself says.
+ * the use of its result what the result itself says, and a run whose people are split evenly has to be a tie.
  */
 import { mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { Current } from "current-native";
 import { request, useTransport } from "../../src/api/client";
 import type { SimulationStatus, SimulationSummary } from "../../src/api/types";
+import { spokenRow } from "../../src/pages/space/SimulationTable";
 import { fakeCore } from "../fake-core";
 import { withLibrary } from "../fake-library";
 import { fakeResults } from "../results/fake-results";
@@ -20,6 +21,35 @@ async function verdicts(): Promise<{ name: string; row: string; results: string 
     return { name, row: String(headline?.unusable), results: String(results?.reliability.warnings.some(({ unusable }) => unusable)) };
   };
   return Promise.all(rows.map(of));
+}
+
+/** What a row says of the answer most people chose. */
+function choice(row: SimulationSummary): string {
+  const { topDecision = null, topDecisionResponses = null } = row.headline ?? {};
+  const said = /Top choice: [^.]+\./.exec(spokenRow(row))?.[0];
+  return JSON.stringify({ status: row.status, error: row.error, topDecision, topDecisionResponses, said });
+}
+
+/** Runs a simulation of four people on `endpoint.mjs`, who split evenly over two options. Its space stays, for the test to open. */
+async function runTie(): Promise<string> {
+  const { id: spaceId } = await request("spaces/create", { name: "Even" });
+  const { id: providerId } = await request("providers/create", { name: "Pretend", kind: "openai", baseUrl: "http://127.0.0.1:47913/v1" });
+  const config = {
+    question: "Will you stay?",
+    proposition: "It is worth staying.",
+    providerId,
+    model: "none",
+    rounds: 0,
+    population: { size: 4, segments: [] },
+    outcomes: [{ id: "stay", prompt: "What will you do?", kind: "choice" as const, options: ["Go", "Stay"], scaleMin: null, scaleMax: null, minLabel: null, maxLabel: null }],
+  };
+  const { id } = await request("simulations/create", { spaceId, name: "Split", config });
+  await request("simulations/run", { id });
+  for (;;) {
+    const row = (await request("simulations/list", { spaceId })).find((one) => one.id === id)!;
+    if (row.status !== "running") return choice(row);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
 }
 
 /** How a run on a closed port ends, stopped or on its own, is a matter of moments. */
@@ -82,15 +112,20 @@ async function compare(): Promise<void> {
   const real = await changeAll();
   await request("app/sample/load");
   const realRows = await verdicts();
+  const realTie = await runTie();
   useTransport(withLibrary(fakeCore()));
   const fake = await changeAll();
   useTransport(fakeResults({ runs: [{ name: "Everyone replied" }, { name: "A third did not", people: 24, unclear: { views: 9, noReply: 9 } }] }));
   const fakeRows = await verdicts();
+  useTransport(fakeResults({ runs: [{ name: "Split", people: 4, tied: true }] }));
+  const fakeTie = choice((await request("simulations/list", {}))[0]);
   const wrong = [...realRows, ...fakeRows].filter(({ row, results }) => row !== results);
   const different = [...real].filter(([step, answer]) => fake.get(step) !== answer);
   lines.set([
     ...different.map(([step, answer]) => `${step}: core ${answer} | fake ${fake.get(step)}`),
     ...wrong.map(({ name, row, results }) => `${name}: unusable ${row} in the list | ${results} in its results`),
+    ...(realTie === fakeTie ? [] : [`a tie: core ${realTie} | fake ${fakeTie}`]),
+    `Tie in the list: ${realTie}`,
     `Unusable in the list: core ${realRows.map(({ row }) => row).join(", ")} | fake ${fakeRows.map(({ row }) => row).sort().join(", ")}.`,
     `${real.size} steps compared, ${different.length} differ.`,
   ]);

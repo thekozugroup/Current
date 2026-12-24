@@ -1,9 +1,10 @@
 /** The Simulation tab: inputs and outputs, the graph, the lists beside it and the scrubber. With pictures: `nsh test --target linux`. */
+import { textWidth } from "../../src/ui/cut";
 import { positionNames } from "../../src/viz/format";
 import { expect, test, type App } from "nsh/test";
 import { shoot, shootStill } from "../shoot";
 import type { FakeRun } from "./fake-results";
-import { atPoint, BETWEEN_KEYS, openResults, openRun } from "./open-results";
+import { atPoint, openResults, openRun } from "./open-results";
 
 const full: FakeRun = { name: "Close the street all week" };
 const crowd: FakeRun = { name: "Crowd", people: 200, segments: 5 };
@@ -17,19 +18,19 @@ async function openGraph(run: FakeRun, size = small): Promise<App> {
 }
 /** What the graph says of who is selected. */
 const said = (app: App): string => app.accessibility("id:agent-graph")?.value ?? "";
+/** Whether `reached` comes about soon after a key. A key that went elsewhere changes nothing, which only its absence tells. */
+const comes = (app: App, reached: () => boolean): Promise<boolean> =>
+  app.waitUntil(reached, { timeout: 500 }).then(() => true, () => false);
 /** Goes to the graph by key, backwards from the field beside it, and to a person in it. */
 async function tabToGraph(app: App): Promise<void> {
   await app.press("text:People");
   // The switch between the lists is one stop or two, by platform. No arrow before the graph, which could move the focus.
-  for (let stops = 2; stops < 6 && said(app) === "Nobody selected"; stops++) {
+  for (let stops = 2; stops < 6; stops++) {
     await app.type("id:find-person", "a");
     await app.clear("id:find-person");
-    for (let step = 0; step < stops; step++) {
-      await app.keyboard.press("shift+tab");
-      await app.wait(BETWEEN_KEYS);
-    }
+    for (let step = 0; step < stops; step++) await app.keyboard.press("shift+tab");
     await app.keyboard.press("down");
-    await app.wait(BETWEEN_KEYS);
+    if (await comes(app, () => said(app) !== "Nobody selected")) break;
   }
   await app.waitFor("id:person-details");
 }
@@ -54,7 +55,7 @@ test("a run that is over but not saved has no progress over its graph, and all i
   const app = await openGraph(run);
   await app.waitFor("role:progressbar[/^Round /] >> nth=0");
   await app.waitFor("id:toolbar-phase >> text:Not saved yet");
-  await app.waitFor("role:image[/^Not saved yet: The run is over, /] >> nth=1");
+  await app.waitFor("role:image[/^This run is not saved yet because /] >> nth=1");
   expect(app.count("role:progressbar")).toBe(0);
   expect(app.count("role:button[Stop]")).toBe(0);
   // Its last answers came with the end.
@@ -94,7 +95,7 @@ test("the inputs are whole at the default window, with the values of the factors
   }
   await app.waitFor("id:inputs-outputs >> text:Harbour Street should be closed to cars.");
   await app.waitFor("id:inputs-outputs >> text:/^Closure: Every day from 10 to 22 · Buses: /");
-  await app.waitFor("id:inputs-outputs >> text:1, in round 3");
+  await app.waitFor("id:inputs-outputs >> text:/^Round 3: The council publishes/");
   const [content, graph] = [app.layout("role:tabpanel")!, app.layout("id:agent-graph")!];
   expect(content.y + content.height - graph.y >= content.height / 2).toBe(true);
   await app.press("id:show-setup");
@@ -158,6 +159,18 @@ test("people are found by name or segment, and a person's lines are told by name
   await app.waitFor("text:Nobody found. Try a name, an occupation or a segment.");
 }, 120_000);
 
+test("the search says how many people it found", async () => {
+  const app = await openGraph(full);
+  await app.press("text:People");
+  const news = (text: string) => app.waitFor(`role:status[${text}]`);
+  await app.type("id:find-person", "bram");
+  await news("2 people found");
+  await app.type("id:find-person", " nobody");
+  await news("Nobody found");
+  await app.clear("id:find-person");
+  await app.waitFor("role:status[/found$/]", { state: "gone" });
+}, 120_000);
+
 test("the button that collapses the inputs keeps the focus", async () => {
   const app = await openGraph(full);
   // Closed first, as "Show all" would be a stop on the way.
@@ -167,11 +180,10 @@ test("the button that collapses the inputs keeps the focus", async () => {
   await app.keyboard.press("escape");
   await app.waitFor("id:person-details", { state: "gone" });
   // Texts that are cut may be stops on the way, on which Enter does nothing.
-  for (let step = 0; step < 5 && app.count("id:inputs-outputs") === 0; step++) {
+  for (let step = 0; step < 5; step++) {
     await app.keyboard.press("shift+tab");
-    await app.wait(BETWEEN_KEYS);
     await app.keyboard.press("enter");
-    await app.wait(BETWEEN_KEYS);
+    if (await comes(app, () => app.count("id:inputs-outputs") > 0)) break;
   }
   await app.waitFor("id:inputs-outputs");
   await app.keyboard.press("enter");
@@ -180,15 +192,49 @@ test("the button that collapses the inputs keeps the focus", async () => {
   await app.waitFor("id:inputs-outputs");
 }, 120_000);
 
+test("whether the inputs are shown is kept for the next launch, and the height decides until then", async () => {
+  const key = "simulation.inputs.open";
+  const opened = async (kept?: string, height = 776): Promise<App> => {
+    const app = await openResults({ runs: [full], size: { ...small, height } }, kept === undefined ? {} : { storage: { [key]: kept } });
+    await openRun(app, full.name, "Simulation");
+    await app.waitFor("id:agent-graph");
+    return app;
+  };
+  const isOpen = (app: App): boolean => app.count("id:inputs-outputs") > 0;
+  const app = await opened();
+  expect(isOpen(app)).toBe(true);
+  await app.press("id:toggle-inputs");
+  await app.waitFor("id:inputs-outputs", { state: "gone" });
+  await app.waitUntil(() => app.storage()[key] === "false");
+  // What an earlier version kept is read, and what is damaged leaves it to the height.
+  expect(isOpen(await opened("false"))).toBe(false);
+  expect(isOpen(await opened("maybe"))).toBe(true);
+  expect(isOpen(await opened("0"))).toBe(true);
+  expect(isOpen(await opened(undefined, 600))).toBe(false);
+  expect(isOpen(await opened("true", 600))).toBe(true);
+}, 240_000);
+
 test("the scrubber says that news came in a round, and which", async () => {
   const app = await openGraph(full);
   await app.press("id:frame-3");
   await atPoint(app, "Round 3");
   expect(app.accessibility("id:scrubber")?.value).toContain("Round 3, news: The council publishes traffic counts");
   await app.waitFor("text:News: The council publishes traffic counts from a trial week.");
+  // It can be read before that among the inputs, as what the person wrote.
+  await app.waitFor("id:inputs-outputs >> text:Round 3: The council publishes traffic counts from a trial week.");
   await app.press("id:frame-2");
   await atPoint(app, "Round 2");
   expect(app.accessibility("id:scrubber")?.value).not.toContain("news");
+}, 120_000);
+
+test("the name of a point stays on one line", async () => {
+  const app = await openGraph(full);
+  await app.press("id:frame-0");
+  await atPoint(app, "First answers");
+  const name = app.layout("id:frame-name")!;
+  expect(name.height < 13 * 1.5).toBe(true);
+  // The widest system font takes a sixth more than the estimate.
+  expect(name.width > textWidth("First answers", 13) * 1.15).toBe(true);
 }, 120_000);
 
 test("with larger text everything keeps its room", async () => {
@@ -240,7 +286,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await app.press("role:button[Close]");
     await app.press("role:tab[Overview]");
     await app.press("id:open-themes");
-    await app.press("role:button[/^Show \\d+ posts$/] >> nth=0");
+    await app.press("role:button[/^Show \\d+ posts on /] >> nth=0");
     await app.waitFor("id:posts-caption");
     await shootStill(app, `graph-theme-${colorScheme}`);
     await app.press("id:export-menu");

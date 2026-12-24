@@ -39,6 +39,11 @@ const openRun = signal<RunState | null>(null);
 /** Where the run on screen stands, a step ahead of the lists. */
 export const liveRun = (): RunState | null => openRun();
 
+/** The part of a simulation that is where its run stands. A field that `RunState` gets has to be here too, as none may be left out. */
+const stateOf = ({ id, status, revision, progress, usage, headline, endUnsaved, error, errorReason, remoteText }: Simulation): {
+  [Field in keyof Required<RunState>]: RunState[Field];
+} => ({ id, status, revision, progress, usage, headline, endUnsaved, error, errorReason, remoteText });
+
 /**
  * Reads simulation `id`, and while it runs follows it: its progress once a second, its results and graph
  * when it reaches another round or phase. Ends with the component that calls it.
@@ -70,7 +75,7 @@ export function createRunStore(id: string): RunStore {
     openRun.set(state);
     const known = simulation();
     if (known) {
-      simulation.set({ ...known, status: state.status, progress: state.progress, usage: state.usage, endUnsaved: state.endUnsaved, error: state.error, errorReason: state.errorReason, remoteText: state.remoteText });
+      simulation.set({ ...known, ...state });
     }
   };
 
@@ -125,7 +130,6 @@ export function createRunStore(id: string): RunStore {
           withGraph ? readGraph() : null,
         ]),
       ([nextSimulation, nextResults, nextGraph]) => {
-        const { status, progress, usage, headline, remoteText, revision } = nextSimulation;
         batch(() => {
           simulation.set(nextSimulation);
           results.set(nextResults);
@@ -133,10 +137,10 @@ export function createRunStore(id: string): RunStore {
             graph.set(nextGraph);
             graphStep = step(nextSimulation);
           }
-          openRun.set({ id, status, progress, usage, headline, endUnsaved: nextSimulation.endUnsaved, error: nextSimulation.error, errorReason: nextSimulation.errorReason, remoteText, revision });
+          openRun.set(stateOf(nextSimulation));
           error.set(null);
         });
-        if (status === "running") follow();
+        if (nextSimulation.status === "running") follow();
         estimate(nextSimulation);
       },
       (failure) => {

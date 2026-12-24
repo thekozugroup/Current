@@ -1,6 +1,6 @@
 /** What a comparison says in words. `Compare.tsx` draws it. */
 import type { Comparison, ComparisonCaveat, FactorDifference, NotCompared, NotComparedReason, Responses, ResponsesPair, ScaleDelta, ShareDelta } from "../../api/types";
-import { changeText, decimal, signed, signedPoints, whole } from "../../ui";
+import { changeText, counted, decimal, inPoints, signed, whole } from "../../ui";
 import { inList, leftOutOf, leftOutText, shareText } from "../../viz/format";
 import { hasLeftOut } from "../../viz/LeftOut";
 
@@ -22,19 +22,55 @@ export interface Difference {
   /** "−3 to +27". */
   interval: string;
   clear: boolean;
+  /** Where none was found: how large a real one could still be, "up to 24 points". */
+  hidden: string | null;
 }
+
+/** How many more decimals a number gets at most so that it does not read as 0. The engine sends no more. */
+const FINER = 2;
+
+/**
+ * A number of a difference with its sign. One that is `clear` is not 0, so where it would read as 0 it gets another
+ * decimal: "+0.3 to +24, more than chance". `null` for what is still 0 then, or is 0 and not clear.
+ */
+function unlessZero(value: number, decimals: number, clear: boolean): string | null {
+  for (let digits = decimals; digits <= decimals + (clear ? FINER : 0); digits++) {
+    const text = signed(value, digits);
+    if (text !== signed(0, digits)) return text;
+  }
+  return null;
+}
+
+/** Both ends of an interval. A clear one leaves out 0, so an end that no decimal tells from it is said in words. */
+function intervalOf(low: number, high: number, decimals: number, clear: boolean): string {
+  const zero = signed(0, decimals);
+  const from = unlessZero(low, decimals, clear) ?? (clear ? "above 0" : zero);
+  return `${from} to ${unlessZero(high, decimals, clear) ?? (clear ? "below 0" : zero)}`;
+}
+
+/** The end of an interval that is further from 0, without its sign, where the difference itself reads as none. */
+function hiddenBy(change: string, clear: boolean, low: number, high: number, amount: (size: number) => string): string | null {
+  return change === nothing && !clear ? amount(Math.max(Math.abs(low), Math.abs(high))) : null;
+}
+
+const pointsUpTo = (size: number): string => {
+  const points = inPoints(size);
+  return points === 0 ? "less than 1 point" : `up to ${counted(points, "point", "points")}`;
+};
 
 /** Null when nobody is behind one of the sides. */
 export function shareDifference({ delta, low, high, clear }: ShareDelta): Difference | null {
   if (delta === null || low === null || high === null) return null;
-  const change = Math.round(delta * 100) === 0 ? nothing : changeText(delta);
-  return { change, interval: `${signedPoints(low)} to ${signedPoints(high)}`, clear };
+  const small = unlessZero(delta * 100, 0, clear);
+  const change = inPoints(delta) !== 0 ? changeText(delta) : small ? `${small} points` : nothing;
+  return { change, interval: intervalOf(low * 100, high * 100, 0, clear), clear, hidden: hiddenBy(change, clear, low, high, pointsUpTo) };
 }
 
 export function scaleDifference({ delta, low, high, clear, decimals }: ScaleDelta): Difference | null {
   if (delta === null || low === null || high === null) return null;
-  const change = delta === 0 ? nothing : signed(delta, decimals);
-  return { change, interval: `${signed(low, decimals)} to ${signed(high, decimals)}`, clear };
+  const change = unlessZero(delta, decimals, clear) ?? nothing;
+  const hidden = hiddenBy(change, clear, low, high, (size) => `up to ${decimal(size, decimals)}`);
+  return { change, interval: intervalOf(low, high, decimals, clear), clear, hidden };
 }
 
 /** An option's share on one side: "54% · 13 of 24". */
@@ -58,20 +94,21 @@ export const caveats: Record<ComparisonCaveat, string> = {
 };
 
 /**
- * Whether chance could have made the difference, and what else speaks against taking it as it is. The interval only
- * knows the people of the two runs, and of these the clear answers, which is said when some are missing.
+ * Whether chance could have made the difference, or how large a real one could be where there is none, and what else
+ * speaks against taking it as it is. The interval only knows the people of the two runs, and of these the clear
+ * answers, which is said when some are missing.
  */
-export function verdict({ clear }: Pick<ShareDelta, "clear">, responses: ResponsesPair, caveat: ComparisonCaveat | null): string {
+export function verdict({ clear, hidden }: Pick<Difference, "clear" | "hidden">, responses: ResponsesPair, caveat: ComparisonCaveat | null): string {
   if (caveat === "missingAnswers") return caveats.missingAnswers;
-  const found = clear ? "Larger than chance among these people would explain" : "The difference could be chance";
+  const found = clear ? "Larger than chance among these people would explain" : hidden ? `A real one of ${hidden} could be hidden` : "The difference could be chance";
   const counting = sidesOf(responses).length > 0 ? `${found}, counting clear answers only` : found;
   return caveat === null ? counting : `${counting}. ${caveats[caveat]}`;
 }
 
 /** The line under a difference in a table. With too many answers missing, the line over the table says so. */
-export function differenceNote({ interval, clear }: Difference, caveat: ComparisonCaveat | null): string {
+export function differenceNote({ interval, clear, hidden }: Difference, caveat: ComparisonCaveat | null): string {
   if (caveat === "missingAnswers") return interval;
-  return `${interval}, ${clear ? "more than chance" : "could be chance"}`;
+  return `${interval}, ${clear ? "more than chance" : hidden ? "one could be hidden" : "could be chance"}`;
 }
 
 /**

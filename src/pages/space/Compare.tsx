@@ -2,6 +2,7 @@ import { cleanup, computed, effect, signal, Text, View, type JSX, type ViewRef }
 import { type ApiError, request } from "../../api/client";
 import type { Comparison, ComparisonCaveat, DecisionDelta, ResponsesPair, ScaleDelta, SimulationSummary } from "../../api/types";
 import { createNewest } from "../../state/answers";
+import { askFor } from "../../state/arrival";
 import { openSimulation } from "../../state/router";
 import { Button, captionText, grown, plain, Select } from "../../ui";
 import { shareText } from "../../viz/format";
@@ -27,6 +28,11 @@ import {
   unusableText,
   verdict,
 } from "./comparison-words";
+
+/** What another choice of simulations changes, read out once it is there. */
+function ReadOut(props: { testID?: string; children: JSX.Element }) {
+  return <View role="status" accessibilityLiveRegion="polite" testID={props.testID} class="gap-1">{props.children}</View>;
+}
 
 /** One thing about the comparison, beside its name. */
 function Fact(props: { title: string; children: JSX.Element }) {
@@ -72,16 +78,17 @@ function SupportDifference(props: { comparison: Comparison; names: Names }) {
   };
   return (
     <View class="gap-1">
-      {/* What another choice changes, read out once it is there. */}
-      <View accessibilityLiveRegion="polite" testID="support-difference" class="gap-1">
+      <ReadOut testID="support-difference">
         <Text class={`${captionText} text-muted-foreground`}>Difference in support</Text>
         <Text class="text-2xl font-semibold tabular-nums text-foreground">{found()?.change ?? noDifference}</Text>
         <If when={found()}>
-          <Text class="text-sm font-medium text-foreground">
-            {verdict(support(), props.comparison.supportResponses, props.comparison.caveat)}
-          </Text>
+          {(difference) => (
+            <Text class="text-sm font-medium text-foreground">
+              {verdict(difference(), props.comparison.supportResponses, props.comparison.caveat)}
+            </Text>
+          )}
         </If>
-      </View>
+      </ReadOut>
       <Text class="text-sm tabular-nums leading-5 text-muted-foreground">{sides()}</Text>
       <LeftOutSides responses={props.comparison.supportResponses} names={props.names} />
     </View>
@@ -167,7 +174,10 @@ function OpenLink(props: { id: string; name: string }) {
       spokenLabel={`Open “${props.name}”`}
       look="quiet"
       flush="start"
-      onPress={() => openSimulation(props.id)}
+      onPress={() => {
+        askFor("page", props.id);
+        openSimulation(props.id);
+      }}
     />
   );
 }
@@ -224,8 +234,8 @@ function LeftOutQuestions(props: { comparison: Comparison; names: Names }) {
 function Unusable(props: { comparison: Comparison; names: Names; warning: string }) {
   return (
     <>
-      <View class="gap-1" accessibilityLiveRegion="polite" testID="comparison-unusable">
-        <Caution lines={4}>{props.warning}</Caution>
+      <View class="gap-1" testID="comparison-unusable">
+        <ReadOut><Caution lines={4}>{props.warning}</Caution></ReadOut>
         <View class="flex-row flex-wrap gap-x-8">
           <If when={props.comparison.unusable.a}>
             <OpenLink id={props.comparison.a} name={props.names.from} />
@@ -312,13 +322,14 @@ export function Compare(props: { spaceId: string; completed: SimulationSummary[]
     // The page is laid out after this.
     const timer = setTimeout(() => {
       setSeen();
-      section?.reveal({ vertical: "start", animated: false });
+      // In this order: a field scrolls its page to itself as it gets the focus, from where the page last was drawn.
       second?.focus();
+      section?.reveal({ vertical: "start", animated: false });
     }, 0);
     cleanup(() => clearTimeout(timer));
   });
   return (
-    <View ref={(view: ViewRef) => (section = view)} testID="compare" class="gap-5">
+    <View ref={(view: ViewRef) => (section = view)} testID="compare" class="-mt-4 gap-5 pt-4">
       <Text role="header" class="text-base font-semibold text-foreground">
         Compare
       </Text>
@@ -347,7 +358,9 @@ export function Compare(props: { spaceId: string; completed: SimulationSummary[]
       </View>
       <If when={error()}>
         {(failure) => (
-          <Text accessibilityLiveRegion="polite" class="text-sm leading-5 text-muted-foreground">{failure().message}</Text>
+          <ReadOut testID="comparison-failed">
+            <Text class="text-sm leading-5 text-muted-foreground">{failure().message}</Text>
+          </ReadOut>
         )}
       </If>
       <If when={shown()}>

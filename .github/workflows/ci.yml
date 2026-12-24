@@ -202,6 +202,8 @@ jobs:
         if: (success() || failure()) && matrix.part == 'rest'
         run: |
           status=0
+          # Answers the runs of lists.test.tsx and rules.test.tsx, until the job ends.
+          node tests/.live/endpoint.mjs &
           for file in tests/.live/*.test.tsx; do
             CURRENT_DATA_DIR=$(mktemp -d) nsh test "$file" --target linux --headless || status=1
           done

@@ -113,6 +113,8 @@ The second runs the interface on the real core. `nsh test` leaves the hidden fol
 CURRENT_DATA_DIR="$(mktemp -d)" nsh test tests/.live/rules.test.tsx
 ```
 
+`tests/.live/lists.test.tsx` and `tests/.live/rules.test.tsx` run small simulations too. Start the endpoint they ask first, with `node tests/.live/endpoint.mjs`, and stop it afterwards. It answers on this computer only.
+
 `tests/.live/results.test.tsx` moves through the pages with the keyboard and measures what is on screen, so it needs a real window: add `--target linux --headless`, as in the next section.
 
 CI runs both.

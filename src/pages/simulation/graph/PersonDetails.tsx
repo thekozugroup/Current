@@ -51,7 +51,7 @@ export function PersonDetails(props: {
   frame: GraphFrame;
   /** Changes when the run has moved on. */
   version: string;
-  /** Whether it was opened from a list, which the focus follows here. The graph keeps it while the arrows go on. */
+  /** Whether it was opened from a list or the Overview, from which the focus comes here. The graph keeps it while the arrows go on. */
   takesFocus: boolean;
   onClose: () => void;
 }) {

@@ -1,9 +1,11 @@
-import { cleanup, computed, effect, signal, untracked, View } from "nsh";
+import { cleanup, computed, effect, signal, untracked, View, type ViewRef } from "nsh";
 import type { SimulationSummary } from "../api/types";
 import { libraryState, refreshLibrary } from "../state/library";
+import { wasAsked } from "../state/arrival";
 import { openForm } from "../state/open-form";
 import { openSimulation, type Route, route, selectedSimulation } from "../state/router";
 import { Button, Column, EmptyState, Notice } from "../ui";
+import { focusRingInside } from "../ui/styles";
 import { SetupForm } from "./setup/SetupForm";
 import { GraphTab } from "./simulation/graph/GraphTab";
 import { Overview } from "./simulation/overview/Overview";
@@ -17,6 +19,8 @@ const tab = () => {
 /** One simulation on two tabs, which share what is selected, or its setup before its first run. */
 function OpenSimulation(props: { simulation: SimulationSummary }) {
   const run = createRunStore(props.simulation.id);
+  /** Opened from a page that is gone now, so the focus comes here, before all there is on this one. */
+  const asked = wasAsked("page", props.simulation.id);
   const draft = () => props.simulation.status === "draft";
   const unsaved = () => openForm()?.unsaved() ?? false;
   /** The form that was shown last and is not needed any more. */
@@ -42,7 +46,15 @@ function OpenSimulation(props: { simulation: SimulationSummary }) {
   });
   const unreadable = () => run.simulation() === null && run.error() !== null;
   return (
-    <View role={editing() ? undefined : "tabpanel"} class="flex-1">
+    <View
+      ref={(view: ViewRef) => {
+        if (asked) setTimeout(() => view.focus(), 0);
+      }}
+      role={editing() ? (asked ? "group" : undefined) : "tabpanel"}
+      accessibilityLabel={asked ? props.simulation.name : undefined}
+      focusable={asked ? true : undefined}
+      class={`flex-1 ${asked ? focusRingInside : ""}`}
+    >
       <View role="header" accessibilityLabel={editing() ? "Setup" : tab() === "overview" ? "Overview" : "Simulation"} class="h-px" />
       <If
         when={editing()}

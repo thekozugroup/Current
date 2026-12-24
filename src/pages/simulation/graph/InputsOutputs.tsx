@@ -3,7 +3,7 @@ import { ChevronDown, ChevronUp } from "nsh-icon-lucide";
 import type { Results, Simulation } from "../../../api/types";
 import { openSetup, setTab } from "../../../state/router";
 import { Button, captionText, counted, Cut, grown, IconButton, people } from "../../../ui";
-import { inList, leftOut } from "../../../viz/format";
+import { leftOut } from "../../../viz/format";
 import { Caution, hasLeftOut, LeftOutLine } from "../../../viz/LeftOut";
 import { readDecision } from "../words/decisions";
 import { isMissing, type Missing, type Reading } from "../words/reading";
@@ -11,6 +11,8 @@ import { readingOf } from "../words/readings";
 import { asOf, reasonFor, sampleModel } from "../words/run";
 
 /* What went in, a line for each kind */
+
+const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
 
 /** The model a run used, or the one it is set to use, and where it runs. */
 function modelLine({ config, model, providerName, sample }: Simulation): string {
@@ -26,21 +28,20 @@ function peopleLine({ config }: Simulation): string {
   return `${people(size)} in ${segments.length} segments: ${segments.map(({ name }) => name).join(", ")}`;
 }
 
-function eventsLine({ config }: Simulation): string {
-  const rounds = [...new Set(config.events.map(({ round }) => round))].sort((a, b) => a - b).map(String);
-  return `${config.events.length}, in ${rounds.length === 1 ? "round" : "rounds"} ${inList(rounds)}`;
-}
+/** What the news is and when it comes, the earliest first. */
+const eventsLine = ({ config }: Simulation): string =>
+  [...config.events].sort((a, b) => a.round - b.round).map(({ round, content }) => `Round ${round}: ${oneLine(content)}`).join(" · ");
 
-/** The kinds of input a simulation has. What the person wrote to be asked and to be varied is read in full, so it may take a second line. */
+/** The kinds of input a simulation has. What the person wrote to be asked, varied and told is read in full, so it may take a second line. */
 export function inputLines(simulation: Simulation): { label: string; text: string; lines: number }[] {
   const { config, proposition } = simulation;
   return [
     { label: "Question", text: config.question, lines: 2 },
     { label: "Statement", text: proposition, lines: 2 },
-    { label: "Background", text: config.context.replace(/\s+/g, " ").trim(), lines: 1 },
+    { label: "Background", text: oneLine(config.context), lines: 1 },
     { label: "Factors", text: config.factors.map(({ name, value }) => `${name}: ${value}`).join(" · "), lines: 2 },
     { label: "People", text: peopleLine(simulation), lines: 1 },
-    { label: "Events", text: config.events.length === 0 ? "" : eventsLine(simulation), lines: 1 },
+    { label: "Events", text: eventsLine(simulation), lines: 2 },
     { label: "Model", text: `${modelLine(simulation)}, ${counted(config.rounds, "round", "rounds")}`, lines: 1 },
   ].filter(({ text }) => text !== "");
 }

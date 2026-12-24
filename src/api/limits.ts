@@ -12,6 +12,8 @@ export const LIMITS = {
   /** Most characters of a name. */
   spaceName: 80,
   simulationName: 120,
+  /** Most characters of a text. */
+  spaceDescription: 2000,
   /** Ranges, with the step of the number's buttons where it is not 1. */
   people: { min: 4, max: 200 },
   rounds: { min: 0, max: 20 },

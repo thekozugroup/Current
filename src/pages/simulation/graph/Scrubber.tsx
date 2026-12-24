@@ -90,7 +90,7 @@ export function Scrubber(props: { frames: GraphFrame[]; frame: number; onSelect:
           )}
         </Each>
       </View>
-      <Text style={{ width: grown(84) }} class="shrink-0 text-sm font-medium tabular-nums text-foreground" testID="frame-name">
+      <Text style={{ width: grown(104) }} class="shrink-0 text-sm font-medium tabular-nums text-foreground" testID="frame-name">
         {pointName(now())}
       </Text>
       <View class="shrink-0 flex-row items-center gap-3">

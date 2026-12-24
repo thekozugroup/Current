@@ -1,7 +1,7 @@
 import { computed, List, signal, Text, View, type ViewRef } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import type { Agent, Graph, GraphFrame } from "../../../api/types";
-import { createCuts, Cut, Input, rowSurface } from "../../../ui";
+import { createCuts, Cut, Input, people, rowSurface, Spoken } from "../../../ui";
 import { positionNames, positionOf } from "../../../viz/format";
 import { BandMark } from "../../../viz/marks";
 
@@ -29,8 +29,11 @@ export function PeopleList(props: { graph: Graph; frame: GraphFrame; onSelect: (
     const view = viewOf(id);
     return `${name}, ${occupation}, ${view === null ? "no view yet" : positionNames[view].toLowerCase()}`;
   };
+  /** How many the search found, for those who do not see the list change. */
+  const news = () => (wanted().trim() === "" ? "" : found().length === 0 ? "Nobody found" : `${people(found().length)} found`);
   return (
     <View class="flex-1">
+      <Spoken text={news()} />
       <View class="px-4 pb-2">
         <Input label="Find a person" hideLabel placeholder="Find a person" testID="find-person" literal value={wanted()} onChange={(text) => wanted.set(text)} />
       </View>

@@ -1,6 +1,6 @@
-import { announce, Canvas, computed, PanResponder, signal, Text, View, type CanvasRenderingContext2D } from "nsh";
+import { announce, Canvas, computed, PanResponder, signal, Text, View, type CanvasRenderingContext2D, type ViewRef } from "nsh";
 import type { Graph, GraphFrame } from "../api/types";
-import { createResting, grown } from "../ui";
+import { createResting, type Focusable, grown } from "../ui";
 import { focusRingInside } from "../ui/styles";
 import { type Position, positionNames, positionOf } from "./format";
 import {
@@ -51,6 +51,8 @@ export function AgentGraph(props: {
   frame: GraphFrame | null;
   selected: string | null;
   onSelect: (agentId: string | null) => void;
+  /** Takes the focus. */
+  ref?: (graph: Focusable) => void;
 }) {
   const size = signal<Size>({ width: 0, height: 0 }, { equals: sameSize });
   const view = signal(fitted);
@@ -157,6 +159,7 @@ export function AgentGraph(props: {
       accessibilityLabel={`Graph of ${props.graph.agents.length} people. Arrow keys move between them, Escape selects nobody. Plus and minus zoom, zero shows everyone. The People list holds the same.`}
       accessibilityValue={{ text: spoken() }}
       testID="agent-graph"
+      ref={(view: ViewRef) => props.ref?.(view)}
       focusable
       captureKeys={["left", "right", "up", "down", "escape", "=", "-", "0"]}
       class={`flex-1 overflow-hidden ${focusRingInside}`}

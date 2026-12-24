@@ -1,4 +1,5 @@
 import type { SimulationSummary, Space } from "../api/types";
+import { askToDescribeSpace } from "../pages/space/DescriptionDialog";
 import { moveSimulation, spaces } from "../state/library";
 import { openNewSimulation, openSetup, openSimulation } from "../state/router";
 import { canRun, duplicateAndOpen } from "../state/simulation-actions";
@@ -14,9 +15,13 @@ type Place = "row" | "page";
 /** What can be done with a space: its row's menu, its right-click menu and its page's menu. */
 export const spaceMenu = (space: Space, place: Place = "page"): MenuEntry[] => [
   { label: "New Simulation", onSelect: () => openNewSimulation(space.id) },
-  place === "row"
-    ? { label: "Rename", onSelect: () => startRenaming(space.id) }
-    : { label: "Rename…", onSelect: () => askToRenameSpace(space) },
+  ...(place === "row"
+    ? ([{ label: "Rename", onSelect: () => startRenaming(space.id) }] satisfies MenuEntry[])
+    : ([
+        { label: "Rename…", onSelect: () => askToRenameSpace(space) },
+        // Its page is where the description is read.
+        { label: space.description ? "Edit Description…" : "Add Description…", onSelect: () => askToDescribeSpace(space) },
+      ] satisfies MenuEntry[])),
   "separator",
   { label: "Delete…", destructive: true, onSelect: () => askToDeleteSpace(space) },
 ];

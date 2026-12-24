@@ -6,8 +6,9 @@ import { linesShown, showsFollows } from "../../../viz/graph-drawing";
 import { differInSize } from "../../../viz/graph-geometry";
 import { GraphLegend } from "../../../viz/GraphLegend";
 import type { Graph, GraphFrame } from "../../../api/types";
+import type { Focusable } from "../../../ui";
+import { inputsOpen } from "../../../state/preferences";
 import type { RunStore } from "../run-store";
-import { bandOpen, setBandOpen } from "./band-open";
 import { Inspector } from "./Inspector";
 import { InputsOutputs } from "./InputsOutputs";
 import { Scrubber } from "./Scrubber";
@@ -49,6 +50,7 @@ function Legend(props: { graph: Graph; frame: GraphFrame | null; person: string 
 export function GraphTab(props: { run: RunStore }) {
   props.run.needGraph();
   const height = signal(0);
+  let graphView: Focusable | undefined;
   const run = () => props.run;
   const graph = () => run().graph();
   /** The graph once there are people in it. */
@@ -58,7 +60,7 @@ export function GraphTab(props: { run: RunStore }) {
   };
   const frames = () => graph()?.frames ?? [];
   const frame = () => frames()[run().frame()] ?? null;
-  const open = () => bandOpen() ?? height() >= LOW_PANE;
+  const open = () => inputsOpen.get() ?? height() >= LOW_PANE;
   // The lists follow the run by round and phase, as the store reads the graph again at each.
   const version = computed(() => {
     const progress = run().simulation()?.progress;
@@ -77,7 +79,7 @@ export function GraphTab(props: { run: RunStore }) {
     <View class="flex-1" onLayout={({ bounds }) => height.set(bounds.size.height)}>
       <If when={height() > 0 ? run().simulation() : null}>
         {(simulation) => (
-          <InputsOutputs simulation={simulation()} results={run().results()} open={open()} onOpenChange={setBandOpen} />
+          <InputsOutputs simulation={simulation()} results={run().results()} open={open()} onOpenChange={inputsOpen.set} />
         )}
       </If>
       <If
@@ -96,6 +98,7 @@ export function GraphTab(props: { run: RunStore }) {
                   <View class="flex-1">
                     <Legend graph={shown()} frame={frame()} person={run().person()} />
                     <AgentGraph
+                      ref={(view) => (graphView = view)}
                       graph={shown()}
                       frame={frame()}
                       selected={run().person()}
@@ -111,7 +114,7 @@ export function GraphTab(props: { run: RunStore }) {
                     fixed
                     onResize={({ size }) => inspectorWidth.set(size)}
                   >
-                    <Inspector run={run()} graph={shown()} results={run().results()} version={version()} />
+                    <Inspector run={run()} graph={shown()} results={run().results()} version={version()} onLeave={() => graphView?.focus()} />
                   </ResizablePanel>
                 </If>
               </ResizablePanelGroup>

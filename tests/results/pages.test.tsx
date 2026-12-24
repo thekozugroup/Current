@@ -61,6 +61,12 @@ test("a name in the Overview opens that person in the graph", async () => {
   await app.press("id:open-voices");
   await app.press("role:button[Show Nadia Aalto in the simulation]");
   await app.waitFor("id:person-details >> role:header[Nadia Aalto]");
+  // The person has the focus, so Escape goes on to the graph, where the arrows go from person to person.
+  await app.keyboard.press("escape");
+  await app.waitFor("id:person-details", { state: "gone" });
+  expect(app.accessibility("id:agent-graph")?.value).toBe("Nobody selected");
+  await app.keyboard.press("down");
+  await app.waitFor("id:person-details");
 }, 120_000);
 
 /** How many posts the list beside the graph says it has. */
@@ -70,10 +76,11 @@ test("the posts of a theme open from the Overview and can be left", async () => 
   const app = await openResults({ runs: [full], size: { width: 1180, height: 3600 } });
   await openRun(app, full.name);
   await app.press("id:open-themes");
-  await app.press("role:button[/^Show \\d+ posts$/] >> nth=0");
+  await app.press("role:button[/^Show \\d+ posts on /] >> nth=0");
   await app.waitFor("text:/^\\d+ posts, all rounds$/");
   const ofTheme = postsShown(app);
-  await app.press("id:theme-filter");
+  // The theme they are about has the focus, so Return opens the list of themes.
+  await app.keyboard.press("enter");
   await choose(app, "role:option[All posts]");
   // All the posts of the run again, which are more than any theme has.
   await app.waitUntil(() => postsShown(app) > ofTheme);
@@ -92,6 +99,22 @@ test("the inputs collapse to one line each, and stay so in the next simulation",
   await app.waitFor("id:scrubber");
   expect(app.shows("text:Background")).toBe(false);
 }, 120_000);
+
+test("the point that the arrow keys choose in the opinion chart is said, and the one under the pointer is not", async () => {
+  const app = await openResults({ runs: [full] });
+  await openRun(app, full.name);
+  await app.press("id:open-opinion");
+  await app.waitFor("id:widget-detail >> id:opinion-chart");
+  const said = "id:widget-detail >> text:/^First answers: .*support/";
+  await app.hover("id:widget-detail >> id:opinion-chart");
+  expect(app.shows(said)).toBe(false);
+  // From the sheet's Done the chart is the next stop.
+  for (let step = 0; step < 6 && !app.shows(said); step++) {
+    await app.keyboard.press("tab");
+    await app.keyboard.press("right");
+  }
+  await app.waitFor(said);
+}, 60_000);
 
 test("the opinion chart can be read as a table", async () => {
   const app = await openResults({ runs: [full] });
