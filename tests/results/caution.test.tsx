@@ -166,6 +166,7 @@ test("no caveat, reason or count of who is missing is cut on a widget, whatever 
     large: [widget("decisions", "large"), widget("segments", "large"), widget("trust", "large"), widget("opinion", "large"), widget("sentiment", "large")],
   };
   const cut: string[] = [];
+  const unread: string[] = [];
   for (const [size, widgets] of Object.entries(layouts)) {
     const app = await openResults({ runs: [calm, gaps, split, early], size: { width: 1180, height: 1700 } }, shown(widgets.filter((one) => sizesOf(one).includes(one.size))));
     for (const { name } of [calm, gaps, split, early]) {
@@ -174,9 +175,11 @@ test("no caveat, reason or count of who is missing is cut on a widget, whatever 
       await app.waitFor("id:open-trust");
       const cautions = "id:widget-grid >> text:/./";
       const texts = Array.from({ length: app.count(cautions) }, (_, nth) => `${cautions} >> nth=${nth}`);
+      let looked = 0;
       for (const text of texts) {
         const words = app.accessibility(text)?.name ?? "";
         if (!caveats.test(words)) continue;
+        looked += 1;
         const said = app.texts().filter((one) => one === words).length;
         await app.hover(text);
         await app.clock!.runFor(TOOLTIP_WAIT);
@@ -186,9 +189,11 @@ test("no caveat, reason or count of who is missing is cut on a widget, whatever 
         const roomy = height > 20 && textWidth(words, 12) * 1.1 < width * Math.round(height / 16) * 0.85;
         if (!roomy && app.texts().filter((one) => one === words).length > said) cut.push(`${name}, ${size}: ${words}`);
       }
+      if (looked === 0) unread.push(`${name}, ${size}`);
     }
   }
   expect(cut).toEqual([]);
+  expect(unread).toEqual([]);
 }, 400_000);
 
 for (const colorScheme of ["light", "dark"] as const) {
