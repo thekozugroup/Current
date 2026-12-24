@@ -9,7 +9,7 @@ use std::{
 };
 
 use common::{Fault, HELD_UP, KEY, Lab, options, send};
-use current_core::{Core, SimulationStatus};
+use current_core::{Core, ErrorReason, SimulationStatus};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
@@ -113,6 +113,72 @@ async fn the_end_of_a_run_is_stored_as_soon_as_that_works() {
     assert_eq!(state["headline"]["support"]["total"], 12);
 }
 
+/// Has another process find the run without a sign of life.
+fn take_for_interrupted(db: &Connection, other: &Arc<Core>, id: &str) {
+    let begun = Instant::now();
+    // A heartbeat in between brings it back, so this may take a few tries.
+    loop {
+        let sql = "UPDATE simulations SET heartbeat_at = 1 WHERE status = 'running'";
+        db.execute(sql, []).unwrap();
+        let found = other.simulations(None).unwrap();
+        let one = found.into_iter().find(|one| one.id == id).unwrap();
+        if one.error_reason == Some(ErrorReason::Interrupted) {
+            assert_eq!(one.status, SimulationStatus::Failed);
+            return;
+        }
+        assert!(begun.elapsed() < HELD_UP, "nobody took it for interrupted");
+    }
+}
+
+/// The state of the run once it has this status, or after a while as it is.
+async fn until_status(lab: &Lab, id: &str, status: &str) -> Value {
+    let mut state = Value::Null;
+    for _ in 0..600 {
+        state = lab.call("simulations/progress", json!({"id": id})).await;
+        if state["status"] == status && state["errorReason"] != "interrupted" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    state
+}
+
+/// The same holds for a run that somebody stopped, or that failed for a reason of its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_keeps_its_own_end_also_after_it_was_taken_for_interrupted() {
+    for (status, reason) in [
+        ("cancelled", Value::Null),
+        ("failed", json!("key_rejected")),
+    ] {
+        let lab = Lab::scripted(move |_, reply| match status {
+            "failed" => json!({"status": 401}),
+            _ => reply,
+        })
+        .await;
+        let db = database(&lab);
+        db.execute_batch(
+            "CREATE TRIGGER no_end BEFORE UPDATE OF status ON simulations
+             WHEN NEW.status <> 'running' AND NEW.error_reason IS NOT 'interrupted'
+             BEGIN SELECT RAISE(ABORT, 'disk trouble'); END",
+        )
+        .unwrap();
+        let other = Core::open(lab.dir.path(), options()).unwrap();
+        let id = lab.create(lab.config()).await;
+        lab.call("simulations/run", json!({"id": id})).await;
+        if status == "cancelled" {
+            asked_for(&lab, "Would guests accept").await;
+            lab.call("simulations/cancel", json!({"id": id})).await;
+        }
+        until_unsaved(&lab, &id).await;
+        take_for_interrupted(&db, &other, &id);
+        db.execute_batch("DROP TRIGGER no_end").unwrap();
+        let state = until_status(&lab, &id, status).await;
+        assert_eq!(state["status"], status, "{state}");
+        assert_eq!(state["errorReason"], reason, "{state}");
+        assert_eq!(state["error"].is_string(), status == "failed", "{state}");
+    }
+}
+
 /// While its end cannot be stored, another process can take a complete run for interrupted.
 /// It still ends as completed, and only a new start takes that away.
 #[tokio::test(flavor = "multi_thread")]
@@ -128,24 +194,9 @@ async fn a_complete_run_ends_as_completed_also_after_it_was_taken_for_interrupte
     let id = lab.create(lab.config()).await;
     lab.call("simulations/run", json!({"id": id})).await;
     until_unsaved(&lab, &id).await;
-    let status = || {
-        let found = other.simulations(None).unwrap();
-        found.into_iter().find(|one| one.id == id).unwrap().status
-    };
-    // A heartbeat in between brings it back, so this may take a few tries.
-    while status() == SimulationStatus::Running {
-        let sql = "UPDATE simulations SET heartbeat_at = 1 WHERE status = 'running'";
-        db.execute(sql, []).unwrap();
-    }
-    assert_eq!(status(), SimulationStatus::Failed);
+    take_for_interrupted(&db, &other, &id);
     db.execute_batch("DROP TRIGGER no_end").unwrap();
-    for _ in 0..600 {
-        if status() == SimulationStatus::Completed {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    let state = lab.call("simulations/progress", json!({"id": id})).await;
+    let state = until_status(&lab, &id, "completed").await;
     assert_eq!(state["status"], "completed", "{state}");
     assert_eq!(state["error"], Value::Null);
     assert_eq!(state["errorReason"], Value::Null);

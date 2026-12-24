@@ -1,6 +1,9 @@
 //! What only a client of our own can do to a run.
 
-use std::sync::OnceLock;
+use std::sync::{
+    OnceLock,
+    atomic::{AtomicBool, Ordering},
+};
 
 use futures_util::future::BoxFuture;
 
@@ -62,6 +65,7 @@ fn run(store: &Arc<Store>, connect: impl FnOnce(Arc<RunGate>) -> Arc<dyn ModelCl
         limit: None,
         stop: stop.clone(),
         failure: OnceLock::new(),
+        lost: AtomicBool::new(false),
         pace: Pace::default(),
     });
     Arc::new(Run {
@@ -175,7 +179,7 @@ async fn a_lost_run_leaves_no_mark_on_the_next_one() {
         .unwrap()
         .execute("UPDATE simulations SET status = 'failed'", [])
         .unwrap();
-    lost.live().lost = true;
+    lost.gate.lost.store(true, Ordering::SeqCst);
     Arc::clone(&lost).execute().await;
     store
         .start_run(&RunStart {
@@ -193,4 +197,26 @@ async fn a_lost_run_leaves_no_mark_on_the_next_one() {
     assert!(!shown(), "the mark outlived its run");
     lost.mark_unsaved(&ApiError::busy());
     assert!(!shown(), "marked by a run that is over");
+}
+
+/// A run that another process took for interrupted while it still went on stays interrupted. Its
+/// next request is what tells it, and that is no stop by a person.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_was_cut_off_does_not_pass_for_a_stopped_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(dir.path()).unwrap());
+    let run = run(&store, |_| Arc::new(Broken("cut off".to_owned())));
+    rusqlite::Connection::open(dir.path().join("current.db"))
+        .unwrap()
+        .execute(
+            "UPDATE simulations SET status = 'failed', error_reason = 'interrupted'",
+            [],
+        )
+        .unwrap();
+    run.gate.admit().unwrap_err();
+    assert!(run.stop.is_cancelled());
+    run.execute().await;
+    let ended = store.simulation("a").unwrap();
+    assert_eq!(ended.status, SimulationStatus::Failed);
+    assert_eq!(ended.error_reason, Some(ErrorReason::Interrupted));
 }

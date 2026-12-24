@@ -42,8 +42,10 @@ pub(crate) enum Admission {
     Counted,
     /// The run already sent this many, which is all it may.
     AtLimit(u32),
-    /// The run was cancelled, deleted or taken over.
+    /// The run was cancelled.
     Stopped,
+    /// The run was deleted, or ended by another process.
+    Lost,
 }
 
 /// A run's usage as given, with the requests counted so far: [`Writer::count_request`] is
@@ -52,9 +54,9 @@ const KEEP_CALLS: &str = "json_set(?3, '$.calls', json_extract(usage, '$.calls')
 
 /// Whether a run may still write.
 const GOING_ON: &str = "SELECT EXISTS (SELECT 1 FROM simulations WHERE id = ?1 AND run_token = ?2 AND status = 'running')";
-/// The same for a run that is complete. Another process may have taken it for interrupted while
+/// The same for a run that is over. Another process may have taken it for interrupted while
 /// its end could not be stored. A new start or a new setup takes the token away.
-const COMPLETE: &str = "SELECT EXISTS (SELECT 1 FROM simulations WHERE id = ?1 AND run_token = ?2
+const OVER: &str = "SELECT EXISTS (SELECT 1 FROM simulations WHERE id = ?1 AND run_token = ?2
     AND (status = 'running' OR (status = 'failed' AND error_reason = 'interrupted')))";
 
 impl Writer<'_> {
@@ -114,7 +116,8 @@ impl Writer<'_> {
                 .query_row([self.id, self.token], |row| Ok((row.get(0)?, row.get(1)?)))
                 .optional()?;
             Ok(match (row, limit) {
-                (None | Some((_, true)), _) => Admission::Stopped,
+                (None, _) => Admission::Lost,
+                (Some((_, true)), _) => Admission::Stopped,
                 (Some((sent, _)), Some(limit)) if sent >= limit => Admission::AtLimit(limit),
                 (Some((sent, _)), _) => {
                     t.prepare_cached(
@@ -155,7 +158,7 @@ impl Writer<'_> {
 
     /// Stores the key numbers of a run that is over.
     pub(crate) fn headline(&self, headline: &Headline) -> Result<(), ApiError> {
-        self.write_if(COMPLETE, |t| {
+        self.write_if(OVER, |t| {
             t.execute(
                 "UPDATE simulations SET headline = ?2 WHERE id = ?1",
                 params![self.id, json(headline)?],
@@ -221,8 +224,8 @@ impl Writer<'_> {
         })
     }
 
-    /// Ends the run. Leaves the number of requests alone. A complete run ends as completed also
-    /// when another process took it for interrupted.
+    /// Ends the run. Leaves the number of requests alone. It ends as it did also when another
+    /// process took it for interrupted meanwhile.
     pub(crate) fn finish(
         &self,
         status: SimulationStatus,
@@ -230,11 +233,7 @@ impl Writer<'_> {
         progress: &Progress,
         usage: &Usage,
     ) -> Result<(), ApiError> {
-        let owned = match status {
-            SimulationStatus::Completed => COMPLETE,
-            _ => GOING_ON,
-        };
-        self.write_if(owned, |t| {
+        self.write_if(OVER, |t| {
             t.execute(
                 &format!(
                     "UPDATE simulations SET status = ?2, error = ?5, remote_text = ?7, error_reason = ?8, progress = ?4, usage = {KEEP_CALLS},
@@ -310,7 +309,7 @@ mod tests {
                 .is_err()
         );
         assert_eq!(first.heartbeat().unwrap(), Pulse::Lost);
-        assert_eq!(first.count_request(None).unwrap(), Admission::Stopped);
+        assert_eq!(first.count_request(None).unwrap(), Admission::Lost);
         let now = store.simulation("a").unwrap();
         assert_eq!(
             (now.status, now.proposition.as_str()),
@@ -377,7 +376,7 @@ mod tests {
             .unwrap();
         let usage = store.simulation("a").unwrap().usage;
         assert_eq!((usage.calls, usage.prompt_tokens), (3, 9));
-        assert_eq!(writer.count_request(None).unwrap(), Admission::Stopped);
+        assert_eq!(writer.count_request(None).unwrap(), Admission::Lost);
         // A new run starts at 0.
         start();
         assert_eq!(calls(), 0);

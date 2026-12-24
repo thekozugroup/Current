@@ -2,7 +2,7 @@
 
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock, atomic::AtomicBool},
 };
 
 use futures_util::future::BoxFuture;
@@ -179,6 +179,7 @@ async fn run(concurrency: u32, limit: (usize, Duration), tells: bool) -> Outcome
         limit: Some(planned.max_calls),
         stop: stop.clone(),
         failure: OnceLock::new(),
+        lost: AtomicBool::new(false),
         pace: Pace::default(),
     });
     let client = Arc::new(Limited {

@@ -1,7 +1,10 @@
 //! Counts a run's requests before they are sent, and stops the run at its limit.
 
 use std::{
-    sync::{Arc, OnceLock},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -26,6 +29,8 @@ pub(crate) struct RunGate {
     pub stop: CancellationToken,
     /// Why the run cannot go on, once a request was held back.
     pub failure: OnceLock<Failure>,
+    /// The simulation was no longer the run's to write to before anything else stopped it.
+    pub lost: AtomicBool,
     /// How fast the endpoint lets the run go.
     pub pace: Pace,
 }
@@ -59,6 +64,15 @@ impl Turns {
 }
 
 impl RunGate {
+    /// Stops the run because it was deleted, or ended by another process. One that was stopped
+    /// before keeps the end it has.
+    pub(super) fn lose(&self) {
+        if !self.stop.is_cancelled() {
+            self.lost.store(true, Ordering::SeqCst);
+        }
+        self.stop.cancel();
+    }
+
     fn refuse(&self, failure: Failure) -> String {
         let message = failure.message.clone();
         self.failure.get_or_init(|| failure);
@@ -91,8 +105,11 @@ impl Gate for RunGate {
     fn admit(&self) -> Result<(), String> {
         match self.count() {
             Ok(Admission::Counted) => Ok(()),
-            Ok(Admission::Stopped) => {
-                self.stop.cancel();
+            Ok(stopped @ (Admission::Stopped | Admission::Lost)) => {
+                match stopped {
+                    Admission::Lost => self.lose(),
+                    _ => self.stop.cancel(),
+                }
                 Err("The run was stopped, so no request was sent.".to_owned())
             }
             Ok(Admission::AtLimit(limit)) => Err(self.refuse(format!(
@@ -148,6 +165,7 @@ mod tests {
             limit: None,
             stop: CancellationToken::new(),
             failure: OnceLock::new(),
+            lost: AtomicBool::new(false),
             pace: Pace::default(),
         };
         let calls = || store.simulation("a").unwrap().usage.calls;

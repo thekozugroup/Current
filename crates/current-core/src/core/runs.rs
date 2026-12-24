@@ -1,7 +1,7 @@
 //! Runs: starting, stopping and following them.
 
 use std::{
-    sync::{Arc, Mutex, OnceLock, TryLockError},
+    sync::{Arc, Mutex, OnceLock, TryLockError, atomic::AtomicBool},
     time::{Duration, Instant},
 };
 
@@ -53,6 +53,7 @@ impl Core {
             limit: request.max_calls,
             stop: stop.clone(),
             failure: OnceLock::new(),
+            lost: AtomicBool::new(false),
             pace: engine::Pace::default(),
         });
         let Prepared {

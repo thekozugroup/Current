@@ -24,7 +24,7 @@ mod round;
 mod society;
 
 use std::{
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::Ordering},
     time::{Duration, Instant},
 };
 
@@ -102,8 +102,6 @@ pub(crate) struct Live {
     answered: bool,
     /// Why the endpoint is no longer asked, once all answers are in.
     given_up: Option<Failure>,
-    /// The simulation is no longer ours to write to.
-    lost: bool,
 }
 
 impl Live {
@@ -123,7 +121,6 @@ impl Live {
             fatal: None,
             answered: false,
             given_up: None,
-            lost: false,
         }
     }
 }
@@ -131,14 +128,20 @@ impl Live {
 /// Why the pipeline ended early.
 #[derive(Debug)]
 pub(crate) enum Stop {
-    /// Cancelled, or lost to another process.
+    /// Cancelled, or the heartbeat found the run lost.
     Cancelled,
+    /// Deleted, or ended by another process, as a write found out.
+    Lost,
     /// Cannot go on.
     Failed(Failure),
 }
 
 impl From<ApiError> for Stop {
     fn from(error: ApiError) -> Self {
+        // The answer of [`Writer`] to a run that may not write any more.
+        if error.code == ErrorCode::Conflict {
+            return Self::Lost;
+        }
         Self::Failed(error.into())
     }
 }
@@ -182,11 +185,15 @@ impl Run {
         });
 
         let fatal = {
-            let live = self.live();
-            // One that is complete can still say so, unless it was deleted or started again.
-            if live.lost && ended.is_err() {
+            // One that is complete, or stopped or failed before, can still say so, unless it
+            // was deleted or started again.
+            if matches!(ended, Err(Stop::Lost)) {
+                self.gate.lose();
+            }
+            if ended.is_err() && self.gate.lost.load(Ordering::SeqCst) {
                 return;
             }
+            let live = self.live();
             self.gate.failure.get().or(live.fatal.as_ref()).cloned()
         };
         let (status, error) = match (ended, fatal) {
@@ -200,7 +207,7 @@ impl Run {
                 }
                 (SimulationStatus::Failed, Some(fatal))
             }
-            (Err(Stop::Cancelled), None) => (SimulationStatus::Cancelled, None),
+            (Err(Stop::Cancelled | Stop::Lost), None) => (SimulationStatus::Cancelled, None),
             (Err(Stop::Failed(failure)), None) => (SimulationStatus::Failed, Some(failure)),
         };
         if let Some(answered) = self.endpoint_answered(error.as_ref()) {
@@ -335,8 +342,7 @@ impl Run {
                 Ok(Pulse::Continue) => {}
                 Ok(Pulse::CancelRequested) => self.stop.cancel(),
                 Ok(Pulse::Lost) => {
-                    self.live().lost = true;
-                    self.stop.cancel();
+                    self.gate.lose();
                     return;
                 }
                 // A busy disk is not a reason to stop. The next beat tries again.
