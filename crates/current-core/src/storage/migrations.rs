@@ -361,9 +361,15 @@ pub(super) fn is_backup(name: &str) -> bool {
     name.starts_with(BACKUP_START) && name.ends_with(BACKUP_END)
 }
 
-/// Whether a file in the data folder is a copy that [`back_up`] did not finish.
+/// What SQLite adds to the name of a database for the files it keeps beside it. They hold parts
+/// of what is in it.
+const BESIDE: [&str; 3] = ["-journal", "-wal", "-shm"];
+
+/// Whether a file in the data folder is a copy that [`back_up`] did not finish, or was beside
+/// one.
 fn is_unfinished_backup(name: &str) -> bool {
-    let parts = (name.strip_prefix(BACKUP_START))
+    let copy = BESIDE.iter().find_map(|end| name.strip_suffix(end));
+    let parts = (copy.unwrap_or(name).strip_prefix(BACKUP_START))
         .and_then(|rest| rest.strip_suffix(".tmp"))
         .and_then(|rest| rest.split_once('.'));
     parts.is_some_and(|(version, id)| {
@@ -406,6 +412,11 @@ fn back_up(connection: &Connection, backup: &Path) -> Result<(), ApiError> {
     if copied.is_err() {
         // The first error is the useful one.
         let _ = fs::remove_file(&temp);
+        for end in BESIDE {
+            let mut beside = temp.clone().into_os_string();
+            beside.push(end);
+            let _ = fs::remove_file(beside);
+        }
     }
     copied
 }

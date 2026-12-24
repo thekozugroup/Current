@@ -246,6 +246,10 @@ fn a_copy_that_a_crash_left_unfinished_is_removed_at_the_next_start() {
     let left = [
         format!("current.backup-v1.{id}.tmp"),
         format!("current.backup-v12.{id}.tmp"),
+        // Without the copy, which can go first.
+        format!("current.backup-v3.{id}.tmp-journal"),
+        format!("current.backup-v3.{id}.tmp-wal"),
+        format!("current.backup-v3.{id}.tmp-shm"),
     ];
     let others = [
         "current.backup-v1.db".to_owned(),
@@ -254,6 +258,7 @@ fn a_copy_that_a_crash_left_unfinished_is_removed_at_the_next_start() {
         format!("current.backup-v.{id}.tmp"),
         format!("current.backup-vx.{id}.tmp"),
         format!("current.backup-v1.{id}.tmp.txt"),
+        format!("current.backup-v1.{id}.tmp-other"),
         format!("my current.backup-v1.{id}.tmp"),
         format!("other.{id}.tmp"),
     ];
