@@ -1,4 +1,4 @@
-import { keymap, Scroll, Text, View, windowSize, type JSX, type ViewRef } from "nsh";
+import { keymap, Scroll, Text, View, windowSize, type JSX, type ScrollRef, type ViewRef } from "nsh";
 import { Dialog as BaseDialog } from "nsh/base";
 import { Button } from "./button";
 import { Surface } from "./styles";
@@ -41,6 +41,40 @@ export function DialogTitle(props: { children: string }) {
 /** Whether Return and the focus belong to Cancel, as whatever else the dialog offers cannot be undone. */
 const cancels = (props: DialogProps): boolean => (props.destructive || props.cautious) === true;
 
+/** How far an arrow key scrolls, in points, and which part of the view a page key does. As the systems have it. */
+const LINE = 40;
+const PAGE = 0.875;
+
+/**
+ * The part of a sheet that scrolls. Its keys work while a button under it has the focus, wherever the pointer is: the
+ * systems scroll only what is around the focus or under the pointer.
+ */
+function SheetScroll(props: { children?: JSX.Element }) {
+  let scroll: ScrollRef | undefined;
+  let offset = 0;
+  let shown = 0;
+  let whole = 0;
+  const to = (y: number, animated = true) => scroll?.scrollTo({ y: Math.max(0, Math.min(y, whole - shown)), animated });
+  keymap.bind(
+    { down: () => to(offset + LINE, false), up: () => to(offset - LINE, false) },
+    { when: "notEditing", repeat: true },
+  );
+  keymap.bind(
+    { pagedown: () => to(offset + shown * PAGE), pageup: () => to(offset - shown * PAGE), home: () => to(0), end: () => to(whole) },
+    { when: "notEditing" },
+  );
+  return (
+    <Scroll
+      ref={(view: ScrollRef) => (scroll = view)}
+      onScroll={({ offset: { y } }) => (offset = y)}
+      onLayout={({ bounds }) => (shown = bounds.size.height)}
+      class="shrink"
+    >
+      <View onLayout={({ bounds }) => (whole = bounds.size.height)} class="gap-4 px-5 pb-5">{props.children}</View>
+    </Scroll>
+  );
+}
+
 /** Made each time the dialog opens, so that the focus and the keys belong to that opening. */
 function Content(props: DialogProps) {
   const wide = props.size === "wide";
@@ -71,9 +105,7 @@ function Content(props: DialogProps) {
         </If>
       </View>
       {wide ? (
-        <Scroll class="shrink">
-          <View class="gap-4 px-5 pb-5">{props.children}</View>
-        </Scroll>
+        <SheetScroll>{props.children}</SheetScroll>
       ) : (
         props.children
       )}
@@ -107,29 +139,60 @@ function Content(props: DialogProps) {
   );
 }
 
-/**
- * A panel over the dimmed window for one short task. Escape and a press outside close it. Return runs the
- * action, unless that would lose something for good: then Cancel has the focus, and Return presses that.
- */
-export function Dialog(props: DialogProps) {
-  const wide = props.size === "wide";
+/** The frame of every dialog and sheet: a panel over the dimmed window. */
+export function Panel(props: {
+  open: boolean;
+  onClose: () => void;
+  /** What screen readers call it. */
+  label: string;
+  description?: string;
+  role?: "dialog" | "alertdialog";
+  autoFocus?: boolean;
+  /** Set when a press outside would lose something, so that it does not close the panel. */
+  stays?: boolean;
+  /** Its size, unless `width` says how wide it is, in points. */
+  class?: string;
+  width?: number;
+  children?: JSX.Element;
+}) {
   return (
     <BaseDialog
       open={props.open}
       onOpenChange={({ open }) => {
         if (!open) props.onClose();
       }}
+      closeOnBackdropPress={!props.stays}
       animation="fade"
-      autoFocus={props.hasField === true}
-      role={cancels(props) ? "alertdialog" : "dialog"}
-      accessibilityLabel={props.title}
-      accessibilityDescription={props.message}
+      autoFocus={props.autoFocus}
+      role={props.role ?? "dialog"}
+      accessibilityLabel={props.label}
+      accessibilityDescription={props.description}
       backdropClass="bg-backdrop"
-      class={`m-auto rounded-(--radius-sheet) border border-border bg-popover shadow-xl ${wide ? "w-[760px] max-w-[92%]" : "w-[400px]"}`}
+      backdropTestID="backdrop"
+      class={`m-auto max-w-[92%] rounded-(--radius-sheet) border border-border bg-popover shadow-xl ${props.class ?? ""}`}
+      style={props.width === undefined ? undefined : { width: props.width }}
     >
-      <Surface.Provider value="popover">
-        <Content {...props} />
-      </Surface.Provider>
+      <Surface.Provider value="popover">{props.children}</Surface.Provider>
     </BaseDialog>
+  );
+}
+
+/**
+ * A panel over the dimmed window for one short task. Escape and a press outside close it. Return runs the
+ * action, unless that would lose something for good: then Cancel has the focus, and Return presses that.
+ */
+export function Dialog(props: DialogProps) {
+  return (
+    <Panel
+      open={props.open}
+      onClose={() => props.onClose()}
+      label={props.title}
+      description={props.message}
+      role={cancels(props) ? "alertdialog" : "dialog"}
+      autoFocus={props.hasField === true}
+      class={props.size === "wide" ? "w-[760px]" : "w-[400px]"}
+    >
+      <Content {...props} />
+    </Panel>
   );
 }

@@ -15,7 +15,7 @@ const frames: Record<Exclude<ButtonLook, "secondary">, string> = {
 const inks: Record<ButtonLook, string> = {
   primary: "text-primary-foreground",
   secondary: "text-foreground",
-  quiet: "text-control",
+  quiet: "text-control group-hover:text-control-lit group-active:text-control-lit",
   destructive: "text-destructive-foreground",
 };
 
@@ -66,7 +66,7 @@ export function Button(props: {
       disabled={props.disabled || props.busy}
       busy={props.busy}
       tooltip={hint() ? <Tooltip label={hint() ?? ""} shortcut={keys()} placement={props.tooltip ? "top" : "bottom"} /> : undefined}
-      class={`shrink-0 flex-row items-center justify-center gap-1.5 rounded-(--radius-control) px-3 transition-[background-color,transform,opacity] ${quick} active:scale-[0.97] disabled:opacity-40 motion-reduce:active:scale-100 ${props.flush ? flushed[props.flush] : ""} ${focusRing} ${frame()}`}
+      class={`group shrink-0 flex-row items-center justify-center gap-1.5 rounded-(--radius-control) px-3 transition-[background-color,transform,opacity] ${quick} active:scale-[0.97] disabled:opacity-40 motion-reduce:active:scale-100 ${props.flush ? flushed[props.flush] : ""} ${focusRing} ${frame()}`}
       style={{ height: grown(props.size === "large" ? 32 : 28) }}
     >
       <If when={props.icon}>{(icon) => <Icon icon={icon()} class={inks[look()]} />}</If>
@@ -89,16 +89,20 @@ export function IconButton(props: {
   /** Set on a button that opens a menu. */
   hasPopup?: boolean;
   testID?: string;
+  ref?: (button: ViewRef) => void;
 }) {
+  const side = () => grown(props.size === "row" ? 24 : 28);
   return (
     <BaseButton
+      ref={(button: ViewRef) => props.ref?.(button)}
       testID={props.testID}
       accessibilityLabel={props.label}
       onPress={() => props.onPress?.()}
       disabled={props.disabled}
       hasPopup={props.hasPopup}
       tooltip={<Tooltip label={props.label} shortcut={props.shortcut} />}
-      class={`group shrink-0 items-center justify-center rounded-(--radius-control) transition-[background-color,transform,opacity] ${quick} hover:bg-accent active:scale-95 active:bg-accent-active aria-expanded:bg-accent disabled:opacity-40 motion-reduce:active:scale-100 ${focusRing} ${props.size === "row" ? "size-6" : "size-7"}`}
+      class={`group shrink-0 items-center justify-center rounded-(--radius-control) transition-[background-color,transform,opacity] ${quick} hover:bg-accent active:scale-95 active:bg-accent-active aria-expanded:bg-accent disabled:opacity-40 motion-reduce:active:scale-100 ${focusRing}`}
+      style={{ width: side(), height: side() }}
     >
       <Icon icon={props.icon} class="text-muted-foreground group-hover:text-foreground" />
     </BaseButton>

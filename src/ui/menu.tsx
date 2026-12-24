@@ -3,8 +3,9 @@ import { ContextMenu as BaseContextMenu, Menu as BaseMenu, MenuItem, MenuSeparat
 import { Check, ChevronRight } from "nsh-icon-lucide";
 import { Icon } from "./icon";
 import { Keycap } from "./keycap";
-import { popupHidden, popupRow, popupSurface } from "./styles";
+import { popupHidden, popupInk, popupRow, popupSurface } from "./styles";
 import { grown } from "./text-size";
+import { MenuOpen } from "./tooltip";
 
 /** An action of a menu, or a line between groups of them. */
 export type MenuEntry =
@@ -21,7 +22,8 @@ export type MenuEntry =
   | "separator";
 
 /** The width of a check mark, which every entry of a menu with a checkable one leaves free. */
-const markColumn = "size-4 shrink-0 items-center justify-center";
+const markColumn = "shrink-0 items-center justify-center";
+const markColumnSize = () => ({ width: grown(16), height: grown(16) });
 
 /**
  * What a menu holds. A closing menu fades out, and for that time it is only a picture: the runtime gives it no
@@ -31,7 +33,7 @@ function Entries(props: { entries: MenuEntry[]; closing: boolean }) {
   const checkable = () => props.entries.some((one) => typeof one === "object" && "checked" in one && one.checked !== undefined);
   const column = () => (
     <If when={checkable()}>
-      <View class={markColumn} />
+      <View class={markColumn} style={markColumnSize()} />
     </If>
   );
   return (
@@ -53,8 +55,8 @@ function Entries(props: { entries: MenuEntry[]; closing: boolean }) {
                 trigger={
                   <MenuItem disabled={item.disabled} class={popupRow} style={{ height: grown(28) }}>
                     {column()}
-                    <Text class="flex-1 text-sm text-popover-foreground">{item.label}</Text>
-                    <Icon icon={ChevronRight} size={14} />
+                    <Text class={`flex-1 text-sm text-popover-foreground ${popupInk}`}>{item.label}</Text>
+                    <Icon icon={ChevronRight} size={14} class={`text-muted-foreground ${popupInk}`} />
                   </MenuItem>
                 }
               >
@@ -68,11 +70,11 @@ function Entries(props: { entries: MenuEntry[]; closing: boolean }) {
               disabled={item.disabled}
               onSelect={item.onSelect}
               checked={item.checked}
-              indicatorClass={item.checked === undefined ? undefined : markColumn}
+              indicatorClass={item.checked === undefined ? undefined : "shrink-0"}
               indicator={
                 item.checked === undefined ? undefined : (
-                  <View class="opacity-0 group-checked:opacity-100">
-                    <Icon icon={Check} size={14} class="text-popover-foreground" />
+                  <View class={`${markColumn} opacity-0 group-checked:opacity-100`} style={markColumnSize()}>
+                    <Icon icon={Check} size={14} class={`text-popover-foreground ${popupInk}`} />
                   </View>
                 )
               }
@@ -81,12 +83,12 @@ function Entries(props: { entries: MenuEntry[]; closing: boolean }) {
             >
               <If when={item.checked === undefined}>{column()}</If>
               <Text
-                class="flex-1 text-sm text-popover-foreground group-data-destructive:text-destructive"
+                class={`flex-1 text-sm ${item.destructive ? "text-destructive" : "text-popover-foreground"} ${popupInk}`}
                 style={{ numberOfLines: 1 }}
               >
                 {item.label}
               </Text>
-              <If when={item.shortcut}>{(keys) => <Keycap keys={keys()} />}</If>
+              <If when={item.shortcut}>{(keys) => <Keycap keys={keys()} class={`text-subtle-foreground ${popupInk}`} />}</If>
             </MenuItem>
           );
         }}
@@ -103,8 +105,10 @@ export function Menu(props: {
   onOpenChange?: (open: boolean) => void;
 }) {
   const closing = signal(false);
+  const shown = signal(false);
   return (
-    <BaseMenu
+    <MenuOpen.Provider value={shown}>
+      <BaseMenu
       presentation="popover"
       align={props.align ?? "start"}
       offset={4}
@@ -114,12 +118,14 @@ export function Menu(props: {
       popupEndingClass={popupHidden}
       onOpenChange={({ open }) => {
         closing.set(!open);
+        shown.set(open);
         props.onOpenChange?.(open);
       }}
       trigger={props.trigger}
     >
       <Entries entries={props.entries} closing={closing()} />
     </BaseMenu>
+    </MenuOpen.Provider>
   );
 }
 

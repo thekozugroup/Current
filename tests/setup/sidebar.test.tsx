@@ -51,11 +51,12 @@ describe("a row", () => {
     expect(app.count("role:tree >> text:Remove the free tier")).toBe(1);
     await menu(app, "Annual billing by default", "Rename");
     await app.clear("id:rename-field");
-    await app.type("id:rename-field", "Remove the free seats");
+    await app.type("id:rename-field", "Remove the free tier in every city");
     await app.submit("id:rename-field");
-    await app.waitFor(row("Remove the free seats"));
-    for (const end of ["seats", "tier"]) expect(app.count(`role:tree >> text:/^\\u00a0${end}$/`)).toBe(1);
-    expect(app.count("role:tree >> text:Remove the free")).toBe(2);
+    await app.waitFor(row("Remove the free tier in every city"));
+    // One text, so that nothing but a space is between the dots and the end. Headless, no text is ever too wide.
+    await app.waitFor(headless(app) ? "role:tree >> text:Remove the free tier in every city" : "role:tree >> text:/^Remov[^…]*[^ …]… in every city$/");
+    expect(app.count("role:tree >> text:Remove the free tier")).toBe(1);
   });
 
   test("is renamed with Return, and a space stays open", async () => {
@@ -133,9 +134,12 @@ describe("the search", () => {
     await app.waitFor("text:1 result");
     expect(app.accessibility("role:option")?.name).toBe("Close Harbour Street to cars, City transit");
     expect(app.accessibility("id:search-field")?.role).toBe("combobox");
+    // Filled with the accent, as a shade of grey would not tell it from the others.
+    expect(app.viewStyle("role:option")?.backgroundColor).toBe("#006fe8ff");
+    expect(app.spanStyle("role:option >> text:Close Harbour Street to cars").color).toBe("#ffffffff");
     await app.type("id:search-field", " zzz");
     await app.waitUntil(() => app.count("role:option") === 0);
-    expect(app.accessibility("role:status")?.name).toBe("Nothing matches “harbour zzz”");
+    expect(app.accessibility("role:dialog >> role:status")?.name).toBe("Nothing matches “harbour zzz”");
   });
 
   test("keeps the chosen result in view", async () => {

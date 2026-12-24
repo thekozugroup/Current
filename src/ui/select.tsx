@@ -1,9 +1,9 @@
-import { Text, View, type ViewRef } from "nsh";
+import { Text, View, type JSX, type ViewRef } from "nsh";
 import { Select as BaseSelect } from "nsh/base";
 import { Check, ChevronsUpDown } from "nsh-icon-lucide";
 import { Field, type Focusable, spokenDescription, spokenState } from "./field";
 import { Icon } from "./icon";
-import { fieldFill, fieldFrame, focusRing, popupHidden, popupRow, popupSurface } from "./styles";
+import { fieldFill, fieldFrame, focusRing, popupHidden, popupInk, popupRow, popupSurface } from "./styles";
 import { grown } from "./text-size";
 
 export interface Option<K extends string = string> {
@@ -27,15 +27,19 @@ export function Select<K extends string>(props: {
   /** Hides the label where a column's heading already says it. Screen readers still hear it. */
   hideLabel?: boolean;
   disabled?: boolean;
+  /** What sits beside the field, such as a button for what is chosen. */
+  trailing?: JSX.Element;
   testID?: string;
   ref?: (field: Focusable) => void;
 }) {
+  const { trailing } = props;
   const fill = fieldFill();
   const chosen = () => props.options.find((o) => o.value === props.value);
   return (
-    <Field label={props.label} hint={props.hint} error={props.error} hideLabel={props.hideLabel}>
+    <Field label={props.label} hint={props.hint} error={props.error} hideLabel={props.hideLabel} trailing={trailing}>
       <BaseSelect
         testID={props.testID}
+        class={trailing ? "min-w-0 flex-1" : undefined}
         items={props.options.map((o) => ({ value: o.value, title: o.label, disabled: o.disabled }))}
         value={props.value}
         onChange={({ value }) => {
@@ -55,11 +59,11 @@ export function Select<K extends string>(props: {
         itemStyle={{ height: grown(28) }}
         renderItem={(item) => (
           <View class="flex-1 flex-row items-center gap-2">
-            <Text class="flex-1 text-sm text-popover-foreground" style={{ numberOfLines: 1 }}>
+            <Text class={`flex-1 text-sm text-popover-foreground ${popupInk}`} style={{ numberOfLines: 1 }}>
               {item.title}
             </Text>
             <View class="opacity-0 group-selected:opacity-100">
-              <Icon icon={Check} class="text-foreground" />
+              <Icon icon={Check} class={`text-foreground ${popupInk}`} />
             </View>
           </View>
         )}

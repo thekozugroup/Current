@@ -1,10 +1,10 @@
 import { Image, Text, View } from "nsh";
 import appIcon from "../../assets/icon/hicolor/128x128.png";
-import { isEmpty, libraryState, refreshLibrary } from "../state/library";
+import { ENDPOINT_IN_SHORT } from "../endpoints/words";
+import { libraryState, noSpaces, refreshLibrary } from "../state/library";
 import { addEndpoint, providers } from "../state/providers";
 import { openNewSimulation, openSample } from "../state/router";
 import { Button, captionText, EmptyState } from "../ui";
-import { ENDPOINT_IN_SHORT } from "./settings/endpoints";
 
 const SAMPLE_IS_FREE = "The sample needs no endpoint.";
 
@@ -39,7 +39,7 @@ function FirstRun() {
 export function HomePage() {
   return (
     <>
-      <If when={isEmpty()}>
+      <If when={noSpaces()}>
         <FirstRun />
       </If>
       <If when={libraryState() === "failed"}>
@@ -47,7 +47,7 @@ export function HomePage() {
           <Button label="Reload spaces" look="primary" onPress={() => void refreshLibrary()} />
         </EmptyState>
       </If>
-      <If when={libraryState() === "ready" && !isEmpty()}>
+      <If when={libraryState() === "ready" && !noSpaces()}>
         <EmptyState title="No simulation selected" message="Select one in the sidebar, or create one.">
           <Button label="New simulation" look="primary" onPress={() => openNewSimulation()} />
         </EmptyState>

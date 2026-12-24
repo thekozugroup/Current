@@ -2,11 +2,12 @@ import { batch, effect, keymap, openUrl, platform, signal } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
 import type { SimulationSummary } from "../api/types";
 import { METRICS_GUIDE, REPORT_A_PROBLEM } from "../pages/settings/links";
+import { canCompare, openComparison } from "../pages/space/comparing";
 import { openForm } from "../state/open-form";
 import { sidebarVisible } from "../state/preferences";
 import { currentSimulation, openNewSimulation, openSettings, route, setTab } from "../state/router";
-import { canExport, canRun, canStop, duplicateAndOpen, exportSimulation } from "../state/simulation-actions";
-import { shortcuts } from "./shortcuts";
+import { canExport, canRun, canStop, duplicateAndOpen, exportNames, exportSimulation } from "../state/simulation-actions";
+import { shortcuts } from "../state/shortcuts";
 import { askForNewSpace, askToDeleteSimulation, askToRun, askToStop } from "./dialogs";
 
 export { openSettings, shortcuts };
@@ -51,11 +52,11 @@ const commands = {
   newSpace: { label: "New Space…", shortcut: shortcuts.newSpace, run: always(askForNewSpace) },
   save: { label: "Save Draft", shortcut: shortcuts.save, run: () => openForm()?.save ?? null },
   exportReport: {
-    label: "Report as Markdown…",
+    label: exportNames.markdown,
     shortcut: shortcuts.export,
     run: onSimulation(canExport, ({ id }) => void exportSimulation(id, "markdown")),
   },
-  exportData: { label: "Data as JSON…", run: onSimulation(canExport, ({ id }) => void exportSimulation(id, "json")) },
+  exportData: { label: exportNames.json, run: onSimulation(canExport, ({ id }) => void exportSimulation(id, "json")) },
   search: { label: "Search…", shortcut: shortcuts.search, run: always(openSearch) },
   toggleSidebar: { label: "Toggle Sidebar", shortcut: shortcuts.toggleSidebar, run: always(toggleSidebar) },
   overview: {
@@ -78,6 +79,10 @@ const commands = {
     label: "Stop…",
     shortcut: shortcuts.stop,
     run: onSimulation(canStop, askToStop),
+  },
+  compare: {
+    label: "Compare…",
+    run: onSimulation((one) => one.status === "completed" && canCompare(one), ({ id }) => openComparison(id)),
   },
   duplicate: {
     label: "Duplicate",
@@ -103,6 +108,84 @@ const item = (command: Command, label = command.label): MenuItem => ({
 /** Items only macOS has. */
 const onMac = (...items: MenuItem[]): MenuItem[] => (platform.os === "macos" ? items : []);
 
+/** The application menu as it is now. Reactive: which items can be chosen follows the page. */
+export const applicationMenu = (): MenuItem[] => [
+  {
+    label: "Current",
+    submenu: [
+      { label: "About Current", onSelect: () => openSettings("about") },
+      { type: "separator" },
+      item(commands.settings),
+      { type: "separator" },
+      { role: "hide" },
+      ...onMac({ role: "hideOthers" }, { role: "showAll" }),
+      { type: "separator" },
+      { role: "quit" },
+    ],
+  },
+  {
+    label: "File",
+    submenu: [
+      item(commands.newSimulation),
+      item(commands.newSpace),
+      { type: "separator" },
+      item(commands.save),
+      {
+        label: "Export",
+        disabled: commands.exportReport.run() === null,
+        submenu: [item(commands.exportReport), item(commands.exportData)],
+      },
+      { type: "separator" },
+      { role: "close" },
+    ],
+  },
+  {
+    label: "Edit",
+    submenu: [
+      { role: "undo" },
+      { role: "redo" },
+      { type: "separator" },
+      { role: "cut" },
+      { role: "copy" },
+      { role: "paste" },
+      { role: "selectAll" },
+      { type: "separator" },
+      item(commands.search),
+    ],
+  },
+  {
+    label: "View",
+    submenu: [
+      item(commands.toggleSidebar, sidebarVisible.get() ? "Hide Sidebar" : "Show Sidebar"),
+      { type: "separator" },
+      item(commands.overview),
+      item(commands.simulation),
+      { type: "separator" },
+      { role: "toggleFullScreen" },
+    ],
+  },
+  {
+    label: "Simulation",
+    submenu: [
+      item(commands.run),
+      item(commands.stop),
+      { type: "separator" },
+      item(commands.compare),
+      { type: "separator" },
+      item(commands.duplicate),
+      item(commands.delete),
+    ],
+  },
+  { label: "Window", submenu: [{ role: "minimize" }, { role: "zoom" }] },
+  {
+    label: "Help",
+    submenu: [
+      { label: "How the Numbers Are Calculated", onSelect: () => void openUrl(METRICS_GUIDE) },
+      { label: "Report a Problem", onSelect: () => void openUrl(REPORT_A_PROBLEM) },
+    ],
+  },
+];
+
 /**
  * Binds the shortcuts and sets the application menu. macOS shows the menu in its menu bar. Windows and
  * Linux show none while the app draws its title bar, so the bindings carry the shortcuts there and every
@@ -112,80 +195,5 @@ export function installCommands(): void {
   for (const command of Object.values<Command>(commands)) {
     if (command.shortcut) keymap.bind(command.shortcut, () => command.run()?.(), { when: command.when });
   }
-  effect(() => {
-    Menu.setApplicationMenu([
-      {
-        label: "Current",
-        submenu: [
-          { label: "About Current", onSelect: () => openSettings("about") },
-          { type: "separator" },
-          item(commands.settings),
-          { type: "separator" },
-          { role: "hide" },
-          ...onMac({ role: "hideOthers" }, { role: "showAll" }),
-          { type: "separator" },
-          { role: "quit" },
-        ],
-      },
-      {
-        label: "File",
-        submenu: [
-          item(commands.newSimulation),
-          item(commands.newSpace),
-          { type: "separator" },
-          item(commands.save),
-          {
-            label: "Export",
-            disabled: commands.exportReport.run() === null,
-            submenu: [item(commands.exportReport), item(commands.exportData)],
-          },
-          { type: "separator" },
-          { role: "close" },
-        ],
-      },
-      {
-        label: "Edit",
-        submenu: [
-          { role: "undo" },
-          { role: "redo" },
-          { type: "separator" },
-          { role: "cut" },
-          { role: "copy" },
-          { role: "paste" },
-          { role: "selectAll" },
-          { type: "separator" },
-          item(commands.search),
-        ],
-      },
-      {
-        label: "View",
-        submenu: [
-          item(commands.toggleSidebar, sidebarVisible.get() ? "Hide Sidebar" : "Show Sidebar"),
-          { type: "separator" },
-          item(commands.overview),
-          item(commands.simulation),
-          { type: "separator" },
-          { role: "toggleFullScreen" },
-        ],
-      },
-      {
-        label: "Simulation",
-        submenu: [
-          item(commands.run),
-          item(commands.stop),
-          { type: "separator" },
-          item(commands.duplicate),
-          item(commands.delete),
-        ],
-      },
-      { label: "Window", submenu: [{ role: "minimize" }, { role: "zoom" }] },
-      {
-        label: "Help",
-        submenu: [
-          { label: "How the Numbers Are Calculated", onSelect: () => void openUrl(METRICS_GUIDE) },
-          { label: "Report a Problem", onSelect: () => void openUrl(REPORT_A_PROBLEM) },
-        ],
-      },
-    ]);
-  });
+  effect(() => Menu.setApplicationMenu(applicationMenu()));
 }

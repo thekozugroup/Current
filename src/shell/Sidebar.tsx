@@ -1,6 +1,6 @@
 import { platform, Text, View } from "nsh";
 import { Plus, Search, Settings } from "nsh-icon-lucide";
-import { isEmpty } from "../state/library";
+import { noSpaces } from "../state/library";
 import { openNewSimulation, route } from "../state/router";
 import { grown, IconButton, Row, SectionHeader } from "../ui";
 import { openSearch, openSettings, shortcuts } from "./commands";
@@ -39,7 +39,7 @@ export function Sidebar() {
         </SectionHeader>
       </View>
       <View class="flex-1">
-        <If when={isEmpty()} else={<SpacesTree />}>
+        <If when={noSpaces()} else={<SpacesTree />}>
           <Text class="px-4 pt-1 text-sm text-subtle-foreground">No spaces yet</Text>
         </If>
       </View>

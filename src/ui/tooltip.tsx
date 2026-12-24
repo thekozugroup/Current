@@ -1,7 +1,10 @@
-import { platform, signal, Text, View } from "nsh";
+import { context, effect, platform, signal, Text, View } from "nsh";
 import { Tooltip as BaseTooltip } from "nsh/base";
 import { Keycap } from "./keycap";
 import { quick } from "./styles";
+
+/** Whether the menu around a trigger is open. Its trigger has no tooltip then, which would lie over the entries. */
+export const MenuOpen = context<() => boolean>(() => false);
 
 /** What the pointer or the keyboard focus resting on a control tells: its name and shortcut. For `tooltip` props. */
 export function Tooltip(props: {
@@ -14,10 +17,16 @@ export function Tooltip(props: {
   focused?: boolean;
 }) {
   const pointed = signal(false);
+  const covered = MenuOpen();
+  // It does not come back by itself as the menu closes: the pointer may have gone while the menu had it.
+  effect(() => {
+    if (covered()) queueMicrotask(() => pointed.set(false));
+  });
   return (
     <BaseTooltip
       open={platform.os === "macos" ? pointed() || props.focused === true : undefined}
       onOpenChange={({ open }) => pointed.set(open)}
+      disabled={covered()}
       placement={props.placement ?? "bottom"}
       offset={6}
       margin={8}

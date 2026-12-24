@@ -1,5 +1,6 @@
 import { computed, signal } from "nsh";
 import { request } from "../api/client";
+import { isGoing } from "../api/status";
 import type { SimulationSummary, Space } from "../api/types";
 import { holdsResults } from "../pages/setup/draft";
 import {
@@ -12,7 +13,7 @@ import {
   simulationsIn,
 } from "../state/library";
 import { currentSimulation, navigate, openSpace, selectedSpace } from "../state/router";
-import { runSimulation, stopSimulation } from "../state/simulation-actions";
+import { RUNNING_AGAIN_DELETES, runSimulation, stopSimulation } from "../state/simulation-actions";
 import { counted, Dialog, Input } from "../ui";
 import { RunCost } from "./RunCost";
 
@@ -122,7 +123,7 @@ function removalTitle(task: Removal | null): string {
 
 function removalMessage(task: Removal | null): string {
   if (task?.kind === "simulation") {
-    return task.simulation.status === "running" && !task.simulation.endUnsaved
+    return isGoing(task.simulation)
       ? "The run stops, and its setup and results are deleted. This cannot be undone."
       : "Its setup and results are deleted. This cannot be undone.";
   }
@@ -171,7 +172,7 @@ export function ShellDialogs() {
         open={rerun() !== null}
         onClose={() => rerun.set(null)}
         title={`Run “${asked()?.name ?? ""}” again?`}
-        message="Running again deletes the last results. To keep them, run a duplicate instead."
+        message={RUNNING_AGAIN_DELETES}
         action="Delete and run"
         destructive
         onAction={() => {

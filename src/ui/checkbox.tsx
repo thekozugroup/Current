@@ -25,7 +25,7 @@ export function Checkbox(props: {
         indicatorClass={`size-4 items-center justify-center rounded-(--radius-tick) border border-input ${fill} ${washTransition} checked:border-primary checked:bg-primary`}
         indicator={
           <View class="opacity-0 group-checked:opacity-100">
-            <Icon icon={Check} size={12} class="text-primary-foreground" />
+            <Icon icon={Check} size={12} fixed class="text-primary-foreground" />
           </View>
         }
       >

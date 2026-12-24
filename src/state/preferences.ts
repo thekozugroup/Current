@@ -74,6 +74,14 @@ export const sidebarVisible = preference(
   true,
   (stored): stored is boolean => typeof stored === "boolean",
 );
+/** The person's own arrangement of an Overview's widgets, as `dashboard/layout.ts` writes and reads it, or `null` for the default. */
+export const dashboardLayout = preference<unknown>("dashboard.layout", null, (stored): stored is unknown => stored !== undefined);
+/** Whether the inputs and outputs over a graph are shown whole, for every simulation, or `null` while the window's height decides. */
+export const inputsOpen = preference<boolean | null>(
+  "simulation.inputs.open",
+  null,
+  (stored): stored is boolean | null => stored === null || typeof stored === "boolean",
+);
 function isIds(stored: unknown): stored is string[] {
   return Array.isArray(stored) && stored.every((id) => typeof id === "string");
 }
@@ -83,6 +91,10 @@ export const openSpaces = preference<string[]>(
   [],
   isIds,
 );
+/** Opens a space in the sidebar, so that what is in it shows. */
+export function expandSpace(id: string): void {
+  if (!openSpaces.get().includes(id)) openSpaces.set([...openSpaces.get(), id]);
+}
 
 /** The ids of the simulations whose run ended while their page was not open. */
 export const unseenRuns = preference<string[]>("runs.unseen", [], isIds);
@@ -92,6 +104,13 @@ const isIdOrNull = (stored: unknown): stored is string | null => stored === null
 export const lastSimulation = preference<string | null>("simulation.last", null, isIdOrNull);
 /** The endpoint the last setup used, which the next one starts with. */
 export const lastEndpoint = preference<string | null>("endpoint.last", null, isIdOrNull);
+/** The model the last setup used on each endpoint, by its id, for endpoints without a default model. */
+export const lastModels = preference<Record<string, string>>(
+  "endpoint.models",
+  {},
+  (stored): stored is Record<string, string> =>
+    typeof stored === "object" && stored !== null && Object.values(stored).every((model) => typeof model === "string"),
+);
 
 const ready = signal(false);
 

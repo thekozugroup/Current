@@ -3,7 +3,7 @@ export { Button, IconButton, type ButtonLook } from "./button";
 export { Checkbox } from "./checkbox";
 export { CornerButton } from "./corner-button";
 export { createCuts, Cut, isCut, safeWidth, textWidth } from "./cut";
-export { Dialog, DialogTitle } from "./dialog";
+export { Dialog, DialogTitle, Panel } from "./dialog";
 export { Disclosure } from "./disclosure";
 export { EmptyState } from "./empty-state";
 export { Field, FieldLabel, FieldMessage, type Focusable } from "./field";
@@ -20,6 +20,7 @@ export {
   decimal,
   exact,
   exactPercent,
+  inPoints,
   people,
   percent,
   plain,
@@ -35,10 +36,10 @@ export { createResting } from "./resting";
 export { Row, rowSurface } from "./row";
 export { SectionHeader } from "./section-header";
 export { Select, type Option } from "./select";
+export { Spoken } from "./spoken";
 export { markSize, notSavedYet, RoundTicks, StatusDot, statusNames } from "./status";
 export { captionText, focusRing, quick, readingWidth, slideTransition, steady, Surface, turning } from "./styles";
 export { SuggestField } from "./suggest-field";
-export { Switch } from "./switch";
 export { SegmentedControl, Tabs } from "./tabs";
 export { grown } from "./text-size";
 export { Tooltip } from "./tooltip";

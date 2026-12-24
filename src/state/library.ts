@@ -2,7 +2,7 @@ import { batch, computed, effect, lifecycle, signal, untracked } from "nsh";
 import { type ApiError, normalizeError, request } from "../api/client";
 import type { Deleted, SampleLoaded, Simulation, SimulationSummary, Space } from "../api/types";
 import { createInOrder } from "./answers";
-import { openSpaces } from "./preferences";
+import { expandSpace } from "./preferences";
 
 const spaceList = signal<Space[]>([]);
 const simulationList = signal<SimulationSummary[]>([]);
@@ -27,7 +27,7 @@ export const dismissError = (): void =>
   });
 
 /** No spaces: what a first run shows. */
-export const isEmpty = computed(() => loadState() === "ready" && spaceList().length === 0);
+export const noSpaces = computed(() => loadState() === "ready" && spaceList().length === 0);
 
 export const simulationsIn = (spaceId: string): SimulationSummary[] =>
   simulationList().filter((s) => s.spaceId === spaceId);
@@ -116,13 +116,16 @@ export async function change<T>(sent: Promise<T>): Promise<T | null> {
 
 export const createSpace = (name: string): Promise<Space | null> => change(request("spaces/create", { name }));
 export const renameSpace = (id: string, name: string): Promise<Space | null> => change(request("spaces/update", { id, name }));
+/** Changes what a space says of itself. An empty text removes it. */
+export const describeSpace = (id: string, description: string): Promise<Space | null> =>
+  change(request("spaces/update", { id, description }));
 export const deleteSpace = (id: string): Promise<Deleted | null> => change(request("spaces/delete", { id }));
 export const renameSimulation = (id: string, name: string): Promise<Simulation | null> =>
   change(request("simulations/update", { id, name }));
 /** Moves a simulation and opens the space it goes to in the sidebar, so that it does not go out of sight. */
 export async function moveSimulation(id: string, spaceId: string): Promise<Simulation | null> {
   const moved = await change(request("simulations/update", { id, spaceId }));
-  if (moved && !openSpaces.get().includes(spaceId)) openSpaces.set([...openSpaces.get(), spaceId]);
+  if (moved) expandSpace(spaceId);
   return moved;
 }
 export const duplicateSimulation = (id: string): Promise<Simulation | null> =>

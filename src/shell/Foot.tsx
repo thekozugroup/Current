@@ -1,14 +1,26 @@
-import { Text, View, type JSX } from "nsh";
+import { cleanup, effect, Text, View, type JSX } from "nsh";
 import { CircleCheck, X } from "nsh-icon-lucide";
+import { dismissFootMessage, footMessage } from "../state/foot-message";
 import { dismissError, isReadError, libraryError, refreshLibrary } from "../state/library";
-import { dismissNotice, notice } from "../state/notices";
 import { Button, Icon, IconButton, RemoteText } from "../ui";
+import { focusPage } from "./page-focus";
 
 /** One thing to know, over the foot of the window, with what to do about it. */
-function Bar(props: { role: "alert" | "status"; onDismiss: () => void; children: JSX.Element }) {
+function Bar(props: { role: "alert" | "status"; onDismiss: () => void; focusAfter?: () => void; children: JSX.Element }) {
+  /** Its buttons go with it, so the focus on one of them would be on nothing. */
+  let focused = false;
+  let focusAfter = focusPage;
+  effect(() => {
+    focusAfter = props.focusAfter ?? focusPage;
+  });
+  cleanup(() => {
+    if (focused) setTimeout(focusAfter, 0);
+  });
   return (
     <View
       role={props.role}
+      onFocusIn={() => (focused = true)}
+      onFocusOut={() => (focused = false)}
       accessibilityLiveRegion={props.role === "alert" ? "assertive" : "polite"}
       class="max-w-[480px] flex-row items-center gap-3 rounded-(--radius-card) border border-border bg-popover py-2 pl-3 pr-2 shadow-lg"
     >
@@ -35,9 +47,9 @@ export function Foot() {
           </Bar>
         )}
       </If>
-      <If when={libraryError() === null ? notice() : null}>
+      <If when={libraryError() === null ? footMessage() : null}>
         {(done) => (
-          <Bar role="status" onDismiss={dismissNotice}>
+          <Bar role="status" onDismiss={dismissFootMessage} focusAfter={done().focusAfter}>
             <Icon icon={CircleCheck} class="text-success" />
             <Text class="shrink text-sm text-popover-foreground" style={{ numberOfLines: 2 }}>{done().message}</Text>
             <If when={done().action}>
@@ -47,7 +59,7 @@ export function Foot() {
                   look="quiet"
                   onPress={() => {
                     const act = action().onPress;
-                    dismissNotice();
+                    dismissFootMessage();
                     act();
                   }}
                 />

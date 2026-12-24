@@ -29,6 +29,13 @@ export function partsOfName(name: string, others: readonly string[]): NameParts 
   return at <= 0 || at === name.length - 1 ? null : { start: name.slice(0, at), end: name.slice(at + 1) };
 }
 
+/** Every form a name in two parts can take, from the whole one to the one with the least of its start. */
+export function shortForms(name: string, { start, end }: NameParts): string[] {
+  const letters = [...start];
+  const cut = letters.slice(1).map((_, nth) => `${letters.slice(0, letters.length - 1 - nth).join("").trimEnd()}… ${end}`);
+  return [name, ...new Set(cut)];
+}
+
 /** The names of a space that have two parts, with them. Each is compared only with those that start like it. */
 export function partsInSpace(names: readonly string[]): ReadonlyMap<string, NameParts> {
   const alike = new Map<string, string[]>();

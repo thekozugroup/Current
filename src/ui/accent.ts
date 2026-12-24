@@ -11,7 +11,7 @@ const accent = (): string | null => accentColor();
 
 /**
  * The shades an accent is used in. `primary` is a fill with white words on it, and `control` a word, a mark or the
- * focus ring on the app's surfaces. The limits are luminances: they give words 4.5:1 and the rest 3:1 on the
+ * focus ring on the app's surfaces. `control-lit` is a word on one that lights up under the pointer. The limits are luminances: they give words 4.5:1 and the rest 3:1 on the
  * surfaces of `theme.json`, whatever color the person chose. `theme.json` holds what this makes of the app's own.
  */
 export function accentShades(color: string, look: "light" | "dark"): Record<string, string> {
@@ -21,6 +21,7 @@ export function accentShades(color: string, look: "light" | "dark"): Record<stri
     "primary-hover": mix(fill, "#000000", 0.1),
     "primary-active": mix(fill, "#000000", 0.2),
     control: shade(color, look === "light" ? { to: 0.135 } : { from: 0.32 }),
+    "control-lit": shade(color, look === "light" ? { to: 0.135 } : { from: 0.4 }),
   };
 }
 

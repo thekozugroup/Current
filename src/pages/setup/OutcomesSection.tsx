@@ -61,7 +61,7 @@ function Options(props: { setup: Uses<"edits" | "problems">; outcome: OutcomeRow
                   autoFocus={option().id === added}
                 />
               </View>
-              <View class="w-7">
+              <View style={{ width: grown(28) }}>
                 <If when={props.outcome.options.length > 2}>
                   <RemoveButton
                     label={`Remove option ${index() + 1} of ${props.called}`}

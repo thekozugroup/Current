@@ -1,7 +1,7 @@
-import { tellsTextSize } from "../api/native";
-import { SettingRow } from "../pages/settings/parts";
-import { setTextSize, textSize, type TextSize } from "../state/preferences";
-import { SegmentedControl, type Option } from "../ui";
+import { tellsTextSize } from "../../api/native";
+import { setTextSize, textSize, type TextSize } from "../../state/preferences";
+import { SegmentedControl, type Option } from "../../ui";
+import { SettingRow } from "./parts";
 
 const sizes: Option<TextSize>[] = [
   { value: "default", label: "Default" },

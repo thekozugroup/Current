@@ -1,12 +1,12 @@
 import { platform, resource, View } from "nsh";
 import { normalizeError, request } from "../../api/client";
 import { showInFileManager } from "../../api/native";
-import { TextSizeSetting } from "../../shell/TextSizeSetting";
 import { reportError } from "../../state/library";
 import { appearance, setAppearance, type Appearance } from "../../state/preferences";
 import { openSample } from "../../state/router";
 import { Button, SegmentedControl, type Option } from "../../ui";
 import { CopyButton, SettingRow } from "./parts";
+import { TextSizeSetting } from "./TextSizeSetting";
 
 const appearances: Option<Appearance>[] = [
   { value: "system", label: "System" },

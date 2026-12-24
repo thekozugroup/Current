@@ -7,6 +7,7 @@ import { openNewSimulation } from "../state/router";
 import { grown, IconButton } from "../ui";
 import { shortcuts, toggleSidebar } from "./commands";
 import { TITLE_BAR_HEIGHT } from "./window";
+import { pageStop } from "./page-focus";
 
 /**
  * The row's height. It stays the title bar's own at every text size macOS has here, as the traffic lights keep their
@@ -35,6 +36,7 @@ export function WindowActions(props: { inSidebar?: boolean }) {
   return (
     <View class="flex-row items-center gap-0.5" style={{ paddingLeft: titleBar().left > 0 ? 0 : 10 }}>
       <IconButton
+        ref={pageStop("sidebar")}
         icon={PanelLeft}
         label={sidebarVisible.get() ? "Hide sidebar" : "Show sidebar"}
         shortcut={shortcuts.toggleSidebar}

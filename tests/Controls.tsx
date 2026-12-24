@@ -20,7 +20,6 @@ import {
   Select,
   StatusDot,
   statusNames,
-  Switch,
   Tabs,
 } from "../src/ui";
 
@@ -41,8 +40,6 @@ function Controls() {
   const model = signal<string | null>("large");
   const kind = signal("choice");
   const tab = signal("overview");
-  const on = signal(true);
-  const off = signal(false);
   const removed = signal(false);
   let corner: ViewRef | undefined;
   return (
@@ -109,9 +106,6 @@ function Controls() {
             value={tab()}
             onChange={tab.set}
           />
-          <Switch label="Use a fixed seed" hint="Runs draw the same network." checked={on()} onChange={on.set} />
-          <Switch label="Suggest segments" checked={off()} onChange={off.set} />
-          <Switch label="Not available" checked disabled onChange={nothing} />
         </Group>
       </View>
       <View testID="column-2" class="gap-5" style={{ width: grown(300) }}>
@@ -142,7 +136,7 @@ function Controls() {
         <Group title="Corner of a card">
           <View class="flex-row items-center gap-2">
             <CornerButton ref={(button) => (corner = button)} label="Remove" spokenLabel="Remove Support" class="rounded-full bg-muted" onPress={() => removed.set(true)}>
-              <Icon icon={X} size={12} />
+              <Icon testID="corner-icon" icon={X} size={12} />
             </CornerButton>
             <Button label="Go to the corner" onPress={() => corner?.focus()} />
             <If when={removed()}>

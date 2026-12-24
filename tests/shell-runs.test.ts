@@ -1,6 +1,7 @@
 /** What the shell does about runs: quitting while one goes on, and telling that one has ended. */
 import { describe, expect, test, type App } from "nsh/test";
 import { choose, headless, onPlatform, openFake } from "./open-fake";
+import { endNotSaved } from "./results/engine-sentences";
 import type { Setting } from "./FakeApp";
 import { shoot, shootStill } from "./shoot";
 
@@ -149,6 +150,25 @@ describe("a run that ends", () => {
     await app.waitFor("label:Failed, not opened yet", { timeout: 20_000 });
   }, 60_000);
 
+  for (const [status, words] of [["completed", "is finished"], ["failed", "has failed"]] as const) {
+    test(`is said once wherever the person is when it ${status}`, async () => {
+      const app = await library({ ending: { at: 5, status } });
+      const said = `text:The run of “${GOING}” ${words}`;
+      await app.press(row(GOING));
+      await app.press("role:tab[Simulation]");
+      expect(app.count(said)).toBe(0);
+      await app.waitFor(said, { timeout: 20_000 });
+      expect(app.count(said)).toBe(1);
+    }, 60_000);
+  }
+
+  test("is said by its own Overview alone", async () => {
+    const app = await library({ ending: { at: 5, status: "completed" } });
+    await app.press(row(GOING));
+    await app.waitUntil(() => app.count("label:Round 4 of 8") === 0, { timeout: 20_000 });
+    expect(app.count("text:/^The run of/")).toBe(0);
+  }, 60_000);
+
   test("is no news on its own page", async () => {
     const app = await library({ ending: { at: 5, status: "completed" } });
     await app.press(row(GOING));
@@ -167,12 +187,12 @@ describe("a run that ends", () => {
   });
 });
 
-const REASON = "The run is over, but its end could not be saved yet. Current keeps trying. Reason: The disk is full.";
+const REASON = endNotSaved;
 /** One run is over and cannot be saved, also not while the app quits. */
 const UNSAVED: Setting = { instead: { running: { endUnsaved: true, error: REASON } }, runs: { stuck: [GOING] } };
 const FAILS = "text:If you quit now, it counts as failed. Its answers are kept.";
 /** The kit's mark, in place of the progress of a run. */
-const MARK = `label:Not saved yet: ${REASON}`;
+const MARK = `label:${REASON}`;
 
 describe("a run that is over while its end is not saved", () => {
   const over = "id:end-not-saved";
@@ -200,8 +220,8 @@ describe("a run that is over while its end is not saved", () => {
     await app.press("role:button[Delete and run]");
     await app.waitUntil(() => app.count("label:Stopped") === 0);
     await app.quitRequest();
-    await app.waitFor(`text:“Contactless fares only” is still running, and “${GOING}” is not saved yet`);
-    expect(app.shows("text:Quitting stops what is running. The rest counts as failed, with its answers kept.")).toBe(true);
+    await app.waitFor("text:“Contactless fares only” is still running");
+    expect(app.shows(`text:Quitting stops it and keeps what was collected. “${GOING}” is over but not saved yet, and counts as failed if you quit.`)).toBe(true);
     await app.press("role:button[Stop and quit]");
     await app.waitFor("role:alertdialog", { state: "gone" });
     expect(asked(app, "simulations/cancel")).toBe(1);

@@ -2,6 +2,7 @@ import { cleanup, computed, effect, keymap, signal, Text, untracked, View } from
 import { Button as BaseButton, Input, Tree, type TreeItem, type TreeRef } from "nsh/base";
 import { ChevronRight, Ellipsis, Plus } from "nsh-icon-lucide";
 import { LIMITS } from "../api/limits";
+import { isGoing } from "../api/status";
 import type { SimulationSummary, Space } from "../api/types";
 import { renameSimulation, renameSpace, spaces } from "../state/library";
 import { unseenNote } from "../state/finished-runs";
@@ -9,7 +10,7 @@ import { openSpaces } from "../state/preferences";
 import { currentSimulation, openNewSimulation, openSimulation, openSpace, route } from "../state/router";
 import { ContextMenu, Cut, grown, Icon, IconButton, markSize, Menu, rowSurface, RoundTicks, StatusDot, Tooltip, turning } from "../ui";
 import { simulationMenu, spaceMenu } from "./entry-menus";
-import type { NameParts } from "./names";
+import { type NameParts, shortForms } from "./names";
 import { renamingId, startRenaming, stopRenaming } from "./renaming";
 import { createTreeRows } from "./tree-rows";
 
@@ -52,6 +53,34 @@ const rows = createTreeRows();
 
 const nameText = "text-sm text-foreground group-selected:font-medium";
 
+/**
+ * A name of which the start is cut and the end stays, "Close the str… at weekends". The system cuts a text only at its
+ * end, and what is then left free of the box would stand as a gap before the end. So every form the name can take is
+ * laid out once, unseen, a line for each, and the longest that fits is shown.
+ */
+function PartedName(props: { name: string; parts: NameParts }) {
+  const room = signal(0);
+  const widths = signal<readonly number[]>([]);
+  const forms = computed(() => shortForms(props.name, props.parts));
+  const shown = () => {
+    if (widths().length !== forms().length) return props.name;
+    return forms()[widths().findIndex((width) => width + 0.5 <= room())] ?? forms().at(-1)!;
+  };
+  return (
+    <View class="mr-1.5 min-w-0 flex-1" onLayout={({ bounds }) => room.set(bounds.size.width)}>
+      <Cut whole={props.name} shortened={shown() !== props.name} class={nameText}>{shown()}</Cut>
+      <View class="absolute size-0 overflow-hidden opacity-0" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        <Text
+          class={`absolute w-[2000px] ${nameText}`}
+          onTextLayout={({ lines }) => widths.set(lines.map(({ bounds }) => bounds.size.width))}
+        >
+          {forms().join("\n")}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
 /** A row's name, or the field that changes it. */
 function RowName(props: {
   id: string;
@@ -66,12 +95,7 @@ function RowName(props: {
       when={renamingId() === props.id}
       else={
         <If when={props.parts} else={<Cut class={`mr-1.5 min-w-0 flex-1 ${nameText}`}>{props.name}</Cut>}>
-          {(parts) => (
-            <View class="mr-1.5 min-w-0 flex-1 flex-row">
-              <Cut whole={props.name} class={`min-w-0 shrink ${nameText}`}>{parts().start}</Cut>
-              <Text class={`shrink-0 ${nameText}`}>{`\u00a0${parts().end}`}</Text>
-            </View>
-          )}
+          {(parts) => <PartedName name={props.name} parts={parts()} />}
         </If>
       }
     >
@@ -100,7 +124,8 @@ function SpaceRow(props: { space: Space }) {
             accessibilityLabel={`${openSpaces.get().includes(props.space.id) ? "Collapse" : "Expand"} ${props.space.name}`}
             onPress={() => toggleSpace(props.space.id)}
             hitSlop={{ top: 6, bottom: 6, left: 8, right: 4 }}
-            class="mr-2 size-4 items-center justify-center"
+            class="mr-2 items-center justify-center"
+            style={{ width: grown(16), height: grown(16) }}
           >
             <View class={`transition-transform ${turning} group-aria-expanded:rotate-90`}>
               <Icon icon={ChevronRight} size={14} />
@@ -129,7 +154,7 @@ function SpaceRow(props: { space: Space }) {
 
 function SimulationRow(props: { simulation: SimulationSummary }) {
   /** A run without rounds has no ticks, so it keeps a mark, and so does one that is over. */
-  const ticking = () => props.simulation.status === "running" && !props.simulation.endUnsaved && props.simulation.progress.totalRounds > 0;
+  const ticking = () => isGoing(props.simulation) && props.simulation.progress.totalRounds > 0;
   const menuOpen = signal(false);
   return (
     <ContextMenu

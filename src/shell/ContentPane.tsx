@@ -17,13 +17,15 @@ import { closeSettings, currentSimulation, openSimulation, route, selectedSimula
 import {
   canExport,
   canStop,
+  exportNames,
   duplicateAndOpen,
   exportSimulation,
 } from "../state/simulation-actions";
 import { Button, captionText, Cut, Icon, IconButton, Menu, type MenuEntry, notSavedYet, type Option, RoundTicks, StatusDot, Tabs } from "../ui";
 import { askToRun, askToStop } from "./dialogs";
 import { simulationMenu, spaceMenu } from "./entry-menus";
-import { shortcuts } from "./shortcuts";
+import { pageStop } from "./page-focus";
+import { shortcuts } from "../state/shortcuts";
 import { TitleBarRow, WindowActions } from "./TitleBarRow";
 import { endedEarly, phaseParts } from "../viz/format";
 
@@ -82,8 +84,8 @@ function BackButton(props: { label: string; testID: string; onPress: () => void 
 }
 
 const exportMenu = (id: string): MenuEntry[] => [
-  { label: "Report as Markdown…", onSelect: () => void exportSimulation(id, "markdown") },
-  { label: "Data as JSON…", onSelect: () => void exportSimulation(id, "json") },
+  { label: exportNames.markdown, onSelect: () => void exportSimulation(id, "markdown") },
+  { label: exportNames.json, onSelect: () => void exportSimulation(id, "json") },
 ];
 
 /** What can be done with the simulation on screen now, by where its run stands. */
@@ -230,12 +232,16 @@ function Toolbar() {
           <Menu
             align="end"
             entries={pageMenu()}
-            trigger={<IconButton icon={Ellipsis} label={`More for ${pageTitle()}`} testID="page-menu" hasPopup />}
+            trigger={<PageMenuButton />}
           />
         </If>
       </View>
     </TitleBarRow>
   );
+}
+
+function PageMenuButton() {
+  return <IconButton ref={pageStop("menu")} icon={Ellipsis} label={`More for ${pageTitle()}`} testID="page-menu" hasPopup />;
 }
 
 /** The page the sidebar's selection names, under its own part of the title bar. */

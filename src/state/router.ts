@@ -1,6 +1,6 @@
 import { computed, signal } from "nsh";
 import { loadSample, simulations, spaces } from "./library";
-import { openSpaces } from "./preferences";
+import { expandSpace } from "./preferences";
 import type { SimulationSummary, Space } from "../api/types";
 
 export type SimulationTab = "overview" | "simulation";
@@ -42,7 +42,7 @@ export function navigate(next: Route): void {
 
 function expandSpaceOf(simulationId: string): void {
   const spaceId = simulations().find((s) => s.id === simulationId)?.spaceId;
-  if (spaceId && !openSpaces.get().includes(spaceId)) openSpaces.set([...openSpaces.get(), spaceId]);
+  if (spaceId) expandSpace(spaceId);
 }
 
 /** Shows a simulation, on the tab the last one was on, with its space open in the sidebar. */
@@ -88,6 +88,11 @@ export function openSettings(at?: SettingsSection): void {
   if (at) section.set(at);
   if (current().page !== "settings") beforeSettings = current();
   navigate({ page: "settings" });
+}
+
+/** Lets the way back from the settings lead to a simulation, as what was entered before them was saved as that one. */
+export function returnFromSettingsTo(simulationId: string): void {
+  beforeSettings = { page: "simulation", simulationId, tab: "overview" };
 }
 
 /** Goes back from the settings to the page they were opened from, or home when that is gone. */

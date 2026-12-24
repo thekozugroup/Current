@@ -3,7 +3,7 @@ import { fontScale } from "nsh";
 /**
  * A length in points that holds text, at the size of text the person chose in the system's settings: 28 stays 28, and
  * is 37 with text at 130%. Text grows by itself, lengths do not. So every height, width or sum that has text in it goes
- * through this: in a `style`, in the size of a widget, and in the size of text drawn on a canvas. Icons, gaps, padding
- * and lines stay as they are. Reactive: read it where it is used. It never goes under the length itself.
+ * through this: in a `style`, in the size of a widget, and in the size of text drawn on a canvas. `Icon` does so
+ * itself. Gaps, padding and lines stay as they are. Reactive: read it where it is used. It never goes under the length itself.
  */
 export const grown = (points: number): number => Math.ceil(points * Math.max(1, fontScale()));

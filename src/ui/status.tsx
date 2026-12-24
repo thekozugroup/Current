@@ -4,6 +4,7 @@ import { Icon } from "./icon";
 import { remoteSays } from "./remote-text";
 import { steady } from "./styles";
 import { Tooltip } from "./tooltip";
+import { isGoing } from "../api/status";
 import type { Progress, SimulationStatus } from "../api/types";
 
 /** What each status is called, wherever a person reads it. */
@@ -47,7 +48,8 @@ export function StatusDot(props: {
 }) {
   const name = () => (props.endUnsaved ? notSavedYet : statusNames[props.status]);
   const look = () => (props.endUnsaved ? unsaved : drawn[props.status]);
-  const says = () => (props.detail ? `${name()}: ${props.detail}` : name());
+  /** The reason of a run that is not saved names that state itself, so it stands alone. */
+  const says = () => (!props.detail ? name() : props.endUnsaved ? props.detail : `${name()}: ${props.detail}`);
   const note = () => (props.remoteText ? remoteSays(props.remoteText) : undefined);
   return (
     <View class={`${markSize} shrink-0 items-center justify-center`}>
@@ -60,11 +62,11 @@ export function StatusDot(props: {
           class="-m-1 items-center justify-center p-1"
         >
           <If when={look()}>{(shape) => <View class={shape()} />}</If>
-          <If when={props.status === "running" && !props.endUnsaved}>
-            <Icon icon={Going} size={9} class="-m-px text-control" />
+          <If when={isGoing(props)}>
+            <Icon icon={Going} size={9} fixed class="-m-px text-control" />
           </If>
           <If when={props.status === "failed"}>
-            <Icon icon={X} size={9} class="-m-px text-destructive" />
+            <Icon icon={X} size={9} fixed class="-m-px text-destructive" />
           </If>
         </View>
       </If>

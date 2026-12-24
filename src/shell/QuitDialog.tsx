@@ -23,8 +23,8 @@ function wordsOf({ runs, over, step }: Question): { title: string; message: stri
     };
   }
   return {
-    title: `${subject(going)} still running, and ${subject(over)} not saved yet`,
-    message: "Quitting stops what is running. The rest counts as failed, with its answers kept.",
+    title: `${subject(going)} still running`,
+    message: `Quitting stops ${going.length > 1 ? "them" : "it"} and keeps what was collected. ${subject(over)} over but not saved yet, and ${over.length > 1 ? "count" : "counts"} as failed if you quit.`,
   };
 }
 

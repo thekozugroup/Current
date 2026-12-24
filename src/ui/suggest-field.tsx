@@ -3,7 +3,7 @@ import { Combobox, type ComboboxRef } from "nsh/base";
 import { Check, ChevronsUpDown } from "nsh-icon-lucide";
 import { Field, type Focusable, spokenDescription, spokenState } from "./field";
 import { Icon } from "./icon";
-import { fieldFill, fieldFrame, fieldStateWithin, popupHidden, popupRow, popupSurface } from "./styles";
+import { fieldFill, fieldFrame, fieldStateWithin, popupHidden, popupInk, popupRow, popupSurface } from "./styles";
 import { grown } from "./text-size";
 
 /** The most suggestions in the list at once. Typing narrows them down. */
@@ -80,11 +80,11 @@ export function SuggestField(props: {
         empty={<Text class="px-2 py-1.5 text-sm text-subtle-foreground">{props.empty}</Text>}
         renderItem={(item) => (
           <View class="flex-1 flex-row items-center gap-2">
-            <Text class="min-w-0 flex-1 text-sm text-popover-foreground" style={{ numberOfLines: 1 }}>
+            <Text class={`min-w-0 flex-1 text-sm text-popover-foreground ${popupInk}`} style={{ numberOfLines: 1 }}>
               {props.suggestions.includes(item.value) ? item.title : `Use “${item.title}”`}
             </Text>
             <View class="opacity-0 group-selected:opacity-100">
-              <Icon icon={Check} class="text-foreground" />
+              <Icon icon={Check} class={`text-foreground ${popupInk}`} />
             </View>
           </View>
         )}

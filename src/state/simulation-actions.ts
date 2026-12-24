@@ -1,21 +1,24 @@
 import { platform } from "nsh";
 import { normalizeError, request } from "../api/client";
 import { saveTextFile, showInFileManager } from "../api/native";
+import { isGoing } from "../api/status";
 import type { ExportFormat, RunState, SimulationStatus, SimulationSummary } from "../api/types";
+import { showFootMessage } from "./foot-message";
 import { change, duplicateSimulation, reportError } from "./library";
-import { showNotice } from "./notices";
 import { openSimulation } from "./router";
 
 /** What can be done with a simulation in each status. The menu bar, the menus and the toolbar agree on it. */
 export const canRun = (status: SimulationStatus): boolean =>
   status === "draft" || status === "failed" || status === "cancelled";
-/** A run whose end is not saved yet still counts as running, but there is nothing left to stop. */
-export const canStop = ({ status, endUnsaved }: Pick<SimulationSummary, "status" | "endUnsaved">): boolean => status === "running" && !endUnsaved;
+export const canStop = isGoing;
 export const canExport = (simulation: Pick<SimulationSummary, "status" | "headline">): boolean =>
   simulation.status !== "running" && simulation.headline !== null;
 
 /** Starts a saved simulation. Resolves with `null` when it did not start, which `libraryError` tells. */
 export const runSimulation = (id: string): Promise<RunState | null> => change(request("simulations/run", { id }));
+
+/** What running again costs, in the dialog that asks first. */
+export const RUNNING_AGAIN_DELETES = "Running again deletes the last results. To keep them, run a duplicate instead.";
 
 /** Asks a run to stop. What it collected is kept. */
 export const stopSimulation = (id: string): Promise<RunState | null> => change(request("simulations/cancel", { id }));
@@ -26,6 +29,8 @@ export async function duplicateAndOpen(id: string): Promise<void> {
   if (copy) openSimulation(copy.id);
 }
 
+/** What the menus call the two files. */
+export const exportNames: Record<ExportFormat, string> = { markdown: "Report as Markdown…", json: "Data as JSON…" };
 const fileKinds: Record<ExportFormat, string> = { markdown: "Markdown", json: "JSON" };
 
 const fail = (reason: unknown): void => reportError(normalizeError(reason));
@@ -39,7 +44,7 @@ export async function exportSimulation(id: string, format: ExportFormat): Promis
     const file = await request("simulations/export", { id, format });
     const path = await saveTextFile({ fileName: file.fileName, text: file.content, kind: fileKinds[format] });
     if (path === null) return;
-    showNotice({
+    showFootMessage({
       message: `Saved as ${path.split(/[\\/]/).at(-1)}`,
       action: { label: showFile, onPress: () => void showInFileManager(path).catch(fail) },
     });

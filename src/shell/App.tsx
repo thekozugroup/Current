@@ -1,6 +1,6 @@
 import { effect, untracked, View } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
-import { watchFinishedRuns } from "../state/finished-runs";
+import { runNews, watchFinishedRuns } from "../state/finished-runs";
 import { libraryState, simulations, watchLibrary } from "../state/library";
 import {
   lastSimulation,
@@ -14,6 +14,7 @@ import { refreshProviders } from "../state/providers";
 import { watchQuitting } from "../state/quitting";
 import { currentSimulation, openSimulation, route } from "../state/router";
 import { EndpointSheet } from "../pages/settings/EndpointSheet";
+import { Spoken } from "../ui";
 import { installCommands } from "./commands";
 import { ContentPane } from "./ContentPane";
 import { ShellDialogs } from "./dialogs";
@@ -76,6 +77,7 @@ export function App() {
       <SearchDialog />
       <QuitDialog />
       <Foot />
+      <Spoken text={runNews()} />
     </View>
   );
 }

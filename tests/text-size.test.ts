@@ -24,9 +24,9 @@ test("on macOS the app has a text size, at once and at the next launch", async (
   expect(row(app)).toBe(28);
   await app.press("role:button[Larger]");
   await app.waitUntil(() => row(app) === 37);
-  // The traffic lights stay centred at 22, so the icons beside them do as well.
+  // The traffic lights stay centred at 22, so the icons beside them do as well. Here a point is one pixel, so half of one is rounded.
   const toggle = app.layout("role:button[Hide sidebar]")!;
-  expect(toggle.y + toggle.height / 2).toBe(22);
+  expect(Math.abs(toggle.y + toggle.height / 2 - 22) <= 0.5).toBe(true);
   const again = await general("macos", { "text.size": app.storage()["text.size"]! });
   await again.waitUntil(() => row(again) === 37);
   await again.press("role:button[Default]");

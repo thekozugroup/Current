@@ -1,6 +1,6 @@
 /** How the sidebar cuts the names of simulations that start alike. */
 import { expect, test } from "nsh/test";
-import { partsOfName } from "../src/shell/names";
+import { partsOfName, shortForms } from "../src/shell/names";
 
 test("names that start alike keep the words that tell them apart", () => {
   expect(partsOfName("Close the street all week", ["Close the street at weekends"])).toEqual({ start: "Close the street", end: "all week" });
@@ -17,4 +17,8 @@ test("an end is short and starts at a word", () => {
 test("any other name is cut at its end", () => {
   expect(partsOfName("Close the street all week", ["Close it at night"])).toBe(null);
   expect(partsOfName("Close the street all week", ["Close the street all week"])).toBe(null);
+});
+
+test("a name is made shorter a letter at a time, without a space before the dots", () => {
+  expect(shortForms("To the park", { start: "To the", end: "park" })).toEqual(["To the park", "To th… park", "To t… park", "To… park", "T… park"]);
 });

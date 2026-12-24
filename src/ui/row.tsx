@@ -6,8 +6,15 @@ import { createCuts, Cut } from "./cut";
 import { captionText, focusRingInside, washTransition } from "./styles";
 import { grown } from "./text-size";
 
+/** A pressable row, without what fills it while it is selected. */
+const surface = `group rounded-(--radius-row) hover:bg-accent active:bg-accent-active ${focusRingInside}`;
 /** The surface of a pressable row in a list or a sidebar. */
-export const rowSurface = `group rounded-(--radius-row) hover:bg-accent active:bg-accent-active selected:bg-selection ${washTransition} ${focusRingInside}`;
+export const rowSurface = `${surface} selected:bg-selection ${washTransition}`;
+/**
+ * The same in a list that a field controls. Return takes the selected one, so the accent fills it, as in the menus and
+ * in Spotlight. It moves with the arrow keys, at once.
+ */
+const optionSurface = `${surface} selected:bg-primary selected:hover:bg-primary`;
 
 /** A one-line row that goes somewhere: an icon, a name, and the shortcut on hover or keyboard focus. */
 export function Row(props: {
@@ -28,6 +35,8 @@ export function Row(props: {
   ref?: (row: ViewRef) => void;
 }) {
   const cuts = createCuts();
+  /** The inks of its parts while it is selected. */
+  const picked = (ink: string): string => (props.option ? "group-selected:text-primary-foreground" : ink);
   return (
     <BaseButton
       ref={(row: ViewRef) => props.ref?.(row)}
@@ -39,21 +48,21 @@ export function Row(props: {
       tooltip={cuts.tooltip()}
       onFocusIn={cuts.onFocusIn}
       onFocusOut={cuts.onFocusOut}
-      class={`flex-row items-center gap-2 self-stretch px-2 ${rowSurface}`}
+      class={`flex-row items-center gap-2 self-stretch px-2 ${props.option ? optionSurface : rowSurface}`}
       style={{ height: grown(props.below ? 44 : 28) }}
     >
       <cuts.Provider value={cuts.report}>
         <If when={props.icon}>
-          {(icon) => <Icon icon={icon()} class="text-muted-foreground group-selected:text-foreground" />}
+          {(icon) => <Icon icon={icon()} class={`text-muted-foreground ${picked("group-selected:text-foreground")}`} />}
         </If>
         <View class="min-w-0 flex-1 gap-0.5">
-          <Cut class="text-sm text-foreground">{props.label}</Cut>
+          <Cut class={`text-sm text-foreground ${picked("")}`}>{props.label}</Cut>
           <If when={!!props.below}>
-            <Cut class={`${captionText} text-subtle-foreground group-selected:text-muted-foreground`}>{props.below ?? ""}</Cut>
+            <Cut class={`${captionText} text-subtle-foreground ${picked("group-selected:text-muted-foreground")}`}>{props.below ?? ""}</Cut>
           </If>
         </View>
         <If when={!!props.detail}>
-          <Cut class={`max-w-[45%] ${captionText} text-subtle-foreground group-selected:text-muted-foreground`}>
+          <Cut class={`max-w-[45%] ${captionText} text-subtle-foreground ${picked("group-selected:text-muted-foreground")}`}>
             {props.detail ?? ""}
           </Cut>
         </If>

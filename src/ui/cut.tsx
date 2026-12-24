@@ -80,8 +80,10 @@ export function Cut(props: {
   grow?: number;
   /** Makes the text a stop of the Tab key while it is cut. For one that no control holds. */
   stop?: boolean;
-  /** All of the text, where `children` is only the first part of it and another text shows the rest. */
+  /** All of the text, where `children` is only the first part of it or a shorter form of it. */
   whole?: string;
+  /** Says that `children` was made shorter than `whole` before it came here. */
+  shortened?: boolean;
   role?: "header";
   testID?: string;
 }) {
@@ -106,7 +108,7 @@ export function Cut(props: {
       onFocusOut={onFocusOut}
       onTextLayout={({ lines }) => {
         const last = lines.at(-1);
-        cut.set(last !== undefined && isCut(last));
+        cut.set(props.shortened === true || (last !== undefined && isCut(last)));
         report?.(key, cut() ? whole() : null);
       }}
     >

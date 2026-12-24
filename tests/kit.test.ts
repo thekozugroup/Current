@@ -1,13 +1,17 @@
 import { describe, expect, open, test, type App } from "nsh/test";
 import theme from "../theme.json";
+import { applicationMenu } from "../src/shell/commands";
 import { accentShades } from "../src/ui/accent";
-import { contrast } from "../src/ui/colors";
+import { contrast, mix } from "../src/ui/colors";
 import { spokenState } from "../src/ui/field";
 import { shootStill } from "./shoot";
 
 const looks = ["light", "dark"] as const;
 type Name = keyof (typeof theme.cssVars)["light"];
 const surfaces: Name[] = ["background", "card", "popover", "sidebar", "selection"];
+
+/** A surface with a see-through color, `#rrggbbaa`, over it. */
+const washed = (surface: string, wash: string): string => mix(surface, wash.slice(0, 7), Number.parseInt(wash.slice(7), 16) / 255);
 
 describe("the accent", () => {
   // The accents macOS offers, Windows' and GNOME's own, and the two ends.
@@ -16,11 +20,16 @@ describe("the accent", () => {
     const tokens = theme.cssVars[look];
     test(`is readable in ${look}, whatever color the person chose`, () => {
       for (const accent of [theme.cssVars.light.primary, ...accents]) {
-        const { primary, control, "primary-active": pressed } = accentShades(accent, look);
+        const { primary, control, "control-lit": lit, "primary-active": pressed } = accentShades(accent, look);
         expect(contrast(primary!, "#ffffff") >= 4.5).toBe(true);
         expect(contrast(pressed!, "#ffffff") >= 4.5).toBe(true);
         expect(contrast(primary!, tokens.card) >= 3).toBe(true);
-        for (const surface of ["background", "card", "popover"] as const) expect(contrast(control!, tokens[surface]) >= 4.5).toBe(true);
+        // The row that Return takes in a menu and in search is told from the others by this fill.
+        expect(contrast(primary!, tokens.popover) >= 3).toBe(true);
+        for (const surface of ["background", "card", "popover"] as const) {
+          expect(contrast(control!, tokens[surface]) >= 4.5).toBe(true);
+          for (const wash of ["accent", "accent-active"] as const) expect(contrast(lit!, washed(tokens[surface], tokens[wash])) >= 4.5).toBe(true);
+        }
         for (const surface of surfaces) expect(contrast(control!, tokens[surface]) >= 3).toBe(true);
       }
     });
@@ -47,6 +56,14 @@ describe("the controls", () => {
     const [usual, larger] = [heights(await controls(1)), heights(await controls(1.3))];
     expect(usual).toEqual([28, 28, 28, 24, 28]);
     expect(larger).toEqual([37, 37, 37, 32, 37]);
+  });
+
+  test("grow their icons with the text beside them", async () => {
+    const button = (app: App) => app.layout("role:button[Remove Support]")!;
+    const [usual, larger] = [button(await controls(1)), button(await controls(1.3))];
+    expect([usual.width, usual.height, larger.width, larger.height]).toEqual([24, 24, 32, 32]);
+    const icon = (app: App) => app.layout("id:corner-icon")!.width;
+    expect([icon(await controls(1)), icon(await controls(1.3))]).toEqual([12, 16]);
   });
 
   test("tell screen readers what is wrong with a field", async () => {
@@ -105,4 +122,9 @@ describe("the controls", () => {
       await shootStill(app, `shell-controls-larger-${look}`);
     }, 120_000);
   }
+});
+
+test("the menu bar's Simulation menu offers what the page's menu does", () => {
+  const menu = JSON.stringify(applicationMenu().find((one) => "label" in one && one.label === "Simulation"));
+  expect([...menu.matchAll(/"label":"([^"]*)"/g)].map(([, label]) => label)).toEqual(["Simulation", "Run", "Stop…", "Compare…", "Duplicate", "Delete…"]);
 });
