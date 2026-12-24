@@ -172,13 +172,15 @@ async fn a_run_that_got_answers_counts_as_a_test() {
 /// started, and its answers may be older than a test that somebody made meanwhile.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_run_does_not_undo_a_test_made_meanwhile() {
-    // Each test made during the run, and whether it finds the key rejected. The second also by
-    // another process, which this one hears of only from the database.
-    for (tests, elsewhere) in [
-        (vec![false], false),
-        (vec![true], false),
-        (vec![true], true),
-        (vec![true, false], false),
+    // Whether the endpoint passed a test before the run. Then each test made during the run, and
+    // whether it finds the key rejected. The third is by another process, which this one hears
+    // of only from the database. The last leaves nothing in the database that shows it.
+    for (tested, tests, elsewhere) in [
+        (true, vec![false], false),
+        (true, vec![true], false),
+        (true, vec![true], true),
+        (true, vec![true, false], false),
+        (false, vec![true], false),
     ] {
         let rejects = Arc::new(AtomicBool::new(false));
         let lab = Lab::scripted({
@@ -201,8 +203,11 @@ async fn a_run_does_not_undo_a_test_made_meanwhile() {
             send(core, "providers/test", body).await.unwrap()["ok"].clone()
         };
         let look = async || lab.call("providers/list", json!({})).await[0]["testedAt"].clone();
-        assert_eq!(test(&lab.core).await, true);
+        if tested {
+            assert_eq!(test(&lab.core).await, true);
+        }
         let before = look().await;
+        assert_eq!(before.is_string(), tested);
         let id = lab.create(lab.config()).await;
         lab.call("simulations/run", json!({"id": id})).await;
         let begun = Instant::now();
@@ -218,9 +223,10 @@ async fn a_run_does_not_undo_a_test_made_meanwhile() {
             assert_eq!(test(core).await, !rejected);
         }
         let learned = look().await;
-        assert_ne!(learned, before);
+        assert_eq!(learned != before, tested);
         assert_eq!(lab.wait(&id).await["status"], "completed");
-        assert_eq!(look().await, learned, "{tests:?}, elsewhere: {elsewhere}");
+        let case = format!("tested: {tested}, {tests:?}, elsewhere: {elsewhere}");
+        assert_eq!(look().await, learned, "{case}");
     }
 }
 
