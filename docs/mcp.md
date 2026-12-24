@@ -301,8 +301,11 @@ longer than `latency_ms` in `test_provider`, which is the time for one word.
   example because the disk is full. `error` then says so and why, in `get_simulation`,
   `list_simulations` and wherever a call waits, and waiting ends after 10 seconds. The server
   keeps trying to save. Nothing is lost while it is open, so do not start another run.
-  When it closes first, the run counts as failed. Another program that reads the same data
-  sees only `running`.
+  When it closes first, the run counts as failed.
+- Another program that reads the same data sees only `running` in that time. Without a sign of
+  life for 90 seconds it takes the run for interrupted, and everyone sees `failed`. If the
+  server is still there, it saves the end later, and the run becomes `completed`, or
+  `cancelled` or `failed` for its own reason.
 - If a call to `simulate` is lost, the run goes on. With an `idempotency_key`, the same
   call again returns the run that is already there and pays for nothing twice. Without
   one, `list_simulations` finds it.
@@ -335,7 +338,7 @@ says so: `space_created` is true.
 | `create_space` | `name`, `description?` | Creates a space, or says which one has the name |
 | `rename_space` | `space`, `name?`, `description?` | Renames a space or changes its description. An empty description removes it |
 | `delete_space` | `space` | Deletes a space without simulations. One with simulations is left alone |
-| `list_providers` | none | Lists model endpoints. `missing` says what is still to do: a `test`, or a default `model`. `tested_at` is when a test last passed with the present settings. Never returns keys or header values |
+| `list_providers` | none | Lists model endpoints. `missing` says what is still to do: a `test`, or a default `model`. `tested_at` is when a test last passed, or a run first got answers, with the present settings. Never returns keys or header values |
 | `test_provider` | `provider?`, `model?` | Asks a model for one word and reports the reply time or the error. Without a `model` and a default model it asks for the list of models only, twice at most, and `model` is empty. `key_checked` then says whether the key is accepted (`true`) or was not checked (`false`). With `false` the endpoint still counts as not tested, and a test with `model` settles it. `key_checked` is `null` when there is no key, a model was asked or the test failed. `latency_ms` is for one word, or for the list of models |
 | `list_simulations` | `space?`, `status?`, `limit?`, `offset?` | Lists simulations, newest first, 25 at a time. `_is_unusable` comes first and says whether a result must not be used: `true`, `false`, or `null` when that is not known or there is no result. `support` comes with how many people are behind it, and without the other warnings: those are in `get_results`. `support` is `null` while a run is going on. `copied_from` is the id of a copy's original |
 | `create_simulation` | `space`, `name`, `question`, `idempotency_key?`, `context?`, `factors?`, `population?`, `outcomes?`, `events?`, `rounds?`, `provider?`, `model?`, `proposition?`, `temperature?`, `concurrency?`, `active_share?`, `stability_check?`, `seed?` | Saves a draft. An unknown space name creates the space. An incomplete setup comes back with `ready: false` and what to fix |

@@ -64,7 +64,7 @@ pub(crate) struct Provider {
     pub api_key_env: Option<String>,
     /// Names of the extra headers.
     pub headers: Vec<String>,
-    /// When a test last passed with these settings, or null.
+    /// When a test last passed, or a run first got answers, with these settings. Or null.
     pub tested_at: Option<String>,
     /// What is still to do: `test`, `model` (choose a default model).
     pub missing: Vec<String>,
