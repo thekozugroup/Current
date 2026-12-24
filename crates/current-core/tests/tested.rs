@@ -3,9 +3,15 @@
 
 mod common;
 
-use std::sync::Arc;
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
 
-use common::{Fault, KEY, Lab, options, send};
+use common::{Fault, HELD_UP, KEY, Lab, options, send};
 use current_core::Core;
 use serde_json::{Value, json};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate, matchers::any};
@@ -159,6 +165,62 @@ async fn a_run_that_got_answers_counts_as_a_test() {
         assert_eq!(state["status"], "failed", "{state}");
         assert_eq!(look().await["testedAt"].is_string(), still, "{status}");
         drop(mock);
+    }
+}
+
+/// What was learned last about the settings counts. A run knows only how they were when it
+/// started, and its answers may be older than a test that somebody made meanwhile.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_does_not_undo_a_test_made_meanwhile() {
+    // Each test made during the run, and whether it finds the key rejected. The second also by
+    // another process, which this one hears of only from the database.
+    for (tests, elsewhere) in [
+        (vec![false], false),
+        (vec![true], false),
+        (vec![true], true),
+        (vec![true, false], false),
+    ] {
+        let rejects = Arc::new(AtomicBool::new(false));
+        let lab = Lab::scripted({
+            let rejects = Arc::clone(&rejects);
+            move |ask, reply| {
+                if ask.user.contains("research reports") || ask.system.contains("research reports")
+                {
+                    return json!({"heldMs": 1_500});
+                }
+                match rejects.load(Ordering::SeqCst) {
+                    true => json!({"status": 401}),
+                    false => reply,
+                }
+            }
+        })
+        .await;
+        let other = Core::open(lab.dir.path(), options()).unwrap();
+        let test = async |core: &Arc<Core>| {
+            let body = json!({"id": lab.provider, "model": "m"});
+            send(core, "providers/test", body).await.unwrap()["ok"].clone()
+        };
+        let look = async || lab.call("providers/list", json!({})).await[0]["testedAt"].clone();
+        assert_eq!(test(&lab.core).await, true);
+        let before = look().await;
+        let id = lab.create(lab.config()).await;
+        lab.call("simulations/run", json!({"id": id})).await;
+        let begun = Instant::now();
+        while lab.call("simulations/progress", json!({"id": id})).await["progress"]["phase"]
+            != "report"
+        {
+            assert!(begun.elapsed() < HELD_UP);
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        for rejected in &tests {
+            rejects.store(*rejected, Ordering::SeqCst);
+            let core = if elsewhere { &other } else { &lab.core };
+            assert_eq!(test(core).await, !rejected);
+        }
+        let learned = look().await;
+        assert_ne!(learned, before);
+        assert_eq!(lab.wait(&id).await["status"], "completed");
+        assert_eq!(look().await, learned, "{tests:?}, elsewhere: {elsewhere}");
     }
 }
 

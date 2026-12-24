@@ -5,11 +5,12 @@
 
 use std::{
     hash::{BuildHasher, RandomState},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
 use super::{Core, runtime};
 use crate::{
+    engine::Proof,
     error::ErrorReason,
     model::Provider,
     providers::{KeyCheck, ProviderError},
@@ -24,14 +25,52 @@ const KEPT: usize = 32;
 /// What [`Core::keep`] does, for the record of errors.
 const KEEPING: &str = "keeping whether an endpoint was tested";
 
-/// Settings that passed a test, and when.
+/// What was learned about endpoints, by their settings.
 #[derive(Default)]
 pub(super) struct Proven {
     salt: RandomState,
-    settings: Mutex<Vec<(u64, String)>>,
+    learned: Mutex<Learned>,
+}
+
+#[derive(Default)]
+struct Learned {
+    /// How often something was learned.
+    count: u64,
+    /// The latest about each of the last settings.
+    settings: Vec<Known>,
+}
+
+#[derive(Clone)]
+struct Known {
+    mark: u64,
+    /// When they passed. `None` when the key was rejected since.
+    tested_at: Option<String>,
+    /// The count when this was learned.
+    number: u64,
 }
 
 impl Proven {
+    fn learned(&self) -> MutexGuard<'_, Learned> {
+        (self.learned.lock()).unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn known(&self, mark: u64) -> Option<Known> {
+        let learned = self.learned();
+        let known = learned.settings.iter().find(|known| known.mark == mark);
+        known.cloned()
+    }
+
+    /// What was learned about these settings after `before`, a [`Proven::count`].
+    fn newer(&self, provider: &Provider, secrets: &ProviderSecrets, before: u64) -> Option<Known> {
+        self.known(self.mark(provider, secrets))
+            .filter(|known| known.number > before)
+    }
+
+    /// How often something was learned until now, for [`Core::keep_run`].
+    pub(super) fn count(&self) -> u64 {
+        self.learned().count
+    }
+
     /// Names everything that decides whether an endpoint answers. The model does not: it can
     /// be another one in each simulation.
     fn mark(&self, provider: &Provider, secrets: &ProviderSecrets) -> u64 {
@@ -52,14 +91,18 @@ impl Proven {
 
     /// Remembers when these settings passed, or with `None` that they no longer do.
     fn remember(&self, mark: u64, at: Option<&str>) {
-        let mut settings = (self.settings.lock()).unwrap_or_else(PoisonError::into_inner);
-        settings.retain(|(known, _)| *known != mark);
-        if let Some(at) = at {
-            if settings.len() >= KEPT {
-                settings.remove(0);
-            }
-            settings.push((mark, at.to_owned()));
+        let mut learned = self.learned();
+        learned.count += 1;
+        let number = learned.count;
+        learned.settings.retain(|known| known.mark != mark);
+        if learned.settings.len() >= KEPT {
+            learned.settings.remove(0);
         }
+        learned.settings.push(Known {
+            mark,
+            tested_at: at.map(str::to_owned),
+            number,
+        });
     }
 
     /// When an endpoint that is about to be saved was tested. `before` is what it is now,
@@ -77,9 +120,7 @@ impl Proven {
         {
             return old.tested_at.clone();
         }
-        let settings = (self.settings.lock()).unwrap_or_else(PoisonError::into_inner);
-        let known = settings.iter().find(|(known, _)| *known == mark);
-        known.map(|(_, at)| at.clone())
+        self.known(mark).and_then(|known| known.tested_at)
     }
 }
 
@@ -102,10 +143,39 @@ impl Core {
         self.keep(id, provider, secrets, at);
     }
 
-    /// Keeps that a run got answers with these settings, or with `false` that the endpoint
-    /// rejected the key. The date of an earlier test stays.
-    pub(super) fn keep_run(&self, provider: &Provider, secrets: &ProviderSecrets, answered: bool) {
-        let at = answered.then(|| provider.tested_at.clone().unwrap_or_else(now));
+    /// When the settings of a run that got answers passed.
+    fn date_after_run(&self, provider: &Provider) -> Option<String> {
+        let saved = self.store.provider(&provider.id).ok();
+        // Unlike a change of the settings, a test leaves `updated_at` alone.
+        let saved = saved.filter(|saved| saved.updated_at == provider.updated_at);
+        let date = match &saved {
+            Some(saved) => &saved.tested_at,
+            None => &provider.tested_at,
+        };
+        if date.is_none() && provider.tested_at.is_some() {
+            // Another process found the key rejected since.
+            return None;
+        }
+        date.clone().or_else(|| Some(now()))
+    }
+
+    /// Keeps what a run found out about the settings it started with, when `before` was the
+    /// [`Proven::count`]. Its answers may be older than what a test found meanwhile, so that
+    /// stands, and so does the date of an earlier test. A rejected key is what ended the run.
+    pub(super) fn keep_run(
+        &self,
+        provider: &Provider,
+        secrets: &ProviderSecrets,
+        proof: Proof,
+        before: u64,
+    ) {
+        let at = match proof {
+            Proof::KeyRejected => None,
+            Proof::Answered => match self.proven.newer(provider, secrets, before) {
+                Some(known) => known.tested_at,
+                None => self.date_after_run(provider),
+            },
+        };
         self.keep(Some(&provider.id), provider, secrets, at);
     }
 

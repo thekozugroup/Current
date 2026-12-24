@@ -78,9 +78,17 @@ pub(crate) struct Run {
     /// What the client asks before every request.
     pub gate: Arc<RunGate>,
     pub live: Mutex<Live>,
-    /// Told before the end is stored whether the endpoint answered, or with `false` that it
-    /// rejected the key. Not told when neither is known.
-    pub proof: Box<dyn Fn(bool) + Send + Sync>,
+    /// Told what the run found out about its endpoint, if anything, before the end is stored.
+    pub proof: Box<dyn Fn(Proof) + Send + Sync>,
+}
+
+/// What a run shows about the settings of its endpoint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Proof {
+    /// It answered.
+    Answered,
+    /// It rejected the key in the end, whatever it did before.
+    KeyRejected,
 }
 
 /// The parts of a run that change.
@@ -210,19 +218,24 @@ impl Run {
             (Err(Stop::Cancelled | Stop::Lost), None) => (SimulationStatus::Cancelled, None),
             (Err(Stop::Failed(failure)), None) => (SimulationStatus::Failed, Some(failure)),
         };
-        if let Some(answered) = self.endpoint_answered(error.as_ref()) {
-            (self.proof)(answered);
+        if let Some(proof) = self.endpoint_proof(error.as_ref()) {
+            // Reads files, and can wait for whoever saves a key.
+            off_worker(|| (self.proof)(proof));
         }
         self.store_end(status, error.as_ref()).await;
     }
 
     /// See [`Run::proof`]. `error` is why the run failed, if it did.
-    fn endpoint_answered(&self, error: Option<&Failure>) -> Option<bool> {
+    fn endpoint_proof(&self, error: Option<&Failure>) -> Option<Proof> {
         let live = self.live();
         let rejected = (error.into_iter().chain(&live.given_up))
             .any(|failure| failure.reason == Some(ErrorReason::KeyRejected));
         let answered = live.usage.steps > live.usage.failed_calls;
-        (rejected || answered).then_some(!rejected)
+        match (rejected, answered) {
+            (true, _) => Some(Proof::KeyRejected),
+            (false, true) => Some(Proof::Answered),
+            (false, false) => None,
+        }
     }
 
     /// Records how the run ended, and keeps trying for as long as it takes: all its answers

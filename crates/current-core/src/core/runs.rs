@@ -56,6 +56,7 @@ impl Core {
             lost: AtomicBool::new(false),
             pace: engine::Pace::default(),
         });
+        let learned = self.proven.count();
         let Prepared {
             client,
             provider,
@@ -107,9 +108,9 @@ impl Core {
             seed: u64::from(seed),
             stop,
             gate,
-            proof: Box::new(move |answered| {
+            proof: Box::new(move |proof| {
                 if let Some(core) = core.upgrade() {
-                    core.keep_run(&provider, &secrets, answered);
+                    core.keep_run(&provider, &secrets, proof, learned);
                 }
             }),
         });
