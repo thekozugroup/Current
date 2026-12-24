@@ -10,7 +10,7 @@ import { hasDashboard, setEditing } from "../pages/simulation/dashboard/layout-s
 import { liveRun } from "../pages/simulation/run-store";
 import { SpacePage } from "../pages/SpacePage";
 import { canCompare, openComparison } from "../pages/space/comparing";
-import { goesWithPage } from "../state/arrival";
+import { goByFocus, goesWithPage } from "../state/arrival";
 import { simulations } from "../state/library";
 import { openForm } from "../state/open-form";
 import { sidebarVisible } from "../state/preferences";
@@ -98,9 +98,12 @@ function setupOf(): SimulationSummary | null {
 
 /** The way back from a page that was opened from another one. Escape does the same. */
 function BackButton(props: { label: string; testID: string; onPress: () => void }) {
-  const back = () => props.onPress();
-  keymap.bind("escape", back, { when: "notEditing" });
-  return <IconButton icon={ChevronLeft} label={props.label} testID={props.testID} onPress={back} />;
+  const byKey = (): void => {
+    goByFocus();
+    props.onPress();
+  };
+  keymap.bind("escape", byKey, { when: "notEditing" });
+  return <IconButton icon={ChevronLeft} label={props.label} testID={props.testID} onPress={() => props.onPress()} />;
 }
 
 const exportMenu = (id: string): MenuEntry[] => [

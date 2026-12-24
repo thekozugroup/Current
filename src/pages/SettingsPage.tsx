@@ -1,5 +1,5 @@
-import { keymap, View } from "nsh";
-import { closeSettings, setSettingsSection, settingsSection, type SettingsSection } from "../state/router";
+import { View } from "nsh";
+import { setSettingsSection, settingsSection, type SettingsSection } from "../state/router";
 import { Column, PageScroll, Tabs, type Option } from "../ui";
 import { PagePart } from "./PagePart";
 import { AboutSettings } from "./settings/AboutSettings";
@@ -16,7 +16,6 @@ const sections: Option<SettingsSection>[] = [
 
 /** The app's settings, one section at a time. */
 export function SettingsPage() {
-  keymap.bind("escape", closeSettings, { when: "notEditing" });
   return (
     <PagePart>
       <PageScroll>

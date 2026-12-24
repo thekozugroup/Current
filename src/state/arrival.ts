@@ -22,7 +22,13 @@ let page: ((taken: () => boolean) => void) | null = null;
 function handlersFor(part: Part) {
   const own = part.stays ? null : part;
   cleanup(() => {
+    const before = focused;
     if (focused === part) focused = null;
+    // A press on another part that goes with the page may have left the focus in this one.
+    if (own === null || (last !== own && before !== own)) return;
+    last = null;
+    // The press that changed the page may have moved the focus to what stays, which is told only after it.
+    enterUnless(() => last !== null || (focused !== null && focused !== before));
   });
   return {
     onFocusIn: (): void => {
@@ -32,9 +38,10 @@ function handlersFor(part: Part) {
     onFocusOut: (): void => {
       if (focused === part) focused = null;
     },
-    // A press need not move the focus. What goes by one on the page still leads to the page.
+    // A press need not move the focus. What goes by one on the page leads to the page, also from the sidebar, and what goes by
+    // one in the sidebar leaves the focus there, if it has it.
     onTouchStart: (): void => {
-      if (own !== null || focused === null) last = own;
+      if (own !== null || focused === null || focused.stays) last = own;
     },
   };
 }
@@ -68,24 +75,15 @@ export function enterPage(): void {
  * Handlers for a view around what goes with a change of page. If it had the focus last as it goes, the page takes it. None of
  * these is inside another.
  */
-export function goesWithPage() {
-  const own: Part = { stays: false };
-  cleanup(() => {
-    if (last !== own) return;
-    last = null;
-    const before = focused;
-    // The press that changed the page may have moved the focus to what stays, which is told only after it.
-    enterUnless(() => last !== null || (focused !== null && focused !== before));
-  });
-  return handlersFor(own);
-}
+export const goesWithPage = () => handlersFor({ stays: false });
 
 /** Handlers for a view that stays whatever the page is, or that sees to its focus itself. None of these is inside another. */
 export const staysInWindow = () => handlersFor({ stays: true });
 
 /**
  * For a key pressed anywhere around the parts: what it does comes from where the focus is, not from what was pressed before. In no
- * part, the focus is in something that stays, such as the edge that resizes the sidebar.
+ * part, the focus is in something that stays, such as the edge that resizes the sidebar. What binds a key says so itself, as
+ * nothing else hears that key.
  */
 export function goByFocus(): void {
   last = focused?.stays ? null : focused;
@@ -101,6 +99,7 @@ let asked: { what: Asked; id: string; left?: boolean } | null = null;
 export function askFor(what: Asked, id: string): void {
   asked = { what, id };
   last = null;
+  focused = null;
 }
 
 /** Whether this was asked for. Says so once. */

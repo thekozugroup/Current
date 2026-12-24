@@ -264,6 +264,40 @@ describe("the focus goes on", () => {
     }
   }, 60_000);
 
+  // Headless, a press on the page takes the focus off the sidebar.
+  windowTest("nowhere from the sidebar into the settings and out again with Escape, after presses on the page", async () => {
+    const app = await openResults({ runs: [{ name: RUN }] });
+    await app.press(`role:treeitem[${RUN}]`);
+    await app.waitFor("id:widget-grid");
+    await still(app);
+    await app.drag("text:/^Statement: /", { y: 1 });
+    await app.press("role:button[Settings]");
+    await app.waitFor("role:tab[General]");
+    await still(app);
+    // No row is chosen while the settings are open, so this begins at the first, the space.
+    await app.keyboard.press("down");
+    await app.waitFor(`role:header[${SPACE}]`);
+    await app.press("role:button[Settings]");
+    await app.press("role:tab[General]");
+    await still(app);
+    await app.keyboard.press("escape");
+    await app.waitFor("role:tab[General]", { state: "gone" });
+    await still(app);
+    await app.keyboard.press("down");
+    await app.waitFor(`role:header[${RUN}]`);
+  }, 60_000);
+
+  test("to the other view from a control of the one that a press on the tabs has left", async () => {
+    const app = await openResults({ runs: [{ name: RUN }] });
+    await openRun(app, RUN);
+    await goTo(app, "Ctrl+1");
+    // Into the page, past the title bar.
+    for (let steps = 0; steps < 5; steps += 1) await pressAndSee(app, "tab");
+    await app.press("role:tab[Simulation]");
+    await app.waitFor("id:agent-graph");
+    await onPage(app, "Show Setup");
+  }, 60_000);
+
   describe("from a name in the title bar", () => {
     const longSpace = "What people around the harbour think";
     /** A window so wide that it shows the name of the space, with the focus on `name`, reached from the sidebar. Both are cut, which makes them stops. */
