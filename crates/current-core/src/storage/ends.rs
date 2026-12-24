@@ -102,6 +102,23 @@ impl Store {
 mod tests {
     use super::*;
 
+    /// Another process can take a run for interrupted and somebody start the next one, while the
+    /// first is still busy here.
+    #[test]
+    fn a_run_speaks_only_for_its_own_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        store.run_started("a", "first");
+        store.run_started("a", "second");
+        store.end_missing("a", "first", &ApiError::busy());
+        assert!(store.ends.ids().is_empty(), "the second run is not over");
+        store.end_missing("a", "second", &ApiError::busy());
+        store.run_over("a", "first");
+        assert_eq!(store.ends.ids(), ["a"], "the second end is still missing");
+        store.run_over("a", "second");
+        assert!(store.ends.ids().is_empty());
+    }
+
     /// Current tries again by itself, and a restart would make the run count as failed.
     #[test]
     fn a_run_that_is_not_saved_yet_asks_only_for_what_helps() {
