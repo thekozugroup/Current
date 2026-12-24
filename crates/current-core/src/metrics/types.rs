@@ -329,7 +329,7 @@ pub enum Decision {
         /// Answers that are in no group. All of them when grouping did not run.
         ungrouped: Vec<Quote>,
         /// How many of `ungrouped` could not be sorted, because the model gave no usable
-        /// reply for them. The others fit no group. The shares of the groups leave them out.
+        /// reply for them or skipped them. The others fit no group. The shares of the groups leave them out.
         unsorted: u32,
         /// How many of the people asked are behind the final numbers. Null when there was no
         /// poll that asked this and gives the result.
@@ -499,8 +499,8 @@ pub struct Themes {
     pub items: Vec<ThemeResult>,
     /// Posts that fit no theme, shown as "Other". Null when posts were not sorted.
     pub other_posts: Option<u32>,
-    /// Posts that could not be sorted, because the model gave no usable reply for them. Not
-    /// part of `otherPosts`. 0 when no post was sorted, see there.
+    /// Posts that could not be sorted, because the model gave no usable reply for them or
+    /// skipped them. Not part of `otherPosts`. 0 when no post was sorted, see there.
     pub unsorted_posts: u32,
 }
 

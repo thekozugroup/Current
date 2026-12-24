@@ -14,7 +14,7 @@ The model writes everything that is said, and some of what the numbers are built
 - the written report.
 
 Current computes every share, mean and change from that. The shares of themes and groups do
-depend on how the model sorted the posts and answers. What it could not sort is left out of
+depend on how the model sorted the posts and answers. What it could not sort, or skipped, is left out of
 these shares, and a warning says how much that is.
 
 The written report may repeat numbers it was given. Current checks each number in digits

@@ -372,7 +372,7 @@ export type Decision = { kind: "choice";
   ungrouped: Array<Quote>;
   /**
    * How many of `ungrouped` could not be sorted, because the model gave no usable
-   * reply for them. The others fit no group. The shares of the groups leave them out.
+   * reply for them or skipped them. The others fit no group. The shares of the groups leave them out.
    */
   unsorted: number;
   /**
@@ -2130,8 +2130,8 @@ export type Themes = {
   /** Posts that fit no theme, shown as "Other". Null when posts were not sorted. */
   otherPosts: number | null;
   /**
-   * Posts that could not be sorted, because the model gave no usable reply for them. Not
-   * part of `otherPosts`. 0 when no post was sorted, see there.
+   * Posts that could not be sorted, because the model gave no usable reply for them or
+   * skipped them. Not part of `otherPosts`. 0 when no post was sorted, see there.
    */
   unsortedPosts: number;
 };

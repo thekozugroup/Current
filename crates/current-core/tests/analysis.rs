@@ -122,6 +122,45 @@ async fn a_failed_batch_is_left_out_of_the_shares_and_said() {
     );
 }
 
+/// A usable reply can still skip some posts or answers, or give a number that is no topic.
+#[tokio::test(flavor = "multi_thread")]
+async fn skipped_posts_and_answers_are_not_other_ones() {
+    let lab = Lab::scripted(|ask, reply| {
+        if ask.user.contains("For every post") {
+            let mut topics = json!({"p1": 1, "p2": 0});
+            if ask.user.contains("p3: ") {
+                topics["p3"] = json!(99);
+            }
+            return topics;
+        }
+        if ask.user.contains("People were asked") {
+            return json!({"groups": [{"label": "Prices", "answers": ["a1", "a2"]}]});
+        }
+        reply
+    })
+    .await;
+    let (_, state, results) = lab.run(open_questions(&lab)).await;
+    assert_eq!(state["status"], "completed", "{state}");
+    // 50 posts and answers in batches of 40 and 10. In each, one post has a theme and one none.
+    let themes = &results["themes"];
+    assert_eq!(themes["unsortedPosts"], 46, "{themes}");
+    assert_eq!(themes["otherPosts"], 2, "{themes}");
+    let theme = &themes["items"][0];
+    assert_eq!(
+        (&theme["posts"], &theme["authors"]["total"]),
+        (&json!(2), &json!(4))
+    );
+    let decision = &results["decisions"][0];
+    assert_eq!(decision["unsorted"], 46, "{decision}");
+    assert_eq!(decision["groups"][0]["share"]["total"], 4, "{decision}");
+    let said = warnings(&results, "unsortedText");
+    assert_eq!(
+        said[0],
+        "46 of 50 posts could not be sorted into themes. The shares of the themes leave them out."
+    );
+    assert_eq!(said.len(), 5, "{said:?}");
+}
+
 fn report(headline: &str, summary: &str) -> Value {
     json!({
         "headline": headline, "summary": summary,

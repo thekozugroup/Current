@@ -1,6 +1,6 @@
 //! Finding themes in the posts and sorting answers to open questions.
 
-use std::fmt::Write as _;
+use std::{collections::HashSet, fmt::Write as _};
 
 use serde_json::Value;
 
@@ -95,8 +95,8 @@ pub(super) async fn note(
 struct Sorted {
     /// The post with its theme, or the agent with the group of the answer.
     assigned: Vec<(String, String)>,
-    /// Posts, or agents with their answers, that got no usable reply. Those that the model
-    /// looked at and that fit nothing are in neither list.
+    /// Posts, or agents with their answers, that got no usable reply or were skipped in one.
+    /// Posts that the model put under none of the themes are in neither list.
     left_out: Vec<String>,
     /// Why, for the last of them.
     failure: Option<Failure>,
@@ -134,10 +134,16 @@ async fn find(
     for (chunk, result) in results {
         match result {
             Ok(topics) => {
-                let found = chunk.iter().zip(topics).filter_map(|(post, topic)| {
-                    Some((post.id.clone(), themes_ref.get(topic?)?.id.clone()))
-                });
-                sorted.assigned.extend(found);
+                for (post, topic) in chunk.iter().zip(topics) {
+                    match topic {
+                        None => sorted.left_out.push(post.id.clone()),
+                        Some(0) => {}
+                        Some(number) => {
+                            let theme = &themes_ref[number - 1];
+                            sorted.assigned.push((post.id.clone(), theme.id.clone()));
+                        }
+                    }
+                }
             }
             Err(CallError::Stopped) => return Err(CallError::Stopped),
             Err(CallError::Failed(failure)) => {
@@ -260,7 +266,8 @@ fn assign_prompt(themes: &[Theme], posts: &[Post]) -> Prompt {
     (SYSTEM.to_owned(), user)
 }
 
-/// Topic index per post. Posts that were skipped count as "Other".
+/// The number of the topic of each post, 0 for none of them. `None` for a post that the reply
+/// skips or gives a number that is no topic.
 fn read_assignment(
     value: &Value,
     posts: usize,
@@ -276,8 +283,7 @@ fn read_assignment(
                 .or(Some(map))
         })
         .ok_or("it is not an object with one key per post")?;
-    let mut found = 0;
-    let topics = (1..=posts)
+    let topics: Vec<Option<usize>> = (1..=posts)
         .map(|number| {
             let given = map
                 .get(&format!("p{number}"))
@@ -285,14 +291,12 @@ fn read_assignment(
             let topic = given
                 .as_u64()
                 .or_else(|| given.as_str()?.trim().parse().ok())?;
-            found += 1;
             usize::try_from(topic)
-                .ok()?
-                .checked_sub(1)
-                .filter(|index| *index < themes)
+                .ok()
+                .filter(|number| *number <= themes)
         })
         .collect();
-    if found == 0 {
+    if topics.iter().all(Option::is_none) {
         return Err("it has no keys such as \"p1\" with a topic number".to_owned());
     }
     Ok(topics)
@@ -322,6 +326,12 @@ async fn group(run: &Run, question: &str, answers: &[&OpenAnswer]) -> Result<Sor
                 continue;
             }
         };
+        // There is no group for what fits nowhere, so an answer in none of them was skipped.
+        let placed: HashSet<usize> = (groups.iter().flat_map(|(_, members)| members))
+            .copied()
+            .collect();
+        let skipped = (chunk.iter().enumerate()).filter(|(index, _)| !placed.contains(index));
+        (sorted.left_out).extend(skipped.map(|(_, answer)| answer.agent_id.clone()));
         for (label, members) in groups {
             let label = match labels.iter().find(|l| l.eq_ignore_ascii_case(&label)) {
                 Some(known) => known.clone(),
@@ -369,6 +379,9 @@ fn read_groups(value: &Value, answers: usize) -> Result<Vec<(String, Vec<usize>)
     let mut groups = Vec::new();
     for item in items {
         let label = clip(&one_line(item["label"].as_str().unwrap_or_default()), 80);
+        if label.is_empty() {
+            continue;
+        }
         let members: Vec<usize> = item["answers"]
             .as_array()
             .into_iter()
@@ -387,7 +400,7 @@ fn read_groups(value: &Value, answers: usize) -> Result<Vec<(String, Vec<usize>)
                 std::mem::take(free.get_mut(index)?).then_some(index)
             })
             .collect();
-        if !label.is_empty() && !members.is_empty() {
+        if !members.is_empty() {
             groups.push((label, members));
         }
     }
@@ -414,13 +427,19 @@ mod tests {
 
     #[test]
     fn assignment_accepts_common_shapes() {
-        let want = vec![Some(1), None, None];
+        // 0 is an answer. A number that is no topic is none, and neither is a skipped post.
         let read = |value| read_assignment(&value, 3, 2);
-        assert_eq!(read(json!({"p1": 2, "p2": 0, "p3": 9})).unwrap(), want);
+        assert_eq!(
+            read(json!({"p1": 2, "p2": 0, "p3": 9})).unwrap(),
+            [Some(2), Some(0), None]
+        );
+        let want = vec![Some(2), None, None];
         assert_eq!(read(json!({"p1": "2"})).unwrap(), want);
         assert_eq!(read(json!({"assignments": {"p1": 2}})).unwrap(), want);
         assert_eq!(read(json!({"1": 2})).unwrap(), want);
-        assert!(read(json!({"topic": 2})).is_err());
+        for nothing in [json!({"topic": 2}), json!({"p1": 3, "p2": "Price"})] {
+            assert!(read(nothing).is_err());
+        }
     }
 
     #[test]
