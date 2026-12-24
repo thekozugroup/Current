@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// Less than the 5 s that the server gives its runs to end, so that a run which uses them up is
+/// noticed.
+const LATE: Duration = Duration::from_secs(4);
+
 #[tokio::test(flavor = "multi_thread")]
 async fn closing_the_server_stops_its_runs_at_once_and_the_data_stays() {
     let endpoint = Endpoint::slow(400).await;
@@ -24,7 +28,7 @@ async fn closing_the_server_stops_its_runs_at_once_and_the_data_stays() {
     let message = text(&reply["result"]);
     assert!(message.contains("server is closing"), "{message}");
     client.wait();
-    assert!(closed.elapsed() < HELD_UP, "{:?}", closed.elapsed());
+    assert!(closed.elapsed() < LATE, "{:?}", closed.elapsed());
     let calls = endpoint.calls();
     thread::sleep(Duration::from_millis(1000));
     assert_eq!(endpoint.calls(), calls, "the run went on");

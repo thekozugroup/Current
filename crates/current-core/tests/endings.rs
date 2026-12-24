@@ -466,9 +466,13 @@ async fn a_stopped_run_waits_for_nothing() {
         assert_eq!(state["headline"]["support"]["total"], 12, "{what}: {state}");
         let results = lab.call("simulations/results", json!({"id": id})).await;
         assert_eq!(results["report"], Value::Null);
-        assert!(took < HELD_UP, "{what}: {took:?}");
+        assert!(took < QUIT_LATE, "{what}: {took:?}");
     }
 }
+
+/// Less than the 5 s that the app waits for its runs when it quits, so that a run which uses
+/// them up is noticed.
+const QUIT_LATE: Duration = Duration::from_secs(4);
 
 /// Starts a run and waits until people are being asked.
 async fn started(lab: &Lab) -> String {
@@ -519,7 +523,7 @@ async fn quitting_waits_only_so_long() {
     let db = database(&lab);
     db.execute_batch("BEGIN IMMEDIATE").unwrap();
     let stopping = lab.core.stop_all_runs(Duration::from_millis(300));
-    let left = tokio::time::timeout(HELD_UP, stopping).await;
+    let left = tokio::time::timeout(QUIT_LATE, stopping).await;
     assert_eq!(left.unwrap().unwrap(), std::slice::from_ref(&id));
     db.execute_batch("ROLLBACK").unwrap();
     assert_eq!(lab.wait(&id).await["status"], "cancelled");
