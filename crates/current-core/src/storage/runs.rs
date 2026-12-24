@@ -143,7 +143,9 @@ impl Store {
 
     /// Marks runs whose process is gone as failed. `mine` are runs this process is
     /// working on, which are alive even if the computer was asleep. Never waits when `wait`
-    /// is [`Wait::Never`]: a list is not worth it, and the next one tries again.
+    /// is [`Wait::Never`]: a list is not worth it, and the next one tries again. The run keeps
+    /// its token, because it may be complete and only unable to store that, see
+    /// [`super::Writer::finish`].
     pub(crate) fn sweep_stale(&self, mine: &[String], wait: Wait) -> Result<(), ApiError> {
         let limit = unix_seconds() - STALE_AFTER_SECS;
         let mut stale: Vec<(String, Option<i64>)> = self.read(|c| {
@@ -165,7 +167,7 @@ impl Store {
                 let ended = last_beat.and_then(from_unix_seconds);
                 let marked = t.execute(
                     "UPDATE simulations SET status = 'failed', error = ?4, error_reason = ?5,
-                        run_token = NULL, finished_at = max(coalesce(?6, ?2), coalesce(started_at, '')),
+                        finished_at = max(coalesce(?6, ?2), coalesce(started_at, '')),
                         updated_at = ?2
                      WHERE id = ?1 AND status = 'running' AND coalesce(heartbeat_at, 0) < ?3",
                     params![

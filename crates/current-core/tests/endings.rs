@@ -9,7 +9,7 @@ use std::{
 };
 
 use common::{Fault, KEY, Lab, options, send};
-use current_core::Core;
+use current_core::{Core, SimulationStatus};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
@@ -64,18 +64,8 @@ async fn a_busy_database_costs_a_run_neither_a_step_nor_its_end() {
     }
 }
 
-/// Whatever keeps the end from being stored, it is tried again, and the state says why.
-#[tokio::test(flavor = "multi_thread")]
-async fn the_end_of_a_run_is_stored_as_soon_as_that_works() {
-    let lab = Lab::new("openai", Fault::None, 0).await;
-    let db = database(&lab);
-    db.execute_batch(
-        "CREATE TRIGGER no_end BEFORE UPDATE OF status ON simulations
-         WHEN NEW.status = 'completed' BEGIN SELECT RAISE(ABORT, 'disk trouble'); END",
-    )
-    .unwrap();
-    let id = lab.create(lab.config()).await;
-    lab.call("simulations/run", json!({"id": id})).await;
+/// Waits until the state of a run says that its end could not be stored.
+async fn until_unsaved(lab: &Lab, id: &str) {
     let mut error = Value::Null;
     for _ in 0..600 {
         let state = lab.call("simulations/progress", json!({"id": id})).await;
@@ -88,6 +78,21 @@ async fn the_end_of_a_run_is_stored_as_soon_as_that_works() {
     }
     let error = error.as_str().unwrap();
     assert!(error.contains("could not be saved yet"), "{error}");
+}
+
+/// Whatever keeps the end from being stored, it is tried again, and the state says why.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_end_of_a_run_is_stored_as_soon_as_that_works() {
+    let lab = Lab::new("openai", Fault::None, 0).await;
+    let db = database(&lab);
+    db.execute_batch(
+        "CREATE TRIGGER no_end BEFORE UPDATE OF status ON simulations
+         WHEN NEW.status = 'completed' BEGIN SELECT RAISE(ABORT, 'disk trouble'); END",
+    )
+    .unwrap();
+    let id = lab.create(lab.config()).await;
+    lab.call("simulations/run", json!({"id": id})).await;
+    until_unsaved(&lab, &id).await;
     for (route, body) in [
         ("simulations/progress", json!({"id": id})),
         ("simulations/get", json!({"id": id})),
@@ -105,6 +110,45 @@ async fn the_end_of_a_run_is_stored_as_soon_as_that_works() {
     assert_eq!(state["status"], "completed", "{state}");
     assert_eq!(state["endUnsaved"], false);
     assert_eq!(state["error"], Value::Null);
+    assert_eq!(state["headline"]["support"]["total"], 12);
+}
+
+/// While its end cannot be stored, another process can take a complete run for interrupted.
+/// It still ends as completed, and only a new start takes that away.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_complete_run_ends_as_completed_also_after_it_was_taken_for_interrupted() {
+    let lab = Lab::new("openai", Fault::None, 0).await;
+    let db = database(&lab);
+    db.execute_batch(
+        "CREATE TRIGGER no_end BEFORE UPDATE OF status ON simulations
+         WHEN NEW.status = 'completed' BEGIN SELECT RAISE(ABORT, 'disk trouble'); END",
+    )
+    .unwrap();
+    let other = Core::open(lab.dir.path(), options()).unwrap();
+    let id = lab.create(lab.config()).await;
+    lab.call("simulations/run", json!({"id": id})).await;
+    until_unsaved(&lab, &id).await;
+    let status = || {
+        let found = other.simulations(None).unwrap();
+        found.into_iter().find(|one| one.id == id).unwrap().status
+    };
+    // A heartbeat in between brings it back, so this may take a few tries.
+    while status() == SimulationStatus::Running {
+        let sql = "UPDATE simulations SET heartbeat_at = 1 WHERE status = 'running'";
+        db.execute(sql, []).unwrap();
+    }
+    assert_eq!(status(), SimulationStatus::Failed);
+    db.execute_batch("DROP TRIGGER no_end").unwrap();
+    for _ in 0..600 {
+        if status() == SimulationStatus::Completed {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let state = lab.call("simulations/progress", json!({"id": id})).await;
+    assert_eq!(state["status"], "completed", "{state}");
+    assert_eq!(state["error"], Value::Null);
+    assert_eq!(state["errorReason"], Value::Null);
     assert_eq!(state["headline"]["support"]["total"], 12);
 }
 

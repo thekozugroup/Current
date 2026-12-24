@@ -175,7 +175,8 @@ impl Run {
 
         let fatal = {
             let live = self.live();
-            if live.lost {
+            // One that is complete can still say so, unless it was deleted or started again.
+            if live.lost && ended.is_err() {
                 return;
             }
             self.gate.failure.get().or(live.fatal.as_ref()).cloned()

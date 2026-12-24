@@ -50,17 +50,28 @@ pub(crate) enum Admission {
 /// the only one that counts them.
 const KEEP_CALLS: &str = "json_set(?3, '$.calls', json_extract(usage, '$.calls'))";
 
+/// Whether a run may still write.
+const GOING_ON: &str = "SELECT EXISTS (SELECT 1 FROM simulations WHERE id = ?1 AND run_token = ?2 AND status = 'running')";
+/// The same for a run that is complete. Another process may have taken it for interrupted while
+/// its end could not be stored. A new start or a new setup takes the token away.
+const COMPLETE: &str = "SELECT EXISTS (SELECT 1 FROM simulations WHERE id = ?1 AND run_token = ?2
+    AND (status = 'running' OR (status = 'failed' AND error_reason = 'interrupted')))";
+
 impl Writer<'_> {
     fn write(
         &self,
         work: impl FnOnce(&Transaction<'_>) -> Result<(), ApiError>,
     ) -> Result<(), ApiError> {
+        self.write_if(GOING_ON, work)
+    }
+
+    fn write_if(
+        &self,
+        owned: &str,
+        work: impl FnOnce(&Transaction<'_>) -> Result<(), ApiError>,
+    ) -> Result<(), ApiError> {
         self.at_once(|t| {
-            let owned: bool = t.query_row(
-                "SELECT EXISTS (SELECT 1 FROM simulations WHERE id = ?1 AND run_token = ?2 AND status = 'running')",
-                [self.id, self.token],
-                |row| row.get(0),
-            )?;
+            let owned: bool = t.query_row(owned, [self.id, self.token], |row| row.get(0))?;
             if !owned {
                 return Err(ApiError::conflict("This run was stopped elsewhere."));
             }
@@ -142,8 +153,9 @@ impl Writer<'_> {
         self.write(|t| insert_step(t, self.id, record))
     }
 
+    /// Stores the key numbers of a run that is over.
     pub(crate) fn headline(&self, headline: &Headline) -> Result<(), ApiError> {
-        self.write(|t| {
+        self.write_if(COMPLETE, |t| {
             t.execute(
                 "UPDATE simulations SET headline = ?2 WHERE id = ?1",
                 params![self.id, json(headline)?],
@@ -209,7 +221,8 @@ impl Writer<'_> {
         })
     }
 
-    /// Ends the run. Leaves the number of requests alone.
+    /// Ends the run. Leaves the number of requests alone. A complete run ends as completed also
+    /// when another process took it for interrupted.
     pub(crate) fn finish(
         &self,
         status: SimulationStatus,
@@ -217,7 +230,11 @@ impl Writer<'_> {
         progress: &Progress,
         usage: &Usage,
     ) -> Result<(), ApiError> {
-        self.write(|t| {
+        let owned = match status {
+            SimulationStatus::Completed => COMPLETE,
+            _ => GOING_ON,
+        };
+        self.write_if(owned, |t| {
             t.execute(
                 &format!(
                     "UPDATE simulations SET status = ?2, error = ?5, remote_text = ?7, error_reason = ?8, progress = ?4, usage = {KEEP_CALLS},
