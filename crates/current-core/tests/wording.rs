@@ -327,10 +327,11 @@ fn literals(source: &str) -> Vec<&str> {
 #[test]
 fn quotation_marks_and_apostrophes_are_curly() {
     // Prompts, code, and lists of what models write.
-    const FILES: [&str; 6] = [
+    const FILES: [&str; 7] = [
         "prompts.rs",
         "migrations.rs",
         "contract.rs",
+        "cases.rs",
         "matching_lists.rs",
         "matching_tests.rs",
         "tests.rs",
