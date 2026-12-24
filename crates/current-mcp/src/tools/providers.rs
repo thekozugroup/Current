@@ -4,7 +4,8 @@
 use std::sync::Arc;
 
 use current_core::{
-    KeySource, ProviderProbe, ProviderStep, ProviderTestResult, SimulationConfig, providers::Gate,
+    ErrorReason, KeySource, ProviderProbe, ProviderStep, ProviderTestResult, SimulationConfig,
+    providers::Gate,
 };
 
 use super::{Context, Reply, blocking, reply};
@@ -189,8 +190,10 @@ pub(super) async fn test_provider(
                     "{}Tell the user. Only the user can change an endpoint, in the Current app under Settings or with `{}`.",
                     if no_model {
                         "If the user knows the name of a model, test again with it as `model`. "
-                    } else {
+                    } else if tested.error_reason == Some(ErrorReason::KeyRejected) {
                         ""
+                    } else {
+                        "If the error asks for another model, test again with that as `model`. Otherwise: "
                     },
                     program::command("providers")
                 )

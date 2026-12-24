@@ -526,3 +526,23 @@ async fn the_list_of_endpoints_names_a_variable_that_is_not_set() {
     assert_eq!(after.matches("is not set").count(), 1, "{after}");
     client.close();
 }
+
+/// The model is an argument of the test, the key and the address are not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_test_says_when_to_try_another_model() {
+    for (status, other) in [(401, false), (404, true), (422, true)] {
+        let endpoint = Endpoint::start(Behaviour {
+            error: Some(status),
+            ..Behaviour::default()
+        })
+        .await;
+        let (_dir, mut client) = setup(&endpoint);
+        let said = text(&client.call("test_provider", json!({"model": "m"})));
+        let step = "If the error asks for another model, test again with that as `model`.";
+        assert_eq!(said.contains(step), other, "{status}: {said}");
+        assert!(
+            said.contains("Only the user can change"),
+            "{status}: {said}"
+        );
+    }
+}
