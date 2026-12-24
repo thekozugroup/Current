@@ -6,6 +6,12 @@ import { quick } from "./styles";
 /** Whether the menu around a trigger is open. Its trigger has no tooltip then, which would lie over the entries. */
 export const MenuOpen = context<() => boolean>(() => false);
 
+/**
+ * Which edge of a control its tooltip keeps to, for the parts beside an edge of the window. macOS lets a wide one that is
+ * centred reach out of the window.
+ */
+export const TooltipEdge = context<"start" | "center" | "end">("center");
+
 /** What the pointer or the keyboard focus resting on a control tells: its name and shortcut. For `tooltip` props. */
 export function Tooltip(props: {
   label: string;
@@ -28,6 +34,7 @@ export function Tooltip(props: {
       onOpenChange={({ open }) => pointed.set(open)}
       disabled={covered()}
       placement={props.placement ?? "bottom"}
+      align={TooltipEdge()}
       offset={6}
       margin={8}
       class={`flex-row items-center gap-2 rounded-(--radius-control) bg-tooltip px-2 py-1 transition-opacity ${quick}`}

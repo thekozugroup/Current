@@ -1,6 +1,7 @@
 /** The size of text on macOS, which does not tell the app the one chosen in its settings. */
 import { expect, test, type App } from "nsh/test";
-import { headless, onPlatform, openFake } from "./open-fake";
+import { headlessTest } from "./kind";
+import { openFake } from "./open-fake";
 import { shootStill } from "./shoot";
 
 const general = async (platform: "linux" | "macos", storage: Record<string, string> = {}): Promise<App> => {
@@ -17,10 +18,8 @@ test("a system that tells its text size has no setting for it, and one that was 
   expect(row(app)).toBe(28);
 });
 
-test("on macOS the app has a text size, at once and at the next launch", async () => {
-  if (onPlatform()) return;
+headlessTest("on macOS the app has a text size, at once and at the next launch", async () => {
   const app = await general("macos");
-  if (!headless(app)) return;
   expect(row(app)).toBe(28);
   await app.press("role:button[Larger]");
   await app.waitUntil(() => row(app) === 37);

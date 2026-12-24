@@ -1,8 +1,9 @@
 /** What the shell does for people on the keyboard and those who hear the screen: where the focus goes, what scrolls, what is said. */
 import { describe, expect, test, type App } from "nsh/test";
-import { headless, onPlatform, popupsGone } from "../open-fake";
-import { shootStill } from "../shoot";
-import { BETWEEN_KEYS, openResults, openRun, storedLayout, TOOLTIP_WAIT } from "./open-results";
+import { headless, headlessTest } from "../kind";
+import { popupsGone } from "../open-fake";
+import { pressAndSee, shootStill } from "../shoot";
+import { openResults, openRun, storedLayout, TOOLTIP_WAIT } from "./open-results";
 
 const RUN = "Close the street all week";
 const low = { width: 1180, height: 560 };
@@ -51,8 +52,7 @@ async function removeTone(app: App): Promise<void> {
 /** Goes by Tab to the button that closes the notice at the foot. Its name shows as the focus reaches it. */
 async function goToDismiss(app: App): Promise<void> {
   for (let steps = 0; app.texts().at(-1) !== "Dismiss" && steps < 40; steps += 1) {
-    await app.keyboard.press("tab");
-    await app.wait(BETWEEN_KEYS);
+    await pressAndSee(app, "tab");
   }
   expect(app.texts().at(-1)).toBe("Dismiss");
 }
@@ -77,40 +77,33 @@ describe("a change of the widgets outside edit mode", () => {
     await app.waitFor("id:widget-tone", { state: "gone" });
   }, 120_000);
 
-  test("leaves the focus on its widget when Undo in the notice takes it back", async () => {
-    if (onPlatform()) return;
+  headlessTest("leaves the focus on its widget when Undo in the notice takes it back", async () => {
     const app = await openDashboard(tall);
     await removeTone(app);
     await goToDismiss(app);
-    await app.keyboard.press("shift+tab");
-    await app.wait(BETWEEN_KEYS);
+    await pressAndSee(app, "shift+tab");
     await app.keyboard.press("enter");
     await app.waitFor("id:widget-tone");
-    await app.wait(BETWEEN_KEYS);
     await returnOpens(app, "Tone");
   }, 120_000);
 
-  test("leaves the focus on a widget when the notice is closed", async () => {
-    if (onPlatform()) return;
+  headlessTest("leaves the focus on a widget when the notice is closed", async () => {
     const app = await openDashboard(tall);
     await removeTone(app);
     await goToDismiss(app);
     await app.keyboard.press("enter");
     await app.waitFor("text:Removed: Tone", { state: "gone" });
-    await app.wait(BETWEEN_KEYS);
     await returnOpens(app, "Report");
   }, 120_000);
 });
 
-test("a notice that is not about a widget leaves the focus on the page's menu", async () => {
-  if (onPlatform()) return;
+headlessTest("a notice that is not about a widget leaves the focus on the page's menu", async () => {
   const app = await openDashboard(tall);
   await app.keyboard.press("mod+e");
   await app.waitFor("text:/^Saved as /");
   await goToDismiss(app);
   await app.keyboard.press("enter");
   await app.waitFor("text:/^Saved as /", { state: "gone" });
-  await app.wait(BETWEEN_KEYS);
   await app.keyboard.press("enter");
   await app.waitFor("role:menuitem[Edit Widgets]");
 }, 120_000);
@@ -142,8 +135,7 @@ test("the row that Return takes is filled with the accent, its words are white, 
   await app.waitFor("role:menuitem[Edit Widgets]");
   for (const label of ["Edit Widgets", "Show Setup", "Delete…"]) {
     for (let steps = 0; app.viewStyle(`role:menuitem[${label}]`)?.backgroundColor !== ACCENT && steps < 12; steps += 1) {
-      await app.keyboard.press("down");
-      await app.wait(BETWEEN_KEYS);
+      await pressAndSee(app, "down");
     }
     expect(app.viewStyle(`role:menuitem[${label}]`)?.backgroundColor).toBe(ACCENT);
     expect(app.spanStyle(`role:menuitem[${label}] >> text:${label}`)?.color).toBe("#ffffffff");
@@ -156,7 +148,7 @@ for (const colorScheme of ["light", "dark"] as const) {
   test(`the page's menu beside cut names has a picture in ${colorScheme}`, async () => {
     const app = await openResults({ runs: [{ name: RUN }, { name: "Close the street at weekends" }] }, { colorScheme });
     // Headless, every text has the width of its box, so nothing is cut.
-    if (!headless(app)) await app.waitFor("role:tree >> text:/^C[^…]*[^ …]… at weekends$/");
+    if (!headless) await app.waitFor("role:tree >> text:/^C[^…]*[^ …]… at weekends$/");
     await openRun(app, RUN);
     await app.press("id:page-menu");
     await app.keyboard.press("down");

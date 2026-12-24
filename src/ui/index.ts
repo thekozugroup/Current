@@ -2,11 +2,12 @@ export { followAccent } from "./accent";
 export { Button, IconButton, type ButtonLook } from "./button";
 export { Checkbox } from "./checkbox";
 export { CornerButton } from "./corner-button";
-export { createCuts, Cut, isCut, safeWidth, textWidth } from "./cut";
+export { createCuts, Cut, FontWidth, isCut, safeWidth, textWidth } from "./cut";
 export { Dialog, DialogTitle, Panel } from "./dialog";
 export { Disclosure } from "./disclosure";
 export { EmptyState } from "./empty-state";
 export { Field, FieldLabel, FieldMessage, type Focusable } from "./field";
+export { focusInPlace, rowInPlace } from "./focus-in-place";
 export { Icon } from "./icon";
 export { Input } from "./input";
 export { Keycap } from "./keycap";
@@ -30,6 +31,7 @@ export {
   whole,
 } from "./numbers";
 export { Column, PageScroll } from "./page-scroll";
+export { createScrollKeys } from "./scroll-keys";
 export { Part } from "./part";
 export { RemoteText } from "./remote-text";
 export { createResting } from "./resting";
@@ -41,5 +43,5 @@ export { markSize, notSavedYet, RoundTicks, StatusDot, statusNames } from "./sta
 export { captionText, focusRing, quick, readingWidth, slideTransition, steady, Surface, turning } from "./styles";
 export { SuggestField } from "./suggest-field";
 export { SegmentedControl, Tabs } from "./tabs";
-export { grown } from "./text-size";
-export { Tooltip } from "./tooltip";
+export { controlHeight, grown } from "./text-size";
+export { Tooltip, TooltipEdge } from "./tooltip";

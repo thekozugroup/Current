@@ -4,7 +4,7 @@ import { Icon } from "./icon";
 import { Keycap } from "./keycap";
 import { createCuts, Cut } from "./cut";
 import { captionText, focusRingInside, washTransition } from "./styles";
-import { grown } from "./text-size";
+import { controlHeight, grown } from "./text-size";
 
 /** A pressable row, without what fills it while it is selected. */
 const surface = `group rounded-(--radius-row) hover:bg-accent active:bg-accent-active ${focusRingInside}`;
@@ -49,14 +49,14 @@ export function Row(props: {
       onFocusIn={cuts.onFocusIn}
       onFocusOut={cuts.onFocusOut}
       class={`flex-row items-center gap-2 self-stretch px-2 ${props.option ? optionSurface : rowSurface}`}
-      style={{ height: grown(props.below ? 44 : 28) }}
+      style={{ height: props.below ? grown(44) : controlHeight() }}
     >
       <cuts.Provider value={cuts.report}>
         <If when={props.icon}>
           {(icon) => <Icon icon={icon()} class={`text-muted-foreground ${picked("group-selected:text-foreground")}`} />}
         </If>
         <View class="min-w-0 flex-1 gap-0.5">
-          <Cut class={`text-sm text-foreground ${picked("")}`}>{props.label}</Cut>
+          <Cut class={`text-sm text-foreground ${picked("group-selected:font-medium")}`}>{props.label}</Cut>
           <If when={!!props.below}>
             <Cut class={`${captionText} text-subtle-foreground ${picked("group-selected:text-muted-foreground")}`}>{props.below ?? ""}</Cut>
           </If>
@@ -68,7 +68,7 @@ export function Row(props: {
         </If>
         <If when={props.shortcut}>
           {(keys) => (
-            <View class="opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100">
+            <View class="hidden group-hover:flex group-focus-visible:flex">
               <Keycap keys={keys()} />
             </View>
           )}

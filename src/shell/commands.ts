@@ -10,8 +10,6 @@ import { canExport, canRun, canStop, duplicateAndOpen, exportNames, exportSimula
 import { shortcuts } from "../state/shortcuts";
 import { askForNewSpace, askToDeleteSimulation, askToRun, askToStop } from "./dialogs";
 
-export { openSettings, shortcuts };
-
 const searching = signal(false);
 export const searchOpen = (): boolean => searching();
 /** What the search field holds. */
@@ -109,7 +107,7 @@ const item = (command: Command, label = command.label): MenuItem => ({
 const onMac = (...items: MenuItem[]): MenuItem[] => (platform.os === "macos" ? items : []);
 
 /** The application menu as it is now. Reactive: which items can be chosen follows the page. */
-export const applicationMenu = (): MenuItem[] => [
+const applicationMenu = (): MenuItem[] => [
   {
     label: "Current",
     submenu: [
@@ -189,11 +187,20 @@ export const applicationMenu = (): MenuItem[] => [
 /**
  * Binds the shortcuts and sets the application menu. macOS shows the menu in its menu bar. Windows and
  * Linux show none while the app draws its title bar, so the bindings carry the shortcuts there and every
- * command has a control in the window.
+ * command has a control in the window. The menu is only sent when it changed: the lists it depends on are read again
+ * every few seconds during a run.
  */
 export function installCommands(): void {
   for (const command of Object.values<Command>(commands)) {
     if (command.shortcut) keymap.bind(command.shortcut, () => command.run()?.(), { when: command.when });
   }
-  effect(() => Menu.setApplicationMenu(applicationMenu()));
+  let sent = "";
+  effect(() => {
+    const menu = applicationMenu();
+    // An entry finds out what to do as it is chosen, so what can be seen of it is all that can become out of date.
+    const seen = JSON.stringify(menu);
+    if (seen === sent) return;
+    sent = seen;
+    Menu.setApplicationMenu(menu);
+  });
 }

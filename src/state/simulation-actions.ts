@@ -3,6 +3,7 @@ import { normalizeError, request } from "../api/client";
 import { saveTextFile, showInFileManager } from "../api/native";
 import { isGoing } from "../api/status";
 import type { ExportFormat, RunState, SimulationStatus, SimulationSummary } from "../api/types";
+import { askFor } from "./arrival";
 import { showFootMessage } from "./foot-message";
 import { change, duplicateSimulation, reportError } from "./library";
 import { openSimulation } from "./router";
@@ -23,10 +24,12 @@ export const RUNNING_AGAIN_DELETES = "Running again deletes the last results. To
 /** Asks a run to stop. What it collected is kept. */
 export const stopSimulation = (id: string): Promise<RunState | null> => change(request("simulations/cancel", { id }));
 
-/** Copies a simulation's setup into a new draft and shows it. */
+/** Copies a simulation's setup into a new draft and shows it. It is there to be changed, so it takes the focus. */
 export async function duplicateAndOpen(id: string): Promise<void> {
   const copy = await duplicateSimulation(id);
-  if (copy) openSimulation(copy.id);
+  if (!copy) return;
+  askFor("page", copy.id);
+  openSimulation(copy.id);
 }
 
 /** What the menus call the two files. */

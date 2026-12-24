@@ -8,9 +8,9 @@ import { renameSimulation, renameSpace, spaces } from "../state/library";
 import { unseenNote } from "../state/finished-runs";
 import { openSpaces } from "../state/preferences";
 import { currentSimulation, openNewSimulation, openSimulation, openSpace, route } from "../state/router";
-import { ContextMenu, Cut, grown, Icon, IconButton, markSize, Menu, rowSurface, RoundTicks, StatusDot, Tooltip, turning } from "../ui";
+import { ContextMenu, controlHeight, Cut, grown, Icon, IconButton, markSize, Menu, RoundTicks, rowSurface, StatusDot, Tooltip, turning } from "../ui";
 import { simulationMenu, spaceMenu } from "./entry-menus";
-import { type NameParts, shortForms } from "./names";
+import { formsFor, type NameParts } from "./names";
 import { renamingId, startRenaming, stopRenaming } from "./renaming";
 import { createTreeRows } from "./tree-rows";
 
@@ -51,32 +51,42 @@ function RenameField(props: { name: string; maxLength: number; onFinish: (name: 
 
 const rows = createTreeRows();
 
+/** The size of `text-sm`. */
+const NAME_SIZE = 13;
 const nameText = "text-sm text-foreground group-selected:font-medium";
 
 /**
  * A name of which the start is cut and the end stays, "Close the str… at weekends". The system cuts a text only at its
- * end, and what is then left free of the box would stand as a gap before the end. So every form the name can take is
- * laid out once, unseen, a line for each, and the longest that fits is shown.
+ * end, and what is then left free of the box would stand as a gap before the end. So the few forms of the name that may
+ * just fit are laid out unseen, a line for each, and the longest that does fit is shown.
  */
 function PartedName(props: { name: string; parts: NameParts }) {
   const room = signal(0);
-  const widths = signal<readonly number[]>([]);
-  const forms = computed(() => shortForms(props.name, props.parts));
+  const forms = computed(() => (room() === 0 ? null : formsFor(props.name, props.parts, room(), grown(NAME_SIZE))));
+  /** The forms in question as one text, and how wide each of its lines is drawn. */
+  const tried = () => forms()?.unsure.join("\n") ?? "";
+  const drawn = signal<{ text: string; widths: readonly number[] }>({ text: "", widths: [] });
   const shown = () => {
-    if (widths().length !== forms().length) return props.name;
-    return forms()[widths().findIndex((width) => width + 0.5 <= room())] ?? forms().at(-1)!;
+    const now = forms();
+    if (now === null) return props.name;
+    if (now.unsure.length === 0) return now.sure;
+    const { text, widths } = drawn();
+    if (text !== tried() || widths.length !== now.unsure.length) return props.name;
+    return now.unsure[widths.findIndex((width) => width + 0.5 <= room())] ?? now.sure;
   };
   return (
     <View class="mr-1.5 min-w-0 flex-1" onLayout={({ bounds }) => room.set(bounds.size.width)}>
       <Cut whole={props.name} shortened={shown() !== props.name} class={nameText}>{shown()}</Cut>
-      <View class="absolute size-0 overflow-hidden opacity-0" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-        <Text
-          class={`absolute w-[2000px] ${nameText}`}
-          onTextLayout={({ lines }) => widths.set(lines.map(({ bounds }) => bounds.size.width))}
-        >
-          {forms().join("\n")}
-        </Text>
-      </View>
+      <If when={tried() !== ""}>
+        <View class="absolute size-0 overflow-hidden opacity-0" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+          <Text
+            class={`absolute w-[2000px] ${nameText}`}
+            onTextLayout={({ lines }) => drawn.set({ text: tried(), widths: lines.map(({ bounds }) => bounds.size.width) })}
+          >
+            {tried()}
+          </Text>
+        </View>
+      </If>
     </View>
   );
 }
@@ -119,7 +129,7 @@ function SpaceRow(props: { space: Space }) {
     <ContextMenu
       entries={spaceMenu(props.space, "row")}
       trigger={
-        <View class="flex-row items-center pl-2 pr-0.5" style={{ height: grown(28) }}>
+        <View class="flex-row items-center pl-2 pr-0.5" style={{ height: controlHeight() }}>
           <BaseButton
             accessibilityLabel={`${openSpaces.get().includes(props.space.id) ? "Collapse" : "Expand"} ${props.space.name}`}
             onPress={() => toggleSpace(props.space.id)}
@@ -160,7 +170,7 @@ function SimulationRow(props: { simulation: SimulationSummary }) {
     <ContextMenu
       entries={simulationMenu(props.simulation, "row")}
       trigger={
-        <View class="flex-row items-center pl-8 pr-0.5" style={{ height: grown(28) }}>
+        <View class="flex-row items-center pr-0.5" style={{ height: controlHeight(), paddingLeft: 16 + grown(16) }}>
           <View class="mr-[7px]">
             <If when={!ticking()} else={<View class={markSize} />}>
               <StatusDot status={props.simulation.status} endUnsaved={props.simulation.endUnsaved} detail={props.simulation.error} remoteText={props.simulation.remoteText} />
@@ -264,7 +274,7 @@ export function SpacesTree() {
         class="flex-1 self-stretch"
         listClass="px-2 pb-2"
         itemClass={`mb-0.5 ${rowSurface}`}
-        itemStyle={{ height: grown(28) }}
+        itemStyle={{ height: controlHeight() }}
         renderItem={(entry) => {
           const space = () => rows.space(entry.id);
           const simulation = () => rows.simulation(entry.id);

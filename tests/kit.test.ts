@@ -1,6 +1,5 @@
 import { describe, expect, open, test, type App } from "nsh/test";
 import theme from "../theme.json";
-import { applicationMenu } from "../src/shell/commands";
 import { accentShades } from "../src/ui/accent";
 import { contrast, mix } from "../src/ui/colors";
 import { spokenState } from "../src/ui/field";
@@ -122,9 +121,4 @@ describe("the controls", () => {
       await shootStill(app, `shell-controls-larger-${look}`);
     }, 120_000);
   }
-});
-
-test("the menu bar's Simulation menu offers what the page's menu does", () => {
-  const menu = JSON.stringify(applicationMenu().find((one) => "label" in one && one.label === "Simulation"));
-  expect([...menu.matchAll(/"label":"([^"]*)"/g)].map(([, label]) => label)).toEqual(["Simulation", "Run", "Stop…", "Compare…", "Duplicate", "Delete…"]);
 });

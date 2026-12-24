@@ -1,6 +1,6 @@
 /** How the sidebar cuts the names of simulations that start alike. */
-import { expect, test } from "nsh/test";
-import { partsOfName, shortForms } from "../src/shell/names";
+import { describe, expect, test } from "nsh/test";
+import { formsFor, partsOfName } from "../src/shell/names";
 
 test("names that start alike keep the words that tell them apart", () => {
   expect(partsOfName("Close the street all week", ["Close the street at weekends"])).toEqual({ start: "Close the street", end: "all week" });
@@ -19,6 +19,28 @@ test("any other name is cut at its end", () => {
   expect(partsOfName("Close the street all week", ["Close the street all week"])).toBe(null);
 });
 
-test("a name is made shorter a letter at a time, without a space before the dots", () => {
-  expect(shortForms("To the park", { start: "To the", end: "park" })).toEqual(["To the park", "To th… park", "To t… park", "To… park", "T… park"]);
+describe("the forms a name can take in a row", () => {
+  const start = "Close the street all day";
+  const formsIn = (room: number, start: string) => formsFor(`${start} at weekends`, { start, end: "at weekends" }, room, 13);
+
+  test("lose letters of the start only, without a space before the dots", () => {
+    const { unsure, sure } = formsIn(150, start);
+    expect(unsure.length > 1).toBe(true);
+    for (const form of [...unsure, sure]) {
+      const [kept, end] = form.split("… ");
+      expect([start.startsWith(kept!), kept!.trimEnd() === kept, end]).toEqual([true, true, "at weekends"]);
+    }
+    const lengths = [...unsure, sure].map((form) => form.length);
+    expect(lengths).toEqual([...lengths].sort((a, b) => b - a));
+  });
+
+  test("are the whole name alone where there is room for it, and its first letter at least where there is none", () => {
+    expect(formsIn(1_000, start)).toEqual({ unsure: [], sure: `${start} at weekends` });
+    expect(formsIn(10, start)).toEqual({ unsure: [], sure: "C… at weekends" });
+  });
+
+  test("are few however long the name is", () => {
+    const most = Math.max(...[80, 150, 250, 400].map((room) => formsIn(room, "Close the street all day ".repeat(5).trim()).unsure.length));
+    expect(most <= 30).toBe(true);
+  });
 });

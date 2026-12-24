@@ -3,8 +3,8 @@ import { ContextMenu as BaseContextMenu, Menu as BaseMenu, MenuItem, MenuSeparat
 import { Check, ChevronRight } from "nsh-icon-lucide";
 import { Icon } from "./icon";
 import { Keycap } from "./keycap";
-import { popupHidden, popupInk, popupRow, popupSurface } from "./styles";
-import { grown } from "./text-size";
+import { menuInk, menuRow, popupHidden, popupSurface } from "./styles";
+import { controlHeight, grown } from "./text-size";
 import { MenuOpen } from "./tooltip";
 
 /** An action of a menu, or a line between groups of them. */
@@ -53,10 +53,10 @@ function Entries(props: { entries: MenuEntry[]; closing: boolean }) {
                 disabled={item.disabled}
                 onOpenChange={({ open }) => closing.set(!open)}
                 trigger={
-                  <MenuItem disabled={item.disabled} class={popupRow} style={{ height: grown(28) }}>
+                  <MenuItem disabled={item.disabled} class={menuRow} style={{ height: controlHeight() }}>
                     {column()}
-                    <Text class={`flex-1 text-sm text-popover-foreground ${popupInk}`}>{item.label}</Text>
-                    <Icon icon={ChevronRight} size={14} class={`text-muted-foreground ${popupInk}`} />
+                    <Text class={`flex-1 text-sm text-popover-foreground ${menuInk}`}>{item.label}</Text>
+                    <Icon icon={ChevronRight} size={14} class={`text-muted-foreground ${menuInk}`} />
                   </MenuItem>
                 }
               >
@@ -74,21 +74,21 @@ function Entries(props: { entries: MenuEntry[]; closing: boolean }) {
               indicator={
                 item.checked === undefined ? undefined : (
                   <View class={`${markColumn} opacity-0 group-checked:opacity-100`} style={markColumnSize()}>
-                    <Icon icon={Check} size={14} class={`text-popover-foreground ${popupInk}`} />
+                    <Icon icon={Check} size={14} class={`text-popover-foreground ${menuInk}`} />
                   </View>
                 )
               }
-              class={popupRow}
-              style={{ height: grown(28) }}
+              class={menuRow}
+              style={{ height: controlHeight() }}
             >
               <If when={item.checked === undefined}>{column()}</If>
               <Text
-                class={`flex-1 text-sm ${item.destructive ? "text-destructive" : "text-popover-foreground"} ${popupInk}`}
+                class={`flex-1 text-sm ${item.destructive ? "text-destructive" : "text-popover-foreground"} ${menuInk}`}
                 style={{ numberOfLines: 1 }}
               >
                 {item.label}
               </Text>
-              <If when={item.shortcut}>{(keys) => <Keycap keys={keys()} class={`text-subtle-foreground ${popupInk}`} />}</If>
+              <If when={item.shortcut}>{(keys) => <Keycap keys={keys()} class={`text-subtle-foreground ${menuInk}`} />}</If>
             </MenuItem>
           );
         }}

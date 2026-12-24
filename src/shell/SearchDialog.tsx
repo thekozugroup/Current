@@ -1,10 +1,10 @@
 import { computed, keymap, Scroll, signal, Text, View, type ScrollRef, type ViewRef } from "nsh";
 import { Dialog, Input } from "nsh/base";
 import { Search } from "nsh-icon-lucide";
-import type { SimulationSummary } from "../api/types";
+import { askFor } from "../state/arrival";
 import { simulations, spaces } from "../state/library";
 import { openSimulation, openSpace } from "../state/router";
-import { counted, grown, Icon, Row } from "../ui";
+import { counted, grown, Icon, Row, Spoken } from "../ui";
 import { closeSearch, searchOpen, searchText, setSearchText } from "./commands";
 
 interface Result {
@@ -18,34 +18,33 @@ interface Result {
 
 const MOST_RESULTS = 50;
 
-const results = computed<Result[]>(() => {
-  const words = searchText().trim().toLowerCase().split(/\s+/).filter(Boolean);
+/** What the words find, the best first. */
+function find(text: string): Result[] {
+  const words = text.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const matches = (name: string) => words.every((word) => name.toLowerCase().includes(word));
-  const spaceName = (id: string) => spaces().find((s) => s.id === id)?.name ?? "";
-  const simulationResult = (s: SimulationSummary, question?: string): Result => ({
-    id: s.id,
-    name: s.name,
-    detail: spaceName(s.spaceId),
-    question,
-    open: () => openSimulation(s.id),
-  });
-  const byName = simulations().filter((s) => matches(s.name));
-  const byQuestion = simulations().filter((s) => !byName.includes(s) && matches(`${s.name} ${s.question}`));
+  const names = new Map(spaces().map(({ id, name }) => [id, name]));
+  const byName: Result[] = [];
+  const byQuestion: Result[] = [];
   // A space's name finds its simulations too, after those named so themselves.
-  const bySpace = simulations().filter((s) => !byName.includes(s) && !byQuestion.includes(s) && matches(`${s.name} ${spaceName(s.spaceId)}`));
-  return [
-    ...byName.map((s) => simulationResult(s)),
-    ...spaces()
-      .filter((s) => matches(s.name))
-      .map((s) => ({ id: s.id, name: s.name, detail: "Space", open: () => openSpace(s.id) })),
-    ...byQuestion.map((s) => simulationResult(s, s.question)),
-    ...bySpace.map((s) => simulationResult(s)),
-  ].slice(0, MOST_RESULTS);
-});
+  const bySpace: Result[] = [];
+  for (const { id, name, question, spaceId } of simulations()) {
+    const detail = names.get(spaceId) ?? "";
+    const found: Result = { id, name, detail, open: () => openSimulation(id) };
+    if (matches(name)) byName.push(found);
+    else if (matches(`${name} ${question}`)) byQuestion.push({ ...found, question });
+    else if (matches(`${name} ${detail}`)) bySpace.push(found);
+  }
+  const ofSpaces = spaces()
+    .filter(({ name }) => matches(name))
+    .map(({ id, name }): Result => ({ id, name, detail: "Space", open: () => openSpace(id) }));
+  return [...byName, ...ofSpaces, ...byQuestion, ...bySpace].slice(0, MOST_RESULTS);
+}
 
 function choose(result: Result | undefined): void {
   if (!result) return;
   closeSearch();
+  // The control that the search was opened from may be on the page that goes.
+  askFor("page", result.id);
   result.open();
 }
 
@@ -55,7 +54,9 @@ const spoken = ({ name, detail, question }: Result): string => [name, detail, qu
 const nothingFound = (): string =>
   searchText().trim() ? `Nothing matches “${searchText().trim()}”` : "Nothing to search yet";
 
+/** Made each time the search opens, so that nothing is looked for while it is closed. */
 function SearchPanel() {
+  const results = computed(() => find(searchText()));
   const active = signal(0);
   let scroll: ScrollRef | undefined;
   const list = signal<ViewRef | null>(null);
@@ -95,9 +96,7 @@ function SearchPanel() {
           class="self-stretch flex-1 text-sm text-foreground placeholder:text-subtle-foreground"
         />
       </View>
-      <Text role="status" accessibilityLiveRegion="polite" class="absolute size-px overflow-hidden opacity-0">
-        {results().length > 0 ? counted(results().length, "result", "results") : nothingFound()}
-      </Text>
+      <Spoken text={results().length > 0 ? counted(results().length, "result", "results") : nothingFound()} />
       <If
         when={results().length > 0}
         else={

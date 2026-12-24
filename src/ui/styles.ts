@@ -32,11 +32,19 @@ export const popupSurface =
  */
 export const popupHidden = "opacity-0";
 /**
- * A row inside a popup, `grown(28)` high. Its corners sit concentric with the popup's. The pointer and the arrows move
+ * A row inside a popup, `controlHeight()` high. Its corners sit concentric with the popup's. The pointer and the arrows move
  * the same focus, and the row that has it is filled with the accent, as in the menus of macOS.
  */
 export const popupRow =
   "group flex-row items-center gap-2 rounded-(--radius-control) px-2 focus:bg-primary active:bg-primary-active disabled:opacity-40";
+/**
+ * The same for a row of a menu. Return takes no row of one that was just opened with the pointer, so none is filled until
+ * the pointer or a key is on it, also where the system gives the first one the focus. The row of an open submenu stays marked.
+ */
+export const menuRow =
+  "group flex-row items-center gap-2 rounded-(--radius-control) px-2 aria-expanded:bg-accent-active focus:hover:bg-primary focus-visible:bg-primary active:bg-primary-active disabled:opacity-40";
+/** The words and icons of a row of a menu while it is filled. */
+export const menuInk = "group-focus:group-hover:text-primary-foreground group-focus-visible:text-primary-foreground";
 /** The words and icons of a row inside a popup while it is the one Return takes. */
 export const popupInk = "group-focus:text-primary-foreground";
 /** The frame of a text field or a select, without its fill, which depends on the surface under it. */

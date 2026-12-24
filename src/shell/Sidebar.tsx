@@ -1,9 +1,10 @@
 import { platform, Text, View } from "nsh";
 import { Plus, Search, Settings } from "nsh-icon-lucide";
 import { noSpaces } from "../state/library";
-import { openNewSimulation, route } from "../state/router";
-import { grown, IconButton, Row, SectionHeader } from "../ui";
-import { openSearch, openSettings, shortcuts } from "./commands";
+import { openNewSimulation, openSettings, route } from "../state/router";
+import { shortcuts } from "../state/shortcuts";
+import { controlHeight, IconButton, Row, SectionHeader, TooltipEdge } from "../ui";
+import { openSearch } from "./commands";
 import { askForNewSpace } from "./dialogs";
 import { SpacesTree } from "./SpacesTree";
 import { TitleBarRow, WindowActions } from "./TitleBarRow";
@@ -18,40 +19,42 @@ export function Sidebar() {
     return now.page === "new-simulation" && !now.simulationId;
   };
   return (
-    <View role="navigation" accessibilityLabel="Sidebar" class={`flex-1 ${surface}`}>
-      <TitleBarRow>
-        <WindowActions inSidebar />
-      </TitleBarRow>
-      <View class="gap-0.5 px-2 pb-4">
-        <Row
-          icon={Plus}
-          label="New simulation"
-          testID="sidebar-new-simulation"
-          shortcut={shortcuts.newSimulation}
-          selected={isNew()}
-          onPress={() => openNewSimulation()}
-        />
-        <Row icon={Search} label="Search" shortcut={shortcuts.search} onPress={openSearch} />
+    <TooltipEdge.Provider value="start">
+      <View role="navigation" accessibilityLabel="Sidebar" class={`flex-1 ${surface}`}>
+        <TitleBarRow>
+          <WindowActions inSidebar />
+        </TitleBarRow>
+        <View class="gap-0.5 px-2 pb-4">
+          <Row
+            icon={Plus}
+            label="New simulation"
+            testID="sidebar-new-simulation"
+            shortcut={shortcuts.newSimulation}
+            selected={isNew()}
+            onPress={() => openNewSimulation()}
+          />
+          <Row icon={Search} label="Search" shortcut={shortcuts.search} onPress={openSearch} />
+        </View>
+        <View class="pb-1 pl-4 pr-2.5">
+          <SectionHeader title="Spaces">
+            <IconButton size="row" icon={Plus} label="New space" shortcut={shortcuts.newSpace} onPress={askForNewSpace} />
+          </SectionHeader>
+        </View>
+        <View class="flex-1">
+          <If when={noSpaces()} else={<SpacesTree />}>
+            <Text class="px-4 pt-1 text-sm text-subtle-foreground">No spaces yet</Text>
+          </If>
+        </View>
+        <View class="justify-center border-t border-sidebar-border px-2" style={{ height: controlHeight() + 16 }}>
+          <Row
+            icon={Settings}
+            label="Settings"
+            shortcut={shortcuts.settings}
+            selected={route().page === "settings"}
+            onPress={() => openSettings()}
+          />
+        </View>
       </View>
-      <View class="pb-1 pl-4 pr-2.5">
-        <SectionHeader title="Spaces">
-          <IconButton size="row" icon={Plus} label="New space" shortcut={shortcuts.newSpace} onPress={askForNewSpace} />
-        </SectionHeader>
-      </View>
-      <View class="flex-1">
-        <If when={noSpaces()} else={<SpacesTree />}>
-          <Text class="px-4 pt-1 text-sm text-subtle-foreground">No spaces yet</Text>
-        </If>
-      </View>
-      <View class="justify-center border-t border-sidebar-border px-2" style={{ height: grown(28) + 16 }}>
-        <Row
-          icon={Settings}
-          label="Settings"
-          shortcut={shortcuts.settings}
-          selected={route().page === "settings"}
-          onPress={() => openSettings()}
-        />
-      </View>
-    </View>
+    </TooltipEdge.Provider>
   );
 }

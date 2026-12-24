@@ -4,7 +4,7 @@ import { Check, ChevronsUpDown } from "nsh-icon-lucide";
 import { Field, type Focusable, spokenDescription, spokenState } from "./field";
 import { Icon } from "./icon";
 import { fieldFill, fieldFrame, focusRing, popupHidden, popupInk, popupRow, popupSurface } from "./styles";
-import { grown } from "./text-size";
+import { controlHeight } from "./text-size";
 
 export interface Option<K extends string = string> {
   value: K;
@@ -56,7 +56,7 @@ export function Select<K extends string>(props: {
         popupClass={popupSurface}
         popupStartingClass={popupHidden}
         itemClass={popupRow}
-        itemStyle={{ height: grown(28) }}
+        itemStyle={{ height: controlHeight() }}
         renderItem={(item) => (
           <View class="flex-1 flex-row items-center gap-2">
             <Text class={`flex-1 text-sm text-popover-foreground ${popupInk}`} style={{ numberOfLines: 1 }}>
@@ -71,7 +71,7 @@ export function Select<K extends string>(props: {
           <View
             ref={(trigger: ViewRef) => props.ref?.(trigger)}
             class={`flex-row items-center gap-2 pl-2.5 pr-1.5 hover:bg-secondary active:bg-secondary-hover ${fieldFrame} ${fill} ${focusRing} ${props.error ? "border-destructive" : ""}`}
-            style={{ height: grown(28) }}
+            style={{ height: controlHeight() }}
           >
             <Text
               class={`flex-1 text-sm ${chosen() ? "text-foreground" : "text-subtle-foreground"}`}

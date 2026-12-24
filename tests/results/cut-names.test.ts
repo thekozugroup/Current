@@ -1,8 +1,9 @@
 /** A long name can be read without the pointer: by key where it is cut, in the people and the posts, and whole in the table of a space. */
 import { expect, open, test, type App } from "nsh/test";
+import { pressAndSee } from "../shoot";
 import { SPACE } from "./fake-results";
 import { LONG_NAME, LONG_OCCUPATION, LONG_RUN } from "./long-names";
-import { BETWEEN_KEYS, openRun } from "./open-results";
+import { openRun } from "./open-results";
 
 const row = `role:button[Open ${LONG_RUN}]`;
 
@@ -29,8 +30,7 @@ const told = (app: App): string[] => app.texts().at(-1)!.split("\n");
 /** Presses Tab, `most` times at most, until the tooltip has `text`. */
 async function tabTo(app: App, text: string, most: number): Promise<void> {
   for (let step = 0; step < most && !told(app).includes(text); step += 1) {
-    await app.keyboard.press("tab");
-    await app.wait(BETWEEN_KEYS);
+    await pressAndSee(app, "tab");
   }
   expect(told(app)).toContain(text);
 }
@@ -60,4 +60,11 @@ test("the table of a space has the whole name, on more lines", async () => {
   const line = app.layout(`${row} >> text:28`)!;
   expect(name.height >= 2 * line.height).toBe(true);
   expect(name.clipped).toBe(false);
+}, 60_000);
+
+test("the title of a page tells the whole name by key", async () => {
+  const app = await openSpace();
+  await openRun(app, LONG_RUN);
+  for (let step = 0; step < 12 && !told(app).includes(LONG_RUN); step += 1) await pressAndSee(app, "shift+tab");
+  expect(told(app)).toEqual([LONG_RUN]);
 }, 60_000);

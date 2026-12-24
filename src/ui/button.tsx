@@ -2,7 +2,7 @@ import { platform, Text, type ViewRef } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Icon } from "./icon";
 import { buttonFill, focusRing, quick } from "./styles";
-import { grown } from "./text-size";
+import { controlHeight, grown } from "./text-size";
 import { Tooltip } from "./tooltip";
 
 export type ButtonLook = "primary" | "secondary" | "quiet" | "destructive";
@@ -67,7 +67,7 @@ export function Button(props: {
       busy={props.busy}
       tooltip={hint() ? <Tooltip label={hint() ?? ""} shortcut={keys()} placement={props.tooltip ? "top" : "bottom"} /> : undefined}
       class={`group shrink-0 flex-row items-center justify-center gap-1.5 rounded-(--radius-control) px-3 transition-[background-color,transform,opacity] ${quick} active:scale-[0.97] disabled:opacity-40 motion-reduce:active:scale-100 ${props.flush ? flushed[props.flush] : ""} ${focusRing} ${frame()}`}
-      style={{ height: grown(props.size === "large" ? 32 : 28) }}
+      style={{ height: props.size === "large" ? grown(32) : controlHeight() }}
     >
       <If when={props.icon}>{(icon) => <Icon icon={icon()} class={inks[look()]} />}</If>
       <Text class={`text-sm font-medium ${inks[look()]}`} style={{ numberOfLines: 1 }}>
@@ -91,7 +91,7 @@ export function IconButton(props: {
   testID?: string;
   ref?: (button: ViewRef) => void;
 }) {
-  const side = () => grown(props.size === "row" ? 24 : 28);
+  const side = () => (props.size === "row" ? grown(24) : controlHeight());
   return (
     <BaseButton
       ref={(button: ViewRef) => props.ref?.(button)}

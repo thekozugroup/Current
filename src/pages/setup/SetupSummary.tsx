@@ -33,7 +33,7 @@ export function SetupSummary(props: { simulation: Simulation }) {
   const segments = config.population.segments;
   return (
     <View class="flex-1">
-      <PageScroll>
+      <PageScroll byKey testID="setup-summary">
         <Column class="gap-8 pb-8 pt-4">
           <Section title="Question">
             <Value text={config.question} />

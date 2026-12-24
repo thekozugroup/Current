@@ -73,8 +73,8 @@ export function askToStop({ id }: Pick<SimulationSummary, "id">): void {
   stopping.set(id);
 }
 
-const namingCopy: Record<Naming["kind"], { title: string; label: string; action: string }> = {
-  "create-space": { title: "New space", label: "Space name", action: "Create space" },
+const namingCopy: Record<Naming["kind"], { title: string; message?: string; label: string; action: string }> = {
+  "create-space": { title: "New space", message: "A space holds simulations that belong together.", label: "Space name", action: "Create space" },
   "move-to-new-space": { title: "Move to a new space", label: "Space name", action: "Create and move" },
   "rename-space": { title: "Rename space", label: "Space name", action: "Rename space" },
   "rename-simulation": { title: "Rename simulation", label: "Simulation name", action: "Rename simulation" },
@@ -144,6 +144,7 @@ export function ShellDialogs() {
         open={naming() !== null}
         onClose={() => naming.set(null)}
         title={copy().title}
+        message={copy().message}
         action={copy().action}
         actionDisabled={!draft().trim()}
         hasField
@@ -152,6 +153,7 @@ export function ShellDialogs() {
         <Input
           testID="name-field"
           label={copy().label}
+          placeholder={naming()?.kind === "rename-simulation" ? undefined : "Membership"}
           value={draft()}
           onChange={(value) => draft.set(value)}
           onSubmit={() => void finishNaming()}

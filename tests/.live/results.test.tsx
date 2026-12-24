@@ -4,7 +4,7 @@
  */
 import { expect, open, test, type App } from "nsh/test";
 import { TOOLTIP_WAIT } from "../results/open-results";
-import { shoot, shootStill, still } from "../shoot";
+import { pressAndSee, shoot, shootStill, still } from "../shoot";
 
 async function openSample(colorScheme: "light" | "dark"): Promise<App> {
   const app = await open("../../App.tsx", { platform: "linux", width: 1180, height: 780, colorScheme });
@@ -17,19 +17,6 @@ async function openSample(colorScheme: "light" | "dark"): Promise<App> {
   await app.press("role:button[/^Open /] >> nth=0");
   await app.waitFor("id:opinion-chart");
   return app;
-}
-/** How long a key may take to show. One that changes nothing on screen, as a stop without a ring, takes all of it. */
-const KEY_SHOWS = 500;
-/**
- * Presses a key and waits until the window looks otherwise. A platform moves the focus on its own time, and a test cannot
- * ask it where the focus is, but its ring shows.
- */
-async function pressAndSee(app: App, key: string): Promise<void> {
-  const look = async () => (await app.screenshot()).join();
-  const before = await look();
-  await app.keyboard.press(key);
-  const end = Date.now() + KEY_SHOWS;
-  while (Date.now() < end && (await look()) === before) await app.wait(10);
 }
 const pointOf = (app: App) => app.accessibility("id:frame-name")?.name;
 

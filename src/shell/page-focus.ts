@@ -14,3 +14,26 @@ export function pageStop(which: keyof typeof stops): (button: ViewRef) => void {
 
 /** Puts the keyboard focus on the page's own menu, or beside it where the page has none, when what had the focus is gone. */
 export const focusPage = (): void => (stops.menu ?? stops.sidebar)?.focus();
+
+/**
+ * For a control beside the page's menu that can go away as it is used, as Stop does once the run is over: the focus it has,
+ * or gave to the question it asks, goes on to that menu then. Put `handlers` on a view around the control, and call
+ * `used` as it is pressed.
+ */
+export function createHandover() {
+  let focused = false;
+  let asking = false;
+  cleanup(() => {
+    if (focused || asking) setTimeout(focusPage, 0);
+  });
+  return {
+    handlers: {
+      onFocusIn: () => {
+        focused = true;
+        asking = false;
+      },
+      onFocusOut: () => (focused = false),
+    },
+    used: () => (asking = focused),
+  };
+}

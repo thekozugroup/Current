@@ -11,6 +11,7 @@ import { liveRun } from "../pages/simulation/run-store";
 import { SpacePage } from "../pages/SpacePage";
 import { canCompare, openComparison } from "../pages/space/comparing";
 import { simulations } from "../state/library";
+import { askFor } from "../state/arrival";
 import { openForm } from "../state/open-form";
 import { sidebarVisible } from "../state/preferences";
 import { closeSettings, currentSimulation, openSimulation, route, selectedSimulation, selectedSpace, setTab, type SimulationTab } from "../state/router";
@@ -21,10 +22,10 @@ import {
   duplicateAndOpen,
   exportSimulation,
 } from "../state/simulation-actions";
-import { Button, captionText, Cut, Icon, IconButton, Menu, type MenuEntry, notSavedYet, type Option, RoundTicks, StatusDot, Tabs } from "../ui";
+import { Button, captionText, Cut, FontWidth, Icon, IconButton, Menu, type MenuEntry, notSavedYet, type Option, RoundTicks, StatusDot, Tabs } from "../ui";
 import { askToRun, askToStop } from "./dialogs";
 import { simulationMenu, spaceMenu } from "./entry-menus";
-import { pageStop } from "./page-focus";
+import { createHandover, pageStop } from "./page-focus";
 import { shortcuts } from "../state/shortcuts";
 import { TitleBarRow, WindowActions } from "./TitleBarRow";
 import { endedEarly, phaseParts } from "../viz/format";
@@ -88,6 +89,23 @@ const exportMenu = (id: string): MenuEntry[] => [
   { label: exportNames.json, onSelect: () => void exportSimulation(id, "json") },
 ];
 
+/** A button that starts or stops the run, and goes away with that. */
+function RunButton(props: { label: string; shortcut?: string; onPress: () => void }) {
+  const { handlers, used } = createHandover();
+  return (
+    <View {...handlers}>
+      <Button
+        label={props.label}
+        shortcut={props.shortcut}
+        onPress={() => {
+          used();
+          props.onPress();
+        }}
+      />
+    </View>
+  );
+}
+
 /** What can be done with the simulation on screen now, by where its run stands. */
 function SimulationActions(props: { simulation: SimulationSummary; tab: SimulationTab }) {
   // The page follows the run more closely than the lists do.
@@ -122,11 +140,11 @@ function SimulationActions(props: { simulation: SimulationSummary; tab: Simulati
           </View>
         </If>
         <If when={canStop(run())}>
-          <Button label="Stop" shortcut={shortcuts.stop} onPress={() => askToStop(props.simulation)} />
+          <RunButton label="Stop…" shortcut={shortcuts.stop} onPress={() => askToStop(props.simulation)} />
         </If>
       </If>
       <If when={endedEarly(run().status)}>
-        <Button label="Run again…" onPress={() => askToRun(props.simulation)} />
+        <RunButton label="Run again…" onPress={() => askToRun(props.simulation)} />
       </If>
       <If when={run().status === "completed"}>
         {/* A narrow window has the room for the title. The menu has this too. */}
@@ -183,6 +201,7 @@ function Toolbar() {
       label: "Back to results",
       testID: "back-to-results",
       onPress: () => {
+        askFor("page", simulation.id);
         openSimulation(simulation.id);
         setTab(lastTab);
       },
@@ -212,7 +231,7 @@ function Toolbar() {
               </>
             )}
           </If>
-          <Cut role="header" class="shrink min-w-0 text-sm font-semibold text-foreground">{pageTitle()}</Cut>
+          <Cut stop role="header" class="shrink min-w-0 text-sm font-semibold text-foreground">{pageTitle()}</Cut>
         </View>
       </View>
       <If when={tab()}>
@@ -248,6 +267,7 @@ function PageMenuButton() {
 export function ContentPane() {
   return (
     <View role="region" accessibilityLabel="Page" class="flex-1 bg-background">
+      <FontWidth />
       <Toolbar />
       <If when={route().page === "home"}>
         <HomePage />

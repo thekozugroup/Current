@@ -1,6 +1,7 @@
 import { describe, expect, test, type App } from "nsh/test";
 import { REMOTE } from "../fake-core";
-import { choose, headless, onPlatform, openFake } from "../open-fake";
+import { headless, headlessTest } from "../kind";
+import { choose, openFake } from "../open-fake";
 
 const row = (name: string): string => `role:treeitem[${name}]`;
 
@@ -55,8 +56,9 @@ describe("a row", () => {
     await app.submit("id:rename-field");
     await app.waitFor(row("Remove the free tier in every city"));
     // One text, so that nothing but a space is between the dots and the end. Headless, no text is ever too wide.
-    await app.waitFor(headless(app) ? "role:tree >> text:Remove the free tier in every city" : "role:tree >> text:/^R[^…]*[^ …]… in every city$/");
-    expect(app.count("role:tree >> text:Remove the free tier")).toBe(1);
+    await app.waitFor(headless ? "role:tree >> text:Remove the free tier in every city" : "role:tree >> text:/^R[^…]*[^ …]… in every city$/");
+    // The other name has its end in view too, whole or not as the font has it.
+    expect(app.count("role:tree >> text:/^R[^…]*(… |the free )tier$/")).toBe(1);
   });
 
   test("is renamed with Return, and a space stays open", async () => {
@@ -230,12 +232,11 @@ test("the app opens the simulation that was open last", async () => {
   await again.waitFor("role:header[Close Harbour Street to cars]");
 });
 
-test("the lists are read while the app is in view, and not in the background", async () => {
-  if (onPlatform()) return;
+headlessTest("the lists are read while the app is in view, and not in the background", async () => {
   // Without a run: one that goes on is followed in the background too, to tell when it ends.
   const app = await openFake("../FakeApp.tsx", { library: true, ending: { at: 1, status: "completed" } }, { clock: {} });
   // A platform's own app is in view or not as its window is.
-  if (!headless(app) || !app.clock) return;
+  if (!app.clock) return;
   const reads = (): number => JSON.parse(app.storage()["test.asked"] ?? "{}")["simulations/list"] ?? 0;
   const minute = async (): Promise<number> => {
     const before = reads();

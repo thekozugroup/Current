@@ -1,6 +1,7 @@
 /** What the shell does about runs: quitting while one goes on, and telling that one has ended. */
 import { describe, expect, test, type App } from "nsh/test";
-import { choose, headless, onPlatform, openFake } from "./open-fake";
+import { headless, headlessTest } from "./kind";
+import { choose, openFake } from "./open-fake";
 import { endNotSaved } from "./results/engine-sentences";
 import type { Setting } from "./FakeApp";
 import { shoot, shootStill } from "./shoot";
@@ -19,10 +20,8 @@ const asked = (app: App, route: string): number => JSON.parse(app.storage()["tes
 const told = (app: App): { id: string; title: string; body: string }[] => JSON.parse(app.storage()["test.notifications"] ?? "[]");
 
 describe("quitting while a simulation runs", () => {
-  test("asks first, and staying changes nothing", async () => {
-    if (onPlatform()) return;
+  headlessTest("asks first, and staying changes nothing", async () => {
     const app = await library();
-    if (!headless(app)) return;
     await app.quitRequest();
     await app.waitFor(`text:“${GOING}” is still running`);
     await app.keyboard.press("enter");
@@ -31,10 +30,8 @@ describe("quitting while a simulation runs", () => {
     expect(app.shows("label:Round 4 of 8")).toBe(true);
   });
 
-  test("stops the run, then quits", async () => {
-    if (onPlatform()) return;
+  headlessTest("stops the run, then quits", async () => {
     const app = await library();
-    if (!headless(app)) return;
     await app.quitRequest();
     await app.press("role:button[Stop and quit]");
     await app.waitUntil(() => asked(app, "simulations/cancel") === 1);
@@ -48,10 +45,8 @@ describe("quitting while a simulation runs", () => {
     expect(app.window("main").state()).toBeTruthy();
   });
 
-  test("counts the runs when several go on", async () => {
-    if (onPlatform()) return;
+  headlessTest("counts the runs when several go on", async () => {
     const app = await library();
-    if (!headless(app)) return;
     await app.press(row("Contactless fares only"));
     await app.keyboard.press("mod+r");
     await app.press("role:button[Delete and run]");
@@ -63,10 +58,8 @@ describe("quitting while a simulation runs", () => {
     await app.waitUntil(() => asked(app, "simulations/cancel") === 2);
   });
 
-  test("asks nothing about a run of the MCP server, which goes on without the app", async () => {
-    if (onPlatform()) return;
+  headlessTest("asks nothing about a run of the MCP server, which goes on without the app", async () => {
     const app = await library({ runs: { elsewhere: [GOING] } });
-    if (!headless(app)) return;
     await app.press(row("Contactless fares only"));
     await app.keyboard.press("mod+r");
     await app.press("role:button[Delete and run]");
@@ -96,10 +89,8 @@ describe("quitting while a simulation runs", () => {
     });
   }
 
-  test("asks nothing once no run is left", async () => {
-    if (onPlatform()) return;
+  headlessTest("asks nothing once no run is left", async () => {
     const app = await library();
-    if (!headless(app)) return;
     await app.press(row(GOING));
     await app.keyboard.press("mod+.");
     await app.press("id:stop-run-action");
@@ -142,7 +133,7 @@ describe("a run that ends", () => {
     await app.press(row(GOING));
     await app.waitFor("label:New results", { state: "gone" });
     // On a platform the window of a test may not be the one in front.
-    if (headless(app)) expect(told(app)).toEqual([]);
+    if (headless) expect(told(app)).toEqual([]);
   }, 60_000);
 
   test("says that it failed", async () => {
@@ -176,10 +167,9 @@ describe("a run that ends", () => {
     expect(app.count("label:New results")).toBe(0);
   }, 60_000);
 
-  test("sends a notification while the app is in the background", async () => {
-    if (onPlatform()) return;
+  headlessTest("sends a notification while the app is in the background", async () => {
     const app = await openFake("./FakeApp.tsx", { library: true, ending: { at: 6, status: "completed" } }, { clock: {} });
-    if (!headless(app) || !app.clock) return;
+    if (!app.clock) return;
     await app.waitUntil(() => app.storage()["test.notifications.asked"] === "true");
     await app.setLifecycle("background");
     await app.clock.runFor(60_000);
@@ -197,10 +187,8 @@ const MARK = `label:${REASON}`;
 describe("a run that is over while its end is not saved", () => {
   const over = "id:end-not-saved";
 
-  test("is not called running on the way out, and is asked about once", async () => {
-    if (onPlatform()) return;
+  headlessTest("is not called running on the way out, and is asked about once", async () => {
     const app = await library(UNSAVED);
-    if (!headless(app)) return;
     await app.quitRequest();
     await app.waitFor(`text:“${GOING}” is not saved yet`);
     expect(app.shows(FAILS)).toBe(true);
@@ -211,10 +199,8 @@ describe("a run that is over while its end is not saved", () => {
     await app.waitFor("role:alertdialog", { state: "gone" });
   });
 
-  test("is told from a run that still goes on", async () => {
-    if (onPlatform()) return;
+  headlessTest("is told from a run that still goes on", async () => {
     const app = await library({ ...UNSAVED, insteadOf: GOING });
-    if (!headless(app)) return;
     await app.press(row("Contactless fares only"));
     await app.keyboard.press("mod+r");
     await app.press("role:button[Delete and run]");
@@ -271,10 +257,10 @@ describe("a run that is over while its end is not saved", () => {
   test("says so on its page as soon as it happens, and can no longer be stopped", async () => {
     const app = await library({ instead: { running: { endUnsaved: true, error: REASON } }, insteadFrom: 1 });
     await app.press(row(GOING));
-    await app.waitFor("role:button[Stop]");
+    await app.waitFor("role:button[Stop…]");
     expect(app.count(over)).toBe(0);
     await app.waitFor(`${over} >> text:${REASON}`);
-    await app.waitFor("role:button[Stop]", { state: "gone" });
+    await app.waitFor("role:button[Stop…]", { state: "gone" });
   }, 60_000);
 
   // The core always gives a reason. Without one it shows that the state is read, not guessed from the reason.
@@ -282,7 +268,7 @@ describe("a run that is over while its end is not saved", () => {
     const app = await library({ instead: { running: { endUnsaved: true } } });
     await app.press(row(GOING));
     await app.waitFor(over);
-    expect(app.count("role:button[Stop]")).toBe(0);
+    expect(app.count("role:button[Stop…]")).toBe(0);
     await app.keyboard.press("mod+.");
     expect(app.count("role:alertdialog")).toBe(0);
   });

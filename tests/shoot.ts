@@ -1,4 +1,5 @@
 import type { App } from "nsh/test";
+import { headless } from "./kind";
 
 /** Every text, and where a few of them are, spread over the window. Asking for all would take seconds on a platform. */
 const look = (app: App): string => {
@@ -41,11 +42,22 @@ export async function shootStill(app: App, name: string): Promise<void> {
   await shoot(app, name);
 }
 
-/** Keeps a picture of the window, `.nsh/shot-<name>.png`. A run without `--target` draws nothing, so it keeps none. */
+/** Keeps a picture of the window, `.nsh/shot-<name>.png`. A headless run draws nothing, so it keeps none. */
 export async function shoot(app: App, name: string): Promise<void> {
-  try {
-    await app.screenshot(`.nsh/shot-${name}.png`);
-  } catch (error) {
-    if (!(error instanceof Error) || !error.message.startsWith("a screenshot needs a real platform")) throw error;
-  }
+  if (!headless) await app.screenshot(`.nsh/shot-${name}.png`);
+}
+
+/** How long a key may take to show. One that changes nothing on screen, as a stop without a ring, takes all of it. */
+const KEY_SHOWS = 500;
+/**
+ * Presses a key and waits until the window looks otherwise. A platform moves the focus on its own time, and a test cannot
+ * ask it where the focus is, but its ring shows. The headless app is done with a key when the press returns.
+ */
+export async function pressAndSee(app: App, key: string): Promise<void> {
+  if (headless) return app.keyboard.press(key);
+  const look = async () => (await app.screenshot()).join();
+  const before = await look();
+  await app.keyboard.press(key);
+  const end = Date.now() + KEY_SHOWS;
+  while (Date.now() < end && (await look()) === before) await app.wait(10);
 }

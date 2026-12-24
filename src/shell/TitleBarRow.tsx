@@ -4,8 +4,9 @@ import { titleBar } from "nsh/desktop";
 import { PanelLeft, Plus } from "nsh-icon-lucide";
 import { sidebarVisible } from "../state/preferences";
 import { openNewSimulation } from "../state/router";
-import { grown, IconButton } from "../ui";
-import { shortcuts, toggleSidebar } from "./commands";
+import { controlHeight, IconButton } from "../ui";
+import { shortcuts } from "../state/shortcuts";
+import { toggleSidebar } from "./commands";
 import { TITLE_BAR_HEIGHT } from "./window";
 import { pageStop } from "./page-focus";
 
@@ -13,7 +14,7 @@ import { pageStop } from "./page-focus";
  * The row's height. It stays the title bar's own at every text size macOS has here, as the traffic lights keep their
  * place: their centre and the icons' stay on one line.
  */
-const rowHeight = () => Math.max(TITLE_BAR_HEIGHT, grown(28) + 6);
+const rowHeight = () => Math.max(TITLE_BAR_HEIGHT, controlHeight() + 6);
 
 /**
  * A pane's part of the title bar. `TitleBar` keeps clear of the window buttons where the pane is under

@@ -4,7 +4,7 @@ import { positionNames } from "../../src/viz/format";
 import { expect, test, type App } from "nsh/test";
 import { shoot, shootStill } from "../shoot";
 import type { FakeRun } from "./fake-results";
-import { atPoint, openResults, openRun } from "./open-results";
+import { atPoint, comes, openResults, openRun, said, tabToGraph } from "./open-results";
 
 const full: FakeRun = { name: "Close the street all week" };
 const crowd: FakeRun = { name: "Crowd", people: 200, segments: 5 };
@@ -15,24 +15,6 @@ async function openGraph(run: FakeRun, size = small): Promise<App> {
   await openRun(app, run.name, "Simulation");
   await app.waitFor("id:agent-graph");
   return app;
-}
-/** What the graph says of who is selected. */
-const said = (app: App): string => app.accessibility("id:agent-graph")?.value ?? "";
-/** Whether `reached` comes about soon after a key. A key that went elsewhere changes nothing, which only its absence tells. */
-const comes = (app: App, reached: () => boolean): Promise<boolean> =>
-  app.waitUntil(reached, { timeout: 500 }).then(() => true, () => false);
-/** Goes to the graph by key, backwards from the field beside it, and to a person in it. */
-async function tabToGraph(app: App): Promise<void> {
-  await app.press("text:People");
-  // The switch between the lists is one stop or two, by platform. No arrow before the graph, which could move the focus.
-  for (let stops = 2; stops < 6; stops++) {
-    await app.type("id:find-person", "a");
-    await app.clear("id:find-person");
-    for (let step = 0; step < stops; step++) await app.keyboard.press("shift+tab");
-    await app.keyboard.press("down");
-    if (await comes(app, () => said(app) !== "Nobody selected")) break;
-  }
-  await app.waitFor("id:person-details");
 }
 const legend = (app: App, text: string): boolean => app.shows(`id:graph-legend >> text:${text}`);
 
@@ -57,7 +39,7 @@ test("a run that is over but not saved has no progress over its graph, and all i
   await app.waitFor("id:toolbar-phase >> text:Not saved yet");
   await app.waitFor("role:image[/^This run is not saved yet because /] >> nth=1");
   expect(app.count("role:progressbar")).toBe(0);
-  expect(app.count("role:button[Stop]")).toBe(0);
+  expect(app.count("role:button[Stop…]")).toBe(0);
   // Its last answers came with the end.
   await app.press("id:frame-3");
   await atPoint(app, "Final poll");

@@ -4,7 +4,7 @@ import { Check, ChevronsUpDown } from "nsh-icon-lucide";
 import { Field, type Focusable, spokenDescription, spokenState } from "./field";
 import { Icon } from "./icon";
 import { fieldFill, fieldFrame, fieldStateWithin, popupHidden, popupInk, popupRow, popupSurface } from "./styles";
-import { grown } from "./text-size";
+import { controlHeight } from "./text-size";
 
 /** The most suggestions in the list at once. Typing narrows them down. */
 const MOST_SHOWN = 100;
@@ -72,9 +72,9 @@ export function SuggestField(props: {
         popupStartingClass={popupHidden}
         listClass="max-h-[260px]"
         itemClass={popupRow}
-        itemStyle={{ height: grown(28) }}
+        itemStyle={{ height: controlHeight() }}
         class={`flex-row items-center pr-1.5 ${trailing ? "min-w-0 flex-1" : "self-stretch"} ${fieldFrame} ${fill} ${fieldStateWithin(!!props.error)}`}
-        style={{ height: grown(28) }}
+        style={{ height: controlHeight() }}
         inputClass="h-full min-w-0 flex-1 px-2.5 text-sm text-foreground placeholder:text-subtle-foreground"
         triggerButton={<Icon icon={ChevronsUpDown} size={14} />}
         empty={<Text class="px-2 py-1.5 text-sm text-subtle-foreground">{props.empty}</Text>}

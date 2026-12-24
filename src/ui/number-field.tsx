@@ -5,7 +5,7 @@ import { Field, type Focusable, spokenDescription, spokenState } from "./field";
 import { exact } from "./numbers";
 import { Icon } from "./icon";
 import { fieldFill, fieldFrame, fieldStateWithin } from "./styles";
-import { grown } from "./text-size";
+import { controlHeight, grown } from "./text-size";
 
 const stepButton =
   "group w-7 items-center justify-center enabled:hover:bg-secondary active:bg-secondary-hover disabled:opacity-40";
@@ -76,7 +76,7 @@ export function NumberField(props: {
         step={props.step}
         placeholder={props.placeholder}
         class={`flex-row items-center overflow-hidden ${fieldFrame} ${fill} ${fieldStateWithin(wrong())}`}
-        style={{ width: grown(props.width ?? 120), height: grown(28) }}
+        style={{ width: grown(props.width ?? 120), height: controlHeight() }}
         inputClass={`h-full min-w-0 flex-1 text-sm tabular-nums text-foreground placeholder:text-subtle-foreground ${plain ? "px-2.5" : "text-center"}`}
         decrementButtonClass={plain ? "hidden" : stepButton}
         incrementButtonClass={plain ? "hidden" : stepButton}

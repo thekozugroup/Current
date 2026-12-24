@@ -3,7 +3,7 @@ import { X } from "nsh-icon-lucide";
 import { type ApiError, request } from "../../../api/client";
 import type { AgentDetail, Graph, GraphFrame } from "../../../api/types";
 import { createNewest } from "../../../state/answers";
-import { captionText, counted, Cut, grown, IconButton, Part } from "../../../ui";
+import { captionText, counted, createScrollKeys, Cut, grown, IconButton, Part } from "../../../ui";
 import { focusRingInside } from "../../../ui/styles";
 import { inList, pointName } from "../../../viz/format";
 import { StanceLine } from "../../../viz/StanceLine";
@@ -66,8 +66,12 @@ export function PersonDetails(props: {
     views().findIndex((state) => state.stage === props.frame.stage && state.round === props.frame.round);
   const actions = () => actionRelations(props.graph, props.frame, props.agentId);
   const name = () => props.graph.agents.find(({ id }) => id === props.agentId)?.name ?? "";
+  // The graph and the scrubber use some of the same keys, so these work only while the focus is in here.
+  const keys = createScrollKeys("held");
   return (
     <View
+      onFocusIn={keys.hold}
+      onFocusOut={keys.release}
       ref={(view: ViewRef) => {
         if (props.takesFocus) setTimeout(() => view.focus(), 0);
       }}
@@ -90,8 +94,8 @@ export function PersonDetails(props: {
       </If>
       <If when={detail()}>
         {(shown) => (
-          <Scroll class="flex-1">
-            <View class="gap-5 pb-6">
+          <Scroll {...keys.view} class="flex-1">
+            <View {...keys.content} class="gap-5 pb-6">
               <View class="gap-2 px-4">
                 <Text class={`${captionText} text-muted-foreground`}>{factsOf(shown())}</Text>
                 <Text class="select-text text-sm leading-5 text-foreground">{shown().agent.bio}</Text>

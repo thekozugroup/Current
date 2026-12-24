@@ -1,0 +1,193 @@
+/** Where the keyboard goes: what scrolls a page that is only read, and what has the focus once a control is gone. */
+import { describe, expect, test, type App } from "nsh/test";
+import { popupsGone } from "../open-fake";
+import { pressAndSee } from "../shoot";
+import { type FakeRun, SPACE } from "./fake-results";
+import { openResults, openRun, said, tabToGraph } from "./open-results";
+
+const RUN = "Close the street all week";
+const GOING: FakeRun = { name: "Halfway", status: "running", reached: 3 };
+const STOPPED: FakeRun = { name: "Broken off", status: "cancelled", reached: 2 };
+/** What the tooltips of these end in. */
+const STOP = "Ctrl+.";
+const DUPLICATE = "Ctrl+D";
+const EXPORT = "Ctrl+E";
+const low = { width: 1180, height: 560 };
+
+/** Presses each of the keys that scroll, and holds that `text` moves by it. */
+async function scrollsByKey(app: App, text: string): Promise<void> {
+  // The systems scroll what is under the pointer. Here it is over the sidebar.
+  await app.hover("id:sidebar-new-simulation");
+  const top = () => app.layout(text)!.y;
+  const start = top();
+  await app.keyboard.press("pagedown");
+  await app.waitUntil(() => top() < start - 100);
+  await app.keyboard.press("pageup");
+  await app.waitUntil(() => top() === start);
+  await app.keyboard.press("down");
+  await app.waitUntil(() => top() < start);
+  await app.keyboard.press("up");
+  await app.waitUntil(() => top() === start);
+  await app.keyboard.press("end");
+  await app.waitUntil(() => top() < start - 100);
+  await app.keyboard.press("home");
+  await app.waitUntil(() => top() === start);
+}
+
+describe("the keys scroll", () => {
+  const question = "id:setup-summary >> role:header[Question]";
+  async function openSetup(): Promise<App> {
+    const app = await openResults({ runs: [{ name: RUN }, { name: "At weekends" }], size: low });
+    await openRun(app, RUN);
+    await app.press("id:page-menu");
+    await app.press("role:menuitem[Show Setup]");
+    await app.waitFor(question);
+    return app;
+  }
+
+  test("a setup that is only read", async () => {
+    await scrollsByKey(await openSetup(), question);
+  }, 60_000);
+
+  test("no setup while they move through a menu or the sidebar", async () => {
+    const app = await openSetup();
+    const start = app.layout(question)!.y;
+    await app.rightClick("role:tree >> text:At weekends");
+    await app.waitFor("role:menuitem[Rename]");
+    for (const key of ["down", "down", "end"]) await pressAndSee(app, key);
+    await app.keyboard.press("escape");
+    await popupsGone(app);
+    expect(app.layout(question)!.y).toBe(start);
+    await app.press("role:treeitem[At weekends]");
+    await app.waitFor("id:widget-grid");
+    await app.keyboard.press("up");
+    await app.waitFor(`role:header[${RUN}]`);
+  }, 60_000);
+
+  test("a person's details while the focus is in them, and not from the graph", async () => {
+    const app = await openResults({ runs: [{ name: RUN }], size: low });
+    await openRun(app, RUN, "Simulation");
+    await app.press("text:People");
+    await app.press("role:button[/^Bram Berg, /]");
+    const facts = "id:person-details >> text:/^\\d+ years old/";
+    await app.waitFor("id:person-details");
+    await app.waitFor(facts);
+    await scrollsByKey(app, facts);
+    await app.keyboard.press("escape");
+    await app.waitFor("id:person-details", { state: "gone" });
+    // The arrows of the graph choose somebody, whose details stay at the start.
+    await tabToGraph(app);
+    await app.waitFor(facts);
+    const start = app.layout(facts)!.y;
+    const first = said(app);
+    await app.keyboard.press("down");
+    await app.waitUntil(() => said(app) !== first);
+    expect(app.layout(facts)!.y).toBe(start);
+  }, 60_000);
+});
+
+/** Goes back by Tab from the page to the control of its title bar whose tooltip ends in `tip`. */
+async function goTo(app: App, tip: string): Promise<void> {
+  for (let steps = 0; app.texts().at(-1) !== tip && steps < 40; steps += 1) await pressAndSee(app, "shift+tab");
+  expect(app.texts().at(-1)).toBe(tip);
+}
+
+async function pressByKey(app: App, tip: string): Promise<void> {
+  await goTo(app, tip);
+  await app.keyboard.press("enter");
+}
+
+/** Holds that the page's menu has the focus, whose entries nothing else opens. */
+async function onPageMenu(app: App, item: string): Promise<void> {
+  await app.keyboard.press("enter");
+  await app.waitFor(`role:menuitem[${item}]`);
+}
+
+/** Holds that the page itself has the focus: the last stop of its title bar, its menu, is before it. */
+async function onPage(app: App, item: string): Promise<void> {
+  await pressAndSee(app, "shift+tab");
+  await onPageMenu(app, item);
+}
+
+describe("the focus goes on", () => {
+  test("to the page's menu from Stop, and from Run again", async () => {
+    const app = await openResults({ runs: [GOING] });
+    await openRun(app, GOING.name);
+    await pressByKey(app, STOP);
+    await app.waitFor("id:stop-run-action");
+    await app.press("id:stop-run-action");
+    await app.waitFor("role:button[Stop…]", { state: "gone" });
+    await app.waitFor("id:stop-run", { state: "gone" });
+    await onPageMenu(app, "Edit Setup");
+    await app.keyboard.press("escape");
+    await popupsGone(app);
+    // It has no tooltip. Export is after it.
+    await goTo(app, EXPORT);
+    await pressAndSee(app, "shift+tab");
+    await app.keyboard.press("enter");
+    await app.press("role:button[Delete and run]");
+    await app.waitFor("role:button[Stop…]");
+    await app.waitFor("role:button[Delete and run]", { state: "gone" });
+    await onPageMenu(app, "Show Setup");
+  }, 60_000);
+
+  test("nowhere when the question is let go", async () => {
+    const app = await openResults({ runs: [GOING] });
+    await openRun(app, GOING.name);
+    await pressByKey(app, STOP);
+    await app.press("role:button[Keep running]");
+    await app.waitFor("id:stop-run", { state: "gone" });
+    await app.keyboard.press("enter");
+    await app.waitFor("id:stop-run");
+  }, 60_000);
+
+  test("nowhere at the end of a run that was asked about before", async () => {
+    const app = await openResults({ runs: [{ ...GOING, pace: 1 }] });
+    await openRun(app, GOING.name);
+    await pressByKey(app, STOP);
+    await app.press("role:button[Keep running]");
+    await app.waitFor("id:stop-run", { state: "gone" });
+    // On the views of the simulation, which stay.
+    await pressAndSee(app, "shift+tab");
+    await app.waitFor("role:button[Stop…]", { state: "gone", timeout: 40_000 });
+    await app.keyboard.press("right");
+    await app.waitFor("id:agent-graph");
+  }, 60_000);
+
+  test("from Duplicate to the copy", async () => {
+    const app = await openResults({ runs: [{ name: RUN }] });
+    await openRun(app, RUN);
+    await pressByKey(app, DUPLICATE);
+    await app.waitFor("id:setup-question");
+    await pressAndSee(app, "tab");
+    await app.keyboard.press("enter");
+    // The first field of the form, the space.
+    await app.waitFor(`role:option[${SPACE}]`);
+  }, 60_000);
+
+  test("from “Back to results” to the results", async () => {
+    const app = await openResults({ runs: [{ name: RUN }] });
+    await openRun(app, RUN);
+    await app.press("id:page-menu");
+    await app.press("role:menuitem[Show Setup]");
+    await app.waitFor("id:setup-summary");
+    await pressByKey(app, "Back to results");
+    await app.waitFor("id:widget-grid");
+    await onPage(app, "Edit Widgets");
+  }, 60_000);
+
+  for (const [kind, name, item] of [["simulation", STOPPED.name, "Edit Setup"], ["space", SPACE, "New Simulation"]] as const) {
+    test(`to the ${kind} that the search found, from a control that is gone`, async () => {
+      const app = await openResults({ runs: [{ name: RUN }, STOPPED] });
+      await openRun(app, RUN);
+      await goTo(app, DUPLICATE);
+      await app.keyboard.press("mod+k");
+      await app.type("id:search-field", name);
+      await app.waitFor(`role:option[/^${name}/]`);
+      await app.keyboard.press("enter");
+      await app.waitFor(`role:header[${name}]`);
+      await app.waitFor("id:search-field", { state: "gone" });
+      await onPage(app, item);
+    }, 60_000);
+  }
+});

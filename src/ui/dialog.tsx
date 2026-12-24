@@ -1,6 +1,7 @@
-import { keymap, Scroll, Text, View, windowSize, type JSX, type ScrollRef, type ViewRef } from "nsh";
+import { keymap, Scroll, Text, View, windowSize, type JSX, type ViewRef } from "nsh";
 import { Dialog as BaseDialog } from "nsh/base";
 import { Button } from "./button";
+import { createScrollKeys } from "./scroll-keys";
 import { Surface } from "./styles";
 
 interface DialogProps {
@@ -41,36 +42,12 @@ export function DialogTitle(props: { children: string }) {
 /** Whether Return and the focus belong to Cancel, as whatever else the dialog offers cannot be undone. */
 const cancels = (props: DialogProps): boolean => (props.destructive || props.cautious) === true;
 
-/** How far an arrow key scrolls, in points, and which part of the view a page key does. As the systems have it. */
-const LINE = 40;
-const PAGE = 0.875;
-
-/**
- * The part of a sheet that scrolls. Its keys work while a button under it has the focus, wherever the pointer is: the
- * systems scroll only what is around the focus or under the pointer.
- */
+/** The part of a sheet that scrolls. Its keys work while a button under it has the focus. */
 function SheetScroll(props: { children?: JSX.Element }) {
-  let scroll: ScrollRef | undefined;
-  let offset = 0;
-  let shown = 0;
-  let whole = 0;
-  const to = (y: number, animated = true) => scroll?.scrollTo({ y: Math.max(0, Math.min(y, whole - shown)), animated });
-  keymap.bind(
-    { down: () => to(offset + LINE, false), up: () => to(offset - LINE, false) },
-    { when: "notEditing", repeat: true },
-  );
-  keymap.bind(
-    { pagedown: () => to(offset + shown * PAGE), pageup: () => to(offset - shown * PAGE), home: () => to(0), end: () => to(whole) },
-    { when: "notEditing" },
-  );
+  const keys = createScrollKeys();
   return (
-    <Scroll
-      ref={(view: ScrollRef) => (scroll = view)}
-      onScroll={({ offset: { y } }) => (offset = y)}
-      onLayout={({ bounds }) => (shown = bounds.size.height)}
-      class="shrink"
-    >
-      <View onLayout={({ bounds }) => (whole = bounds.size.height)} class="gap-4 px-5 pb-5">{props.children}</View>
+    <Scroll {...keys.view} class="shrink">
+      <View {...keys.content} class="gap-4 px-5 pb-5">{props.children}</View>
     </Scroll>
   );
 }

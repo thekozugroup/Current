@@ -58,5 +58,22 @@ export const atPoint = (app: App, name: string): Promise<void> =>
 
 /** Longer than the pointer has to rest before a tooltip shows. For a test that there is none. */
 export const TOOLTIP_WAIT = 1_200;
-/** What a platform needs to move the focus before the next key. */
-export const BETWEEN_KEYS = 80;
+
+/** What the graph says of who is selected. */
+export const said = (app: App): string => app.accessibility("id:agent-graph")?.value ?? "";
+/** Whether `reached` comes about soon after a key. A key that went elsewhere changes nothing, which only its absence tells. */
+export const comes = (app: App, reached: () => boolean): Promise<boolean> =>
+  app.waitUntil(reached, { timeout: 500 }).then(() => true, () => false);
+/** Goes to the graph by key, backwards from the field beside it, and to a person in it. */
+export async function tabToGraph(app: App): Promise<void> {
+  await app.press("text:People");
+  // The switch between the lists is one stop or two, by platform. No arrow before the graph, which could move the focus.
+  for (let stops = 2; stops < 6; stops++) {
+    await app.type("id:find-person", "a");
+    await app.clear("id:find-person");
+    for (let step = 0; step < stops; step++) await app.keyboard.press("shift+tab");
+    await app.keyboard.press("down");
+    if (await comes(app, () => said(app) !== "Nobody selected")) break;
+  }
+  await app.waitFor("id:person-details");
+}

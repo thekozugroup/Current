@@ -1,4 +1,5 @@
 import { Scroll, signal, View, type JSX, type ScrollRef } from "nsh";
+import { createScrollKeys } from "./scroll-keys";
 
 /** The column a page of text or fields reads in, 640 points between its margins. `class` sets what is inside it. */
 export function Column(props: { class?: string; testID?: string; children: JSX.Element }) {
@@ -11,20 +12,29 @@ export function PageScroll(props: {
   onScroll?: (offset: number) => void;
   ref?: (scroll: ScrollRef) => void;
   testID?: string;
+  /** Says that nothing on the page takes the arrow keys, as on one that is only read, so that they scroll it. */
+  byKey?: boolean;
 }) {
   const under = signal(false);
+  const keys = props.byKey ? createScrollKeys() : null;
   return (
     <View class="min-h-0 flex-1">
       <Scroll
         testID={props.testID}
-        ref={(view: ScrollRef) => props.ref?.(view)}
-        onScroll={({ offset }) => {
+        ref={(view: ScrollRef) => {
+          keys?.view.ref(view);
+          props.ref?.(view);
+        }}
+        onLayout={(event) => keys?.view.onLayout(event)}
+        onScroll={(event) => {
+          const { offset } = event;
+          keys?.view.onScroll(event);
           under.set(offset.y > 0);
           props.onScroll?.(offset.y);
         }}
         class="flex-1"
       >
-        {props.children}
+        <View {...keys?.content}>{props.children}</View>
       </Scroll>
       <If when={under()}>
         <View testID="scroll-edge" class="absolute inset-x-0 top-0 h-px bg-border" style={{ pointerEvents: "none" }} />

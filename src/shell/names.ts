@@ -1,3 +1,7 @@
+import { textWidth } from "../ui/cut";
+
+/** How wide a space is, in ems. The estimate leaves out those at the ends of a text. */
+const SPACE = 0.28;
 /** About as many characters as a narrow sidebar shows of a name. */
 const ALWAYS_SHOWN = 14;
 /** The longest end that leaves room for a start before it. */
@@ -29,11 +33,44 @@ export function partsOfName(name: string, others: readonly string[]): NameParts 
   return at <= 0 || at === name.length - 1 ? null : { start: name.slice(0, at), end: name.slice(at + 1) };
 }
 
-/** Every form a name in two parts can take, from the whole one to the one with the least of its start. */
-export function shortForms(name: string, { start, end }: NameParts): string[] {
+/** How far the estimated width of a text can be from the drawn one, either way. */
+const UNSURE = 0.2;
+
+/** What a row can show of a name in two parts. */
+export interface NameForms {
+  /** The forms that may or may not fit, the longest first. Only the drawn text tells which do. */
+  unsure: string[];
+  /** The longest form that fits for certain, for when none of these does. */
+  sure: string;
+}
+
+/**
+ * The forms of a name in `room` points: the whole one, and shorter ones that lose letters of the start only. `size` is
+ * that of the type. Few are unsure however long the name is, as each of them has to be laid out.
+ */
+export function formsFor(name: string, { start, end }: NameParts, room: number, size: number): NameForms {
   const letters = [...start];
-  const cut = letters.slice(1).map((_, nth) => `${letters.slice(0, letters.length - 1 - nth).join("").trimEnd()}… ${end}`);
-  return [name, ...new Set(cut)];
+  const tail = textWidth(`… ${end}`, size);
+  const fitting = (width: number): "yes" | "no" | "unsure" =>
+    width * (1 + UNSURE) <= room ? "yes" : width * (1 - UNSURE) > room ? "no" : "unsure";
+  const whole = fitting(textWidth(name, size));
+  if (whole === "yes") return { unsure: [], sure: name };
+  const unsure = whole === "unsure" ? [name] : [];
+  let sure = `${letters[0]}… ${end}`;
+  const shorter: string[] = [];
+  let width = tail;
+  let kept = "";
+  for (const letter of letters.slice(0, -1)) {
+    kept += letter;
+    width += textWidth(letter, size) || SPACE * size;
+    const fits = fitting(width);
+    if (fits === "no") break;
+    if (letter === " ") continue;
+    const form = `${kept}… ${end}`;
+    if (fits === "yes") sure = form;
+    else shorter.push(form);
+  }
+  return { unsure: [...unsure, ...shorter.reverse()], sure };
 }
 
 /** The names of a space that have two parts, with them. Each is compared only with those that start like it. */

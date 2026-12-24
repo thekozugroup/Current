@@ -4,7 +4,8 @@
  */
 import { expect, open, test, type App } from "nsh/test";
 import { outside, shootStill } from "./shoot";
-import { choose, headless } from "./open-fake";
+import { headless } from "./kind";
+import { choose } from "./open-fake";
 import { SPACE, usualRuns } from "./results/fake-results";
 
 const [run] = usualRuns;
@@ -14,7 +15,7 @@ for (const colorScheme of ["light", "dark"] as const) {
   const options = { platform: "linux", width: 1180, height: 780, colorScheme } as const;
   const shot = async (app: App, name: string): Promise<void> => {
     await shootStill(app, `${colorScheme}-${name}`);
-    if (headless(app)) expect(outside(app, options.width)).toEqual([]);
+    if (headless) expect(outside(app, options.width)).toEqual([]);
   };
 
   test(`a first run in ${colorScheme}`, async () => {
