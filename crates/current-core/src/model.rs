@@ -115,8 +115,8 @@ pub struct Provider {
     #[serde(default)]
     #[ts(optional, as = "Option<Vec<ProviderStep>>")]
     pub missing: Vec<ProviderStep>,
-    /// When a connection test last passed with this format, address, key and these headers.
-    /// Null when none did, when one of them changed since, or when the key was rejected later.
+    /// When a connection test last passed with this format, address, key and these headers. A
+    /// run that got answers counts as one. Null when none did, when one of them changed since, or when the key was rejected later.
     /// RFC 3339 UTC.
     #[serde(default)]
     #[ts(optional = nullable)]

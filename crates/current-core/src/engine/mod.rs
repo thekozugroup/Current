@@ -33,7 +33,7 @@ use tokio_util::sync::CancellationToken;
 
 use self::{gate::Turns, progress::elapsed_ms, prompts::Scene, society::Society};
 use crate::{
-    error::{ApiError, ErrorCode, Failure},
+    error::{ApiError, ErrorCode, ErrorReason, Failure},
     metrics::{self, Headline},
     model::{
         Agent, Issue, Phase, Progress, Segment, SimulationConfig, SimulationStatus, Stage, Usage,
@@ -78,6 +78,9 @@ pub(crate) struct Run {
     /// What the client asks before every request.
     pub gate: Arc<RunGate>,
     pub live: Mutex<Live>,
+    /// Told before the end is stored whether the endpoint answered, or with `false` that it
+    /// rejected the key. Not told when neither is known.
+    pub proof: Box<dyn Fn(bool) + Send + Sync>,
 }
 
 /// The parts of a run that change.
@@ -195,7 +198,19 @@ impl Run {
             (Err(Stop::Cancelled), None) => (SimulationStatus::Cancelled, None),
             (Err(Stop::Failed(failure)), None) => (SimulationStatus::Failed, Some(failure)),
         };
+        if let Some(answered) = self.endpoint_answered(error.as_ref()) {
+            (self.proof)(answered);
+        }
         self.store_end(status, error.as_ref()).await;
+    }
+
+    /// See [`Run::proof`]. `error` is why the run failed, if it did.
+    fn endpoint_answered(&self, error: Option<&Failure>) -> Option<bool> {
+        let live = self.live();
+        let rejected = (error.into_iter().chain(&live.given_up))
+            .any(|failure| failure.reason == Some(ErrorReason::KeyRejected));
+        let answered = live.usage.steps > live.usage.failed_calls;
+        (rejected || answered).then_some(!rejected)
     }
 
     /// Records how the run ended, and keeps trying for as long as it takes: all its answers

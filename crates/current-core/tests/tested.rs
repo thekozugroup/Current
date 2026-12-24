@@ -5,7 +5,7 @@ mod common;
 
 use std::sync::Arc;
 
-use common::{KEY, options, send};
+use common::{Fault, KEY, Lab, options, send};
 use current_core::Core;
 use serde_json::{Value, json};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate, matchers::any};
@@ -116,6 +116,50 @@ async fn an_endpoint_without_a_list_says_so_when_there_is_no_model() {
         test["error"],
         "This endpoint does not list its models. Check the base URL, or type the model name."
     );
+}
+
+/// A run that got answers is as good as a test, for the settings it ran with and no others.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_got_answers_counts_as_a_test() {
+    let lab = Lab::new("openai", Fault::None, 0).await;
+    let look = async || lab.call("providers/list", json!({})).await[0].clone();
+    let change = async |body: Value| {
+        let mut body = body;
+        body["id"] = json!(lab.provider);
+        lab.call("providers/update", body).await
+    };
+    let steps = |provider: &Value| provider["missing"].to_string();
+    assert!(steps(&look().await).contains("test"));
+    let (_, state, _) = lab.run(lab.config()).await;
+    assert_eq!(state["status"], "completed");
+    let tested = look().await;
+    assert!(tested["testedAt"].is_string() && !steps(&tested).contains("test"));
+    // A later run leaves the date alone.
+    lab.run(lab.config()).await;
+    assert_eq!(look().await["testedAt"], tested["testedAt"]);
+
+    // The settings change while a run is under way, so it says nothing about the new ones.
+    let changed = change(json!({"headers": {"X-Team": "red"}})).await;
+    assert_eq!(changed["testedAt"], Value::Null);
+    let id = lab.create(lab.config()).await;
+    lab.call("simulations/run", json!({"id": id})).await;
+    change(json!({"headers": {"X-Team": "blue"}})).await;
+    assert_eq!(lab.wait(&id).await["status"], "completed");
+    assert_eq!(look().await["testedAt"], Value::Null);
+    // The ones it ran with count when they come back.
+    let back = change(json!({"headers": {"X-Team": "red"}})).await;
+    assert!(back["testedAt"].is_string());
+
+    // No answers prove nothing, and a rejected key takes the proof back.
+    lab.server.reset().await;
+    for (status, still) in [(400, true), (401, false)] {
+        let mock = Mock::given(any()).respond_with(ResponseTemplate::new(status));
+        let mock = mock.mount_as_scoped(&lab.server).await;
+        let (_, state, _) = lab.run(lab.config()).await;
+        assert_eq!(state["status"], "failed", "{state}");
+        assert_eq!(look().await["testedAt"].is_string(), still, "{status}");
+        drop(mock);
+    }
 }
 
 /// A test counts for the settings it was made with, whether they were saved before or after.

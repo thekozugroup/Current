@@ -75,6 +75,7 @@ fn run(store: &Arc<Store>, connect: impl FnOnce(Arc<RunGate>) -> Arc<dyn ModelCl
         seed: 1,
         stop,
         gate,
+        proof: Box::new(|_| ()),
     })
 }
 

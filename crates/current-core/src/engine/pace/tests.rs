@@ -202,6 +202,7 @@ async fn run(concurrency: u32, limit: (usize, Duration), tells: bool) -> Outcome
         seed: 1,
         stop,
         gate,
+        proof: Box::new(|_| ()),
     });
     run.execute().await;
     let took = started.elapsed();

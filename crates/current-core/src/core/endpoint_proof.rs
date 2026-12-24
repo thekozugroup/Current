@@ -1,4 +1,4 @@
-//! Whether an endpoint was tested with the settings it has.
+//! Whether an endpoint was tested with the settings it has. A run that got answers is a test.
 //!
 //! A form tests what is typed and saves it afterwards. So that this counts, the settings that
 //! passed are remembered until Current quits: as hashes with a random salt, never on disk.
@@ -21,8 +21,8 @@ use crate::{
 /// How many tested settings are remembered. Somebody who fills in a form needs one.
 const KEPT: usize = 32;
 
-/// What [`Core::keep_test`] does, for the record of errors.
-const KEEPING: &str = "keeping the outcome of a connection test";
+/// What [`Core::keep`] does, for the record of errors.
+const KEEPING: &str = "keeping whether an endpoint was tested";
 
 /// Settings that passed a test, and when.
 #[derive(Default)]
@@ -99,17 +99,35 @@ impl Core {
             Err(error) if error.reason() == Some(ErrorReason::KeyRejected) => None,
             Err(_) => return,
         };
+        self.keep(id, provider, secrets, at);
+    }
+
+    /// Keeps that a run got answers with these settings, or with `false` that the endpoint
+    /// rejected the key. The date of an earlier test stays.
+    pub(super) fn keep_run(&self, provider: &Provider, secrets: &ProviderSecrets, answered: bool) {
+        let at = answered.then(|| provider.tested_at.clone().unwrap_or_else(now));
+        self.keep(Some(&provider.id), provider, secrets, at);
+    }
+
+    fn keep(
+        &self,
+        id: Option<&str>,
+        provider: &Provider,
+        secrets: &ProviderSecrets,
+        at: Option<String>,
+    ) {
         let mark = self.proven.mark(provider, secrets);
         self.proven.remember(mark, at.as_deref());
         let Some(id) = id else { return };
         let kept = (|| {
             let saved = self.store.provider(id)?;
-            if self.proven.mark(&saved, &self.secrets.get(id)?) != mark
+            if saved.tested_at == at
+                || self.proven.mark(&saved, &self.secrets.get(id)?) != mark
                 || self.store.set_tested(&saved, at.as_deref(), Wait::Never)?
             {
                 return Ok(());
             }
-            // Somebody else is writing. The answer of the test does not wait for that.
+            // Somebody else is writing. Neither a test nor a run waits for that.
             let store = Arc::clone(&self.store);
             runtime()?.spawn_blocking(move || {
                 if let Err(error) = store.set_tested(&saved, at.as_deref(), Wait::ForTurn) {

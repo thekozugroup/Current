@@ -57,7 +57,8 @@ impl Core {
         });
         let Prepared {
             client,
-            provider_name,
+            provider,
+            secrets,
             model,
         } = self.prepare(&tidy, Some(Arc::clone(&gate) as Arc<dyn Gate>))?;
         if tidy != simulation.config {
@@ -90,9 +91,10 @@ impl Core {
             revision,
             calls: (estimate.calls, estimate.max_calls),
             max_calls: request.max_calls,
-            provider_name: &provider_name,
+            provider_name: &provider.name,
             model: &model,
         })?;
+        let core = Arc::downgrade(self);
         let run = Arc::new(Run {
             store: Arc::clone(&self.store),
             client,
@@ -104,6 +106,11 @@ impl Core {
             seed: u64::from(seed),
             stop,
             gate,
+            proof: Box::new(move |answered| {
+                if let Some(core) = core.upgrade() {
+                    core.keep_run(&provider, &secrets, answered);
+                }
+            }),
         });
         // Read before the run goes on, so that the answer is about the start.
         let state = self.run_state(id);

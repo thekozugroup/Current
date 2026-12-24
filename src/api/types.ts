@@ -1135,8 +1135,8 @@ export type Provider = {
    */
   missing?: Array<ProviderStep>;
   /**
-   * When a connection test last passed with this format, address, key and these headers.
-   * Null when none did, when one of them changed since, or when the key was rejected later.
+   * When a connection test last passed with this format, address, key and these headers. A
+   * run that got answers counts as one. Null when none did, when one of them changed since, or when the key was rejected later.
    * RFC 3339 UTC.
    */
   testedAt?: string | null;

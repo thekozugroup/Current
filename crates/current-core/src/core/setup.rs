@@ -7,8 +7,9 @@ use crate::{
     api::validate,
     engine::{self, Estimate},
     error::{ApiError, ErrorCode, FieldError},
-    model::SimulationConfig,
+    model::{Provider, SimulationConfig},
     providers::{self, Endpoint, Gate, ModelClient},
+    secrets::ProviderSecrets,
     statement,
     util::{clip, one_line},
 };
@@ -16,7 +17,9 @@ use crate::{
 /// What a run needs besides its setup.
 pub(super) struct Prepared {
     pub(super) client: Arc<dyn ModelClient>,
-    pub(super) provider_name: String,
+    /// The endpoint with the secrets the client has.
+    pub(super) provider: Provider,
+    pub(super) secrets: ProviderSecrets,
     pub(super) model: String,
 }
 
@@ -61,13 +64,15 @@ impl Core {
                     if model.is_empty() {
                         problem("config.model", NO_MODEL.to_owned());
                     }
-                    let client = endpoint(&provider, &self.secrets.get(id)?, self.options.retry)
+                    let secrets = self.secrets.get(id)?;
+                    let client = endpoint(&provider, &secrets, self.options.retry)
                         .and_then(|endpoint| providers::connect(Endpoint { gate, ..endpoint }));
                     match client {
                         Ok(client) => {
                             prepared = Some(Prepared {
                                 client,
-                                provider_name: provider.name,
+                                provider,
+                                secrets,
                                 model,
                             });
                         }
