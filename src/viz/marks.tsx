@@ -1,5 +1,5 @@
 import { Canvas, Text, token, View, type CanvasRenderingContext2D } from "nsh";
-import { captionText } from "../ui";
+import { captionText, inPoints, markSize } from "../ui";
 import type { Band } from "../api/types";
 import { bandOf, known, type Position, positionNames, positionOf } from "./format";
 import { MARK_REACH } from "./graph-geometry";
@@ -72,9 +72,12 @@ export function drawView(
   cx.stroke();
 }
 
+/** How large the mark of a view is beside a line of text. */
+const VIEW_MARK = 9;
+
 /** A view's mark in lists, tables and legends. Give it `label` where no word beside it says which view it is. */
 export function BandMark(props: { band: Position; label?: string; size?: number }) {
-  const size = () => props.size ?? 9;
+  const size = () => props.size ?? VIEW_MARK;
   return (
     <Canvas
       role={props.label ? "image" : undefined}
@@ -93,21 +96,23 @@ export function StanceMark(props: { stance: number | null }) {
   return <BandMark band={positionOf(props.stance)} label={positionNames[positionOf(props.stance)]} />;
 }
 
+const CHANGE_MARK = 7;
+
 /** Which way a change went: a small triangle up or down, or nothing when it stayed. */
 export function ChangeMark(props: { change: number }) {
   return (
-    <If when={Math.round(props.change * 100) !== 0}>
+    <If when={inPoints(props.change) !== 0}>
       <Canvas
         accessibilityElementsHidden
         class="shrink-0"
-        style={{ width: 7, height: 7 }}
+        style={{ width: CHANGE_MARK, height: CHANGE_MARK }}
         draw={(cx) => {
-          const [base, tip] = props.change > 0 ? [6.5, 0.5] : [0.5, 6.5];
+          const [base, tip] = props.change > 0 ? [CHANGE_MARK - 0.5, 0.5] : [0.5, CHANGE_MARK - 0.5];
           cx.fillStyle = token("muted-foreground");
           cx.beginPath();
           cx.moveTo(0, base);
-          cx.lineTo(7, base);
-          cx.lineTo(3.5, tip);
+          cx.lineTo(CHANGE_MARK, base);
+          cx.lineTo(CHANGE_MARK / 2, tip);
           cx.closePath();
           cx.fill();
         }}
@@ -157,5 +162,5 @@ export function LeanTrack(props: { lean: number | null; /** Set when so many vie
 
 /** The mark of news that reached people in a round. */
 export function NewsDot(props: { class?: string }) {
-  return <View class={`size-[7px] shrink-0 rounded-full bg-foreground ${props.class ?? ""}`} />;
+  return <View class={`${markSize} shrink-0 rounded-full bg-foreground ${props.class ?? ""}`} />;
 }

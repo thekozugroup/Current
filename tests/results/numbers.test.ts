@@ -145,6 +145,13 @@ test("rows of shares have one design, and a long name takes a second line", () =
   const long = { name: "Someone standing by to help at the machines", value: "43% · 12" };
   const short = { name: "Yes", value: "57% · 16" };
   expect(planRows([short, short], 300, 100).forms).toEqual(["line", "line"]);
+  // A name that a wider font could cut gets its second line where there is room, and not at the cost of a row.
+  const near = { name: "The job promise in writing", value: "32% · 9" };
+  const inRoom = (height: number) => Array.from({ length: 200 }, (_, at) => planRows([near, near], 220 + at, height));
+  const [roomy, tight] = [inRoom(100), inRoom(40)];
+  const closeCalls = roomy.filter(({ forms }, at) => forms[0] === "wrapped" && tight[at].forms.join() === "line,line");
+  expect(closeCalls.length > 5).toBe(true);
+  expect(closeCalls.every(({ forms }) => forms.join() === "wrapped,wrapped")).toBe(true);
   expect(planRows([long, short], 300, 100).forms).toEqual(["wrapped", "line"]);
   // Bars are as long in every widget of a width, whatever is in it, and the values stand in one column.
   const [plan, other] = [planRows([long, short], 300, 100), planRows([{ name: "No", value: "4% · 1" }], 300, 30)];

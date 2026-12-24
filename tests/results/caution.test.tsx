@@ -1,9 +1,9 @@
-/** What a person must not misread: results that should not be used, people a run did not get to, changes that may be noise, and what was left out. */
+/** What a person must not misread: results that should not be used, people a run did not get to, changes that may be chance, and what was left out. */
 import { expect, test, type App } from "nsh/test";
-import { type Widget, writeLayout, type WidgetSize } from "../../src/pages/simulation/dashboard/layout";
+import { type Widget, type WidgetSize } from "../../src/pages/simulation/dashboard/layout";
 import { shootStill } from "../shoot";
 import type { FakeRun } from "./fake-results";
-import { openResults, openRun } from "./open-results";
+import { openResults, openRun, storedLayout } from "./open-results";
 
 /** Stopped while it asked its only poll, with an eighth of the people still to come. */
 const stopped: FakeRun = { name: "Stopped while asking", people: 24, rounds: 0, status: "cancelled", phase: "baseline", reached: 0, notReached: 3, unclear: { views: 2, noReply: 1 } };
@@ -11,6 +11,10 @@ const stopped: FakeRun = { name: "Stopped while asking", people: 24, rounds: 0, 
 const unusable: FakeRun = { ...stopped, name: "Stopped too early", notReached: 9 };
 const calm: FakeRun = { name: "Little movement", people: 60, drift: 0 };
 const moved: FakeRun = { name: "Much movement", people: 60, drift: 1.2 };
+/** The model wrote the example from its prompt back so often that the result is worth nothing, and its people repeat each other. */
+const copies: FakeRun = { name: "Copied the example", people: 20, rounds: 0, copied: 5, repeated: 0.25 };
+/** Two copies among many answers can be chance, and a fifth of the posts may repeat each other. */
+const fewCopies: FakeRun = { name: "Two copies", people: 40, rounds: 0, copied: 2, repeated: 0.2 };
 /** Views, moods, posts and sentences are missing, each in its own place. */
 const gaps: FakeRun = {
   name: "Gaps everywhere", people: 24, unclear: { views: 4, mood: 5 }, unsorted: { posts: 12, answers: 3 }, leftOut: 2,
@@ -18,7 +22,7 @@ const gaps: FakeRun = {
 const unsaved: FakeRun = { name: "Disk full", status: "running", phase: "report", reached: 7, unsaved: true };
 
 const widget = (kind: Widget["kind"], size: WidgetSize, outcome: number | null = null): Widget => ({ kind, size, outcome });
-const shown = (widgets: Widget[]) => ({ storage: { "dashboard.layout": writeLayout(widgets) } });
+const shown = (widgets: Widget[]) => ({ storage: storedLayout(widgets) });
 const nameOf = (app: App, id: string): string => app.accessibility(`id:${id}`)?.name ?? "";
 async function openDetail(app: App, id: string): Promise<void> {
   await app.press(`id:open-${id}`);
@@ -48,6 +52,29 @@ test("a result that should not be used says so before any number", async () => {
   await app.waitFor("id:widget-grid >> id:caution >> nth=0");
 }, 60_000);
 
+test("a model that copied the example is told above the numbers, in the checks and in the list", async () => {
+  const app = await openResults({ runs: [copies, fewCopies] }, shown([widget("trust", "small"), widget("support", "small")]));
+  // Its row in the space says so in place of the numbers, and the other row has its numbers.
+  await app.waitFor("text:Do not use this result");
+  expect(app.count("text:Do not use this result")).toBe(1);
+  expect(app.accessibility(`role:button[Open ${copies.name}]`)?.description).toContain("Do not use this result");
+  await openRun(app, copies.name);
+  const words = "id:doubts >> text:/^5 of \\d+ answers copy the example from the prompt\\. Do not use this result\\. Try a larger model\\.$/";
+  await app.waitFor(words);
+  expect(app.layout(words)!.y < app.layout("id:open-support")!.y).toBe(true);
+  await app.waitFor("id:open-trust >> text:Do not use this result");
+  await openDetail(app, "trust");
+  await app.waitFor("id:widget-detail >> text:Copies of the example");
+  await app.waitFor("id:widget-detail >> text:The model repeated the format it was shown instead of answering.");
+  await app.waitFor("id:widget-detail >> text:25% of posts nearly repeat an earlier one.");
+  await close(app);
+
+  await app.press(`role:treeitem[${fewCopies.name}]`);
+  await openDetail(app, "trust");
+  await app.waitFor("id:widget-detail >> text:Copies of the example");
+  expect(app.count("text:/copy the example from the prompt|nearly repeat an earlier one|Do not use this result/")).toBe(0);
+}, 60_000);
+
 test("people a stopped run did not ask are counted as missing", async () => {
   const app = await openResults({ runs: [stopped] }, shown([widget("support", "medium"), widget("support", "small")]));
   await openRun(app, stopped.name);
@@ -59,27 +86,27 @@ test("people a stopped run did not ask are counted as missing", async () => {
   await app.waitFor("id:doubt >> text:/The run ended before it asked 3 more\\. .*Of everyone, \\d+%, \\d+ of 24, are known to support/");
 }, 60_000);
 
-test("a change that may be noise says so wherever it is shown", async () => {
+test("a change that may be chance says so, and its detail says why wherever it is shown", async () => {
   const widgets = [widget("support", "medium"), widget("sentiment", "medium"), widget("segments", "large"), widget("changed", "small"), widget("decisions", "large")];
   const app = await openResults({ runs: [calm, moved] }, shown(widgets));
   await openRun(app, calm.name);
-  await app.waitFor("id:open-support >> text:/^(Up|Down) \\d+ points?, may be noise$/");
-  await app.waitFor("id:open-sentiment >> text:/may be noise$/");
-  await app.waitFor("id:open-segments >> text:/may be noise$/");
-  await app.waitFor("id:open-changed >> text:/^May be noise/");
+  await app.waitFor("id:open-support >> text:/^(Up|Down) \\d+ points?, may be chance$/");
+  await app.waitFor("id:open-sentiment >> text:/may be chance$/");
+  await app.waitFor("id:open-segments >> text:/may be chance$/");
+  await app.waitFor("id:open-changed >> text:/^May be chance/");
   await openDetail(app, "support");
-  await app.waitFor("id:widget-detail >> text:/points? since the first answers\\. This may be noise\\.$/");
+  await app.waitFor("id:widget-detail >> text:/points? since the first answers\\. This may be chance\\. People answer a little differently each time they are asked\\.$/");
   await close(app);
   await openDetail(app, "segments");
-  await app.waitFor("id:widget-detail >> text:/may be noise\\.|May be noise: /");
+  await app.waitFor("id:widget-detail >> text:/(may be chance\\.|May be chance: .*) People answer a little differently each time they are asked\\.$/");
   await close(app);
 
   await app.press("role:treeitem[Much movement]");
-  await app.waitFor("id:open-support >> text:/^Up \\d+ points since first$/");
+  await app.waitFor("id:open-support >> text:/^Up \\d+ points since the first answers$/");
   await app.waitFor("id:open-segments >> text:/^Change\\s+in points$/");
   await app.waitFor("id:open-segments >> text:/^\\+\\d+$/");
-  expect(app.count("id:open-support >> text:/noise/")).toBe(0);
-  expect(app.count("id:open-changed >> text:/May be noise/")).toBe(0);
+  expect(app.count("id:open-support >> text:/chance/")).toBe(0);
+  expect(app.count("id:open-changed >> text:/May be chance/")).toBe(0);
 }, 60_000);
 
 test("moods, themes, answers in free text and the report say what they leave out", async () => {
@@ -110,7 +137,7 @@ test("moods, themes, answers in free text and the report say what they leave out
 test("a run that is over but not saved shows why, and offers no Stop", async () => {
   const app = await openResults({ runs: [unsaved, { name: "Still working", status: "running", reached: 3 }] });
   await openRun(app, unsaved.name);
-  await app.waitFor("id:end-not-saved >> text:The run is over, but its end could not be saved yet. Current keeps trying. Reason: Your disk is full.");
+  await app.waitFor("id:end-not-saved >> text:This run is not saved yet because the disk is full. Free some space and Current will save it.");
   expect(app.count("role:button[Stop]")).toBe(0);
   expect(app.count("role:progressbar[Progress of the run]")).toBe(0);
   await app.press("role:treeitem[/^Still working/]");

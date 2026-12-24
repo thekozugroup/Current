@@ -1,15 +1,26 @@
 import { keymap, signal, Text, View } from "nsh";
 import { Redo2, Undo2 } from "nsh-icon-lucide";
 import { Button, captionText, Dialog, IconButton } from "../../../ui";
-import { canRedo, canUndo, editing, redo, resetLayout, setEditing, undo } from "./layout-store";
+import { canRedo, canUndo, editing, redo, resetLayout, setEditing, stepByKey, undo } from "./layout-store";
+
+/** Undo and Redo by key, bound while there is something to take back. */
+function bindUndo(undoing: () => void, redoing: () => void): void {
+  keymap.bind("mod+z", undoing, { when: "notEditing" });
+  keymap.bind("shift+mod+z", redoing, { when: "notEditing" });
+}
+
+/** The keys that take back a change made from a widget's menu, where no bar has a button for it. */
+export function UndoKeys() {
+  bindUndo(() => stepByKey("undo"), () => stepByKey("redo"));
+  return <></>;
+}
 
 /** The keys of edit mode, bound while it is on. */
 function EditKeys(props: { enabled: () => boolean }) {
   const when = (act: () => void) => () => {
     if (props.enabled()) act();
   };
-  keymap.bind("mod+z", when(undo), { when: "notEditing" });
-  keymap.bind("shift+mod+z", when(redo), { when: "notEditing" });
+  bindUndo(when(undo), when(redo));
   keymap.bind("escape", when(() => setEditing(false)), { when: "notEditing" });
   return <></>;
 }

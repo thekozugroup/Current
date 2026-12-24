@@ -1,6 +1,6 @@
 import { Text, View } from "nsh";
 import { captionText, Cut, whole } from "../../../../ui";
-import { endpointOf, removedEndpoint } from "../../words/run";
+import { endpointOf, ifCounted, removedEndpoint } from "../../words/run";
 import { type FaceProps, SplitFace } from "../parts";
 
 export function RunFace(props: FaceProps) {
@@ -12,7 +12,7 @@ export function RunFace(props: FaceProps) {
       ["Model", model || config.model || "Not set"],
       ["Tokens in", whole(usage.promptTokens)],
       ["Tokens out", whole(usage.completionTokens)],
-      ...(planned === null ? [] : [["Estimated calls", whole(planned)] as [string, string]]),
+      ...ifCounted("Estimated calls", planned),
     ];
   };
   return (

@@ -1,5 +1,6 @@
 import { open, type App, type OpenOptions } from "nsh/test";
 import type { RouteName } from "../../src/api/types";
+import { type Widget, writeLayout } from "../../src/pages/simulation/dashboard/layout";
 import { SPACE } from "./fake-results";
 import type { ResultsSetting } from "./FakeResultsApp";
 
@@ -27,6 +28,9 @@ export async function openRun(app: App, name: string, tab: "Overview" | "Simulat
   await app.waitFor("role:tabpanel");
   if (tab === "Simulation") await app.press("role:tab[Simulation]");
 }
+
+/** What the app stores for a person who arranged their widgets like this. */
+export const storedLayout = (widgets: readonly Widget[]): Record<string, string> => ({ "dashboard.layout": JSON.stringify(writeLayout(widgets)) });
 
 /** The size of the window on a page that scrolls, by the scrolling part, which reaches its corner. A small screen makes it smaller than was asked for. */
 export function windowOf(app: App, page: string): { width: number; height: number } {

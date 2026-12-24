@@ -1,9 +1,9 @@
 /** People whose answers could not be read: what every place says about them, with pictures in light and dark. */
 import { expect, test, type App } from "nsh/test";
-import { type Widget, writeLayout, type WidgetSize } from "../../src/pages/simulation/dashboard/layout";
+import { type Widget, type WidgetSize } from "../../src/pages/simulation/dashboard/layout";
 import type { FakeRun } from "./fake-results";
 import { shootStill } from "../shoot";
-import { atPoint, openResults, openRun } from "./open-results";
+import { atPoint, openResults, openRun, storedLayout } from "./open-results";
 
 /** Everyone who said something clear chose the first option. Eleven others are in no share: ten unclear, one without a reply. */
 const split: FakeRun = { name: "Thirteen clear answers", people: 24, unclear: { views: 2, noReply: 1, outcome: 11 } };
@@ -21,7 +21,7 @@ const layouts: Record<WidgetSize, Widget[]> = {
 const openOn = (runs: FakeRun[], size: WidgetSize, colorScheme: "light" | "dark" = "light"): Promise<App> =>
   openResults(
     { runs, size: { width: 1180, height: size === "large" ? 1100 : 780 } },
-    { colorScheme, storage: { "dashboard.layout": writeLayout(layouts[size]) } },
+    { colorScheme, storage: storedLayout(layouts[size]) },
   );
 const nameOf = (app: App, id: string): string => app.accessibility(`id:${id}`)?.name ?? "";
 
@@ -173,10 +173,12 @@ test("a run where nobody was clear says so in one line, and Checks lists the que
   await app.waitFor("id:widget-detail >> text:0 of 28");
   await app.press("role:button[Done]");
   await app.waitFor("id:widget-detail", { state: "gone" });
-  // Where one question did get answers, the engine's words are shown.
+  // Several questions without an answer are one line, and one of them has the engine's words.
   await app.press("role:treeitem[Harbour district]");
   await openRun(app, onlyOpen.name);
-  await app.waitFor("id:doubts >> text:Nobody gave a clear answer to this question, so it has no result: “What would you do on the first Saturday?”");
+  await app.waitFor("id:doubts >> text:Nobody gave a clear answer to 3 questions, so they have no results.");
+  expect(app.count("id:doubts >> text:/./")).toBe(1);
+  expect(app.count("text:No result")).toBe(0);
   await app.press("role:treeitem[Harbour district]");
   await openRun(app, noViews.name);
   await app.waitFor("id:doubts >> text:Nobody gave a clear answer on whether they support the statement, so there is no result for it.");

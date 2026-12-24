@@ -28,12 +28,25 @@ for (const colorScheme of ["light", "dark"] as const) {
   }, 400_000);
 }
 
-test("a failure that is not the endpoint's setup does not send anyone there", async () => {
+test("a failure at the endpoint that has no reason of its own leads to its settings, and a run that was stopped to its setup", async () => {
+  const app = await openResults({ runs: [{ name: "Broken off", status: "failed", reached: 2 }, { name: "Stopped", status: "cancelled", reached: 2 }], endpoints: 1 });
+  await openRun(app, "Broken off");
+  await app.press("role:button[Endpoint settings]");
+  await app.waitFor("id:endpoint-key");
+  await app.press("role:button[Cancel]");
+  await app.waitFor("id:endpoint-key", { state: "gone" });
+  await app.press("role:treeitem[Stopped]");
+  await app.waitFor("text:Stopped after round 2 of 6");
+  expect(app.shows("role:button[Endpoint settings]")).toBe(false);
+  await app.press("role:button[Edit setup]");
+  await app.waitFor("id:setup-question");
+}, 60_000);
+
+test("nobody is sent to an endpoint that is no longer there", async () => {
   const app = await openResults({ runs: [{ name: "Broken off", status: "failed", reached: 2 }, { name: "Refused", status: "failed", reached: 2, refused: true }] });
   await openRun(app, "Broken off");
   await app.waitFor("role:button[Edit setup]");
   expect(app.shows("role:button[Endpoint settings]")).toBe(false);
-  // Nor when the endpoint is no longer there.
   await app.press("role:treeitem[Refused]");
   await app.waitFor(`text:${KEY_REFUSED}`);
   expect(app.shows("role:button[Endpoint settings]")).toBe(false);

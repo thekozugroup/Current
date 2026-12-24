@@ -77,7 +77,7 @@ export function OpinionFace(props: FaceProps) {
   return (
     <If
       when={answered() || points().length === 0}
-      else={<Nothing caution={responses().inDoubt ? "No result" : undefined}>{`${nobodyAnswered}${hasLeftOut(responses()) ? `: ${leftOutText(responses())}` : ""}`}</Nothing>}
+      else={<Nothing>{`${nobodyAnswered}${hasLeftOut(responses()) ? `: ${leftOutText(responses())}` : ""}`}</Nothing>}
     >
       <If
         when={latest()}

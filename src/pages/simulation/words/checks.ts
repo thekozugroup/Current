@@ -1,6 +1,6 @@
 /** What was checked about a run, in a few words. */
 import type { Results, Simulation, Warning } from "../../../api/types";
-import { everyone, finalSourceNotes, leftOut, leftOutText, ofTotal } from "../../../viz/format";
+import { everyone, finalSourceNotes, leftOut, leftOutText, notToUse, ofTotal } from "../../../viz/format";
 import { NARROW_SPREAD } from "../../../viz/limits";
 import { counted, decimal, percent, whole } from "../../../ui/numbers";
 import { pollOf } from "./decisions";
@@ -18,7 +18,7 @@ export const warningsAbout = ({ reliability }: Results, kind: "missingMood" | "u
 export const unusableBecause = ({ reliability }: Results): Warning[] => reliability.warnings.filter(({ unusable }) => unusable);
 
 /** What to know about the method itself, whatever was found. */
-export const limitOfMethod = "Simulated people, not a forecast";
+const limitOfMethod = "Simulated people, not a forecast";
 /** The same where a line has room for less. */
 const limitInShort = "Not a forecast";
 /** Said in place of any finding about the example, which no model wrote. */
@@ -46,7 +46,7 @@ export function readChecks({ sample, status }: Simulation, results: Results): Re
   return {
     figure: whole(warnings.length),
     unit: warnings.length === 1 ? "warning" : "warnings",
-    meaning: unusable ? "Do not use this result" : fact,
+    meaning: unusable ? notToUse : fact,
     ...(unusable ? { note: fact } : about),
     tooltip: running ? checksToCome : fact,
   };
@@ -63,6 +63,14 @@ export interface Check {
 /** Whether nobody gave a clear answer to any question, so that there is nothing to be careful with. */
 export const nobodyClear = ({ support, decisions }: Results): boolean =>
   everyone(support.responses) > 0 && support.responses.clear === 0 && decisions.every((decision) => (pollOf(decision)?.clear ?? 0) === 0);
+
+/** Whether a warning is about a question that has answers, and not one that is clear. */
+export const isSilent = ({ support, decisions }: Results, { kind, outcomeId }: Warning): boolean => {
+  if (kind !== "missingAnswers") return false;
+  const decision = decisions.find((one) => one.outcomeId === outcomeId);
+  return (outcomeId === null ? support.responses : decision && pollOf(decision))?.clear === 0;
+};
+export const silentQuestions = (results: Results): number => results.reliability.warnings.filter((warning) => isSilent(results, warning)).length;
 
 /**
  * How many clear answers are behind each question that somebody is missing from, the one that misses most first. Counts

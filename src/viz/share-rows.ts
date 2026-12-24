@@ -60,9 +60,9 @@ export function planLists(lists: readonly (readonly RowText[])[], width: number,
   const valueWidth = Math.max(...values.map((value) => Math.ceil(figureWidth(value, grown(VALUE_SIZE)))));
   const barWidth = Math.round(width * BAR_PART);
   const nameRoom = width - valueWidth - barWidth - ROW_SPACE * 2;
-  const formOf = (item: RowText): RowForm =>
-    textWidth(item.name, grown(NAME_SIZE)) + (item.marked ? MARK_WIDTH : 0) <= nameRoom ? "line" : "wrapped";
-  const whole = lists.map((items): RowPlan => ({ forms: items.map(formOf), rest: 0, valueWidth, barWidth }));
+  const formOf = (item: RowText, measure = textWidth): RowForm =>
+    measure(item.name, grown(NAME_SIZE)) + (item.marked ? MARK_WIDTH : 0) <= nameRoom ? "line" : "wrapped";
+  const whole = lists.map((items): RowPlan => ({ forms: items.map((item) => formOf(item)), rest: 0, valueWidth, barWidth }));
   /** Leaves out the last rows of a list until the others fit. */
   const cut = (plan: RowPlan, room: number): RowPlan => {
     const forms = [...plan.forms];
@@ -76,9 +76,20 @@ export function planLists(lists: readonly (readonly RowText[])[], width: number,
   const first = whole.map((plan, index) => cut(plan, given[index]));
   // Rows do not always fill what they are given, so what is left goes to the first list that leaves some out.
   const short = first.findIndex(({ rest }) => rest > 0);
-  if (short < 0) return first;
-  const left = height - first.reduce((sum, plan) => sum + planHeight(plan, options), 0);
-  return first.map((plan, index) => (index === short ? cut(whole[index], planHeight(plan, options) + Math.max(0, left)) : plan));
+  const leftOf = (plans: readonly RowPlan[]) => height - plans.reduce((sum, plan) => sum + planHeight(plan, options), 0);
+  const left = Math.max(0, leftOf(first));
+  const plans = first.map((plan, index) => (index === short ? cut(whole[index], planHeight(plan, options) + left) : plan));
+  // A name that only the wider font of some systems would cut gets its second line where that costs no row.
+  let spare = leftOf(plans);
+  return plans.map((plan, at) => ({
+    ...plan,
+    forms: plan.forms.map((form, row) => {
+      const more = heightOf("wrapped") - heightOf("line");
+      if (form === "wrapped" || spare < more || formOf(lists[at][row], safeWidth) === "line") return form;
+      spare -= more;
+      return "wrapped";
+    }),
+  }));
 }
 
 /** The plan of a widget's only list. */

@@ -29,7 +29,7 @@ function ScaleBars(props: { decision: Scale; height: number }) {
     <View
       role="image"
       accessibilityLabel={props.decision.distribution.filter((bin) => bin.count > 0).map((bin) => `${binName(bin)}: ${bin.count}`).join(", ")}
-      class="gap-1"
+      style={{ gap: ENDS_GAP }}
     >
       <View class="flex-row items-end gap-0.5 border-b border-tick" style={{ height: props.height }}>
         <Each of={props.decision.distribution} key={(_, index) => index}>
@@ -58,7 +58,7 @@ function promptLines(decision: Decision, running: boolean, width: number): numbe
 }
 
 /** One outcome of the large widget: its question and what people answered. */
-function DecisionPart(props: { decision: Decision; running: boolean; plan: RowPlan }) {
+function DecisionPart(props: { decision: Decision; running: boolean; plan: RowPlan; width: number }) {
   const reading = () => readDecision(props.decision, props.running);
   const missing = () => {
     const now = reading();
@@ -88,7 +88,7 @@ function DecisionPart(props: { decision: Decision; running: boolean; plan: RowPl
               </If>
             }
           >
-            {(scale) => <ScaleLine decision={scale()} />}
+            {(scale) => <ScaleLine decision={scale()} width={props.width} />}
           </If>
         }
       >
@@ -98,18 +98,27 @@ function DecisionPart(props: { decision: Decision; running: boolean; plan: RowPl
   );
 }
 
-/** Where the mean lies between the ends of a scale. */
-function ScaleLine(props: { decision: Scale }) {
+/** How wide the little scale of a mean is, and the space on both of its sides. */
+const TRACK = 40;
+const TRACK_GAP = 10;
+
+/** The mean of a scale and how far it moved, with where it lies between the ends in what they leave. */
+function ScaleLine(props: { decision: Scale; width: number }) {
+  const meanText = (mean: number) => `${exact(mean)} ${scaleRange(props.decision)} on average`;
+  const hasTrack = (mean: number) =>
+    safeWidth(meanText(mean), grown(13)) + TRACK_GAP + TRACK + TRACK_GAP + safeWidth(sinceFirstMean(props.decision), grown(12)) <= props.width;
   const at = (mean: number) => (mean - props.decision.min) / Math.max(1e-9, props.decision.max - props.decision.min);
   return (
     <If when={known(meanOf(props.decision))}>
       {(mean) => (
-        <View class="flex-row items-center gap-2.5" style={{ height: textLine() }}>
-          <Cut class="min-w-0 flex-1 text-sm tabular-nums text-foreground">{`${exact(mean().value)} ${scaleRange(props.decision)} on average`}</Cut>
-          <View accessibilityElementsHidden class="h-2 w-10 justify-center">
-            <View class="h-px bg-track" />
-            <View class="absolute top-0 size-2 rounded-full bg-foreground" style={{ left: `${at(mean().value) * 80}%` }} />
-          </View>
+        <View class="flex-row items-center" style={{ height: textLine(), gap: TRACK_GAP }}>
+          <Cut class="min-w-0 flex-1 text-sm tabular-nums text-foreground">{meanText(mean().value)}</Cut>
+          <If when={hasTrack(mean().value)}>
+            <View accessibilityElementsHidden class="h-2 justify-center" style={{ width: TRACK }}>
+              <View class="h-px bg-track" />
+              <View class="absolute top-0 size-2 rounded-full bg-foreground" style={{ left: `${at(mean().value) * 80}%` }} />
+            </View>
+          </If>
           <If when={sinceFirstMean(props.decision)}>
             {(change) => <Text class={`${captionText} shrink-0 tabular-nums text-foreground`}>{change()}</Text>}
           </If>
@@ -130,11 +139,14 @@ const PROMPT_SPACE = 12;
 /** The lines under the lists, each with the space over it: how many outcomes are left, and who is missing from one. */
 const restFoot = (): number => captionLine() + FOOT_GAP;
 const noteLine = (): number => captionLine() + FOOT_GAP;
-/** The ends of a scale under its bars, with the space over them. */
-const underBars = (): number => captionLine() + 11;
+/** The space between the bars of a scale and its ends, and the least over the bars. */
+const ENDS_GAP = 4;
+const BARS_SPACE = 7;
+/** What of the height the bars of a scale leave free. */
+const besidesBars = (): number => BARS_SPACE + ENDS_GAP + captionLine();
 
 /** How the answers of each outcome are laid out, and how far apart, when together with their questions they have `height`. */
-function plansFor(decisions: readonly Decision[], running: boolean, width: number, height: number): { plans: RowPlan[]; gap: number } {
+function plansFor(decisions: readonly Decision[], running: boolean, width: number, height: number): { plans: RowPlan[]; gap: number; free: number } {
   const prompts = decisions.reduce((sum, decision) => sum + promptLines(decision, running, width) * captionLine() + PROMPT_GAP, 0);
   const lists = decisions.map((decision) => (isMissing(readDecision(decision, running)) ? [] : asItems(decision).map(textOf)));
   // A scale, or a reason why there is nothing, is one line.
@@ -143,7 +155,8 @@ function plansFor(decisions: readonly Decision[], running: boolean, width: numbe
   const plans = planLists(lists, width, height - prompts - lines - PART_GAP * gaps);
   const left = height - prompts - lines - plans.reduce((sum, plan) => sum + planHeight(plan), 0);
   // What is left over parts the outcomes, up to where they would fall apart.
-  return { plans, gap: gaps === 0 ? 0 : Math.max(PART_GAP, Math.min(MOST_PART_GAP, Math.floor(left / gaps))) };
+  const gap = gaps === 0 ? 0 : Math.max(PART_GAP, Math.min(MOST_PART_GAP, Math.floor(left / gaps)));
+  return { plans, gap, free: left - gap * gaps };
 }
 
 function AllOutcomes(props: FaceProps) {
@@ -158,17 +171,21 @@ function AllOutcomes(props: FaceProps) {
     }
   });
   const rest = () => all().length - planned().shown.length;
+  /** How many outcomes are left, or, where there is room, what the shares are out of, as under the themes. */
+  const foot = () => {
+    if (rest() > 0) return `and ${counted(rest(), "more outcome", "more outcomes")}`;
+    const { plans, free } = planned();
+    return free >= restFoot() && plans.some(({ forms }) => forms.length > 0) ? "Share of people who answered" : "";
+  };
   return (
     <If when={all().length > 0} else={<Nothing>{noOutcomes}</Nothing>}>
       <View class="flex-1 justify-between">
         <View style={{ gap: planned().gap }}>
           <Each of={planned().shown} key={(decision) => decision.outcomeId}>
-            {(decision, index) => <DecisionPart decision={decision()} running={running()} plan={planned().plans[index()]} />}
+            {(decision, index) => <DecisionPart decision={decision()} running={running()} plan={planned().plans[index()]} width={props.room.width} />}
           </Each>
         </View>
-        <If when={rest() > 0}>
-          <Foot>{`and ${counted(rest(), "more outcome", "more outcomes")}`}</Foot>
-        </If>
+        <If when={foot()}>{(text) => <Foot>{text()}</Foot>}</If>
       </View>
     </If>
   );
@@ -193,7 +210,7 @@ function OneOutcome(props: FaceProps & { decision: Decision }) {
       else={
         <SplitFace {...props}>
           {({ height }) => (
-            <If when={isFirstOnly(props.decision) ? null : ofKind(props.decision, "scale")}>{(scale) => <ScaleBars decision={scale()} height={height - underBars()} />}</If>
+            <If when={isFirstOnly(props.decision) ? null : ofKind(props.decision, "scale")}>{(scale) => <ScaleBars decision={scale()} height={height - besidesBars()} />}</If>
           )}
         </SplitFace>
       }
@@ -201,7 +218,7 @@ function OneOutcome(props: FaceProps & { decision: Decision }) {
       <View class="flex-1 justify-between">
         <If
           when={answersOf(props.decision).length > 0}
-          else={<FigureFace widget={props.widget} simulation={props.simulation} results={props.results} drop={props.drop} width={props.room.width} />}
+          else={<FigureFace {...props} />}
         >
           <ShareList items={items()} plan={plan()} restElsewhere={noted()} />
           <If when={noted()}>

@@ -42,7 +42,7 @@ export function Face(props: Omit<FaceProps, "results"> & { results: FaceProps["r
     <If
       when={props.widget.size === "small" ? null : props.results}
       else={
-        <FigureFace widget={props.widget} simulation={props.simulation} results={props.results} drop={props.drop} width={props.room.width} />
+        <FigureFace {...props} />
       }
     >
       {(results) => <Drawn {...props} results={results()} />}

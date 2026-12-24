@@ -23,10 +23,13 @@ function MoveList(props: { moves: { name: string; count: number }[]; limit: numb
   );
 }
 
-const furthestRow = (): number => textLine() + 6;
+const ROW_GAP = 6;
+const furthestRow = (): number => ROW_GAP + textLine();
+/** The least space between the parts of a large widget, and the space that its rows leave them where they can. */
 const PART_GAP = 12;
-/** What stands over the people who moved furthest in a large widget, with the space it needs around it. */
-const overFurthest = (): number => figureLine() + PART_GAP + flowTableHeight() + PART_GAP + captionLine() + 51;
+const PART_SPACE = 36;
+/** What stands over the people who moved furthest in a large widget. */
+const overFurthest = (): number => figureLine() + PART_SPACE + flowTableHeight() + PART_SPACE + captionLine();
 
 /** Whose view changed by how much, under the figure of a large widget. */
 function LargeFace(props: FaceProps & { minds: MindsChanged }) {
@@ -39,7 +42,7 @@ function LargeFace(props: FaceProps & { minds: MindsChanged }) {
         <Text class="text-sm font-normal text-muted-foreground">{` of ${changed().total} · ${percent(changed().share)}`}</Text>
       </Text>
       <FlowTable minds={props.minds} />
-      <View class="gap-1.5">
+      <View style={{ gap: ROW_GAP }}>
         <Foot>Moved furthest</Foot>
         <Each of={people()} key={(one) => one.id}>
           {(one) => (

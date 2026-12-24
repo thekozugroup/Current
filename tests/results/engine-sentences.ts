@@ -1,9 +1,10 @@
 /**
  * Every sentence of the engine that the fake results repeat, character for character, in the one place of
- * these tests. They come from `metrics/mod.rs`, `metrics/compare.rs`, `engine/mod.rs` and `providers/mod.rs`
+ * these tests. They come from `metrics/`, `storage/ends.rs`, `engine/mod.rs` and `providers/mod.rs`
  * in `crates/current-core/src`.
  */
 import type { NotCompared, Phase, Results } from "../../src/api/types";
+import { percent } from "../../src/ui";
 
 /** Shortens a text to at most `max` characters, at the end of a word where possible. */
 export function clip(text: string, max: number): string {
@@ -33,9 +34,8 @@ export const progress: Partial<Record<Phase, (round: number, rounds: number) => 
 
 export const serverError = "The endpoint had a server error (503). Try again in a moment.";
 
-/** A run that is over while its end cannot be stored, which it says as long as it is `running`. */
-export const endNotSaved = (reason: string): string =>
-  `The run is over, but its end could not be saved yet. Current keeps trying. Reason: ${reason}`;
+/** What a run says that is over while its end cannot be stored, as long as it is `running`. */
+export const endNotSaved = "This run is not saved yet because the disk is full. Free some space and Current will save it.";
 
 export const agreementNotes = {
   onePerson: "One person always agrees with themselves.",
@@ -46,6 +46,7 @@ export const agreementNotes = {
 export const mindsChanged = {
   none: "No views changed.",
   inDoubt: "Too many people gave no clear position to say whether the discussion changed views.",
+  notAskedTwice: "First answers were not all asked twice, so some of this change may be chance.",
   againstNoise: (count: number, total: number, larger: boolean) =>
     `Asking the same question twice changed ${count === 0 ? "none" : count} of ${total} views. The change after the discussion ${larger ? "is larger than that" : "cannot be told apart from that"}.`,
 };
@@ -54,26 +55,36 @@ const lastViews = "so these are the last views collected. Questions that only th
 const shares = "shares, so the real split may differ";
 const mean = "mean, so the real one may differ";
 
-function endedAsking(missing: number, asked: number, late: number, question: string): string {
+const onStatement = "on whether they support the statement.";
+const toQuestion = (prompt: string): string => `to ${quotedLast(clip(prompt, 80))}`;
+
+/** Who is missing. The engine builds this part first and then says what they are left out of, so the two are compared apart. */
+function who(missing: number, asked: number, late: number, question: string): string {
   if (missing === 0) return `The run ended before ${late} of ${asked + late} people gave an answer ${question}`;
+  if (late === 0) return `${missing} of ${asked} people gave no clear answer ${question}`;
   return `${missing} of ${asked} people gave no clear answer ${question} The run ended before it asked ${late} more.`;
 }
+const leftOut = (missing: string, of: string): string => `${missing} They are left out of the ${of}.`;
 
 export const warnings = {
   noPoll: `The run ended without a final poll, ${lastViews}`,
+  smallPoll: `Too few people answered the final poll, ${lastViews}`,
   endedEarly: "The run ended early. These numbers stand only for the people who answered.",
   nobodyOnStatement: "Nobody gave a clear answer on whether they support the statement, so there is no result for it.",
   someOnStatement: (missing: number, asked: number) =>
-    `${missing} of ${asked} people gave no clear answer on whether they support the statement. They are left out of the ${shares}.`,
+    leftOut(who(missing, asked, 0, onStatement), shares),
   nobodyOnQuestion: (prompt: string) =>
     `Nobody gave a clear answer to this question, so it has no result: ${quotedLast(clip(prompt, 80))}`,
   /** The same two of a run that ended while it was asking. */
   someLateOnStatement: (missing: number, asked: number, late: number) =>
-    `${endedAsking(missing, asked, late, "on whether they support the statement.")} They are left out of the ${shares}.`,
+    leftOut(who(missing, asked, late, onStatement), shares),
   someLateOnQuestion: (missing: number, asked: number, late: number, prompt: string, scale: boolean) =>
-    `${endedAsking(missing, asked, late, `to ${quotedLast(clip(prompt, 80))}`)} They are left out of the ${scale ? mean : shares}.`,
+    leftOut(who(missing, asked, late, toQuestion(prompt)), scale ? mean : shares),
   someOnQuestion: (missing: number, asked: number, prompt: string, scale: boolean) =>
-    `${missing} of ${asked} people gave no clear answer to ${quotedLast(clip(prompt, 80))} They are left out of the ${scale ? mean : shares}.`,
+    leftOut(who(missing, asked, 0, toQuestion(prompt)), scale ? mean : shares),
+  copiedExample: (copied: number, replies: number) =>
+    `${copied} of ${replies} answers copy the example from the prompt. Do not use this result. Try a larger model.`,
+  repeatedPosts: (share: number) => `${percent(share)} of posts nearly repeat an earlier one.`,
   lowCoverage: (answered: number, planned: number) =>
     answered === 0
       ? `None of the ${planned} people gave a clear answer, so there are no final numbers.`
@@ -86,8 +97,8 @@ export const warnings = {
       ? `None of the ${points} questions in the polls got a clear answer, even when asked twice, so there are no numbers for them.`
       : `${unclear} of ${points} questions in the polls got no clear answer, even when asked twice. They are left out of the numbers.`,
   failedCalls: (steps: number, poll: number, discussion: boolean) => {
-    const inPoll = poll === 0 ? "" : `, and ${(poll * 100).toFixed(0)}% in the ${discussion ? "final poll" : "first answers"}`;
-    return `${(steps * 100).toFixed(0)}% of steps got no usable reply from the model${inPoll}. A larger model or fewer requests at once may help.`;
+    const inPoll = poll === 0 ? "" : `, and ${percent(poll)} in the ${discussion ? "final poll" : "first answers"}`;
+    return `${percent(steps)} of steps got no usable reply from the model${inPoll}. A larger model or fewer requests at once may help.`;
   },
   lowSpread: "First answers were nearly the same. The model may be writing one opinion for everyone.",
   nearUnanimous: (option: string, prompt: string) =>

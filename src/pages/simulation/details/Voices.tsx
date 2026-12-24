@@ -23,9 +23,7 @@ export function Voices(props: { results: Results; missing: string; onShowPerson:
           <Each of={props.results.voices.top} key={(voice) => voice.agentId}>
             {(voice) => (
               <TableLine>
-                <View class="size-[9px]">
-                  <StanceMark stance={voice().stance} />
-                </View>
+                <StanceMark stance={voice().stance} />
                 <View class="min-w-0 flex-1 gap-0.5">
                   <BaseButton
                     accessibilityLabel={`Show ${voice().name} in the simulation`}

@@ -3,7 +3,7 @@ import type { Simulation } from "../../../api/types";
 import { Part, percent, readingWidth, RemoteText, whole } from "../../../ui";
 import { Cell, DataTable, TableLine } from "../../../viz/DataTable";
 import { duration } from "../../../viz/format";
-import { endpointOf, removedEndpoint, sampleModel } from "../words/run";
+import { endpointOf, ifCounted, removedEndpoint, sampleModel } from "../words/run";
 
 /** The model, the calls and the time. */
 export function RunDetails(props: { simulation: Simulation; plannedCalls: number | null }) {
@@ -16,7 +16,7 @@ export function RunDetails(props: { simulation: Simulation; plannedCalls: number
       ["Model", model || config.model || "Not set"],
       ["Temperature", config.temperature === null ? "The model\u2019s own" : String(config.temperature)],
       ["Model calls", whole(usage.calls)],
-      ...(plannedCalls === null ? [] : [["Calls estimated before the run", whole(plannedCalls)] as [string, string]]),
+      ...ifCounted("Calls estimated before the run", plannedCalls),
       // A step is asked again before it counts as failed, so these are no part of the calls.
       ["Failed steps", `${whole(usage.failedCalls)}${usage.steps > 0 ? ` of ${whole(usage.steps)}, ${percent(usage.failedCalls / usage.steps)}` : ""}`],
       ["Tokens in", whole(usage.promptTokens)],

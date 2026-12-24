@@ -1,6 +1,7 @@
 import { Text, View } from "nsh";
 import { counted, Part, readingWidth } from "../../../ui";
 import type { Report } from "../../../api/types";
+import { sampleOrigin } from "../words/run";
 import { Detail, QuoteText } from "./Detail";
 
 /** Points of a list under a title. */
@@ -24,7 +25,7 @@ function Points(props: { title: string; items: string[] }) {
 /** The written report about the run. */
 export function ReportText(props: { report: Report; sample: boolean }) {
   const note = () => {
-    if (props.sample) return "Example data, written by hand";
+    if (props.sample) return sampleOrigin;
     const { leftOut } = props.report;
     const gaps = leftOut === 0 ? "" : ` ${counted(leftOut, "sentence was", "sentences were")} left out: ${leftOut === 1 ? "its" : "their"} numbers are not in the results.`;
     return `Written by the model from this run\u2019s numbers and posts.${gaps}`;

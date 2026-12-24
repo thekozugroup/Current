@@ -2,13 +2,13 @@ import { Text, View } from "nsh";
 import type { Simulation } from "../../../api/types";
 import { counted, Cut, statusNames } from "../../../ui";
 import { dayText, duration } from "../../../viz/format";
-import { endpointOf } from "../words/run";
+import { endpointOf, sampleOrigin } from "../words/run";
 
 /** Who was asked, how long, by which model and when. */
 export function metaLine(simulation: Simulation): string {
   const { config, model, sample, status, startedAt, finishedAt } = simulation;
   const parts = [counted(config.population.size, "simulated person", "simulated people"), counted(config.rounds, "round", "rounds")];
-  if (sample) return [...parts, "Example data, written by hand"].join(" · ");
+  if (sample) return [...parts, sampleOrigin].join(" · ");
   const asked = [model || config.model, endpointOf(simulation)].filter(Boolean).join(" on ");
   if (asked) parts.push(asked);
   if (startedAt && finishedAt) {

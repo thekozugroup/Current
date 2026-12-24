@@ -1,7 +1,7 @@
 /** How the segments differ, in a few words. */
 import type { SegmentResult } from "../../../api/types";
 import { isEmpty, ofTotal } from "../../../viz/format";
-import { percent } from "../../../ui/numbers";
+import { inPoints, percent } from "../../../ui/numbers";
 import type { Reading } from "./reading";
 
 /** Why there is nothing about segments: the setup had none. */
@@ -35,7 +35,7 @@ export function isBeyondChance({ most, least, compared }: Gap): boolean {
 }
 
 /** Said of differences between segments that sizes like theirs can show by chance. */
-export const maybeChance = "The differences between segments may be chance.";
+export const gapsMayBeChance = "The differences between segments may be chance.";
 
 /** Said of the same where people are missing from a side. */
 export const someMissing = "Too many views are missing to compare the segments.";
@@ -56,10 +56,10 @@ export function readSegments(segments: readonly SegmentResult[], now: string | n
       unit: "segments",
       meaning: "No clear difference",
       note: now ?? (doubted ? "Some views are missing" : "Gaps may be chance"),
-      tooltip: `${doubted ? someMissing : maybeChance} Most support: ${most.name}, ${supportOf(most)}. Least: ${least.name}, ${supportOf(least)}.`,
+      tooltip: `${doubted ? someMissing : gapsMayBeChance} Most support: ${most.name}, ${supportOf(most)}. Least: ${least.name}, ${supportOf(least)}.`,
     };
   }
-  const points = Math.round((most.bands.support.share - least.bands.support.share) * 100);
+  const points = inPoints(most.bands.support.share - least.bands.support.share);
   return {
     figure: counts ? String(most.bands.support.count) : String(points),
     unit: counts ? `of ${most.bands.support.total}` : points === 1 ? "point" : "points",

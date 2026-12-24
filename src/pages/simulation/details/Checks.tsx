@@ -2,7 +2,7 @@ import { Text, View } from "nsh";
 import type { Results, Simulation } from "../../../api/types";
 import { captionText, counted } from "../../../ui";
 import { DataTable, TableLine } from "../../../viz/DataTable";
-import { checksOf, limitOfMethod, sampleUnchecked } from "../words/checks";
+import { checksOf, sampleUnchecked } from "../words/checks";
 import { Detail } from "./Detail";
 import { Doubt } from "./Responses";
 
@@ -18,12 +18,9 @@ export function Checks(props: { results: Results; simulation: Simulation }) {
   return (
     <Detail>
       <View class="gap-4">
-        <View class="gap-1">
-          <Text class="text-sm font-medium text-foreground">
-            {props.simulation.sample ? sampleUnchecked : finding(props.simulation, props.results)}
-          </Text>
-          <Text class="text-sm text-foreground">{`${limitOfMethod}.`}</Text>
-        </View>
+        <Text class="text-sm font-medium text-foreground">
+          {props.simulation.sample ? sampleUnchecked : finding(props.simulation, props.results)}
+        </Text>
         <If when={!props.simulation.sample}>
           <If when={props.results.reliability.warnings.length > 0}>
             <View class="gap-2">

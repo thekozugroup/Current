@@ -8,12 +8,15 @@ import { BandMark } from "./marks";
 /** Whether each number has its own mark of caution. They are `plain` on a page that has said not to use any. */
 export const CautionMarks = context<"marked" | "plain">("marked");
 
+/** What the mark of caution says to those who do not see it. */
+export const beCareful = "Be careful";
+
 /** A line with the mark that says to be careful with a number. */
 export function Caution(props: { children: string; lines?: number }) {
   return (
     <View testID="caution" class="flex-row items-start gap-1.5">
       <View class="pt-px">
-        <Icon icon={TriangleAlert} size={13} class="text-warning" />
+        <Icon icon={TriangleAlert} size={13} class="text-warning" label={beCareful} />
       </View>
       <Cut class={`${captionText} min-w-0 flex-1 tabular-nums text-foreground`} lines={props.lines}>{props.children}</Cut>
     </View>

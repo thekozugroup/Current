@@ -1,7 +1,7 @@
 /** The arrangement of the widgets: where they go, what changes it, and what is kept. */
 import { describe, expect, test } from "nsh/test";
 import {
-  addWidget, columnsFor, defaultFor, defaultLayout, GAP, missingWidgets, moveWidget, outcomeSettings, place, readLayout, removeWidget,
+  addWidget, columnsFor, defaultAfter, defaultFor, defaultLayout, GAP, missingWidgets, moveWidget, outcomeSettings, place, readLayout, removeWidget,
   resizeWidget, sizesOf, spanOf, type Unfilled, type Widget, widgetId, type WidgetKind, widgetKinds, type WidgetSize, writeLayout,
 } from "../../src/pages/simulation/dashboard/layout";
 
@@ -101,6 +101,25 @@ describe("placing widgets", () => {
   });
 });
 
+describe("a default that is on screen", () => {
+  const none = { drawn: {}, gone: [] };
+  const early: Unfilled = { drawn: {}, gone: ["voices", "themes", "posts"] };
+  const shown = ({ layout, gone }: ReturnType<typeof defaultAfter>) => layout.filter(({ kind }) => !gone.includes(kind));
+  test("keeps what it shows, in order and size, and puts what comes later after it", () => {
+    const start = defaultAfter(null, 5, early);
+    expect(start.layout).toEqual(defaultFor(5, early));
+    const middle = defaultAfter(start, 5, { ...early, gone: ["themes", "posts"] });
+    expect(ids(shown(middle))).toEqual([...ids(shown(start)), "voices"]);
+    const end = defaultAfter(middle, 5, none);
+    expect(shown(end).slice(0, shown(middle).length)).toEqual(shown(middle));
+    expect(ids(shown(end)).slice(shown(middle).length)).toEqual(["themes", "posts"]);
+    expect(ids(end.layout).sort()).toEqual(ids(defaultLayout).sort());
+  });
+  test("starts over in another number of columns", () => {
+    expect(defaultAfter(defaultAfter(null, 5, early), 4, none).layout).toEqual(defaultFor(4));
+  });
+});
+
 describe("changing the layout", () => {
   test("adds at the end, once", () => {
     const layout = removeWidget(defaultLayout, "tone");
@@ -161,11 +180,11 @@ describe("keeping the layout", () => {
       { kind: "run", size: "small" },
       null, 7, "tone", [],
     ];
-    expect(ids(readLayout(JSON.stringify({ version: 1, widgets }))!)).toEqual(["tone", "run"]);
+    expect(ids(readLayout({ version: 1, widgets })!)).toEqual(["tone", "run"]);
   });
 
   test("falls back to the default", () => {
-    const damaged = [null, "", "{", "null", "7", "[]", '{"version":2,"widgets":[]}', '{"version":1}', '{"version":1,"widgets":[{"kind":"weather"}]}'];
-    for (const text of damaged) expect(readLayout(text)).toBe(null);
+    const damaged = [null, undefined, "", 7, [], {}, { version: 2, widgets: [] }, { version: 1 }, { version: 1, widgets: [{ kind: "weather" }] }];
+    for (const stored of damaged) expect(readLayout(stored)).toBe(null);
   });
 });

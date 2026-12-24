@@ -1,13 +1,14 @@
-import { cleanup, computed, effect, signal, Text, View, type ViewRef } from "nsh";
+import { cleanup, computed, effect, signal, Text, untracked, View, type ViewRef } from "nsh";
 import type { Results, Simulation } from "../../../api/types";
 import { Button, captionText, grown } from "../../../ui";
 import type { RunStore } from "../run-store";
 import { inList } from "../../../viz/format";
 import { lackOf, leftOutWidgets } from "../words/lacks";
 import { isSpare, isToCome, whyNothing } from "../words/readings";
+import { UndoKeys } from "./EditBar";
 import { Gallery } from "./Gallery";
 import { columnsFor, defaultLayout, GAP, kindName, MIN_UNIT, place, spanOf, type Widget, widgetId, type WidgetSize } from "./layout";
-import { announcement, editing, followDashboard, layout, setColumns, setEditing } from "./layout-store";
+import { announcement, canRedo, canUndo, editing, followDashboard, layout, setColumns, setEditing } from "./layout-store";
 import { titleLines, titleOf, WidgetCard, type WidgetPart } from "./WidgetCard";
 import { WidgetDetail } from "./WidgetDetail";
 
@@ -37,8 +38,13 @@ export function Dashboard(props: {
     if (editing()) setTimeout(() => setEditing(false), 0);
   });
 
+  /** Whether the run went on while this page was open. What it shows then stays where it is. */
+  const watched = untracked(() => props.simulation.status === "running");
   /** Why this simulation will never fill a widget, or `null`. */
-  const neverFor = (widget: Widget) => lackOf(widget, props.simulation) ?? whyNothing(widget, props.simulation, props.results);
+  const neverFor = (widget: Widget) => {
+    if (watched && widget.kind === "report") return null;
+    return lackOf(widget, props.simulation) ?? whyNothing(widget, props.simulation, props.results);
+  };
   const isLater = (widget: Widget) => neverFor(widget) === null && isToCome(widget, props.simulation, props.results);
   /** Whether a widget has no place on the page: its data is not there yet, or will never be. */
   const isLeftOut = (widget: Widget) => neverFor(widget) !== null || isLater(widget);
@@ -46,7 +52,8 @@ export function Dashboard(props: {
   const fixedSize = (widget: Widget): WidgetSize | null => {
     if (isLeftOut(widget)) return null;
     if (isSpare(widget, props.simulation, props.results)) return "small";
-    return widget.kind === "opinion" && props.results.opinion.length < 2 ? "medium" : null;
+    const toGrow = props.simulation.status === "running" && props.simulation.config.rounds > 0;
+    return widget.kind === "opinion" && props.results.opinion.length < 2 && !toGrow ? "medium" : null;
   };
   // The default closes the holes that these leave. A signal is not written while a page is being drawn.
   let unfollow: (() => void) | null = null;
@@ -54,7 +61,7 @@ export function Dashboard(props: {
     unfollow = followDashboard(() => ({
       drawn: Object.fromEntries(defaultLayout.map((widget) => [widget.kind, fixedSize(widget)]).filter(([, size]) => size !== null)),
       gone: defaultLayout.filter(isLeftOut).map(({ kind }) => kind),
-    }));
+    }), focusWidget);
   }, 0);
   cleanup(() => {
     clearTimeout(start);
@@ -130,6 +137,12 @@ export function Dashboard(props: {
       if (place && place.pagePosition.y >= TOOLBARS) return view?.focus();
     }
   };
+  /** The focus goes to a widget after its change was taken back or its message closed, and to one in view when it is not there. */
+  const focusWidget = (id: string | null) =>
+    setTimeout(() => {
+      if (id !== null && shown().some((widget) => widgetId(widget) === id)) parts.get(`${id}/open`)?.focus();
+      else void focusInView();
+    }, 0);
   let wasEditing = false;
   effect(() => {
     const now = editing();
@@ -173,6 +186,9 @@ export function Dashboard(props: {
         </If>
       </View>
       <Text role="status" accessibilityLiveRegion="polite" class="absolute size-px overflow-hidden opacity-0">{announcement()}</Text>
+      <If when={!editing() && opened() === null && (canUndo() || canRedo())}>
+        <UndoKeys />
+      </If>
       <If when={notes().length > 0}>
         <View testID="left-out-widgets" class="gap-1">
           <Each of={notes()}>{(note) => <Text class={`${captionText} text-muted-foreground`}>{note()}</Text>}</Each>
@@ -191,7 +207,10 @@ export function Dashboard(props: {
           </View>
         }
       >
-        <Gallery decisions={props.results.decisions} onAdded={(id) => (added = id)} onReady={(show) => {
+        <Gallery decisions={props.results.decisions} onAdded={(id, last) => {
+          added = id;
+          if (last) focusOn(id, "remove");
+        }} onReady={(show) => {
           showGallery = show;
           props.onGallery(show);
         }} />

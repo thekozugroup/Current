@@ -10,21 +10,17 @@ import type {
   Agent,
   AgentDetail,
   AgentState,
-  Decision,
-  Emotion,
   Follow,
   Graph,
   GraphFrame,
   Headline,
-  NotablePost,
-  NotableReason,
   Outcome,
   Phase,
   PostView,
   Progress,
   Provider,
   Quote,
-  Responses,
+  Report,
   Results,
   RouteName,
   Routes,
@@ -35,40 +31,13 @@ import type {
   SimulationSummary,
   Space,
   Stage,
-  ThemeResult,
   Usage,
 } from "../../src/api/types";
 import { copyName, fakeCore, KEY_REFUSED } from "../fake-core";
-import {
-  average,
-  bandOf,
-  bandsOf,
-  beyondNoise,
-  changeOf,
-  compareRuns,
-  consensusOf,
-  isMany,
-  known,
-  leaderOf,
-  leadOf,
-  meanOf,
-  median,
-  mindsChangedOf,
-  moodsOf,
-  polarizationOf,
-  responsesOf,
-  round as rounded,
-  sentimentLabel,
-  shareOf,
-  SMALL_SEGMENT,
-  spreadOf,
-  warningsOf,
-  type Answer,
-  type Asked,
-  type Compared,
-} from "./engine-rules";
+import { bandOf, bandsOf, compareRuns, known, type Answer, type Compared } from "./engine-rules";
+import { emotions, pointLabel, resultsOf, type Moment, type OpenAnswer, type Recorded } from "./engine-run";
 import { refusals } from "../engine-sentences";
-import { caveat, endNotSaved, progress, serverError } from "./engine-sentences";
+import { endNotSaved, progress, serverError } from "./engine-sentences";
 
 /** One simulation of the fake. What is left out has the values of an ordinary finished run. */
 export interface FakeRun {
@@ -106,8 +75,14 @@ export interface FakeRun {
   silent?: boolean;
   /** People of a run who answered, but not in a form the engine could read, and who did not reply at all. */
   unclear?: Unclear;
+  /** Set for a run whose people chose the first two answers of its first question equally often. It needs an even number of them. */
+  tied?: boolean;
   /** Set for a run stored before the core counted who is missing: the summary behind the table lacks the counts. The results are worked out anew. */
   uncounted?: boolean;
+  /** How many of the first answers copy the example from the prompt. */
+  copied?: number;
+  /** What part of the posts nearly repeats an earlier one. The people write from a short list of sentences, so it is not counted. */
+  repeated?: number;
   /** Whether it is the example that was written by hand. */
   sample?: boolean;
   /** For a draft: how it stands once another window or an agent ran it, which happens after `ELSEWHERE_AFTER`. */
@@ -161,7 +136,6 @@ const segmentNames = [
   "Residents", "Shop owners", "Commuters", "Delivery drivers", "Parents with young children", "Harbour workers",
   "Students", "Older residents", "Restaurant staff", "Cyclists", "Visitors from nearby towns", "Disability advocates",
 ];
-const emotions: Emotion[] = ["enthusiastic", "hopeful", "curious", "neutral", "skeptical", "anxious", "frustrated", "angry"];
 const statements: Record<"support" | "neutral" | "oppose", string[]> = {
   support: [
     "My street would finally be quiet enough to open a window at night.",
@@ -184,6 +158,9 @@ const themeNames = [
   ["A quieter street", "People expect less noise and more room to sit outside."],
   ["Buses after eleven", "Those who work late see no other way home."],
 ];
+/** What stands at a post that fits none of them. */
+const NO_THEME = `theme-${themeNames.length + 1}`;
+const answerGroups = ["A place to unload before ten", "A late bus on weekdays"];
 
 const choice = (prompt: string, options: string[]) => ({ kind: "choice" as const, prompt, options, scaleMin: null, scaleMax: null, minLabel: null, maxLabel: null });
 const scale = (prompt: string, scaleMin: number, scaleMax: number, minLabel: string, maxLabel: string) => ({ kind: "scale" as const, prompt, options: [], scaleMin, scaleMax, minLabel, maxLabel });
@@ -204,29 +181,6 @@ const proposition = "Harbour Street should be closed to cars.";
 
 /** The one factor that the simulations differ in. */
 const closures = ["Every day from 10 to 22", "Weekends only", "Every day, with loading bays", "Every night from 20 to 6", "Every day in summer"];
-
-const scoreOf = ({ replies, agrees, disagrees }: Pick<PostView, "replies" | "agrees" | "disagrees">): number => replies * 2 + agrees + disagrees / 2;
-
-/** The posts that drew the most, each once, for the first reason that holds. */
-function notableOf(posts: PostView[]): NotablePost[] {
-  const ranked = posts.filter((post) => scoreOf(post) > 0).sort((a, b) => scoreOf(b) - scoreOf(a) || a.seq - b.seq);
-  const found = new Map<PostView, NotableReason>();
-  const reasons: [NotableReason, (post: PostView) => number][] = [
-    ["mostReplies", ({ replies }) => replies],
-    ["mostAgreement", ({ agrees }) => agrees],
-    ["mostDisagreement", ({ disagrees }) => disagrees],
-  ];
-  for (const [reason, count] of reasons) {
-    const most = Math.max(0, ...ranked.map(count));
-    const holders = ranked.filter((post) => most > 0 && count(post) === most);
-    const post = holders.find((one) => !found.has(one));
-    if (post) found.set(post, reason);
-  }
-  for (const post of ranked) if (found.size < 5 && !found.has(post)) found.set(post, "nextByScore");
-  return [...found].map(([{ id, agentId, agentName, occupation, round, content, stance, replies, agrees, disagrees }, reason]) => ({
-    postId: id, reason, agentId, agentName, occupation, round, text: content, stance, replies, agrees, disagrees,
-  }));
-}
 
 /** The first answers when everyone is asked the same again: a tenth of the people, those closest to another view, give that one. */
 function askAgain(first: Answer[], seed: number): Answer[] {
@@ -254,7 +208,7 @@ interface World {
   layout: Graph["layout"];
   follows: Follow[];
   /** The first answers, each round, and the final poll when there was a discussion. */
-  points: { stage: Stage; round: number; events: string[]; states: Answer[] }[];
+  points: (Moment & { states: Answer[] })[];
   /** The first answers once more, which nobody shows but the engine measures noise with. */
   again: Answer[];
   posts: PostView[];
@@ -319,6 +273,10 @@ function buildWorld(id: string, run: Run["run"], seed: number): World {
     for (const outcome of outcomes) {
       if (unread > 0 && outcome === outcomes[0]) {
         if (index >= unread) answers[outcome.id] = outcome.options[0];
+        continue;
+      }
+      if (run.tied && outcome === outcomes[0]) {
+        answers[outcome.id] = outcome.options[index % 2];
         continue;
       }
       const position = clamp((1 - stance) / 2 + (next() - 0.5) * 0.4, 0, 0.999);
@@ -414,15 +372,15 @@ function buildWorld(id: string, run: Run["run"], seed: number): World {
     points.push({ stage: "round", round, events: round === 3 ? [news] : [], states });
   }
   if (run.rounds > 0) points.push({ stage: "final", round: run.rounds, events: [], states: poll("final", run.rounds, "pass") });
-  return { agents, segments, layout, follows, points, again: askAgain(first, seed + 1_000), posts, reactions, outcomes };
+  const again = askAgain(first, seed + 1_000);
+  points[0].states = first.map((state, index) => state && { ...state, copiedExample: index < run.copied });
+  return { agents, segments, layout, follows, points, again, posts, reactions, outcomes };
 }
 
 const quotesOf = (posts: PostView[], count: number): Quote[] =>
   posts
     .slice(0, count)
     .map(({ agentId, agentName, content, id, round, stance }) => ({ agentId, agentName, text: content, postId: id, round, stance }));
-
-const pointLabel = (stage: Stage, round: number): string => (stage === "baseline" ? "Start" : stage === "final" ? "Final poll" : `Round ${round}`);
 
 /** One simulation with everything it has reached. */
 class Run {
@@ -464,6 +422,9 @@ class Run {
       sample: false,
       unclear: {},
       uncounted: false,
+      tied: false,
+      copied: 0,
+      repeated: 0.04,
       midRound: false,
       otherQuestions: false,
       ...run,
@@ -569,7 +530,7 @@ class Run {
       sentiment: sentiment.mean,
       sentimentLabel: sentiment.label,
       topDecision: decision && top?.latest ? { outcomeId: decision.outcomeId, option: top.option, share: top.latest } : null,
-      topDecisionResponses: counted && top?.latest && decision ? decision.responses : null,
+      topDecisionResponses: counted && decision ? decision.responses : null,
       text: report?.headline ?? null,
       // Stored with the counts, and not known in a run from before.
       unusable: counted ? results.reliability.warnings.some((warning) => warning.unusable) : null,
@@ -587,7 +548,7 @@ class Run {
   /** What is said while the end of the run cannot be stored. */
   private get unsaved(): string | null {
     const over = this.run.pace === 0 || this.points === this.world.points.length;
-    return this.run.unsaved && over && this.status === "running" ? endNotSaved("Your disk is full.") : null;
+    return this.run.unsaved && over && this.status === "running" ? endNotSaved : null;
   }
 
   state(): RunState {
@@ -651,373 +612,77 @@ class Run {
     return { ...rest, question: config.question, rounds: config.rounds, populationSize: config.population.size };
   }
 
-  /** What came back on a question of a poll. */
-  private polled(states: Answer[], clear: (state: AgentState) => boolean, gap?: number): Responses {
-    const answers = known(states);
-    const read = answers.filter(clear).length;
-    const notReached = states.filter((state) => state === undefined).length;
-    return responsesOf(read, answers.length - read, states.length - answers.length - notReached, notReached, gap);
-  }
-
-  /** `last` is the poll that gives the result. Without one, only the first answers are known. */
-  private decision(outcome: Outcome, first: Answer[], last: Answer[] | null, discussed: boolean): Decision {
-    const { id: outcomeId, prompt } = outcome;
-    const answerOf = (state: Answer) => state?.answers[outcomeId];
-    const answersOf = (states: Answer[] | null) => known((states ?? []).map(answerOf));
-    const clear = (state: AgentState): boolean => answerOf(state) !== undefined;
-    const doubtful = (...polls: (Responses | null)[]): boolean => polls.some((responses) => responses?.inDoubt);
-    const asked: Asked = { first, again: this.world.again, latest: last ?? [] };
-    const segments = this.world.segments.map(({ id, name }) => {
-      const states = last && this.inSegment(id, last);
-      return { segment: { segmentId: id, segmentName: name }, answers: answersOf(states), responses: (gap?: number) => states && this.polled(states, clear, gap) };
-    });
-    if (outcome.kind === "choice") {
-      const tally = (answers: (string | number)[]) => outcome.options.map((option) => answers.filter((one) => one === option).length);
-      const [before, now] = [tally(answersOf(first)), tally(answersOf(last))];
-      const [firstTotal, total] = [answersOf(first).length, answersOf(last).length];
-      const responses = last && this.polled(last, clear, leadOf(now));
-      const baselineResponses = this.polled(first, clear, leadOf(before));
-      const top = leaderOf(now);
-      return {
-        kind: "choice",
-        outcomeId,
-        prompt,
-        responses,
-        baselineResponses,
-        options: outcome.options.map((option, index) => {
-          const baseline = shareOf(before[index], firstTotal);
-          const latest = last && shareOf(now[index], total);
-          const change = latest && discussed ? changeOf(baseline, latest) : null;
-          const chose = (state: AgentState) => (clear(state) ? Number(answerOf(state) === option) : null);
-          return { option, baseline, latest, change, changeBeyondNoise: beyondNoise(asked, change, doubtful(responses, baselineResponses), chose) };
-        }),
-        top: top === null ? null : outcome.options[top],
-        segments: segments.map(({ segment, answers, responses }) => {
-          const counts = tally(answers);
-          return { ...segment, total: answers.length, counts, mean: null, responses: responses(leadOf(counts)) };
-        }),
-      };
-    }
-    if (outcome.kind === "scale") {
-      const [min, max] = [outcome.scaleMin!, outcome.scaleMax!];
-      const decimals = max - min <= 2 ? 2 : 1;
-      const [before, now] = [answersOf(first).map(Number), answersOf(last).map(Number)];
-      const [firstMean, mean] = [meanOf(before), meanOf(now)];
-      const [responses, baselineResponses] = [last && this.polled(last, clear), this.polled(first, clear)];
-      const change = discussed && mean !== null && firstMean !== null ? rounded(mean - firstMean, decimals) : null;
-      const place = (state: AgentState) => (clear(state) ? (Number(answerOf(state)) - min) / (max - min) : null);
-      return {
-        kind: "scale",
-        outcomeId,
-        prompt,
-        responses,
-        baselineResponses,
-        min,
-        max,
-        decimals,
-        minLabel: outcome.minLabel,
-        maxLabel: outcome.maxLabel,
-        answered: now.length,
-        mean: average(now, decimals),
-        exactMean: average(now),
-        spread: now.length === 0 ? null : rounded(spreadOf(now)!),
-        median: median(now),
-        baselineMean: average(before, decimals),
-        change,
-        changeBeyondNoise: beyondNoise(asked, change, doubtful(responses, baselineResponses), place),
-        distribution: Array.from({ length: max - min + 1 }, (_, step) => {
-          const value = min + step;
-          return { from: value, to: value, count: now.filter((one) => one === value).length };
-        }),
-        segments: segments.map(({ segment, answers, responses: behind }) => ({
-          ...segment, total: answers.length, counts: [], mean: average(answers.map(Number), decimals), responses: behind(),
-        })),
-      };
-    }
-    // Only the last poll asks open questions, and in this fake everyone who replies has something to say.
-    const poll = last && (discussed || this.run.rounds === 0) ? last : null;
-    const answers = poll ? quotesOf(this.posts, known(poll).length).map((quote) => ({ ...quote, postId: null, round: null })) : [];
-    const responses = poll && this.polled(poll, () => true);
-    const grouped = this.status === "completed" && this.run.analysis && answers.length > 0;
-    const unsorted = grouped ? (this.run.unsorted.answers ?? 0) : 0;
-    const sorted = answers.length - unsorted;
-    const third = Math.floor((sorted * 0.9) / 3);
+  /** What the core has stored of it by now. */
+  private recorded(): Recorded {
+    const { agents, segments, outcomes, reactions, again } = this.world;
+    const { reached, posts, round } = this;
+    const { analysis, people, rounds } = this.run;
     return {
-      kind: "open",
-      outcomeId,
-      prompt,
-      responses,
-      baselineResponses: this.run.rounds === 0 ? responses : null,
-      answered: answers.length,
-      groups: grouped
-        ? [
-            { label: "A place to unload before ten", share: shareOf(third * 2, sorted), quotes: answers.slice(0, 3) },
-            { label: "A late bus on weekdays", share: shareOf(third, sorted), quotes: answers.slice(3, 6) },
-          ]
-        : [],
-      ungrouped: grouped ? answers.slice(third * 3) : answers,
-      unsorted,
+      id: this.id,
+      status: this.status,
+      config: { population: { size: people, segments }, outcomes, rounds },
+      agents,
+      moments: reached,
+      again: reached.length > 0 ? again : [],
+      posts: posts.map(({ id, agentId, round: at, parentId, content, themeId }) => ({
+        id, agentId, round: at, parentId, content, themeId: themeId === NO_THEME ? null : themeId, unsorted: themeId === null,
+      })),
+      reactions: reactions.filter((one) => one.round <= round).map(({ fromId, postId, kind }) => ({ agentId: fromId, postId, kind })),
+      themes: this.status === "completed" && analysis ? themeNames.map(([title, summary], index) => ({ id: `theme-${index + 1}`, title, summary })) : [],
+      openAnswers: this.openAnswers(),
+      usage: this.usage(),
+      issues: [],
+      report: this.report(),
     };
   }
 
-  /** The answers of one segment's people, of everyone's in their order. */
-  private inSegment(id: string, states: Answer[]): Answer[] {
-    return states.filter((_, index) => this.world.agents[index].segmentId === id);
+  /** What people said to the open questions, which only the last poll asks. Everyone who replies to it has something to say. */
+  private openAnswers(): OpenAnswer[] {
+    const last = this.reached.at(-1);
+    if (!last || (this.run.rounds > 0 && last.stage !== "final")) return [];
+    const { posts } = this;
+    const people = known([...last.states]).map(({ agentId }) => agentId);
+    const analysed = this.status === "completed" && this.run.analysis;
+    const unsorted = analysed ? (this.run.unsorted.answers ?? 0) : 0;
+    const third = Math.floor(((people.length - unsorted) * 0.9) / 3);
+    const groupOf = (at: number): string | null => (!analysed || at >= third * 3 ? null : answerGroups[at < third * 2 ? 0 : 1]);
+    return this.world.outcomes
+      .filter(({ kind }) => kind === "open")
+      .flatMap(({ id }) =>
+        people.map((agentId, at) => ({
+          outcomeId: id, agentId, text: posts[at % posts.length].content, group: groupOf(at), unsorted: at >= people.length - unsorted,
+        })),
+      );
+  }
+
+  private report(): Report | null {
+    if (this.status !== "completed" || !this.run.analysis) return null;
+    const { posts } = this;
+    return {
+      headline: "Support grows once people hear about deliveries",
+      summary:
+        "Most people come to accept the closure. They began with doubts about mornings, when most shops receive their goods. The open question is where vans unload before ten, and nobody has answered it. Those who work late ask for a bus after eleven.",
+      findings: [
+        {
+          title: "Deliveries decide the debate",
+          detail: "Shop owners move towards the plan as soon as a loading bay is mentioned.",
+          evidence: quotesOf(posts.filter((post) => post.round > 0), 2),
+        },
+        {
+          title: "The side streets worry more people than the main street",
+          detail: "Residents next to Harbour Street expect its traffic in front of their doors.",
+          evidence: quotesOf(posts.filter((post) => post.round > 1), 1),
+        },
+      ],
+      risks: ["Traffic could move to the side streets."],
+      recommendations: ["Name the loading bays before the plan is announced."],
+      confidenceNote: "Differences between small segments are not reliable.",
+      leftOut: this.run.leftOut,
+    };
   }
 
   results(): Results | null {
-    const { agents, segments, reactions, points, again } = this.world;
-    const { reached, posts } = this;
-    if (reached.length === 0) return null;
-    const first = reached[0].states;
-    const last = reached.at(-1)!;
-    const [firstViews, views] = [known(first), known(last.states)];
-    const discussed = last !== reached[0];
-    const [baseline, latest] = [bandsOf(firstViews), bandsOf(views)];
-    const stopped = this.status === "failed" || this.status === "cancelled";
-    // Rounds do not ask the outcomes, and first answers are not final where a discussion was to follow.
-    const measured = last.stage === "round" || (last.stage === "baseline" && stopped && this.run.rounds > 0) ? null : last.states;
-    // Whoever replied in a later round is known by then.
-    const moment = (states: Answer[], stage: Stage) => (stage === "round" ? known(states) : states);
-    const stanceBehind = (states: Answer[], stage: Stage): Responses => {
-      const { support, oppose } = bandsOf(known(states));
-      return this.polled(moment(states, stage), ({ stance }) => stance !== null, Math.abs(support.count - oppose.count));
-    };
-    const moodBehind = (states: Answer[], stage: Stage): Responses => {
-      const moods = moodsOf(known(states));
-      return this.polled(moment(states, stage), ({ sentiment }) => sentiment !== null, moods ? Math.abs(moods.positive.count - moods.negative.count) : undefined);
-    };
-    const [responses, baselineResponses] = [stanceBehind(last.states, last.stage), stanceBehind(first, "baseline")];
-    const [moodResponses, firstMoodResponses] = [moodBehind(last.states, last.stage), moodBehind(first, "baseline")];
-    const doubtful = responses.inDoubt || (discussed && baselineResponses.inDoubt);
-    const asked: Asked = { first, again, latest: last.states };
-    const supports = ({ stance }: AgentState) => (stance === null ? null : Number(bandOf(stance) === "support"));
-    const supportChange = discussed ? changeOf(baseline.support, latest.support) : null;
-    const completed = this.status === "completed";
-    const analysis = completed && this.run.analysis;
-    const sentimentOf = (states: AgentState[]) => average(known(states.map(({ sentiment }) => sentiment)));
-    const sentiment = sentimentOf(views);
-    const firstSentiment = sentimentOf(firstViews);
-    const moods = moodsOf(views);
-    const felt = known(views.map(({ emotion }) => emotion));
-    const emotionCounts = emotions.map((emotion) => felt.filter((one) => one === emotion).length);
-
-    const voices = agents.map((agent, index) => {
-      const own = posts.filter((post) => post.agentId === agent.id);
-      const sum = (of: (post: PostView) => number) => own.reduce((total, post) => total + of(post), 0);
-      const received = { replies: sum((post) => post.replies), agrees: sum((post) => post.agrees), disagrees: sum((post) => post.disagrees) };
-      return {
-        agentId: agent.id,
-        name: agent.name,
-        occupation: agent.occupation,
-        segmentId: agent.segmentId,
-        score: scoreOf(received),
-        ...received,
-        stance: last.states[index]?.stance ?? null,
-      };
-    });
-    const allScores = voices.reduce((sum, { score }) => sum + score, 0);
-    const topVoices = voices
-      .filter(({ score }) => score > 0)
-      .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
-      .slice(0, 8)
-      .map((voice) => ({ ...voice, share: rounded(voice.score / allScores) }));
-    const writers = new Set(posts.filter(({ themeId }) => themeId !== null).map(({ agentId }) => agentId));
-    const inRounds = new Set(posts.filter(({ round }) => round > 0).map(({ agentId }) => agentId));
-    const spoke = views.filter(({ agentId }) => inRounds.has(agentId));
-    const posters = bandsOf(spoke).support;
-    const voiceGap = changeOf(latest.support, posters);
-    const rounds = reached
-      .filter((point) => point.stage === "round")
-      .map(({ round, states }) => {
-        const did = (action: Action) => states.filter((state) => state?.action === action).length;
-        const active = states.length - did("idle");
-        const participants = active - did("pass");
-        return {
-          round,
-          active,
-          participants,
-          participation: active === 0 ? null : rounded(participants / active),
-          posts: did("post"),
-          replies: did("reply"),
-          agrees: did("agree"),
-          disagrees: did("disagree"),
-        };
-      });
-    const themes = themeNames.map(([title, summary], index): ThemeResult => {
-      const id = `theme-${index + 1}`;
-      const own = posts.filter((post) => post.themeId === id);
-      const authors = new Set(own.map((post) => post.agentId));
-      const leans = known(views.filter(({ agentId }) => authors.has(agentId)).map(({ stance }) => stance));
-      const moodAt = ({ agentId, round }: PostView) => points[round].states[agents.findIndex((agent) => agent.id === agentId)]?.sentiment;
-      const theirMoods = known(own.map(moodAt));
-      return {
-        id,
-        title,
-        summary,
-        authors: shareOf(authors.size, writers.size),
-        posts: own.length,
-        lean: average(leans),
-        leanInDoubt: isMany(authors.size - leans.length, authors.size),
-        sentiment: average(theirMoods),
-        sentimentInDoubt: isMany(own.length - theirMoods.length, own.length),
-        quotes: quotesOf(own, 3),
-      };
-    }).sort((a, b) => b.authors.count - a.authors.count || b.posts - a.posts || a.title.localeCompare(b.title));
-    // A silent run has only its answers in free text, which the final poll asks for.
-    const openAnswers = measured !== null && this.world.outcomes.some(({ kind }) => kind === "open");
-    const answered = this.run.silent && !openAnswers ? 0 : views.length;
-    const results: Results = {
-      simulationId: this.id,
-      status: this.status,
-      finalSource: last.stage === "final" ? "poll" : last.stage === "round" ? "lastRound" : "baseline",
-      answered,
-      support: {
-        latest,
-        baseline,
-        change: supportChange,
-        changeBeyondNoise: beyondNoise(asked, supportChange, doubtful, supports),
-        responses,
-        baselineResponses,
-      },
-      opinion: reached.map(({ stage, round, events, states }) => ({
-        stage,
-        round,
-        label: pointLabel(stage, round),
-        events,
-        bands: bandsOf(known(states)),
-        meanSentiment: sentimentOf(known(states)),
-        consensus: consensusOf(known(states), stanceBehind(states, stage).inDoubt),
-        responses: stanceBehind(states, stage),
-        sentimentResponses: moodBehind(states, stage),
-      })),
-      decisions: this.world.outcomes.map((outcome) => this.decision(outcome, first, measured, discussed)),
-      sentiment: {
-        mean: sentiment,
-        baselineMean: firstSentiment,
-        changeBeyondNoise: beyondNoise(
-          asked,
-          discussed && sentiment !== null && firstSentiment !== null ? sentiment - firstSentiment : null,
-          moodResponses.inDoubt || firstMoodResponses.inDoubt,
-          (state) => state.sentiment,
-        ),
-        responses: moodResponses,
-        baselineResponses: firstMoodResponses,
-        label: sentiment === null ? null : sentimentLabel(sentiment),
-        positive: moods && moods.positive,
-        neutral: moods && moods.neutral,
-        negative: moods && moods.negative,
-        baseline: moodsOf(firstViews),
-        emotions: emotions.map((emotion, index) => ({ emotion, share: shareOf(emotionCounts[index], felt.length) })),
-        emotionResponses: this.polled(moment(last.states, last.stage), ({ emotion }) => emotion !== null, leadOf(emotionCounts)),
-      },
-      consensus: consensusOf(views, responses.inDoubt),
-      polarization: polarizationOf(views, responses.inDoubt),
-      mindsChanged: discussed ? mindsChangedOf(first, again, last.states, doubtful) : null,
-      themes: {
-        items: analysis ? themes : [],
-        otherPosts: analysis ? posts.filter((post) => post.themeId === "theme-4").length : null,
-        unsortedPosts: analysis ? posts.filter((post) => post.themeId === null).length : 0,
-      },
-      segments: segments.map(({ id, name }) => {
-        const [before, now, twice] = [first, last.states, again].map((states) => this.inSegment(id, states));
-        const own = known(now);
-        const after = bandsOf(own);
-        const change = discussed ? changeOf(bandsOf(known(before)).support, after.support) : null;
-        const behind = stanceBehind(now, last.stage);
-        const choice = this.world.outcomes.find(({ kind }) => kind === "choice");
-        const chosen = known(measured ? own.map(({ answers }) => choice && answers[choice.id]) : []);
-        const counts = choice?.options.map((option) => chosen.filter((one) => one === option).length) ?? [];
-        const top = leaderOf(counts);
-        return {
-          id,
-          name,
-          size: own.length,
-          bands: after,
-          supportChange: change,
-          supportChangeBeyondNoise: beyondNoise({ first: before, again: twice, latest: now }, change, behind.inDoubt || stanceBehind(before, "baseline").inDoubt, supports),
-          responses: behind,
-          sentiment: sentimentOf(own),
-          sentimentResponses: moodBehind(now, last.stage),
-          topDecision: choice && top !== null ? { outcomeId: choice.id, option: choice.options[top], share: shareOf(counts[top], chosen.length) } : null,
-          countsOnly: own.length < SMALL_SEGMENT,
-        };
-      }),
-      voices: {
-        top: topVoices,
-        gap: voiceGap === null ? null : { posters, everyone: latest.support, gap: voiceGap, inDoubt: responses.inDoubt || isMany(spoke.length - posters.total, spoke.length) },
-      },
-      notablePosts: notableOf(posts),
-      engagement: {
-        posts: posts.filter((post) => post.kind === "post").length,
-        replies: posts.filter((post) => post.kind === "reply").length,
-        reactions: reactions.filter((reaction) => reaction.round <= this.round).length,
-        participation: rounds.length === 0 ? null : rounded(rounds.reduce((sum, one) => sum + one.participants, 0) / rounds.reduce((sum, one) => sum + one.active, 0)),
-        rounds,
-      },
-      reliability: this.reliability(answered, measured),
-      report: analysis
-        ? {
-            headline: "Support grows once people hear about deliveries",
-            summary:
-              "Most people come to accept the closure. They began with doubts about mornings, when most shops receive their goods. The open question is where vans unload before ten, and nobody has answered it. Those who work late ask for a bus after eleven.",
-            findings: [
-              {
-                title: "Deliveries decide the debate",
-                detail: "Shop owners move towards the plan as soon as a loading bay is mentioned.",
-                evidence: quotesOf(posts.filter((post) => post.round > 0), 2),
-              },
-              {
-                title: "The side streets worry more people than the main street",
-                detail: "Residents next to Harbour Street expect its traffic in front of their doors.",
-                evidence: quotesOf(posts.filter((post) => post.round > 1), 1),
-              },
-            ],
-            risks: ["Traffic could move to the side streets."],
-            recommendations: ["Name the loading bays before the plan is announced."],
-            confidenceNote: "Differences between small segments are not reliable.",
-            leftOut: this.run.leftOut,
-          }
-        : null,
-    };
-    const answers = known([...reached.filter(({ stage }) => stage !== "round").flatMap(({ states }) => states), ...again]);
-    const closed = this.world.outcomes.filter(({ kind }) => kind !== "open").length;
-    results.reliability.warnings = warningsOf(results, {
-      // Position, mood, emotion, confidence and the closed outcomes.
-      points: answers.length * (4 + closed),
-      unclear: answers.reduce((sum, state) => sum + state.unclear.length, 0),
-      discussion: this.run.rounds > 0,
-    });
-    return results;
-  }
-
-  /** All but the warnings, which follow from the whole result. */
-  private reliability(answered: number, poll: Answer[] | null): Results["reliability"] {
-    const states = known([...this.reached.flatMap((point) => point.states), ...this.world.again]);
-    const usage = this.usage();
-    const planned = this.run.people;
-    const spread = spreadOf(known(this.reached[0].states.map((state) => state?.stance)));
-    // The people write from a short list of sentences, so repeated posts are not counted here.
-    const repeatedPosts = 0.04;
-    return {
-      planned,
-      answered,
-      coverage: rounded(answered / planned),
-      failedCallRate: rounded(usage.failedCalls / usage.steps),
-      // The poll that gives the result: the first answers where there is no discussion.
-      failedPollRate: poll && (this.points > 1 || this.run.rounds === 0) ? rounded((planned - known(poll).length) / planned) : null,
-      meanConfidence: average(known((poll ?? []).map((state) => state?.confidence))),
-      confidenceResponses: poll && this.polled(poll, ({ confidence }) => confidence !== null),
-      baselineSpread: spread === null ? null : rounded(spread),
-      repeatedPosts,
-      keptStances: states.filter(({ keptStance }) => keptStance).length,
-      unclearAnswers: states.reduce((sum, { unclear }) => sum + unclear.length, 0),
-      copiedExamples: 0,
-      usage,
-      warnings: [],
-      issues: [],
-      caveat,
-    };
+    return resultsOf(this.recorded(), this.run.repeated);
   }
 
   /** With the `run` that it still is, only the points after the first `after`. */
@@ -1112,7 +777,7 @@ export const usualRuns: FakeRun[] = [
 export function fakeResults({ runs = usualRuns, endpoints = 0, onRequest }: ResultsScenario = {}): Transport {
   const core = fakeCore({ otherSpaces: ["space-results"], endpoints });
   const opened = Date.now();
-  const space: Space = {
+  let space: Space = {
     id: "space-results",
     name: SPACE,
     description: "What happens if Harbour Street closes to cars.",
@@ -1165,6 +830,11 @@ export function fakeResults({ runs = usualRuns, endpoints = 0, onRequest }: Resu
     onRequest?.(route as RouteName, body);
     const asked = JSON.parse(body) as { id?: string | null; a?: string; b?: string; name?: string | null; spaceId?: string | null };
     if (route === "simulations/compare") return JSON.stringify(compareRuns(sideOf(find(asked.a!)!), sideOf(find(asked.b!)!)));
+    if (route === "spaces/update" && asked.id === space.id) {
+      const { name, description } = JSON.parse(body) as Routes["spaces/update"]["request"];
+      space = { ...space, name: name?.trim() ?? space.name, description: description?.trim() ?? space.description };
+      return JSON.stringify(space);
+    }
     const run = asked.id ? find(asked.id) : undefined;
     const answer = answers[route as RouteName] as ((run: Run, body: unknown) => unknown) | undefined;
     if (run && answer) return JSON.stringify(answer(run, asked));

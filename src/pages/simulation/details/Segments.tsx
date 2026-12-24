@@ -6,8 +6,9 @@ import { Cell, DataTable, HeadCell, TableLine, WideCell } from "../../../viz/Dat
 import { leftOutSentence, ofTotal, shareText } from "../../../viz/format";
 import { SMALL_SEGMENT } from "../../../viz/limits";
 import { Bar } from "../../../viz/marks";
+import { whyChance } from "../../../viz/noise";
 import { feeling, noiseText } from "../words/reading";
-import { isBeyondChance, maybeChance, noSegments, someMissing, widestGap } from "../words/segments";
+import { isBeyondChance, gapsMayBeChance, noSegments, someMissing, widestGap } from "../words/segments";
 import { Absent, Detail } from "./Detail";
 
 const supportOf = (segment: SegmentResult): string =>
@@ -24,6 +25,10 @@ function topChoiceOf({ decisions }: Results, { id, topDecision }: SegmentResult)
   return answered > 0 ? "Tied" : "None";
 }
 
+/** These hold their heads with room to spare, as the fonts of some systems are wider. */
+const PEOPLE = 56;
+const SENTIMENT = 76;
+
 /** How the groups of people differ. */
 export function Segments(props: { results: Results }) {
   const small = () => props.results.segments.some((segment) => segment.countsOnly);
@@ -34,10 +39,11 @@ export function Segments(props: { results: Results }) {
     const gap = widestGap(segments);
     const doubted = segments.some(({ responses }) => responses.inDoubt);
     const changed = segments.filter(({ countsOnly }) => !countsOnly);
+    const noise = noiseText(changed.map(({ name, supportChange, supportChangeBeyondNoise }) => ({ name, change: supportChange, beyondNoise: supportChangeBeyondNoise })));
     return [
       small() ? `Segments under ${SMALL_SEGMENT} people show counts, not percentages.` : "",
-      doubted ? someMissing : gap && !isBeyondChance(gap) ? maybeChance : "",
-      noiseText(changed.map(({ name, supportChange, supportChangeBeyondNoise }) => ({ name, change: supportChange, beyondNoise: supportChangeBeyondNoise }))),
+      doubted ? someMissing : gap && !isBeyondChance(gap) ? gapsMayBeChance : "",
+      noise && `${noise} ${whyChance}`,
     ].filter(Boolean).join(" ");
   };
   return (
@@ -46,12 +52,12 @@ export function Segments(props: { results: Results }) {
         <DataTable label="Segments">
           <TableLine head>
             <HeadCell class="flex-1">Segment</HeadCell>
-            <HeadCell width={52} align="right">People</HeadCell>
+            <HeadCell width={PEOPLE} align="right">People</HeadCell>
             <HeadCell class="w-[124px] pl-3 @[760px]:w-[212px]">Support</HeadCell>
             <If when={changes()}>
               <HeadCell width={84} align="right">Change</HeadCell>
             </If>
-            <HeadCell width={64} align="right">Sentiment</HeadCell>
+            <HeadCell width={SENTIMENT} align="right">Sentiment</HeadCell>
             <If when={choices()}>
               <HeadCell class="w-[160px] pl-3 @[760px]:w-[200px]">Top choice</HeadCell>
             </If>
@@ -60,7 +66,7 @@ export function Segments(props: { results: Results }) {
             {(segment) => (
               <TableLine>
                 <Cell class="min-w-0 flex-1">{segment().name}</Cell>
-                <Cell width={52} align="right">{String(segment().size)}</Cell>
+                <Cell width={PEOPLE} align="right">{String(segment().size)}</Cell>
                 <WideCell class="w-[124px] pl-3 @[760px]:w-[212px]">
                   <Text style={{ width: grown(92) }} class="text-sm tabular-nums text-foreground">{supportOf(segment())}</Text>
                   <If when={segment().responses.inDoubt}>
@@ -73,7 +79,7 @@ export function Segments(props: { results: Results }) {
                 <If when={changes()}>
                   <Cell width={84} align="right">{changeOf(segment())}</Cell>
                 </If>
-                <Cell width={64} align="right">{feeling(segment().sentiment)}</Cell>
+                <Cell width={SENTIMENT} align="right">{feeling(segment().sentiment)}</Cell>
                 <If when={choices()}>
                   <Cell class="w-[160px] pl-3 @[760px]:w-[200px]">{topChoiceOf(props.results, segment())}</Cell>
                 </If>

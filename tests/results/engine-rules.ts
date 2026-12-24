@@ -31,7 +31,14 @@ import { agreementNotes, comparison, mindsChanged, notCompared, warnings, type L
 /** A segment with fewer people than this shows counts in place of percentages. */
 export const SMALL_SEGMENT = 10;
 
-export const round = (value: number, places = 4): number => Number(value.toFixed(places));
+/** To so many decimals. A half goes away from zero, and there is no zero with a minus. */
+export function round(value: number, places = 4): number {
+  const factor = 10 ** places;
+  const rounded = (Math.sign(value) * Math.round(Math.abs(value) * factor)) / factor;
+  return rounded === 0 ? 0 : rounded;
+}
+/** A part of a whole, 0 of nothing. */
+export const ratio = (part: number, whole: number): number => (whole === 0 ? 0 : round(part / whole));
 /** The mean, or null when there is nothing to average. */
 export const meanOf = (values: number[]): number | null =>
   values.length === 0 ? null : values.reduce((sum, value) => sum + value, 0) / values.length;
@@ -126,7 +133,8 @@ export function polarizationOf(states: AgentState[], doubtful: boolean): Score {
   const [support, oppose] = [camp("support"), camp("oppose")];
   // One camp alone is no split.
   const distance = support.length > 0 && oppose.length > 0 ? meanOf(support)! - meanOf(oppose)! : 0;
-  const score = Math.min(1, 2 * (support.length / stances.length) * (oppose.length / stances.length) * distance);
+  const shareOfCamp = (own: number[]): number => shareOf(own.length, stances.length).share;
+  const score = Math.min(1, 2 * shareOfCamp(support) * shareOfCamp(oppose) * distance);
   return { score: round(score), label: score < 0.1 ? "Low" : score < 0.3 ? "Some" : score < 0.6 ? "High" : "Two camps", note: null, inDoubt: doubtful };
 }
 
@@ -158,15 +166,16 @@ export function mindsChangedOf(first: Answers, again: Answers, latest: Answers, 
   const pairs = pairsOf(first, latest);
   if (pairs.length === 0) return null;
   const moved = (all: { from: Band; to: Band }[]) => shareOf(all.filter(({ from, to }) => from !== to).length, all.length);
-  const [changed, noise] = [moved(pairs), moved(pairsOf(first, again))];
-  const [low, high] = differenceOf(partOf(changed), partOf(noise));
+  const [changed, twice] = [moved(pairs), moved(pairsOf(first, again))];
+  const noise = twice.total === 0 ? null : twice;
+  const [low, high] = noise ? differenceOf(partOf(changed), partOf(noise)) : [0, 0];
   const larger = low > 0;
   const count = (from: Band, to: Band) => pairs.filter((pair) => pair.from === from && pair.to === to).length;
   return {
     changed,
     noise,
-    overNoise: { delta: round(changed.count / changed.total - noise.count / noise.total), low: round(low), high: round(high) },
-    detectable: larger && !doubtful,
+    overNoise: noise && { delta: round(changed.count / changed.total - noise.count / noise.total), low: round(low), high: round(high) },
+    detectable: noise && larger && !doubtful,
     inDoubt: doubtful,
     flows: bands.flatMap((from) => bands.map((to) => ({ from, to, count: count(from, to) }))),
     note:
@@ -174,7 +183,9 @@ export function mindsChangedOf(first: Answers, again: Answers, latest: Answers, 
         ? mindsChanged.none
         : larger && doubtful
           ? mindsChanged.inDoubt
-          : mindsChanged.againstNoise(noise.count, noise.total, larger),
+          : noise
+            ? mindsChanged.againstNoise(noise.count, noise.total, larger)
+            : mindsChanged.notAskedTwice,
   };
 }
 
@@ -196,7 +207,7 @@ export interface Asked {
   latest: Answers;
 }
 
-/** Whether a change is more than answers that vary: it holds against either of the two first answers. */
+/** Whether a change is more than answers that vary: it holds against either of the two first answers. Null without the second. */
 export function beyondNoise({ first, again, latest }: Asked, change: number | null, doubtful: boolean, value: (state: AgentState) => number | null): boolean | null {
   if (change === null) return null;
   const since = (before: Answers): number[] =>
@@ -205,8 +216,10 @@ export function beyondNoise({ first, again, latest }: Asked, change: number | nu
       const [from, to] = [earlier && value(earlier), state && value(state)];
       return from == null || to == null ? [] : [to - from];
     });
+  const twice = since(again);
+  if (twice.length === 0) return null;
   const way = directionOf(since(first));
-  return way === directionOf(since(again)) && way * change > 0 && !doubtful;
+  return way === directionOf(twice) && way * change > 0 && !doubtful;
 }
 
 /** Whether so many are missing that the others cannot speak for all. */
@@ -236,10 +249,45 @@ export function leaderOf(counts: number[]): number | null {
   return most > 0 && counts.filter((count) => count === most).length === 1 ? counts.indexOf(most) : null;
 }
 
+/** How many people gave each answer on a scale: one column for each whole number of a short one, and ten equal ones otherwise. */
+export function histogramOf(values: number[], min: number, max: number): { from: number; to: number; count: number }[] {
+  const whole = Number.isInteger(min) && Number.isInteger(max) && max - min <= 20 && max - min > 2;
+  const [columns, width] = [whole ? max - min + 1 : 10, whole ? 1 : (max - min) / 10];
+  // 0.6 / 0.2 is a little less than 3.
+  const columnOf = (value: number): number => (whole ? Math.round(value - min) : Math.floor((value - min) / width + 1e-9));
+  const columnsOf = values.map((value) => Math.min(columns - 1, Math.max(0, columnOf(value))));
+  return Array.from({ length: columns }, (_, at) => ({
+    from: round(min + width * at),
+    to: round(min + width * (whole ? at : at + 1)),
+    count: columnsOf.filter((one) => one === at).length,
+  }));
+}
+
+/** The runs of three words in a text. A shorter one is one run. */
+function trigrams(text: string): Set<string> {
+  const words = text.split(/[^\p{Alphabetic}\p{N}']+/u).filter(Boolean).map((word) => word.toLowerCase());
+  if (words.length === 0) return new Set();
+  return new Set(words.length < 3 ? [words.join(" ")] : words.slice(2).map((_, at) => words.slice(at, at + 3).join(" ")));
+}
+/** What part of the texts nearly repeats an earlier one. */
+export function repeatedShare(texts: string[]): number {
+  const all = texts.map(trigrams);
+  const alike = (a: Set<string>, b: Set<string>): boolean => {
+    const shared = [...a].filter((words) => b.has(words)).length;
+    return shared > 0 && shared / (a.size + b.size - shared) >= 0.6;
+  };
+  const repeats = all.filter((own, at) => all.slice(0, at).some((earlier) => alike(own, earlier))).length;
+  return texts.length === 0 ? 0 : repeats / texts.length;
+}
+
 /** What the polls of a run asked in all, and what came back. */
 export interface Polled {
+  /** Answers that came back, in the polls and the rounds. */
+  replies: number;
   points: number;
   unclear: number;
+  /** People who answered the final poll. */
+  polled: number;
   discussion: boolean;
 }
 
@@ -286,9 +334,12 @@ function missingAnswers(results: Results): Warning[] {
 export function warningsOf(results: Results, asked: Polled): Warning[] {
   const { reliability, support, decisions, status } = results;
   const found: Warning[] = [];
-  const add = (kind: WarningKind, message: string) => found.push({ kind, message, outcomeId: null, unusable: kind === "lowCoverage" });
+  const add = (kind: WarningKind, message: string) => found.push({ kind, message, outcomeId: null, unusable: kind === "copiedExample" || kind === "lowCoverage" });
   if ((status === "failed" || status === "cancelled") && results.finalSource !== "poll") {
-    add("incomplete", asked.discussion ? warnings.noPoll : warnings.endedEarly);
+    add("incomplete", asked.polled > 0 ? warnings.smallPoll : asked.discussion ? warnings.noPoll : warnings.endedEarly);
+  }
+  if (reliability.copiedExamples >= 2 && reliability.copiedExamples * 10 >= asked.replies) {
+    add("copiedExample", warnings.copiedExample(reliability.copiedExamples, asked.replies));
   }
   if (status !== "running" && reliability.coverage < 0.8) {
     add("lowCoverage", warnings.lowCoverage(reliability.answered, reliability.planned));
@@ -308,6 +359,7 @@ export function warningsOf(results: Results, asked: Polled): Warning[] {
     const top = decision.options.find(({ latest }) => latest && latest.total >= 2 && latest.share >= 0.95);
     if (top) add("nearUnanimous", warnings.nearUnanimous(top.option, decision.prompt));
   }
+  if (reliability.repeatedPosts > 0.2) add("repetitivePosts", warnings.repeatedPosts(reliability.repeatedPosts));
   if (results.mindsChanged?.detectable === false && results.mindsChanged.changed.count > 0) add("withinNoise", warnings.withinNoise);
   if (status === "completed") {
     const missing = [...(results.themes.items.length === 0 ? ["themes"] : []), ...(results.report ? [] : ["the written report"])];

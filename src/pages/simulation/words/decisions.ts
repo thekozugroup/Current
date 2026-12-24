@@ -2,7 +2,8 @@
 import type { Decision, Responses, Share } from "../../../api/types";
 import { intervalText, nobodyAnswered, ofTotal, scaleRange } from "../../../viz/format";
 import { exact, percent, signed } from "../../../ui/numbers";
-import { behind, inShort, mayBeNoise, type Missing, type Reading, unchanged } from "./reading";
+import { hasMoved, isMeanNoise, mayBeChance } from "../../../viz/noise";
+import { behind, type Missing, type Reading, sinceFirstAnswers } from "./reading";
 
 /** Why there is nothing about outcomes: the setup had none. */
 export const noOutcomes = "No outcomes in this simulation";
@@ -40,11 +41,18 @@ export const isFirstOnly = (decision: Decision): boolean =>
 
 export const meanOf = (decision: Scale): number | null => decision.mean ?? decision.baselineMean;
 
-/** How far a scale's mean is from that of the first answers: "+1.1 since first". Empty where there is nothing to compare. */
-export function sinceFirstMean({ change, changeBeyondNoise, decimals }: Scale): string {
+/**
+ * How far a scale's mean is from that of the first answers: "+1.1 since the first answers". Where that may be
+ * chance, a detail adds it, and a widget, which has no room for both, says that instead. Empty where there is nothing to
+ * compare.
+ */
+export function sinceFirstMean(scale: Scale, form: "short" | "full" = "short"): string {
+  const { change, decimals } = scale;
   if (change === null) return "";
-  if (change === 0) return unchanged;
-  return changeBeyondNoise === false ? `${signed(change, decimals)}, ${mayBeNoise}` : `${signed(change, decimals)} since ${inShort}`;
+  if (!hasMoved(scale)) return `No change ${sinceFirstAnswers}`;
+  const moved = signed(change, decimals);
+  if (!isMeanNoise(scale)) return `${moved} ${sinceFirstAnswers}`;
+  return form === "short" ? `${moved}, ${mayBeChance}` : `${moved} ${sinceFirstAnswers}, ${mayBeChance}`;
 }
 
 /** Who the most common answer shares its place with: ", tied with Take the bus", ", tied with 2 others". */
@@ -62,7 +70,7 @@ export function readDecision(decision: Decision, running: boolean): Reading | Mi
 /** Why an outcome has no figure. People who were asked and gave no clear answer did answer. */
 const noFigure = (decision: Decision, running: boolean): Missing => {
   if ((pollOf(decision)?.asked ?? 0) > 0) return { missing: decision.responses ? nobodyAnswered : "Nobody gave a clear first answer" };
-  return { missing: running ? "When the run finishes" : "Nobody answered this in a final poll" };
+  return { missing: running ? "When the run finishes" : "Nobody answered this in the final poll" };
 };
 
 function figureOf(decision: Decision, running: boolean): Reading | Missing {
@@ -75,6 +83,7 @@ function figureOf(decision: Decision, running: boolean): Reading | Missing {
       unit: scaleRange(decision),
       meaning: firstOnly ? "Mean of the first answers" : `Mean of ${decision.answered} answers`,
       note: sinceFirstMean(decision),
+      shortNote: decision.baselineMean === null || decision.change === null || isMeanNoise(decision) ? undefined : `First answers: ${exact(decision.baselineMean)}`,
       tooltip: decision.prompt,
     };
   }

@@ -34,7 +34,7 @@ export function Themes(props: { results: Results; running: boolean; onShowPosts:
                 </View>
                 <Each of={theme().quotes.slice(0, 1)}>{(quote) => <QuoteText quote={quote()} />}</Each>
                 <View class="items-start">
-                  <Button label={`Show ${counted(theme().posts, "post", "posts")}`} look="quiet" flush="start" onPress={() => props.onShowPosts(theme().id)} />
+                  <Button label={`Show ${counted(theme().posts, "post", "posts")}`} spokenLabel={`Show ${counted(theme().posts, "post", "posts")} on ${theme().title}`} look="quiet" flush="start" onPress={() => props.onShowPosts(theme().id)} />
                 </View>
               </Entry>
             )}

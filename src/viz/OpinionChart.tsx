@@ -1,6 +1,6 @@
 import { Canvas, signal, Text, token, View, type CanvasRenderingContext2D } from "nsh";
 import type { Band, Bands, OpinionPoint } from "../api/types";
-import { captionText, Cut, focusRing, grown } from "../ui";
+import { captionText, Cut, focusRing, grown, Spoken } from "../ui";
 import { axisLabels, bandCenters, nearest, opinionSummary, pointSummary, spreadLabels, stretches } from "./chart-geometry";
 import { bandNames, bandOrder, inList, isEmpty, nobodyAnswered, pointName, shareText } from "./format";
 import { BandMark, bandColor, canvasFont, NewsDot } from "./marks";
@@ -149,11 +149,14 @@ export function OpinionChart(props: {
   const plot = () => props.height ?? PLOT_HEIGHT;
   const width = signal(0);
   const picked = signal<number | null>(null);
+  /** The point the arrow keys chose, to be said. What the pointer passes is not. */
+  const chosen = signal("");
   const last = () => props.points.length - 1;
   const at = () => Math.min(picked() ?? 0, last());
   const xs = () => props.points.map((_, index) => xOf(index, props.points.length, width()));
   return (
     <View class="flex-row">
+      <Spoken text={chosen()} />
       <View
         role="image"
         accessibilityLabel={opinionSummary(props.points)}
@@ -166,10 +169,15 @@ export function OpinionChart(props: {
         onLayout={({ bounds }) => width.set(bounds.size.width)}
         onMouseMove={(e) => picked.set(nearest(xs(), e.position.x))}
         onMouseLeave={() => picked.set(null)}
-        onBlur={() => picked.set(null)}
+        onBlur={() => {
+          picked.set(null);
+          chosen.set("");
+        }}
         onKeyDown={(e) => {
           if (e.key === "ArrowRight") picked.set(picked() === null ? 0 : Math.min(last(), at() + 1));
-          if (e.key === "ArrowLeft") picked.set(picked() === null ? last() : Math.max(0, at() - 1));
+          else if (e.key === "ArrowLeft") picked.set(picked() === null ? last() : Math.max(0, at() - 1));
+          else return;
+          chosen.set(pointSummary(props.points[at()]));
         }}
       >
         <Canvas

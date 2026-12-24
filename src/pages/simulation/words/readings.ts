@@ -6,7 +6,8 @@ import { readChecks } from "./checks";
 import { noOutcomes, readDecision } from "./decisions";
 import { drewText } from "./drew";
 import { tonesOf } from "./moods";
-import { behind, ifInDoubt, inShort, isMissing, mayBeNoise, type Missing, type Reading, sinceFirstOnWidget } from "./reading";
+import { behind, ifInDoubt, isMissing, type Missing, type Reading, sinceFirstOnWidget } from "./reading";
+import { isMoodNoise, mayBeChance, chanceNote } from "../../../viz/noise";
 import { asOf, reasonFor, sampleModel } from "./run";
 import { noSegments, readSegments } from "./segments";
 import type { Topic } from "./subject";
@@ -34,18 +35,18 @@ function read(topic: Topic, simulation: Simulation, results: Results): Reading |
       return behind(reading, responses);
     }
     case "sentiment": {
-      const { mean, baselineMean, changeBeyondNoise, label, responses } = results.sentiment;
+      const { mean, baselineMean, label, responses } = results.sentiment;
       if (mean === null) return behind({ missing: nobodyFelt }, responses);
       const scale = "On a scale from \u22121 to +1";
       const reading = { figure: signed(mean), meaning: label ?? "" };
       // Without the first answers to compare with, the note has no place for the scale.
       if (now !== null || results.opinion.length < 2) return behind({ ...reading, note: now ?? "The first answers", tooltip: scale }, responses);
       const first = baselineMean === null ? "unknown" : signed(baselineMean);
-      if (changeBeyondNoise === false && first !== reading.figure) {
-        const note = `${first} at ${inShort}, change ${mayBeNoise}`;
-        return behind({ ...reading, note, shortNote: `Change ${mayBeNoise}`, tooltip: scale, spokenNote: `${first} in the first answers. The change ${mayBeNoise}` }, responses);
+      if (isMoodNoise(results.sentiment)) {
+        const note = `First\u00a0answers:\u00a0${first}. Change ${mayBeChance}`;
+        return behind({ ...reading, note, shortNote: `Change ${mayBeChance}`, tooltip: scale, spokenNote: `${first} in the first answers. The change ${mayBeChance}` }, responses);
       }
-      return behind({ ...reading, note: `\u22121 to +1, ${first} at ${inShort}`, spokenNote: `${scale.toLowerCase()}, ${first} in the first answers` }, responses);
+      return behind({ ...reading, note: `\u22121 to +1. First\u00a0answers:\u00a0${first}`, shortNote: `First\u00a0answers:\u00a0${first}`, spokenNote: `${scale.toLowerCase()}, ${first} in the first answers` }, responses);
     }
     case "agreement": {
       const { score, label } = results.consensus;
@@ -66,8 +67,8 @@ function read(topic: Topic, simulation: Simulation, results: Results): Reading |
         figure: String(changed.count),
         unit: `of ${changed.total}`,
         meaning: `${percent(changed.share)} of people`,
-        note: now ?? (uncertain ? `May be noise: ${unprompted}` : unprompted),
-        shortNote: now !== null ? undefined : uncertain ? "May be noise" : noise ? `${noise.count} with no discussion` : undefined,
+        note: now ?? (uncertain ? `${chanceNote}: ${unprompted}` : unprompted),
+        shortNote: now !== null ? undefined : uncertain ? chanceNote : noise ? `${noise.count} with no discussion` : undefined,
         tooltip: intervalText(changed),
       };
       return behind(reading, doubted);
@@ -157,10 +158,10 @@ export function readingOf(topic: Topic, simulation: Simulation, results: Results
 export function isToCome(topic: Topic, simulation: Simulation, results: Results): boolean {
   if (simulation.status !== "running") return false;
   switch (topic.kind) {
-    case "report":
-      return results.report === null;
     case "posts":
       return results.notablePosts.length === 0;
+    // Its place is kept, as it leads the page once it is written.
+    case "report":
     case "opinion":
     case "run":
     case "decisions":

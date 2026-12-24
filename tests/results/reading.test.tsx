@@ -1,11 +1,11 @@
 /** What a person can read and do without knowing how it was made, with pictures of the places that say it. */
 import { expect, test, type App } from "nsh/test";
-import { type Widget, writeLayout } from "../../src/pages/simulation/dashboard/layout";
+import { type Widget } from "../../src/pages/simulation/dashboard/layout";
 import { textWidth } from "../../src/ui/cut";
 import { popupsGone } from "../open-fake";
 import type { FakeRun } from "./fake-results";
 import { shootStill, still } from "../shoot";
-import { openResults, openRun, requestsOf } from "./open-results";
+import { openResults, openRun, requestsOf, storedLayout } from "./open-results";
 
 const full: FakeRun = { name: "Close the street all week" };
 const halfway: FakeRun = { name: "Halfway", status: "running", reached: 3 };
@@ -17,8 +17,8 @@ const every: Widget[] = (["small", "medium", "large"] as const).map((size) => ({
 test("the checks count what was found, grade nothing, and say that nobody real was asked", async () => {
   for (const { size } of every) {
     const app = await openResults(
-      { runs: [full, halfway, { name: "By hand", sample: true }] },
-      { storage: { "dashboard.layout": writeLayout([{ kind: "trust", size, outcome: null }]) } },
+      { runs: [full, halfway] },
+      { storage: storedLayout([{ kind: "trust", size, outcome: null }]) },
     );
     await openRun(app, full.name);
     await app.waitFor("id:open-trust >> text:Checks");
@@ -31,8 +31,6 @@ test("the checks count what was found, grade nothing, and say that nobody real w
     await app.waitFor("id:widget-detail >> text:/The rest is checked when the run finishes\\.$/");
     await app.press("role:button[Done]");
     await app.waitFor("id:widget-detail", { state: "gone" });
-    await app.press("role:treeitem[By hand]");
-    await app.waitFor("id:open-trust >> text:Example data. Nothing was checked.");
     expect(/\b(Good|Fair|Poor|Low)\b/.test(app.texts().join(" "))).toBe(false);
   }
 }, 90_000);
@@ -104,7 +102,7 @@ test("agreement is told in ordinary words, with where they change", async () => 
   expect(app.count("id:widget-detail >> text:/, this simulation$/")).toBe(1);
 }, 400_000);
 
-const only = (kind: Widget["kind"], size: Widget["size"]) => ({ storage: { "dashboard.layout": writeLayout([{ kind, size, outcome: null }]) } });
+const only = (kind: Widget["kind"], size: Widget["size"]) => ({ storage: storedLayout([{ kind, size, outcome: null }]) });
 
 test("agreement has its line over the rounds on the medium widget and in the detail", async () => {
   const app = await openResults({ runs: [full] }, only("agreement", "medium"));
@@ -129,7 +127,7 @@ test("sentiment tells how many people feel which way, and felt so at first", asy
     if (size === "large") await app.waitFor("id:open-sentiment >> text:First");
     if (size === "medium") {
       expect(app.accessibility("id:open-sentiment")!.name!).toContain("on a scale from −1 to +1, +0.01 in the first answers");
-      await app.waitFor("id:open-sentiment >> text:/^−1 to \\+1, \\+0\\.01 at first$/");
+      await app.waitFor("id:open-sentiment >> text:/^−1 to \\+1\\. First\\sanswers:\\s\\+0\\.01$/");
     }
     await app.press("id:open-sentiment");
     await app.waitFor("id:widget-detail >> text:People who feel");
@@ -144,6 +142,17 @@ test("four segments fit on the medium widget, which says how many more there are
   await app.waitFor("id:open-segments >> text:People who support the statement, 1 more");
   expect(app.count("id:open-segments >> text:/^\\d+% · \\d+$/")).toBe(4);
 }, 400_000);
+
+test("a long segment name takes a second line in the large widget and is not cut", async () => {
+  const app = await openResults({ runs: [{ ...full, people: 120, segments: 5 }] }, only("segments", "large"));
+  await openRun(app, full.name);
+  const [long, short] = ["Parents with young children", "Residents"].map((name) => `id:open-segments >> text:${name}`);
+  await app.waitFor(long);
+  expect(app.layout(long)!.height).toBe(2 * app.layout(short)!.height);
+  // The last row still ends over the note.
+  const note = app.layout("id:open-segments >> text:/^Change since/")!;
+  expect(app.layout(long)!.y + app.layout(long)!.height < note.y).toBe(true);
+}, 60_000);
 
 test("the gap between segments is a headline only where chance alone would hardly give it", async () => {
   const few: FakeRun = { name: "Few", segments: 5, people: 18 };
@@ -168,7 +177,7 @@ test("the gap between segments is a headline only where chance alone would hardl
   await app.waitFor("id:open-segments >> text:Commuters over Residents");
   await app.press("id:open-segments");
   await app.waitFor("id:widget-detail >> text:Commuters");
-  expect(app.count("id:widget-detail >> text:/chance/")).toBe(0);
+  expect(app.count("id:widget-detail >> text:/differences between segments/")).toBe(0);
 }, 60_000);
 
 test("a notable post says what it has most of, and the posts are not read again for it", async () => {
@@ -207,7 +216,7 @@ test("the share of a leading voice is the same on the widget and in its detail, 
 
 test("figures, meanings and notes line up along a row", async () => {
   const layout: Widget[] = (["support", "sentiment", "agreement", "changed", "trust"] as const).map((kind) => ({ kind, size: "small", outcome: null }));
-  const app = await openResults({ runs: [full] }, { storage: { "dashboard.layout": writeLayout(layout) } });
+  const app = await openResults({ runs: [full] }, { storage: storedLayout(layout) });
   await openRun(app, full.name);
   await app.waitFor("id:open-support");
   const meanings = ["text:/of 28$/", "text:/ed$|ive$/", "text:/agreement$|views$|^Divided$/", "text:/of people$/"];
@@ -244,13 +253,54 @@ test("the report's headline is on the first screen, in a small window too", asyn
   }
 }, 400_000);
 
+test("the report's headline is whole on two lines, and its summary has what a headline of one line leaves", async () => {
+  const app = await openResults({ runs: [full] }, only("report", "medium"));
+  await openRun(app, full.name);
+  const headline = "id:open-report >> text:Support grows once people hear about deliveries";
+  await app.waitFor(headline);
+  const [card, title, summary] = [app.layout("id:open-report")!, app.layout(headline)!, app.layout("id:open-report >> text:/^Most people come/")!];
+  const link = app.layout("id:open-report >> text:Read report")!;
+  expect(title.width <= card.width).toBe(true);
+  // Less than one more line is free over the link.
+  expect(link.y - (summary.y + summary.height) < 20 + 7).toBe(true);
+}, 60_000);
+
 test("while a run goes on, widgets come with their data and one line names the rest", async () => {
   const app = await openResults({ runs: [{ name: "Halfway", status: "running", reached: 2 }], size: tall });
   await openRun(app, "Halfway");
-  await app.waitFor("id:left-out-widgets >> text:No data yet: Report and Core themes");
+  await app.waitFor("id:left-out-widgets >> text:No data yet: Core themes");
   await app.waitFor("id:widget-opinion");
-  for (const kind of ["report", "themes"]) expect(app.shows(`id:widget-${kind}`)).toBe(false);
+  expect(app.shows("id:widget-themes")).toBe(false);
+  // It leads the page once it is written, so its place is kept.
+  await app.waitFor("id:open-report >> text:When the run finishes");
 }, 400_000);
+
+test("when a run finishes, what is on screen stays where it is", async () => {
+  const run: FakeRun = { name: "Nearly done", status: "running", reached: 5, pace: 3 };
+  const app = await openResults({ runs: [run], size: tall });
+  await openRun(app, run.name);
+  await app.waitFor("id:open-report >> text:When the run finishes");
+  const kinds = ["report", "support", "sentiment", "opinion", "changed", "agreement", "decisions-all", "tone", "trust", "segments", "voices"];
+  const places = () => kinds.map((kind) => {
+    const { x, y, width, height } = app.layout(`id:widget-${kind}`)!;
+    return `${kind} ${[x, y, width, height].map(Math.round).join(" ")}`;
+  });
+  const gridTop = () => app.layout("id:widget-grid")!.y;
+  const [before, topBefore] = [places(), gridTop()];
+  await app.waitUntil(() => app.shows("id:open-report >> text:Read report"), { timeout: 60_000 });
+  // The bar of the run is gone, so all of it is higher by that.
+  const higher = topBefore - gridTop();
+  expect(places()).toEqual(before.map((place) => place.split(" ").map((part, at) => (at === 2 ? String(Number(part) - higher) : part)).join(" ")));
+  // What came with the end stands after it.
+  await app.waitFor("id:widget-themes");
+}, 120_000);
+
+test("the example has only widgets with something in them", async () => {
+  const app = await openResults({ runs: [{ name: "By hand", sample: true }], size: tall });
+  await openRun(app, "By hand");
+  await app.waitFor("id:left-out-widgets >> text:Not shown: Checks and Run details (example data)");
+  for (const kind of ["trust", "run"]) expect(app.shows(`id:widget-${kind}`)).toBe(false);
+}, 60_000);
 
 test("the setup of a finished run leads back to the tab it was opened from", async () => {
   const app = await openResults({ runs: [full] });
@@ -337,14 +387,14 @@ test("a long question takes a second line, and first answers are called that bef
 test("a change says what it is compared with, and in which unit", async () => {
   const large = await openResults({ runs: [full] }, only("decisions", "large"));
   await openRun(large, full.name);
-  await large.waitFor("id:open-decisions-all >> text:/^[+−]\\d\\.\\d since first$/");
+  await large.waitFor("id:open-decisions-all >> text:/^[+−]\\d\\.\\d since the first answers$/");
   // Beside someone who is missing there is one line, so the words are fewer and whole.
   const missing: FakeRun = { ...full, unclear: { views: 1 } };
   const support = await openResults({ runs: [missing] }, only("support", "small"));
   await openRun(support, missing.name);
-  const short = "id:open-support >> text:/^(Up|Down) \\d+, may be noise$/";
+  const short = "id:open-support >> text:/^(Up|Down) \\d+, may be chance$/";
   await support.waitFor(short);
-  const words = support.texts().find((text) => /may be noise$/.test(text))!;
+  const words = support.texts().find((text) => /may be chance$/.test(text))!;
   // The card's edges take 34 points.
   expect(textWidth(words, 12) * 1.04 <= support.layout("id:open-support")!.width - 34).toBe(true);
 }, 400_000);
@@ -392,14 +442,14 @@ test("a run that stopped after its first answers calls them that, and says why t
     { kind: "decisions", size: "medium", outcome: 1 },
     { kind: "trust", size: "small", outcome: null },
   ];
-  const app = await openResults({ runs: [early, full] }, { storage: { "dashboard.layout": writeLayout(widgets) } });
+  const app = await openResults({ runs: [early, full] }, { storage: storedLayout(widgets) });
   await openRun(app, early.name);
   await app.waitFor("id:open-decisions-1 >> text:First answers");
   await app.waitFor("id:open-decisions-2 >> text:Mean of the first answers");
   // Bars would stand for a final poll that nobody took.
   expect(app.count("id:open-decisions-2 >> role:image")).toBe(0);
   await app.press("id:open-decisions-2");
-  await app.waitFor("id:widget-detail >> text:/^No final result: nobody answered this in a final poll\\. The mean of the first answers was \\d/");
+  await app.waitFor("id:widget-detail >> text:/^No final result: nobody answered this in the final poll\\. The mean of the first answers was \\d/");
   await app.waitFor("id:widget-detail >> text:28 of 28 gave a clear answer.");
   await app.press("role:button[Done]");
   await app.waitFor("id:widget-detail", { state: "gone" });

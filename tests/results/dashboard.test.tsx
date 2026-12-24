@@ -1,14 +1,14 @@
 /** What the widgets of the Overview do, on the fake of `fake-results.ts`. */
 import { expect, test, type App } from "nsh/test";
-import { defaultFor, readLayout, sizesOf, widgetId, writeLayout } from "../../src/pages/simulation/dashboard/layout";
+import { defaultFor, readLayout, sizesOf, type Widget, widgetId } from "../../src/pages/simulation/dashboard/layout";
 import type { FakeRun } from "./fake-results";
-import { openResults, openRun, TOOLTIP_WAIT } from "./open-results";
+import { openResults, openRun, storedLayout, TOOLTIP_WAIT } from "./open-results";
 import { popupsGone } from "../open-fake";
 
 const full: FakeRun = { name: "Close the street all week" };
 const tall = { width: 1180, height: 2400 };
 /** What the grid of five columns at this width holds: the default until something is changed. */
-const kept = (app: App) => (readLayout(app.storage()["dashboard.layout"] ?? null) ?? defaultFor(5)).map((widget) => `${widgetId(widget)} ${widget.size}`);
+const kept = (app: App) => (readLayout(JSON.parse(app.storage()["dashboard.layout"] ?? "null")) ?? defaultFor(5)).map((widget) => `${widgetId(widget)} ${widget.size}`);
 
 /** Opens a widget's menu and chooses `item` from it. */
 async function choose(app: App, widget: string, item: string): Promise<void> {
@@ -24,8 +24,8 @@ async function openDashboard(runs: FakeRun[] = [full], storage: Record<string, s
   return app;
 }
 
-async function openDashboardOf(layout: string): Promise<App> {
-  const app = await openResults({ runs: [full], size: tall }, { storage: { "dashboard.layout": layout } });
+async function openDashboardOf(layout: readonly Widget[]): Promise<App> {
+  const app = await openResults({ runs: [full], size: tall }, { storage: storedLayout(layout) });
   await openRun(app, full.name);
   await app.waitFor("id:widget-grid");
   return app;
@@ -131,8 +131,8 @@ test("a reset can be taken back only until editing is done, so Return leaves the
 }, 120_000);
 
 test("dragging puts a widget before or after another", async () => {
-  const row = ["support", "sentiment", "agreement", "changed"].map((kind) => ({ kind, size: "small", outcome: null }));
-  const app = await openDashboardOf(JSON.stringify({ version: 1, widgets: row }));
+  const row = (["support", "sentiment", "agreement", "changed"] as const).map((kind) => ({ kind, size: "small" as const, outcome: null }));
+  const app = await openDashboardOf(row);
   await app.press("id:edit-widgets");
   await app.waitFor("id:remove-support");
   const { width } = app.layout("id:widget-support")!;
@@ -164,11 +164,11 @@ test("Add widget goes to the widgets that can be added", async () => {
 }, 120_000);
 
 /** Few widgets, so that a test which changes them draws little. */
-const few = (...outcomes: number[]): string =>
-  writeLayout([{ kind: "support", size: "small", outcome: null }, ...outcomes.map((outcome) => ({ kind: "decisions", size: "medium", outcome }) as const)]);
+const few = (...outcomes: number[]): Widget[] =>
+  [{ kind: "support", size: "small", outcome: null }, ...outcomes.map((outcome) => ({ kind: "decisions" as const, size: "medium" as const, outcome }))];
 
 test("one outcome can have a widget of its own", async () => {
-  const app = await openDashboard([full], { "dashboard.layout": few() });
+  const app = await openDashboard([full], storedLayout(few()));
   await app.press("id:edit-widgets");
   await app.waitFor("id:add-decisions-3");
   await app.press("id:add-decisions-3");
@@ -202,7 +202,7 @@ test("a change made from a widget's menu can be taken back where it was made, an
 }, 120_000);
 
 test("what changes in edit mode is said with the place it leads to", async () => {
-  const app = await openDashboard([full], { "dashboard.layout": few(0, 1) });
+  const app = await openDashboard([full], storedLayout(few(0, 1)));
   await app.press("id:edit-widgets");
   await app.waitFor("text:Editing widgets");
   await choose(app, "support", "Move Later");
@@ -218,15 +218,15 @@ test("what changes in edit mode is said with the place it leads to", async () =>
 }, 120_000);
 
 test("moving steps over the widgets that are left out", async () => {
-  const layout = writeLayout((["support", "decisions", "tone"] as const).map((kind) => ({ kind, size: kind === "decisions" ? "large" : "small", outcome: null })));
-  const app = await openDashboard([{ name: "Statement only", outcomes: 0 }], { "dashboard.layout": layout });
+  const layout = (["support", "decisions", "tone"] as const).map((kind) => ({ kind, size: kind === "decisions" ? ("large" as const) : ("small" as const), outcome: null }));
+  const app = await openDashboard([{ name: "Statement only", outcomes: 0 }], storedLayout(layout));
   await choose(app, "support", "Move Later");
   await app.waitFor("text:Support, 2 of 2");
   expect(kept(app)).toEqual(["decisions-all large", "tone small", "support small"]);
 }, 120_000);
 
 test("a simulation without an outcome has no widget for it, and edit mode says so", async () => {
-  const app = await openDashboard([{ name: "One outcome", outcomes: 1 }, { name: "No outcomes", outcomes: 0 }], { "dashboard.layout": few(2, 0) });
+  const app = await openDashboard([{ name: "One outcome", outcomes: 1 }, { name: "No outcomes", outcomes: 0 }], storedLayout(few(2, 0)));
   await app.waitFor("id:widget-decisions-1");
   expect(app.shows("id:widget-decisions-3")).toBe(false);
   await app.press("id:edit-widgets");
@@ -238,8 +238,8 @@ test("a simulation without an outcome has no widget for it, and edit mode says s
 }, 120_000);
 
 test("widgets that a simulation can never fill are left out, with one line that says so", async () => {
-  const layout = writeLayout([{ kind: "support", size: "small", outcome: null }, { kind: "decisions", size: "large", outcome: null }]);
-  const app = await openDashboard([{ name: "No outcomes", outcomes: 0 }], { "dashboard.layout": layout });
+  const layout: Widget[] = [{ kind: "support", size: "small", outcome: null }, { kind: "decisions", size: "large", outcome: null }];
+  const app = await openDashboard([{ name: "No outcomes", outcomes: 0 }], storedLayout(layout));
   await leftOut(app, "Not shown: Decisions (no outcomes)");
   expect(app.shows("id:widget-decisions-all")).toBe(false);
   await app.press("id:edit-widgets");
@@ -252,19 +252,21 @@ test("widgets that a simulation can never fill are left out, with one line that 
 }, 120_000);
 
 test("a damaged layout becomes the default one", async () => {
-  const app = await openDashboard([full], { "dashboard.layout": '{"version":1,"widgets":[{"kind":"weather"}]}' });
-  await app.waitFor("id:widget-report");
-  expect(app.count("id:widget-support")).toBe(1);
+  for (const damaged of ['{"version":1,"widgets":[{"kind":"weather"}]}', '{"version":1,"widg']) {
+    const app = await openDashboard([full], { "dashboard.layout": damaged });
+    await app.waitFor("id:widget-report");
+    expect(app.count("id:widget-support")).toBe(1);
+  }
 }, 120_000);
 
 test("text that is cut tells all of it on hover, and text that fits does not", async () => {
-  const layout = { version: 1, widgets: [{ kind: "decisions", size: "small", outcome: 2 }] };
-  const app = await openDashboardOf(JSON.stringify(layout));
+  const layout: Widget[] = [{ kind: "decisions", size: "small", outcome: 2 }];
+  const app = await openDashboardOf(layout);
   const question = "What is the one thing that would change your mind?";
   await app.hover(`id:open-decisions-3 >> text:${question}`);
   await app.waitUntil(() => app.count(`text:${question}`) === 2);
   await app.hover("text:/^Statement: /");
-  await app.wait(TOOLTIP_WAIT);
+  await app.clock!.runFor(TOOLTIP_WAIT);
   expect(app.count("text:/^Statement: /")).toBe(1);
 }, 120_000);
 
@@ -280,7 +282,7 @@ test("a line marks the toolbar's edge while the page is scrolled", async () => {
 }, 120_000);
 
 test("the widgets are arranged with the keyboard alone, and the focus always has a place", async () => {
-  const layout = writeLayout((["support", "sentiment", "tone", "changed"] as const).map((kind) => ({ kind, size: "small", outcome: null })));
+  const layout = (["support", "sentiment", "tone", "changed"] as const).map((kind) => ({ kind, size: "small" as const, outcome: null }));
   const app = await openDashboardOf(layout);
   const press = (key: string) => app.keyboard.press(key);
   await app.press("id:edit-widgets");
@@ -323,7 +325,7 @@ test("the widgets are arranged with the keyboard alone, and the focus always has
 }, 120_000);
 
 test("a widget that takes another size from its menu keeps the focus", async () => {
-  const layout = writeLayout((["support", "sentiment"] as const).map((kind) => ({ kind, size: "small", outcome: null })));
+  const layout = (["support", "sentiment"] as const).map((kind) => ({ kind, size: "small" as const, outcome: null }));
   const app = await openDashboardOf(layout);
   await choose(app, "sentiment", "Medium");
   await app.waitUntil(() => kept(app)[1] === "sentiment medium");
@@ -335,7 +337,7 @@ test("a widget that takes another size from its menu keeps the focus", async () 
 }, 120_000);
 
 test("a widget is moved twice from its menu without the pointer", async () => {
-  const layout = writeLayout((["support", "sentiment", "tone"] as const).map((kind) => ({ kind, size: "small", outcome: null })));
+  const layout = (["support", "sentiment", "tone"] as const).map((kind) => ({ kind, size: "small" as const, outcome: null }));
   const app = await openDashboardOf(layout);
   const press = async (key: string, times = 1) => {
     for (let time = 0; time < times; time++) {
@@ -358,3 +360,18 @@ test("a widget is moved twice from its menu without the pointer", async () => {
   await press("enter");
   await app.waitUntil(() => kept(app).join() === "sentiment small,tone small,support small");
 }, 120_000);
+
+test("the last widget that can be added takes the focus", async () => {
+  // All but Tone. A simulation without outcomes has Decisions only once.
+  const layout = [...defaultFor(5).filter(({ kind }) => kind !== "tone")];
+  const app = await openDashboard([{ name: "No outcomes", outcomes: 0 }], storedLayout(layout));
+  await app.press("id:edit-widgets");
+  await app.waitFor("id:add-tone");
+  await app.press("id:add-tone");
+  await app.waitFor("text:Every widget is on the dashboard.");
+  await app.clock!.runFor(50);
+  // The focus is on its button that removes it.
+  await app.keyboard.press("enter");
+  await app.waitFor("id:widget-tone", { state: "gone" });
+  await app.waitFor("id:add-tone");
+}, 60_000);

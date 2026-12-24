@@ -1,5 +1,6 @@
 import { effect, signal, Text, untracked, View } from "nsh";
 import type { SimulationStatus } from "../../../api/types";
+import { askFor } from "../../../state/arrival";
 import { setTab } from "../../../state/router";
 import { PageScroll } from "../../../ui";
 import { endedEarly } from "../../../viz/format";
@@ -37,10 +38,12 @@ export function Overview(props: { run: RunStore }) {
   const showPosts = (themeId: string) => {
     props.run.selectPerson(null);
     props.run.selectTheme(themeId);
+    askFor("posts", props.run.id);
     setTab("simulation");
   };
   const showPerson = (agentId: string) => {
     props.run.selectPerson(agentId);
+    askFor("person", props.run.id);
     setTab("simulation");
   };
   return (

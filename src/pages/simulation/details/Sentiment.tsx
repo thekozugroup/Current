@@ -4,6 +4,7 @@ import { Part, signed } from "../../../ui";
 import { Cell, DataTable, HeadCell, TableLine } from "../../../viz/DataTable";
 import { known, nobodyFelt, pointName, shareText } from "../../../viz/format";
 import { LineEnds } from "../../../viz/LineEnds";
+import { isMoodNoise, mayBeChance, whyChance } from "../../../viz/noise";
 import { ScoreLine } from "../../../viz/ScoreLine";
 import { warningsAbout } from "../words/checks";
 import { moodsOf } from "../words/moods";
@@ -23,9 +24,9 @@ export function Sentiment(props: { results: Results }) {
     return last && points().length > 1 ? pointName(last) : "First answers";
   };
   const change = () => {
-    const { mean, baselineMean, changeBeyondNoise } = now();
+    const { mean, baselineMean } = now();
     if (mean === null || baselineMean === null || points().length < 2) return "";
-    const noise = changeBeyondNoise === false && signed(baselineMean) !== signed(mean) ? " The change may be noise." : "";
+    const noise = isMoodNoise(now()) ? ` The change ${mayBeChance}. ${whyChance}` : "";
     return `${signed(baselineMean)} in the first answers.${noise}`;
   };
   const compared = () => points().length > 1 && now().baseline !== null;

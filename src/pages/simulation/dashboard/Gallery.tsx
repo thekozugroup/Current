@@ -43,7 +43,8 @@ function GalleryRow(props: { widget: Topic; name: string; first: boolean; ref?: 
 /** The widgets that are not on the dashboard, each with a size to add it at. */
 export function Gallery(props: {
   decisions: readonly Decision[];
-  onAdded: (id: string) => void;
+  /** `last` tells that nothing is left to add, so that the focus has to go to the widget. */
+  onAdded: (id: string, last: boolean) => void;
   /** Given what brings the gallery into view, with the focus on the first widget to add. */
   onReady: (show: () => void) => void;
 }) {
@@ -70,8 +71,8 @@ export function Gallery(props: {
             first={index() === 0}
             ref={(add) => adds.set(widgetId(widget()), add)}
             onAdd={(added) => {
-              changeLayout((now) => addWidget(now, added), () => `Added: ${nameOf(added, props.decisions)}`);
-              props.onAdded(widgetId(added));
+              changeLayout(widgetId(added), (now) => addWidget(now, added), () => `Added: ${nameOf(added, props.decisions)}`);
+              props.onAdded(widgetId(added), missing().length === 0);
               // The row goes with its button, so the focus goes to the row that takes its place.
               const next = missing()[Math.min(index(), missing().length - 1)];
               if (next) setTimeout(() => adds.get(widgetId(next))?.focus(), 0);

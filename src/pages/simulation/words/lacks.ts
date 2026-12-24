@@ -6,7 +6,7 @@ import type { Topic } from "./subject";
 const ordinals = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"];
 
 /** What a subject needs that this simulation does not have, as in "no outcomes", or `null` when it has it. */
-export function lackOf({ kind, outcome }: Topic, { config }: Pick<Simulation, "config">): string | null {
+export function lackOf({ kind, outcome }: Topic, { config, sample }: Pick<Simulation, "config" | "sample">): string | null {
   switch (kind) {
     case "decisions":
       if (config.outcomes.length === 0) return "no outcomes";
@@ -19,6 +19,10 @@ export function lackOf({ kind, outcome }: Topic, { config }: Pick<Simulation, "c
     case "posts":
     case "activity":
       return config.rounds === 0 ? "no discussion" : null;
+    // Nobody checked an example that was written by hand, and it has no run.
+    case "trust":
+    case "run":
+      return sample ? "example data" : null;
     default:
       return null;
   }

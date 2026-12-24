@@ -1,4 +1,5 @@
 /** The arrangement of the Overview's widgets: which there are, at which size, in which order. */
+import { LIMITS } from "../../../api/limits";
 import type { Subject, Topic } from "../words/subject";
 
 export type WidgetSize = "small" | "medium" | "large";
@@ -9,9 +10,6 @@ export type WidgetKind = Subject;
 export interface Widget extends Topic {
   size: WidgetSize;
 }
-
-/** The widest a simulation's list of outcomes can be. */
-export const MAX_OUTCOMES = 8;
 
 export const sizeNames: Record<WidgetSize, string> = { small: "Small", medium: "Medium", large: "Large" };
 
@@ -137,6 +135,30 @@ export function defaultFor(columns: number, { drawn, gone }: Unfilled = { drawn:
   return best;
 }
 
+/** A default that is on screen, with what it followed. */
+export interface Arranged {
+  columns: number;
+  gone: readonly WidgetKind[];
+  layout: Widget[];
+}
+
+/**
+ * The default for a page that has shown `before`: what is on screen stays where it is, and what has got its data since
+ * comes after it. In another number of columns everything has another place, so it starts over.
+ */
+export function defaultAfter(before: Arranged | null, columns: number, unfilled: Unfilled): Arranged {
+  const layout = defaultFor(columns, unfilled);
+  if (before === null || before.columns !== columns) return { columns, gone: unfilled.gone, layout };
+  const wasGone = ({ kind }: Widget) => before.gone.includes(kind);
+  const late = layout.filter(wasGone);
+  const isGone = ({ kind }: Widget) => unfilled.gone.includes(kind);
+  return {
+    columns,
+    gone: unfilled.gone,
+    layout: [...before.layout.filter((one) => !wasGone(one)), ...late.filter((one) => !isGone(one)), ...late.filter(isGone)],
+  };
+}
+
 /* Placement */
 
 export const GAP = 16;
@@ -212,7 +234,7 @@ export function moveWidget(layout: readonly Widget[], id: string, target: string
 /** The outcome settings Decisions can have for a simulation with `outcomes` outcomes, all of them together first. */
 export const outcomeSettings = (outcomes: number): (number | null)[] => [
   null,
-  ...Array.from({ length: Math.min(outcomes, MAX_OUTCOMES) }, (_, index) => index),
+  ...Array.from({ length: Math.min(outcomes, LIMITS.outcomes) }, (_, index) => index),
 ];
 
 /** The widgets that can still be added. */
@@ -226,26 +248,21 @@ export function missingWidgets(layout: readonly Widget[], outcomes: number): Top
 
 const VERSION = 1;
 
-export const writeLayout = (layout: readonly Widget[]): string => JSON.stringify({ version: VERSION, widgets: layout });
+/** A layout as it is kept. */
+export const writeLayout = (layout: readonly Widget[]) => ({ version: VERSION, widgets: layout });
 
 function readWidget(stored: unknown): Widget | null {
   if (typeof stored !== "object" || stored === null) return null;
   const { kind, size, outcome = null } = stored as Record<string, unknown>;
   if (typeof kind !== "string" || !Object.hasOwn(facts, kind)) return null;
-  const isPosition = typeof outcome === "number" && Number.isInteger(outcome) && outcome >= 0 && outcome < MAX_OUTCOMES;
+  const isPosition = typeof outcome === "number" && Number.isInteger(outcome) && outcome >= 0 && outcome < LIMITS.outcomes;
   if (outcome !== null && !(kind === "decisions" && isPosition)) return null;
   const read = { kind: kind as WidgetKind, outcome: outcome as number | null };
   return sizesOf(read).includes(size as WidgetSize) ? { ...read, size: size as WidgetSize } : null;
 }
 
-/** The layout a stored text holds, without what this version cannot show. `null`, for the default, when nothing is left. */
-export function readLayout(text: string | null): Widget[] | null {
-  let stored: unknown;
-  try {
-    stored = JSON.parse(text ?? "");
-  } catch {
-    return null;
-  }
+/** The layout that was kept, without what this version cannot show. `null`, for the default, when nothing is left. */
+export function readLayout(stored: unknown): Widget[] | null {
   const { version, widgets } = (stored ?? {}) as { version?: unknown; widgets?: unknown };
   if (version !== VERSION || !Array.isArray(widgets)) return null;
   const layout = widgets.reduce<Widget[]>((kept, entry) => {

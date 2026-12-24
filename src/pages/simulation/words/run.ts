@@ -1,16 +1,20 @@
 /** Where a run stands, and why something of it is missing. */
 import type { Results, Simulation } from "../../../api/types";
 import { providers } from "../../../state/providers";
-import { plain } from "../../../ui";
+import { plain, whole } from "../../../ui";
 import { endedEarly, nobodyFelt } from "../../../viz/format";
 import type { Subject } from "./subject";
 
 /** What an example has in place of a model. */
+/** Where the numbers and the report of the example come from. */
+export const sampleOrigin = "Example data, written by hand";
 export const sampleModel = "Example data, no model used";
 
 /** The name of the endpoint a simulation is set to use, or `null` when it was removed from Settings. */
 export const endpointOf = ({ config }: Simulation): string | null =>
   providers().find((provider) => provider.id === config.providerId)?.name ?? null;
+/** A line of the facts about a run, or none while its number is not known. */
+export const ifCounted = (name: string, count: number | null): [string, string][] => (count === null ? [] : [[name, whole(count)]]);
 /** Said in place of the name of an endpoint that was removed. */
 export const removedEndpoint = "No longer in Settings";
 

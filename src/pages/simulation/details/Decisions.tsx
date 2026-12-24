@@ -1,12 +1,13 @@
 import { Text, View } from "nsh";
 import type { Decision, Results } from "../../../api/types";
 import { isEmpty, known, nobodyAnswered, scaleRange, shareText } from "../../../viz/format";
-import { captionText, changeText, exact, grown, shareAndCount, signed } from "../../../ui";
+import { captionText, changeText, exact, grown, shareAndCount } from "../../../ui";
 import { Histogram } from "../../../viz/Histogram";
 import { Bar, ChangeMark } from "../../../viz/marks";
+import { isMeanNoise, mayBeChance, whyChance } from "../../../viz/noise";
 import { doubtAbout, warningsAbout } from "../words/checks";
-import { ofKind, type Scale } from "../words/decisions";
-import { mayBeNoise, noiseText } from "../words/reading";
+import { ofKind, type Scale, sinceFirstMean } from "../words/decisions";
+import { noiseText } from "../words/reading";
 import { Absent, Entry, QuoteText, Detail } from "./Detail";
 import { Doubt, ResponseCounts, topOfEveryone } from "./Responses";
 
@@ -21,8 +22,15 @@ const pending = (running: boolean, decision: Decision): string => {
   if (running) return "Appears when the run finishes.";
   if (responses === null && baselineResponses?.clear === 0) return "Nobody gave a clear answer, and there was no final poll.";
   if (responses && responses.asked > 0) return `${nobodyAnswered}, so there is no final result.`;
-  return "No final result: nobody answered this in a final poll.";
+  return "No final result: nobody answered this in the final poll.";
 };
+
+/** Which changes of the options may be chance. */
+const noiseOf = ({ options }: Choice): string =>
+  noiseText(options.map(({ option, change, changeBeyondNoise }) => ({ name: `\u201c${option}\u201d`, change, beyondNoise: changeBeyondNoise })));
+/** Whether a change that is shown of an outcome may be chance. */
+const hasNoise = (decision: Decision): boolean =>
+  decision.kind === "choice" ? noiseOf(decision) !== "" : decision.kind === "scale" && decision.mean !== null && isMeanNoise(decision);
 
 function ChoiceResult(props: { decision: Choice; running: boolean }) {
   const final = () => props.decision.options.some((option) => option.latest !== null);
@@ -30,7 +38,7 @@ function ChoiceResult(props: { decision: Choice; running: boolean }) {
     props.decision.options
       .map((option) => ({ ...option, shown: option.latest ?? option.baseline }))
       .sort((a, b) => b.shown.share - a.shown.share);
-  const noise = () => noiseText(options().map(({ option, change, changeBeyondNoise }) => ({ name: `\u201c${option}\u201d`, change, beyondNoise: changeBeyondNoise })));
+  const noise = () => noiseOf(props.decision);
   const answered = () => options().some(({ shown }) => !isEmpty(shown));
   return (
     <If when={answered()} else={<Absent>{pending(props.running, props.decision)}</Absent>}>
@@ -61,12 +69,6 @@ function ChoiceResult(props: { decision: Choice; running: boolean }) {
   );
 }
 
-function scaleChange({ change, changeBeyondNoise, decimals }: Scale): string {
-  if (change === null) return "";
-  if (change === 0) return "No change since the first answers";
-  return `${signed(change, decimals)} since the first answers${changeBeyondNoise === false ? `, ${mayBeNoise}` : ""}`;
-}
-
 function ScaleResult(props: { decision: Scale; running: boolean }) {
   const end = (value: number, label: string | null) => (label ? `${exact(value)}, ${label.toLowerCase()}` : exact(value));
   const missing = () => {
@@ -89,7 +91,7 @@ function ScaleResult(props: { decision: Scale; running: boolean }) {
             <If when={known(props.decision.median)}>
               {(median) => <Text class="text-xs tabular-nums text-subtle-foreground">{`Median ${exact(median().value)}`}</Text>}
             </If>
-            <If when={scaleChange(props.decision)}>
+            <If when={sinceFirstMean(props.decision, "full")}>
               {(change) => <Text class="text-xs tabular-nums text-subtle-foreground">{change()}</Text>}
             </If>
           </View>
@@ -155,7 +157,7 @@ export function Decisions(props: { results: Results; running: boolean; outcome: 
       when={shown().length > 0}
       else={<Absent>No outcomes were defined. To add some, duplicate this simulation.</Absent>}
     >
-      <Detail>
+      <Detail note={shown().some(hasNoise) ? `Small changes ${mayBeChance}. ${whyChance}` : ""}>
         <View class="-mb-5">
           <Each of={shown()} key={(decision) => decision.outcomeId}>
             {(decision, index) => (

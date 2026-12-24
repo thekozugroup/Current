@@ -18,7 +18,7 @@ export function VoicesFace(props: FaceProps) {
           <Each of={top().slice(0, large() ? 6 : 3)} key={(voice) => voice.agentId}>
             {(voice) => (
               <View class="flex-row items-center gap-2">
-                <View class="size-[9px]"><StanceMark stance={voice().stance} /></View>
+                <StanceMark stance={voice().stance} />
                 <View class="min-w-0 flex-1">
                   <Cut class="text-sm text-foreground">{voice().name}</Cut>
                   <If when={large()}>

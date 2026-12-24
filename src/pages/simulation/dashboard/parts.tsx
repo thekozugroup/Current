@@ -2,11 +2,10 @@ import { Text, View, type JSX } from "nsh";
 import type { Results, Simulation } from "../../../api/types";
 import { captionText, Cut, grown, safeWidth, textWidth } from "../../../ui";
 import type { Position } from "../../../viz/format";
-import { Caution, CautionMarks, hasLeftOut, type LeftOutForm, LeftOutLine, leftOutWidth } from "../../../viz/LeftOut";
+import { hasLeftOut, type LeftOutForm, LeftOutLine, leftOutWidth } from "../../../viz/LeftOut";
 import { Bar, BandMark } from "../../../viz/marks";
 import { REST_GAP, ROW_GAP, ROW_SPACE, type RowForm, type RowPlan } from "../../../viz/share-rows";
 import type { RunStore } from "../run-store";
-import { nobodyClear } from "../words/checks";
 import { isMissing, type Reading } from "../words/reading";
 import { readingOf } from "../words/readings";
 import type { Widget } from "./layout";
@@ -55,10 +54,9 @@ export function Foot(props: { children: string }) {
 }
 
 /** Why there is nothing, in place of the figure. */
-export function Nothing(props: { children: string; caution?: string }) {
+export function Nothing(props: { children: string }) {
   return (
-    <View class="flex-1 justify-end gap-1.5">
-      <If when={CautionMarks() === "marked" ? props.caution : undefined}>{(caution) => <Caution>{caution()}</Caution>}</If>
+    <View class="flex-1 justify-end">
       <Cut class="text-sm text-muted-foreground" lines={6}>{props.children}</Cut>
     </View>
   );
@@ -70,25 +68,24 @@ const WORD_LINES = 3;
 
 /**
  * One figure at the top and what it says at the bottom. Figure, meaning and note have the same place in every widget, so
- * that they line up along a row.
+ * that they line up along a row. `width` is for a figure that has not all of the room.
  */
-export function FigureFace(props: Pick<FaceProps, "widget" | "simulation" | "drop"> & { results: Results | null; width: number }) {
+export function FigureFace(props: Omit<FaceProps, "results" | "run"> & { results: Results | null; width?: number }) {
+  const width = () => props.width ?? props.room.width;
   const reading = () => readingOf(props.widget, props.simulation, props.results);
   const shown = () => {
     const now = reading();
     if (isMissing(now)) return null;
     // Figures have one size, so a count without room beside its figure goes under it.
-    const wide = now.countUnit && now.unit && textWidth(now.figure, grown(FIGURE_SIZE)) + textWidth(now.unit, grown(13)) + 4 > props.width;
+    const wide = now.countUnit && now.unit && textWidth(now.figure, grown(FIGURE_SIZE)) + textWidth(now.unit, grown(13)) + 4 > width();
     return wide ? { ...now, unit: undefined, note: [now.note, now.unit].filter(Boolean).join(", ") } : now;
   };
   const missing = () => {
     const now = reading();
     return isMissing(now) ? now.missing : "";
   };
-  /** Whether to be careful with this in particular. When nobody answered anything, the page has said so. */
-  const doubt = () => !!reading().responses?.inDoubt && !(props.results && nobodyClear(props.results));
   return (
-    <If when={shown()} else={<Nothing caution={doubt() ? "No result" : undefined}>{missing()}</Nothing>}>
+    <If when={shown()} else={<Nothing>{missing()}</Nothing>}>
       {(now) => (
         <View class="flex-1 justify-between" style={{ paddingTop: props.drop }}>
           <Text class={figureText} adjustsFontSizeToFit style={{ numberOfLines: 1 }}>
@@ -97,7 +94,7 @@ export function FigureFace(props: Pick<FaceProps, "widget" | "simulation" | "dro
               {(unit) => <Text class="text-sm font-normal text-muted-foreground">{` ${unit()}`}</Text>}
             </If>
           </Text>
-          <Words reading={now()} width={props.width} form={props.widget.size === "small" ? "count" : "parts"} />
+          <Words reading={now()} width={width()} form={props.widget.size === "small" ? "count" : "parts"} />
         </View>
       )}
     </If>
@@ -145,13 +142,7 @@ export function SplitFace(props: FaceProps & { children: (room: FaceProps["room"
   return (
     <View class="flex-1 flex-row" style={{ gap: COLUMN_GAP }}>
       <View style={missing() ? { flexGrow: 1, flexBasis: 0 } : { width: figureColumn() }}>
-        <FigureFace
-          widget={props.widget}
-          simulation={props.simulation}
-          results={props.results}
-          drop={props.drop}
-          width={missing() ? props.room.width : figureColumn()}
-        />
+        <FigureFace {...props} width={missing() ? undefined : figureColumn()} />
       </View>
       <If when={!missing()}>
         <View class="min-w-0 flex-1 justify-end">{props.children(room())}</View>

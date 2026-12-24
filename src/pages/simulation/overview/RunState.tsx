@@ -5,7 +5,7 @@ import { openSetup } from "../../../state/router";
 import { editEndpoint, providers } from "../../../state/providers";
 import { Button, captionText, counted, Icon, Notice, readingWidth, RemoteText, slideTransition } from "../../../ui";
 import { phaseText } from "../../../viz/format";
-import { nobodyClear, unusableBecause } from "../words/checks";
+import { isSilent, nobodyClear, silentQuestions, unusableBecause } from "../words/checks";
 import { stoppedText, timeLeft } from "../words/run";
 
 /** How far a run is, over the numbers it has so far. */
@@ -66,7 +66,10 @@ const SHOWN_DOUBTS = 3;
  */
 export function Doubts(props: { results: Results | null }) {
   const unusable = () => (props.results ? unusableBecause(props.results) : []);
-  const doubts = () => (props.results?.reliability.warnings ?? []).filter(({ kind }) => kind === "missingAnswers");
+  const all = () => (props.results?.reliability.warnings ?? []).filter(({ kind }) => kind === "missingAnswers");
+  /** The questions without any clear answer, which are one line when there are several. */
+  const silent = () => (props.results && unusable().length === 0 ? silentQuestions(props.results) : 0);
+  const doubts = () => (silent() > 1 ? all().filter((warning) => !isSilent(props.results!, warning)) : all());
   /** Where nothing is to be used, one line about the questions is enough. */
   const listed = () => (unusable().length > 0 ? [] : doubts().slice(0, SHOWN_DOUBTS));
   const rest = () => doubts().length - listed().length;
@@ -74,7 +77,7 @@ export function Doubts(props: { results: Results | null }) {
   const none = () => props.results !== null && nobodyClear(props.results);
   return (
     <If
-      when={doubts().length + unusable().length > 0 && !none()}
+      when={all().length + unusable().length > 0 && !none()}
       else={
         <If when={none()}>
           <View testID="doubts">
@@ -87,6 +90,9 @@ export function Doubts(props: { results: Results | null }) {
         <Each of={unusable()} key={({ kind }) => kind}>
           {(warning) => <Notice tone="danger" message={warning().message} />}
         </Each>
+        <If when={silent() > 1}>
+          <Notice tone="warning" message={`Nobody gave a clear answer to ${silent()} questions, so they have no results.`} />
+        </If>
         <Each of={listed()} key={(warning) => warning.outcomeId ?? "statement"}>
           {(warning) => <Notice tone="warning" message={warning().message} />}
         </Each>
@@ -100,8 +106,8 @@ export function Doubts(props: { results: Results | null }) {
   );
 }
 
-/** The failures that a change to the endpoint puts right. */
-const ENDPOINT_CAUSES: readonly ErrorReason[] = ["key_rejected", "timeout"];
+/** The failures with a reason of their own that a change to the endpoint puts right. Most of its other errors have none. */
+const ENDPOINT_CAUSES: readonly (ErrorReason | null)[] = ["key_rejected", "timeout", null];
 
 /** Why a run ended early, what is left of it and what to do about it. The toolbar above it has “Run again…”. */
 export function Ended(props: { simulation: Simulation; results: Results | null }) {
@@ -109,7 +115,7 @@ export function Ended(props: { simulation: Simulation; results: Results | null }
   /** The endpoint to change, when it is the cause and still there. */
   const endpoint = () => {
     const { errorReason, config } = props.simulation;
-    return failed() && errorReason && ENDPOINT_CAUSES.includes(errorReason)
+    return failed() && ENDPOINT_CAUSES.includes(errorReason ?? null)
       ? providers().find(({ id }) => id === config.providerId)
       : undefined;
   };
@@ -130,14 +136,12 @@ export function Ended(props: { simulation: Simulation; results: Results | null }
         <If when={failed() && !!props.simulation.remoteText}>
           <View class="pt-1.5"><RemoteText text={props.simulation.remoteText} /></View>
         </If>
-        <If when={failed()}>
-          <View class="flex-row gap-2 pt-2">
-            <If when={endpoint()}>
-              {(provider) => <Button label="Endpoint settings" onPress={() => editEndpoint(provider())} />}
-            </If>
-            <Button label="Edit setup" onPress={() => openSetup(props.simulation.id)} />
-          </View>
-        </If>
+        <View class="flex-row gap-2 pt-2">
+          <If when={endpoint()}>
+            {(provider) => <Button label="Endpoint settings" onPress={() => editEndpoint(provider())} />}
+          </If>
+          <Button label="Edit setup" onPress={() => openSetup(props.simulation.id)} />
+        </View>
       </View>
     </View>
   );

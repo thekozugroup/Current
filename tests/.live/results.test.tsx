@@ -3,7 +3,7 @@
  * between views. See `core.test.tsx` for how to run it: with `--target`, in a data folder of its own.
  */
 import { expect, open, test, type App } from "nsh/test";
-import { BETWEEN_KEYS, TOOLTIP_WAIT } from "../results/open-results";
+import { TOOLTIP_WAIT } from "../results/open-results";
 import { shoot, shootStill, still } from "../shoot";
 
 async function openSample(colorScheme: "light" | "dark"): Promise<App> {
@@ -18,15 +18,29 @@ async function openSample(colorScheme: "light" | "dark"): Promise<App> {
   await app.waitFor("id:opinion-chart");
   return app;
 }
+/** How long a key may take to show. One that changes nothing on screen, as a stop without a ring, takes all of it. */
+const KEY_SHOWS = 500;
+/**
+ * Presses a key and waits until the window looks otherwise. A platform moves the focus on its own time, and a test cannot
+ * ask it where the focus is, but its ring shows.
+ */
+async function pressAndSee(app: App, key: string): Promise<void> {
+  const look = async () => (await app.screenshot()).join();
+  const before = await look();
+  await app.keyboard.press(key);
+  const end = Date.now() + KEY_SHOWS;
+  while (Date.now() < end && (await look()) === before) await app.wait(10);
+}
 const pointOf = (app: App) => app.accessibility("id:frame-name")?.name;
 
 test("the sample grades nothing, leaves nobody out, and its leading answers and themes are read without the pointer", async () => {
   const app = await openSample("light");
-  await app.waitFor("id:open-trust >> text:Example data. Nothing was checked.");
+  await app.waitFor("id:left-out-widgets >> text:Not shown: Checks and Run details (example data)");
   await app.waitFor("id:open-agreement >> text:/agreement$|views$|^Divided$/");
   expect(app.count("text:/left out|unclear|no reply/")).toBe(0);
   expect(app.count("id:open-themes >> text:/^and \\d+ more$/")).toBe(0);
   const readable = [
+    "id:open-report >> text:/^Support recovered/",
     "id:open-decisions-all >> text:Someone standing by to help at the machines",
     ...[0, 1, 2].map((nth) => `id:open-themes >> text:/^[A-Z].{8,}/ >> nth=${nth}`),
   ];
@@ -55,7 +69,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await shoot(app, `results-dash-sample-${colorScheme}-1`);
     const widgets = [
       "support", "sentiment", "agreement", "changed", "opinion", "decisions-all", "themes", "tone",
-      "trust", "segments", "voices", "report", "posts", "activity", "run",
+      "segments", "voices", "report", "posts", "activity",
     ];
     for (const widget of widgets) expect(app.count(`id:widget-${widget}`)).toBe(1);
     await app.waitFor("id:open-support >> text:16 of 28");
@@ -66,7 +80,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     for (const widget of widgets) {
       await app.press(`id:open-${widget}`);
       await app.waitFor("id:widget-detail");
-      const explained = !["segments", "activity", "report", "run"].includes(widget);
+      const explained = !["segments", "activity", "report"].includes(widget);
       expect(app.count("id:widget-detail >> role:button[How this is measured]")).toBe(explained ? 1 : 0);
       await shootStill(app, `results-dash-detail-${widget}-${colorScheme}`);
       await app.press("role:button[Done]");
@@ -97,10 +111,9 @@ test("the arrow keys choose people in the graph and move through the run", async
   // The graph comes before the list, and the scrubber is last. A wash of arrow keys on the way harms nothing.
   const tabUntil = async (reached: () => boolean) => {
     for (let step = 0; step < 60 && !reached(); step++) {
-      await app.keyboard.press("tab");
-      if (step < 9) continue;
+      await pressAndSee(app, "tab");
       await app.keyboard.press("right");
-      await app.wait(BETWEEN_KEYS);
+      await still(app);
     }
     expect(reached()).toBe(true);
   };
@@ -116,14 +129,13 @@ test("the widgets are arranged with the keyboard alone", async () => {
   const app = await openSample("light");
   const press = async (key: string, times = 1) => {
     for (let time = 0; time < times; time++) {
-      await app.keyboard.press(key);
-      await app.wait(BETWEEN_KEYS);
+      await pressAndSee(app, key);
     }
   };
   const kept = () => app.storage()["dashboard.layout"] ?? "";
 
-  // GTK goes from the toolbar to the first widget's menu and then to the widget.
-  await press("tab", 9);
+  // The row that opened the page is gone, so GTK goes to the first widget's menu and then to the widget.
+  await press("tab", 2);
   await shoot(app, "results-dash-focus");
   await press("enter");
   await app.waitFor("id:widget-detail");

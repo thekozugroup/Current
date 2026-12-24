@@ -4,8 +4,9 @@ import { captionText, Cut, grown, shareAndCount, signedPoints } from "../../../.
 import { isEmpty, nobodyAnswered, ofTotal } from "../../../../viz/format";
 import { LeftOutLine } from "../../../../viz/LeftOut";
 import { SMALL_SEGMENT } from "../../../../viz/limits";
+import { isShareNoise, mayBeChance } from "../../../../viz/noise";
 import { planRows } from "../../../../viz/share-rows";
-import { feeling, ifInDoubt, inShort, mayBeNoise } from "../../words/reading";
+import { feeling, ifInDoubt, sinceFirstAnswers } from "../../words/reading";
 import { asOf } from "../../words/run";
 import { noSegments } from "../../words/segments";
 import { captionLine, type FaceProps, Foot, FOOT_GAP, Nothing, ShareList, textOf } from "../parts";
@@ -13,15 +14,19 @@ import { captionLine, type FaceProps, Foot, FOOT_GAP, Nothing, ShareList, textOf
 const supportText = ({ countsOnly, bands }: SegmentResult): string =>
   isEmpty(bands.support) ? "None" : countsOnly ? ofTotal(bands.support) : shareAndCount(bands.support);
 
-/** A change that may be noise is no number to compare segments by. The detail has it. */
-const isNoise = ({ supportChange, supportChangeBeyondNoise }: SegmentResult): boolean =>
-  supportChangeBeyondNoise === false && supportChange !== null && signedPoints(supportChange) !== "0";
+/** A change that may be chance is no number to compare segments by. The detail has it. */
+const isNoise = ({ supportChange, supportChangeBeyondNoise }: SegmentResult): boolean => isShareNoise(supportChange, supportChangeBeyondNoise);
 const isShown = (segment: SegmentResult): boolean => !segment.countsOnly && segment.supportChange !== null && !isNoise(segment);
 const changeOf = (segment: SegmentResult): string => (isShown(segment) ? signedPoints(segment.supportChange ?? 0) : "–");
+
+/** The columns, whose heads fit in the wider fonts of some systems too. */
+const COLUMN = { support: 62, sentiment: 68, change: 60 };
 
 const footHeight = (): number => captionLine() + FOOT_GAP;
 /** How many each size has room for. */
 const SHOWN = { medium: 4, large: 8 };
+/** Up to so many in the large size, each has room for a second line of its name. */
+const ROOMY = 5;
 
 export function SegmentsFace(props: FaceProps) {
   const segments = () => props.results.segments;
@@ -40,8 +45,8 @@ export function SegmentsFace(props: FaceProps) {
     if (silent()) return "None: no clear answers there";
     if (small()) return `Under ${SMALL_SEGMENT} people: counts only`;
     const noisy = segments().some(isNoise);
-    if (changes()) return `Change since ${inShort}${noisy ? `, – where it ${mayBeNoise}` : ""}`;
-    return noisy ? `Changes since ${inShort} ${mayBeNoise}` : "";
+    if (changes()) return `Change ${sinceFirstAnswers}${noisy ? `, – if it ${mayBeChance}` : ""}`;
+    return noisy ? `Changes ${sinceFirstAnswers} ${mayBeChance}` : "";
   };
   /** Whether any segment has a change to show. Without one there is no column for them. */
   const changes = () => segments().slice(0, SHOWN.large).some(isShown);
@@ -69,20 +74,20 @@ export function SegmentsFace(props: FaceProps) {
           <View class="gap-1.5">
             <View class="flex-row items-end gap-2">
               <View class="flex-1" />
-              <Text class={`${captionText} text-right text-muted-foreground`} style={{ width: grown(62) }}>Support</Text>
-              <Text class={`${captionText} text-right text-muted-foreground`} style={{ width: grown(60) }}>Sentiment</Text>
+              <Text class={`${captionText} text-right text-muted-foreground`} style={{ width: grown(COLUMN.support) }}>Support</Text>
+              <Text class={`${captionText} text-right text-muted-foreground`} style={{ width: grown(COLUMN.sentiment) }}>Sentiment</Text>
               <If when={changes()}>
-                <Text class={`${captionText} text-right text-muted-foreground`} style={{ width: grown(52) }}>{"Change\nin points"}</Text>
+                <Text class={`${captionText} text-right text-muted-foreground`} style={{ width: grown(COLUMN.change) }}>{"Change\nin points"}</Text>
               </If>
             </View>
             <Each of={segments().slice(0, SHOWN.large)} key={(segment) => segment.id}>
               {(segment) => (
                 <View class="flex-row items-center gap-2 border-t border-border pt-1.5">
-                  <Cut class="min-w-0 flex-1 text-sm text-foreground">{segment().name}</Cut>
-                  <Text class="text-right text-sm tabular-nums text-foreground" style={{ width: grown(62) }}>{supportText(segment())}</Text>
-                  <Text class="text-right text-sm tabular-nums text-foreground" style={{ width: grown(60) }}>{feeling(segment().sentiment)}</Text>
+                  <Cut class="min-w-0 flex-1 text-sm leading-4 text-foreground" lines={segments().length > ROOMY ? 1 : 2}>{segment().name}</Cut>
+                  <Text class="text-right text-sm tabular-nums text-foreground" style={{ width: grown(COLUMN.support) }}>{supportText(segment())}</Text>
+                  <Text class="text-right text-sm tabular-nums text-foreground" style={{ width: grown(COLUMN.sentiment) }}>{feeling(segment().sentiment)}</Text>
                   <If when={changes()}>
-                    <Text class="text-right text-sm tabular-nums text-foreground" style={{ width: grown(52) }}>
+                    <Text class="text-right text-sm tabular-nums text-foreground" style={{ width: grown(COLUMN.change) }}>
                       {changeOf(segment())}
                     </Text>
                   </If>

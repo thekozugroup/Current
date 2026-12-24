@@ -30,7 +30,7 @@ const removedText = (title: string): string => `Removed: ${title}`;
 /** Kept free beside a title, for the button that opens the menu. */
 const MORE_ROOM = 20;
 /** How many lines a title takes. A question gives its answers their meaning, so it may take a second one. */
-export const titleLines = (title: string, width: number): number => (safeWidth(title, grown(12)) > innerWidth(width) - MORE_ROOM ? 2 : 1);
+export const titleLines = (title: string, width: number): number => (safeWidth(title, grown(12)) > innerWidth(width) - grown(MORE_ROOM) ? 2 : 1);
 
 /** The parts of a widget that can have the focus. */
 export type WidgetPart = "open" | "more" | "remove";
@@ -42,7 +42,7 @@ function menuOf(widget: Widget, title: string, order: readonly string[], onGone:
   const sizes = sizesOf(widget);
   const move = (step: -1 | 1) => () => {
     onGone("more", "self");
-    changeLayout((now) => moveWidget(now, id, order[at + step], step < 0 ? "before" : "after"), () => movedText(title, at + step, order));
+    changeLayout(id, (now) => moveWidget(now, id, order[at + step], step < 0 ? "before" : "after"), () => movedText(title, at + step, order));
   };
   const entries: MenuEntry[] = [];
   if (sizes.length > 1) {
@@ -53,7 +53,7 @@ function menuOf(widget: Widget, title: string, order: readonly string[], onGone:
         onSelect: () => {
           if (size === widget.size) return;
           onGone("more", "self");
-          changeLayout((now) => resizeWidget(now, id, size), () => `${title} is now ${sizeNames[size].toLowerCase()}`);
+          changeLayout(id, (now) => resizeWidget(now, id, size), () => `${title} is now ${sizeNames[size].toLowerCase()}`);
         },
       });
     }
@@ -66,7 +66,7 @@ function menuOf(widget: Widget, title: string, order: readonly string[], onGone:
       label: "Remove Widget",
       onSelect: () => {
         onGone("more", "next");
-        changeLayout((now) => removeWidget(now, id), () => removedText(title));
+        changeLayout(id, (now) => removeWidget(now, id), () => removedText(title));
       },
     },
   );
@@ -134,6 +134,7 @@ export function WidgetCard(props: {
           onDrop={({ value, x, width }) => {
             landing.set(null);
             changeLayout(
+              id,
               (now) => moveWidget(now, value as string, id, side(x, width)),
               (next) => {
                 const at = next.findIndex((one) => widgetId(one) === value);
@@ -153,7 +154,7 @@ export function WidgetCard(props: {
               spokenLabel={`Remove ${title()}`}
               onPress={() => {
                 props.onGone("remove", "next");
-                changeLayout((now) => removeWidget(now, id), () => removedText(title()));
+                changeLayout(id, (now) => removeWidget(now, id), () => removedText(title()));
               }}
               class="absolute -left-2 -top-2 z-10 rounded-full border border-border bg-secondary hover:bg-secondary-hover active:bg-secondary-active"
             >

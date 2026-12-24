@@ -16,7 +16,7 @@ export function ToneFace(props: FaceProps) {
   return (
     <If
       when={items().length > 0}
-      else={<FigureFace widget={props.widget} simulation={props.simulation} results={props.results} drop={props.drop} width={props.room.width} />}
+      else={<FigureFace {...props} />}
     >
       <View class="flex-1 justify-between">
         <ShareList items={items()} plan={planRows(items().map(textOf), props.room.width, props.room.height - (lines() > 0 ? lines() * captionLine() + FOOT_GAP : 0))} />

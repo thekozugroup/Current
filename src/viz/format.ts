@@ -1,5 +1,5 @@
 import type { Band, Emotion, FinalSource, Phase, Progress, Responses, Share, SimulationStatus, Stage } from "../api/types";
-import { decimal, exact, people, percent, whole } from "../ui/numbers";
+import { decimal, exact, inPoints, people, percent, whole } from "../ui/numbers";
 import { STANCE_LIMIT } from "./limits";
 
 /** "3", "3 and 5", "3, 5 and 7". */
@@ -30,6 +30,8 @@ export const known = (value: number | null): { value: number } | null => (value 
 export const isEmpty = (share: Share): boolean => share.total === 0;
 /** Why a number that needs people's answers is not there. */
 export const nobodyAnswered = "Nobody gave a clear answer";
+/** Said in place of any number of a result that the engine says not to use. */
+export const notToUse = "Do not use this result";
 /** Why a number that needs people's feelings is not there. */
 export const nobodyFelt = "Nobody said how they feel";
 /** A share with its count and the total: "54% · 15 of 28". `empty` is what a share of nobody says. */
@@ -37,7 +39,7 @@ export const shareText = (share: Share, empty = "No clear answers"): string =>
   isEmpty(share) ? empty : `${percent(share.share)} · ${ofTotal(share)}`;
 /** "95% interval 36–71%". */
 export const intervalText = (share: Share): string =>
-  `95% interval ${Math.round(share.low * 100)}–${Math.round(share.high * 100)}%`;
+  `95% interval ${inPoints(share.low)}–${percent(share.high)}`;
 
 /* Who is not in a share */
 
