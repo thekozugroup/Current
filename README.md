@@ -18,9 +18,6 @@
   </picture>
 </div>
 
-> [!NOTE]
-> Current has no release yet. Until the first one, [build it from source](#build-from-source). The install steps below describe the first release.
-
 > [!WARNING]
 > Current’s builds are not signed with an Apple or Windows certificate, so macOS and Windows warn you the first time you open the app. The [install steps](#install) show how to open it.
 
@@ -68,7 +65,7 @@ The formulas are in [docs/metrics.md](docs/metrics.md).
 
 ## Install
 
-Download the file for your system, and `SHA256SUMS`, from the [Releases page](https://github.com/thekozugroup/Current/releases). Before you open the file, [check the download](#check-the-download).
+Download the file for your system, and `SHA256SUMS`, from the [Releases page](https://github.com/thekozugroup/Current/releases). Before you open the file, [check the download](#check-the-download). If no release is listed there yet, [build Current from source](#build-from-source).
 
 ### macOS
 
@@ -210,7 +207,7 @@ The first folder in each row holds the database, its backups and `secrets.json` 
 
 An agent cannot add or change an endpoint or a key: you add endpoints in the app’s Settings or with `/path/to/current-mcp providers add`. The server also caps how many runs an agent has going at once and how many requests it can send to your endpoint, for one run and in total, until you raise the limits.
 
-Every release has the server as a download of its own (`current-mcp-<version>-...`), and the app’s downloads contain it. Until the first release is out, build it from source. You need Git and Rust 1.89 or later:
+Every release has the server as a download of its own (`current-mcp-<version>-...`), and the app’s downloads contain it. To build it from source instead, you need Git and Rust 1.89 or later:
 
 ```sh
 git clone https://github.com/thekozugroup/Current.git

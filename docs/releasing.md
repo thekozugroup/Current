@@ -29,11 +29,6 @@ A version tag starts the [Release workflow](../.github/workflows/release.yml). I
    packaging/release-notes.sh 1.2.3
    ```
 
-   For the first release, also make these changes, which describe a project without one:
-
-   - remove the “no release yet” note at the top of `README.md`;
-   - remove the sentences that begin “Until the first release is out” in `README.md` and [mcp.md](mcp.md), and keep the build command where it still applies.
-
    When screens changed since the last release, replace the four pictures in `docs/screenshots/` (`overview-light.png`, `overview-dark.png`, `new-simulation.png`, `simulation-graph.png`). The **Screens** workflow draws them on macOS and keeps them as the artifact `screens-macos-26`. The two pictures of the Linux software centre entry, `linux-overview.png` and `linux-new-simulation.png`, come from the artifacts `screens-linux-rest` and `screens-linux-setup-screens` of the **CI** workflow; `nsh.json` names their addresses under `store.linux.screenshots`.
 
 3. **Do a dry run.** Merge the change into `main`. A dry run starts by itself, on a pull request and on `main`, when one of these changes: `Cargo.toml`, `Cargo.lock`, `ext/current-native/Cargo.toml`, `nsh.json`, `nsh.lock`, `LICENSE`, `vendor/`, `assets/icon/`, `.github/workflows/release.yml` or `packaging/` (apart from `macos/screen-mode.swift` and `macos/window-buttons.py`). A new version therefore starts one. To start one by hand, open **Actions**, choose **Release** and **Run workflow**, and leave **dry run** selected. When it has passed, download the `release` artifact from the run and try the files for your own system.
@@ -45,7 +40,9 @@ A version tag starts the [Release workflow](../.github/workflows/release.yml). I
    git push origin v1.2.3
    ```
 
-5. **Review the draft.** It appears under [Releases](https://github.com/thekozugroup/Current/releases) when the workflow has finished. Check the notes and that there are nine files, then choose **Publish release**.
+   GitHub does not always have a Mac free, and cancels a job that waits for one longer than about 15 minutes. The **Retry** workflow then starts it again, up to three times, half an hour apart.
+
+5. **Review the draft.** It appears under [Releases](https://github.com/thekozugroup/Current/releases) when the workflow has finished. Only maintainers see it there. Check the notes and that there are nine files, then choose **Publish release**.
 
 If something is wrong, delete the draft and the tag, fix it and start again from step 3. Once a release is public, publish a new version instead: people may already have the files and their checksums.
 

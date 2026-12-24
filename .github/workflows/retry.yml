@@ -1,8 +1,9 @@
 name: Retry
 
 # GitHub cancels a job when it finds no machine for it within about 15 minutes, which happens with Macs on busy days.
-# That leaves main red although nothing is wrong. Twice an hour this looks for such runs and starts their jobs again,
-# once for each run, when everything else in the run passed. The time between two looks is the wait for a machine.
+# That leaves main red, or a version tag without its draft release, although nothing is wrong. Twice an hour this looks
+# for such runs and starts their jobs again when everything else in the run passed: once on main, and up to three times
+# for a tag, as a release needs all of them. The time between two looks is the wait for a machine.
 #
 # It has the right to start workflow runs again, and nothing else. It is safe to have: a run repeats the same commit
 # with the same workflow file, this file always comes from main, no code is checked out, and all it takes from the
@@ -45,8 +46,11 @@ jobs:
           }
           # GitHub can start a scheduled run late or leave one out, so this looks back further than half an hour.
           since=$(date --utc --date "6 hours ago" +%Y-%m-%dT%H:%M:%SZ)
-          runs=$(gh api --paginate "repos/$GH_REPO/actions/runs?branch=main&event=push&status=completed&created=>=$since" \
-            --jq '.workflow_runs[] | select(.run_attempt == 1 and .conclusion != "success") | .id')
+          # GitHub gives the name of a tag as the branch.
+          runs=$(gh api --paginate "repos/$GH_REPO/actions/runs?event=push&status=completed&created=>=$since" --jq '
+            .workflow_runs[] | select(.conclusion != "success")
+            | select((.head_branch == "main" and .run_attempt == 1) or ((.head_branch | startswith("v")) and .run_attempt <= 3))
+            | .id')
           for run in $runs; do
             if got_no_machine "$run"; then
               echo "Run $run got no machine for a job: starting it again"

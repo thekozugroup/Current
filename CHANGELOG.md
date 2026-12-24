@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-24
+
 ### Added
 
 - Desktop app for macOS, Windows and Linux, with light and dark appearance.
@@ -29,4 +31,5 @@ All notable changes to this project are documented here. The format is based on 
 - A notice above the numbers when a result must not be used.
 - Marks in `list_simulations` on results that must not be used.
 
-[Unreleased]: https://github.com/thekozugroup/Current/commits/main
+[Unreleased]: https://github.com/thekozugroup/Current/compare/v0.1.0...main
+[0.1.0]: https://github.com/thekozugroup/Current/releases/tag/v0.1.0
