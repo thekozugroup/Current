@@ -5,6 +5,7 @@ use super::{
     types::{Decision, FinalSource, Responses, Results, Warning, WarningKind},
 };
 use crate::{
+    figures::percent,
     model::{Action, OutcomeKind, Phase, SimulationStatus, Stage, Usage},
     storage::RunData,
     util::{clip, quoted_last},
@@ -359,11 +360,11 @@ fn failed_calls(results: &Results, asked: &Asked) -> Option<Warning> {
         } else {
             "first answers"
         };
-        format!(", and {:.0}% in the {poll}", in_poll * 100.0)
+        format!(", and {} in the {poll}", percent(in_poll))
     };
     let message = format!(
-        "{:.0}% of steps got no usable reply from the model{poll}. A larger model or fewer requests at once may help.",
-        steps * 100.0
+        "{} of steps got no usable reply from the model{poll}. A larger model or fewer requests at once may help.",
+        percent(steps)
     );
     Some(warning(WarningKind::FailedCalls, message))
 }
@@ -415,8 +416,8 @@ fn repeated_posts(results: &Results) -> Option<Warning> {
         warning(
             WarningKind::RepetitivePosts,
             format!(
-                "{:.0}% of posts nearly repeat an earlier one.",
-                repeated * 100.0
+                "{} of posts nearly repeat an earlier one.",
+                percent(repeated)
             ),
         )
     })

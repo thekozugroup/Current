@@ -1,6 +1,6 @@
 //! `get_results` and `get_transcript`: what one run found, and what its people wrote.
 
-use current_core::{Agent, PostsRequest, Simulation, SimulationStatus, Theme};
+use current_core::{Agent, PostsRequest, Simulation, SimulationStatus, Theme, words::signed};
 
 use super::{
     Reply,
@@ -118,7 +118,7 @@ fn post_line(post: &output::Post) -> String {
         "- [round {}, stance {}, {} replies, {} agree, {} disagree] {} ({}){to}: {}",
         post.round,
         post.stance
-            .map_or_else(|| "unknown".to_owned(), |stance| format!("{stance:+.1}")),
+            .map_or_else(|| "unknown".to_owned(), |stance| signed(stance, 1)),
         post.replies,
         post.agrees,
         post.disagrees,

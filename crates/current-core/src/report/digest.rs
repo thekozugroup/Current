@@ -4,6 +4,7 @@ use std::fmt::Write as _;
 
 use super::export::{count_of as of, counts, share};
 use crate::{
+    figures::{fixed, signed},
     metrics::{self, Decision, FinalSource, Results, WarningKind},
     model::Stage,
     util::quoted,
@@ -103,8 +104,9 @@ fn moods(text: &mut String, r: &Results) {
         match (&r.sentiment.label, r.sentiment.mean) {
             (Some(label), Some(mean)) => {
                 format!(
-                    "{} ({mean:.2} on a scale from -1 to 1)",
-                    label.to_lowercase()
+                    "{} ({} on a scale from -1 to 1)",
+                    label.to_lowercase(),
+                    fixed(mean, 2)
                 )
             }
             _ => "unknown".to_owned(),
@@ -201,7 +203,7 @@ fn parts(text: &mut String, r: &Results) {
             of(&segment.bands.support),
             segment
                 .sentiment
-                .map_or_else(|| "unknown".to_owned(), |mood| format!("{mood:.2}"))
+                .map_or_else(|| "unknown".to_owned(), |mood| fixed(mood, 2))
         );
     }
     for theme in &r.themes.items {
@@ -212,7 +214,7 @@ fn parts(text: &mut String, r: &Results) {
             of(&theme.authors),
             theme
                 .lean
-                .map(|lean| format!(", who lean {lean:+.2}"))
+                .map(|lean| format!(", who lean {}", signed(lean, 2)))
                 .unwrap_or_default(),
             quoted(&theme.summary, 400)
         );

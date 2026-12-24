@@ -2,7 +2,10 @@
 //!
 //! Words of a person or a model are quoted. Everything else is this server's.
 
-use current_core::{Simulation, SimulationStatus, words::left_out};
+use current_core::{
+    Simulation, SimulationStatus,
+    words::{self, fixed, left_out},
+};
 
 use super::{
     line,
@@ -141,7 +144,7 @@ fn mood(mood: &output::Sentiment, source: FinalSource) -> String {
                 Some(false) => "the change may be noise",
                 None => "noise not measured",
             };
-            format!("; {before:+.2} before discussion, {change}")
+            format!("; {} before discussion, {change}", signed(Some(before)))
         }
         _ => String::new(),
     };
@@ -155,7 +158,7 @@ fn mood(mood: &output::Sentiment, source: FinalSource) -> String {
 }
 
 fn score(score: &output::Score) -> String {
-    let value = score.score.map(|value| format!(" ({value:.2})"));
+    let value = score.score.map(|value| format!(" ({})", fixed(value, 2)));
     let sure = if score.score.is_some() && score.in_doubt {
         ", in doubt"
     } else {
@@ -234,20 +237,24 @@ fn scale(decision: &output::Decision) -> String {
     let (Some(min), Some(max)) = (decision.min, decision.max) else {
         return String::new();
     };
-    let digits = decision.decimals.unwrap_or(1) as usize;
+    let decimals = decision.decimals.unwrap_or(1);
+    let shown = |mean| fixed(mean, decimals);
     match (decision.mean, decision.baseline_mean) {
         (Some(mean), _) => {
             let change = decision
                 .change
                 .map(|change| {
-                    let amount = format!("{change:+.digits$}");
+                    let amount = words::signed(change, decimals);
                     format!(", {}", moved(amount, SINCE, decision.change_beyond_noise))
                 })
                 .unwrap_or_default();
-            format!("  - Mean {mean:.digits$} on {min} to {max}{change}\n")
+            format!("  - Mean {} on {min} to {max}{change}\n", shown(mean))
         }
         (None, Some(mean)) => {
-            format!("  - Before discussion: mean {mean:.digits$} on {min} to {max}\n")
+            format!(
+                "  - Before discussion: mean {} on {min} to {max}\n",
+                shown(mean)
+            )
         }
         (None, None) => String::new(),
     }

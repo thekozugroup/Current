@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 use crate::{
     error::{ApiError, ErrorReason, FieldError},
+    figures::percent,
     keys::{self, Look},
     limits, matching,
     model::{OutcomeKind, SimulationConfig},
@@ -301,8 +302,8 @@ fn ranges(check: &mut Checker, setup: &SimulationConfig) {
         (limits::MIN_ACTIVE_SHARE..=1.0).contains(&setup.active_share),
         "config.activeShare",
         format!(
-            "Choose a share between {:.0}% and 100%.",
-            limits::MIN_ACTIVE_SHARE * 100.0
+            "Choose a share between {} and 100%.",
+            percent(limits::MIN_ACTIVE_SHARE)
         ),
     );
 }

@@ -1,6 +1,9 @@
 //! `compare_simulations`: the difference between two runs, and what it can come from.
 
-use current_core::{Comparison, Results, Simulation};
+use current_core::{
+    Comparison, Results, Simulation,
+    words::{fixed, signed},
+};
 
 use super::{Reply, reply};
 use crate::{
@@ -225,21 +228,20 @@ fn delta_text(change: &output::Delta, caveat: Option<Caveat>, unusable: bool) ->
 }
 
 fn scale_text(scale: &output::ScaleDelta, unusable: bool) -> String {
-    let digits = scale.decimals as usize;
-    let side =
-        |mean: Option<f64>| mean.map_or(NO_ANSWERS.to_owned(), |mean| format!("{mean:.digits$}"));
+    let digits = scale.decimals;
+    let side = |mean: Option<f64>| mean.map_or(NO_ANSWERS.to_owned(), |mean| fixed(mean, digits));
     let (a, b) = (side(scale.a), side(scale.b));
     let ends = format!("on {} to {}", scale.min, scale.max);
     let (Some(delta), Some(low), Some(high)) = (scale.delta, scale.low, scale.high) else {
         return format!("mean {a} to {b} {ends}, so there is no difference to show");
     };
-    // The interval has one more decimal. A difference of -0.0 is 0.
+    // The interval has one more decimal.
     let fine = digits + 1;
     format!(
-        "mean {a} to {b} {ends}, {:+.digits$} (95% interval {:+.fine$} to {:+.fine$}){}",
-        delta + 0.0,
-        low + 0.0,
-        high + 0.0,
+        "mean {a} to {b} {ends}, {} (95% interval {} to {}){}",
+        signed(delta, digits),
+        signed(low, fine),
+        signed(high, fine),
         unless_clear(scale.clear, scale.caveat, unusable)
     )
 }

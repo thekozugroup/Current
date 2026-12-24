@@ -23,6 +23,9 @@ model is asked once more. Sentences that are still wrong are left out, and the r
 many. The check shows that a number exists, not that it is used for the right thing. It does not
 cover words such as “half” or “most”.
 
+The app, the export and the MCP server round alike: a half goes away from zero, so 1 of 8 is 13%
+and a fall of 12.5 points is −13.
+
 This page defines each metric, gives its formula and says why it is there.
 
 ## When people are measured

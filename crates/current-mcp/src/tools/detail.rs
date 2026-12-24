@@ -16,7 +16,7 @@ use super::{
 use crate::{
     error::ToolError,
     input, output,
-    render::{ANSWER, AROUND, CUTS, line, quoted, size, word},
+    render::{ANSWER, AROUND, CUTS, line, percent, quoted, size, word},
     server::Server,
 };
 
@@ -203,8 +203,9 @@ fn text(
     }
     if status == SimulationStatus::Running && !unsaved {
         text.push_str(&format!(
-            "\nProgress: {} ({:.0}%).",
-            result.progress.message, result.progress.percent
+            "\nProgress: {} ({}).",
+            result.progress.message,
+            percent(result.progress.percent / 100.0)
         ));
     }
     if let Some(error) = &result.error {

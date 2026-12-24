@@ -14,6 +14,7 @@ pub mod contract;
 mod core;
 mod engine;
 mod error;
+mod figures;
 mod keys;
 mod layout;
 pub mod limits;
@@ -42,9 +43,10 @@ pub use secrets::Secret;
 /// Wording and rules that the MCP server shares with the engine, so that they cannot drift.
 pub mod words {
     pub use crate::{
+        figures::{fixed, percent, points, signed},
         keys::starts_like_a_key,
         report::{
-            export::{counts, percent, share},
+            export::{counts, share},
             left_out,
         },
     };

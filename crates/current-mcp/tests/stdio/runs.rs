@@ -89,7 +89,7 @@ async fn full_flow_to_comparison() {
     assert_eq!(support["share"], latest["support"]["share"]);
     assert_eq!(support["neutral_share"], latest["neutral"]["share"]);
     assert_eq!(support["oppose_share"], latest["oppose"]["share"]);
-    let percent = |value: &Value| format!("{:.0}%", value.as_f64().unwrap() * 100.0);
+    let percent = |value: &Value| current_core::words::percent(value.as_f64().unwrap());
     let shares = format!(
         "Neutral {}, oppose {}.",
         percent(&latest["neutral"]["share"]),

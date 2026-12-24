@@ -4,17 +4,13 @@ use std::fmt::Write as _;
 
 use super::escape::{paragraphs, text};
 use crate::{
+    figures::{fixed, percent, points, signed},
     metrics::{
         Decision, FinalSource, NotableReason, Quote, Responses, Results, Share, may_be_noise,
     },
     model::{Simulation, Stage},
     storage::RunData,
 };
-
-/// `0.417` as `42%`.
-pub fn percent(share: f64) -> String {
-    format!("{:.0}%", share * 100.0)
-}
 
 /// A share, or words when there is no one behind it.
 pub fn share(share: &Share) -> String {
@@ -26,15 +22,14 @@ pub fn share(share: &Share) -> String {
 /// A change since the first answers. Without a discussion there is nothing to compare, and
 /// without clear answers on one side there is no change either. `beyond_noise` is false when
 /// answers that only vary could explain it.
-fn points(change: Option<f64>, beyond_noise: Option<bool>, source: FinalSource) -> String {
-    match change.map(|change| (change * 100.0).round()) {
+fn change(change: Option<f64>, beyond_noise: Option<bool>, source: FinalSource) -> String {
+    match change.map(points) {
         None if source == FinalSource::Baseline => "no discussion".to_owned(),
         None => "no answers".to_owned(),
-        Some(0.0) => "no change".to_owned(),
-        Some(points) if beyond_noise == Some(false) => {
-            format!("{points:+.0} points (may be noise)")
-        }
-        Some(points) => format!("{points:+.0} points"),
+        // What rounds to nothing is shown as nothing.
+        Some(points) if points == "+0 points" => "no change".to_owned(),
+        Some(points) if beyond_noise == Some(false) => format!("{points} (may be noise)"),
+        Some(points) => points,
     }
 }
 
@@ -106,7 +101,7 @@ fn answers(
 
 /// A mean with two decimals, or words when there is nothing to average.
 fn mean(value: Option<f64>) -> String {
-    value.map_or_else(|| "no data".to_owned(), |value| format!("{value:.2}"))
+    value.map_or_else(|| "no data".to_owned(), |value| fixed(value, 2))
 }
 
 fn quote(out: &mut String, quote: &Quote) {
@@ -193,7 +188,7 @@ fn measures(out: &mut String, simulation: &Simulation, results: &Results) {
     let _ = writeln!(
         out,
         "| Change in support | {} | |",
-        points(
+        change(
             results.support.change,
             results.support.change_beyond_noise,
             results.final_source
@@ -242,7 +237,7 @@ fn mood(out: &mut String, results: &Results) {
     ] {
         let value = score
             .score
-            .map(|score| format!(" ({score:.2})"))
+            .map(|score| format!(" ({})", fixed(score, 2)))
             .unwrap_or_default();
         let _ = writeln!(out, "| {name} | {}{value} | |", score.label);
     }
@@ -289,7 +284,7 @@ fn opinion(out: &mut String, results: &Results) {
             share(&point.bands.neutral),
             share(&point.bands.oppose),
             (point.consensus.score)
-                .map_or_else(|| "no answers".to_owned(), |score| format!("{score:.2}")),
+                .map_or_else(|| "no answers".to_owned(), |score| fixed(score, 2)),
             text(&point.events.join(" "))
         );
     }
@@ -309,7 +304,7 @@ fn themes(out: &mut String, results: &Results) {
                 of(&theme.authors),
                 theme
                     .lean
-                    .map(|lean| format!(" Their mean stance is {lean:+.2}."))
+                    .map(|lean| format!(" Their mean stance is {}.", signed(lean, 2)))
                     .unwrap_or_default()
             );
             for item in &theme.quotes {
@@ -523,7 +518,7 @@ fn decision(out: &mut String, decision: &Decision, source: FinalSource) {
                         .map_or_else(|| "No final poll".to_owned(), of),
                     option.latest.as_ref().map(interval).unwrap_or_default(),
                     if option.latest.is_some() {
-                        points(option.change, option.change_beyond_noise, source)
+                        change(option.change, option.change_beyond_noise, source)
                     } else {
                         String::new()
                     }
@@ -660,11 +655,26 @@ mod tests {
 
     #[test]
     fn a_change_says_when_it_may_be_noise() {
-        let text = |change, beyond| points(change, beyond, FinalSource::Poll);
+        let text = |by, beyond| change(by, beyond, FinalSource::Poll);
         assert_eq!(text(Some(0.14), Some(false)), "+14 points (may be noise)");
         assert_eq!(text(Some(0.14), Some(true)), "+14 points");
         assert_eq!(text(Some(0.14), None), "+14 points");
         assert_eq!(text(Some(0.0), Some(false)), "no change");
+    }
+
+    #[test]
+    fn a_half_goes_away_from_zero() {
+        let share = Share {
+            count: 23,
+            total: 40,
+            share: 0.575,
+            low: 0.125,
+            high: 0.625,
+        };
+        assert_eq!(of(&share), "23 of 40 (58%)");
+        assert_eq!(interval(&share), "13% to 63%");
+        assert_eq!(change(Some(-0.125), None, FinalSource::Poll), "-13 points");
+        assert_eq!(mean(Some(0.125)), "0.13");
     }
 
     #[test]

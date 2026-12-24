@@ -22,7 +22,7 @@ use crate::{
     input,
     ledger::{already_completed, already_running},
     output,
-    render::{self, line, word},
+    render::{self, line, percent, word},
     server::Server,
 };
 
@@ -160,8 +160,9 @@ fn how_it_stands(simulation: &Simulation, result: &output::RunResult, waited: u3
             seconds => format!("Still running after {seconds} s"),
         };
         return format!(
-            "{lead}: “{name}”, id `{id}`. {} ({:.0}%).",
-            result.progress.message, result.progress.percent
+            "{lead}: “{name}”, id `{id}`. {} ({}).",
+            result.progress.message,
+            percent(result.progress.percent / 100.0)
         );
     }
     match &result.summary {

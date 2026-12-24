@@ -3,7 +3,7 @@
 
 use current_core::{
     self as core, Decision, Results,
-    words::{percent, share as known},
+    words::{fixed, percent, share as known},
 };
 
 use super::{
@@ -33,7 +33,7 @@ pub(super) fn opinion(results: &Results) -> String {
             doubt(point.mean_sentiment.is_some() && point.sentiment_responses.in_doubt),
             point.consensus.score.map_or_else(
                 || "no data".to_owned(),
-                |score| format!("{score:.2}{}", doubt(point.consensus.in_doubt))
+                |score| format!("{}{}", fixed(score, 2), doubt(point.consensus.in_doubt))
             ),
         ));
     }
@@ -95,7 +95,7 @@ pub(super) fn by_segment(decision: &Decision) -> String {
             decimals,
             ..
         } => {
-            digits = *decimals as usize;
+            digits = *decimals;
             (prompt, None, segments)
         }
         Decision::Open { .. } => return String::new(),
@@ -113,7 +113,7 @@ pub(super) fn by_segment(decision: &Decision) -> String {
                 .map(|(option, count)| format!("{} {count}", line(&clip(&option.option, OPTION))))
                 .collect::<Vec<_>>()
                 .join(", "),
-            (None, Some(mean)) => format!("mean {mean:.digits$}"),
+            (None, Some(mean)) => format!("mean {}", fixed(mean, digits)),
             (None, None) => "no answers".to_owned(),
         };
         text.push_str(&format!(
@@ -213,11 +213,11 @@ pub(super) fn reliability(results: &Results) -> String {
             || "no data".to_owned(),
             |mean| {
                 let in_doubt = r.confidence_responses.is_some_and(|behind| behind.in_doubt);
-                format!("{mean:.2}{}", doubt(in_doubt))
+                format!("{}{}", fixed(mean, 2), doubt(in_doubt))
             }
         ),
         r.baseline_spread
-            .map_or_else(|| "no data".to_owned(), |spread| format!("{spread:.2}")),
+            .map_or_else(|| "no data".to_owned(), |spread| fixed(spread, 2)),
         percent(r.repeated_posts),
         r.unclear_answers
     )

@@ -3,20 +3,16 @@
 
 use current_core::{self as core, Share, words::counts};
 
-pub(crate) use core::words::percent;
+pub(crate) use core::words::{percent, points};
 
 use crate::output;
 
 /// A mean with its sign.
 pub(super) fn signed(value: Option<f64>) -> String {
-    value.map_or_else(|| "no data".to_owned(), |value| format!("{value:+.2}"))
-}
-
-/// A difference between shares, in percentage points.
-pub(crate) fn points(delta: f64) -> String {
-    let value = (delta * 100.0).round();
-    let value = if value == 0.0 { 0.0 } else { value };
-    format!("{value:+} points")
+    value.map_or_else(
+        || "no data".to_owned(),
+        |value| core::words::signed(value, 2),
+    )
 }
 
 /// A change since the first answers, and whether it says anything: `amount` with its sign, or
@@ -121,6 +117,14 @@ mod tests {
             ..stopped
         };
         assert_eq!(missing(&responses(&all)), "");
+    }
+
+    /// As in the app and in the export.
+    #[test]
+    fn a_half_goes_away_from_zero() {
+        assert_eq!([0.125, 0.575].map(percent), ["13%", "58%"]);
+        assert_eq!(points(-0.125), "-13 points");
+        assert_eq!(signed(Some(0.125)), "+0.13");
     }
 
     /// A change is called no more than it is.
