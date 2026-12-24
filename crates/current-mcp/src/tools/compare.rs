@@ -2,7 +2,7 @@
 
 use current_core::{
     Comparison, Results, Simulation,
-    words::{difference, fixed, interval},
+    words::{difference, fixed, interval, points_difference, points_interval},
 };
 
 use super::{Reply, reply};
@@ -14,7 +14,6 @@ use crate::{
     server::Server,
 };
 
-const POINTS: &str = " points";
 const NO_ANSWERS: &str = "no clear answers";
 /// Room for the reason in front of a question that is not compared.
 const REASON: usize = 75;
@@ -221,8 +220,8 @@ fn delta_text(change: &output::Delta, caveat: Option<Caveat>, unusable: bool) ->
     };
     format!(
         "{a} to {b}, {} (95% interval {}){}",
-        difference(delta * 100.0, 0, change.clear, POINTS),
-        interval(low * 100.0, high * 100.0, 0, change.clear, POINTS),
+        points_difference(delta, change.clear),
+        points_interval(low, high, change.clear),
         unless_clear(change.clear, caveat, unusable)
     )
 }

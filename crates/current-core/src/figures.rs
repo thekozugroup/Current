@@ -8,7 +8,29 @@ pub fn percent(share: f64) -> String {
 
 /// A difference between two shares in whole points: `+14 points`.
 pub fn points(delta: f64) -> String {
-    format!("{} points", signed(delta * 100.0, 0))
+    signed(delta * 100.0, 0) + POINTS
+}
+
+const POINTS: &str = " points";
+
+/// Whether [`points`] would read as 0.
+pub fn no_points(delta: f64) -> bool {
+    is_nothing(delta * 100.0, 0)
+}
+
+/// [`difference`] between two shares.
+pub fn points_difference(delta: f64, clear: bool) -> String {
+    difference(delta * 100.0, 0, clear, POINTS)
+}
+
+/// [`interval`] of a difference between two shares.
+pub fn points_interval(low: f64, high: f64, clear: bool) -> String {
+    interval(low * 100.0, high * 100.0, 0, clear, POINTS)
+}
+
+/// Whether an interval says that a difference is more than chance.
+pub fn leaves_out_zero(low: f64, high: f64) -> bool {
+    low > 0.0 || high < 0.0
 }
 
 /// A number with this many decimals.
@@ -58,6 +80,11 @@ pub fn is_nothing(value: f64, decimals: u32) -> bool {
     rounded(value, decimals) == 0.0
 }
 
+/// Whether two numbers with this many decimals read the same.
+pub fn read_alike(a: f64, b: f64, decimals: u32) -> bool {
+    is_nothing(rounded(a, decimals) - rounded(b, decimals), decimals)
+}
+
 /// The interface's `roundHalfAway` is the same.
 fn rounded(value: f64, decimals: u32) -> f64 {
     let factor = 10f64.powi(decimals.cast_signed());
@@ -75,15 +102,15 @@ mod tests {
     /// “+0 points to +24 points” would contradict a difference that is called clear.
     #[test]
     fn a_clear_difference_does_not_read_as_none() {
-        let shown = |low, high, clear| interval(low, high, 0, clear, " points");
+        let shown = |low, high, clear| points_interval(low / 100.0, high / 100.0, clear);
         assert_eq!(shown(0.3, 24.0, true), "+0.3 points to +24 points");
         assert_eq!(shown(-24.0, -0.04, true), "-24 points to -0.04 points");
         assert_eq!(shown(0.004, 24.0, true), "above 0 to +24 points");
         assert_eq!(shown(-24.0, -0.004, true), "-24 points to below 0");
         assert_eq!(shown(0.3, 24.0, false), "+0 points to +24 points");
         assert_eq!(interval(0.004, 1.5, 2, true, ""), "+0.004 to +1.50");
-        assert_eq!(difference(0.3, 0, true, " points"), "+0.3 points");
-        assert_eq!(difference(-0.3, 0, false, " points"), "+0 points");
+        assert_eq!(points_difference(0.003, true), "+0.3 points");
+        assert_eq!(points_difference(-0.003, false), "+0 points");
     }
 
     /// The interface's tests have the same cases.
@@ -112,5 +139,9 @@ mod tests {
         for (value, decimals, nothing) in [(-0.4, 0, true), (0.5, 0, false), (-0.04, 1, true)] {
             assert_eq!(is_nothing(value, decimals), nothing, "{value}");
         }
+        assert!(no_points(-0.004) && !no_points(0.005));
+        // Not whether their difference would.
+        assert!(read_alike(0.116, 0.124, 2) && !read_alike(0.124, 0.126, 2));
+        assert!(read_alike(-0.001, 0.001, 2));
     }
 }

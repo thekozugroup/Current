@@ -1239,7 +1239,8 @@ export type ProviderTestResult = {
   /**
    * What a test without a model says about the key: true when the endpoint accepts it,
    * false when that stayed open, mostly because it lists its models to anyone. A wrong key
-   * then shows only with a model. Null when there is no key, when a model replied, and when the test failed.
+   * then shows only with a model. Null when there is no key, when a model replied, and when
+   * the test failed.
    */
   keyChecked?: boolean | null;
   /** Time to the reply. */
@@ -1802,8 +1803,8 @@ export type Simulation = {
   /** Display name. */
   name: string;
   /**
-   * Goes up with every change to the name, the setup or the space, and
-   * with every start. Send it back as `expectedRevision` to make sure that nothing changed in between.
+   * Goes up with every change to the name, the setup or the space, and with every start.
+   * Send it back as `expectedRevision` to make sure that nothing changed in between.
    */
   revision: number;
   /** Where it is in its life. */

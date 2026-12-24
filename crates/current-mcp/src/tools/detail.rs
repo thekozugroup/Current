@@ -181,7 +181,8 @@ fn next_step(
     })
 }
 
-/// `unsaved` says that the run is over and its end not saved yet. `setup` is the text of the setup, empty when that is not shown.
+/// `unsaved` says that the run is over and its end not saved yet. `setup` is the text of the
+/// setup, empty when that is not shown.
 fn text(
     status: SimulationStatus,
     unsaved: bool,

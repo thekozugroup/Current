@@ -143,7 +143,8 @@ impl Core {
         self.keep(id, provider, secrets, at);
     }
 
-    /// When the settings of a run that got answers passed.
+    /// When the settings of a run that got answers passed. For an endpoint that was not tested
+    /// before the run, nothing shows that another process found its key rejected meanwhile.
     fn date_after_run(&self, provider: &Provider) -> Option<String> {
         let saved = self.store.provider(&provider.id).ok();
         // Unlike a change of the settings, a test leaves `updated_at` alone.

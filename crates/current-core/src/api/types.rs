@@ -215,7 +215,8 @@ pub struct ProviderTestResult {
     pub model: String,
     /// What a test without a model says about the key: true when the endpoint accepts it,
     /// false when that stayed open, mostly because it lists its models to anyone. A wrong key
-    /// then shows only with a model. Null when there is no key, when a model replied, and when the test failed.
+    /// then shows only with a model. Null when there is no key, when a model replied, and when
+    /// the test failed.
     #[serde(default)]
     #[ts(optional = nullable)]
     pub key_checked: Option<bool>,

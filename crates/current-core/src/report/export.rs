@@ -4,7 +4,7 @@ use std::{cell::Cell, fmt::Write as _};
 
 use super::escape::{paragraphs, text};
 use crate::{
-    figures::{fixed, is_nothing, percent, points, signed},
+    figures::{fixed, no_points, percent, points, signed},
     metrics::{
         Decision, FinalSource, NotableReason, Quote, Responses, Results, SegmentAnswer,
         SegmentResult, Share, may_be_noise,
@@ -28,7 +28,7 @@ fn change(change: Option<f64>, beyond_noise: Option<bool>, source: FinalSource) 
         None if source == FinalSource::Baseline => "no discussion".to_owned(),
         None => "no answers".to_owned(),
         // What rounds to nothing is shown as nothing.
-        Some(change) if is_nothing(change * 100.0, 0) => "no change".to_owned(),
+        Some(change) if no_points(change) => "no change".to_owned(),
         Some(change) if beyond_noise == Some(false) => {
             format!("{} (may be chance)", points(change))
         }
@@ -63,6 +63,16 @@ pub fn doubt(in_doubt: bool) -> &'static str {
     if in_doubt { " (in doubt)" } else { "" }
 }
 
+/// Whether a share is in doubt. Without anyone behind it there is nothing to doubt.
+fn is_doubted(share: &Share, in_doubt: bool) -> bool {
+    share.total > 0 && in_doubt
+}
+
+/// [`doubt`] for a share.
+pub(super) fn share_doubt(share: &Share, in_doubt: bool) -> &'static str {
+    doubt(is_doubted(share, in_doubt))
+}
+
 /// Puts [`doubt`] after numbers, and keeps in mind whether one needed it. The text cannot tell:
 /// somebody may have written the same words.
 #[derive(Default)]
@@ -74,9 +84,13 @@ impl Doubts {
         doubt(in_doubt)
     }
 
-    /// A share with its mark. Without anyone behind it there is nothing to doubt.
+    fn mark_share(&self, share: &Share, in_doubt: bool) -> &'static str {
+        self.mark(is_doubted(share, in_doubt))
+    }
+
+    /// A share with its mark.
     fn share(&self, share: &Share, in_doubt: bool) -> String {
-        of(share) + self.mark(share.total > 0 && in_doubt)
+        of(share) + self.mark_share(share, in_doubt)
     }
 
     /// The same for a mean.
@@ -329,7 +343,7 @@ fn opinion(out: &mut String, results: &Results, doubts: &Doubts) {
             "| {} | {} | {} | {} | {} | {} |",
             text(&point.label),
             share(&point.bands.support)
-                + doubts.mark(point.bands.support.total > 0 && point.responses.in_doubt),
+                + doubts.mark_share(&point.bands.support, point.responses.in_doubt),
             share(&point.bands.neutral),
             share(&point.bands.oppose),
             point.consensus.score.map_or_else(

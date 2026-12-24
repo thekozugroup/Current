@@ -139,7 +139,7 @@ fn mood(mood: &output::Sentiment, source: FinalSource) -> String {
     let before = match (mood.mean, mood.baseline_mean) {
         (Some(now), Some(before)) if source != FinalSource::Baseline => {
             let change = match mood.change_beyond_noise {
-                _ if signed(Some(now)) == signed(Some(before)) => "no change",
+                _ if words::read_alike(now, before, 2) => "no change",
                 Some(true) => "a change of more than chance",
                 Some(false) => "the change may be chance",
                 None => "noise not measured",
@@ -178,11 +178,11 @@ fn minds_changed(minds: &output::MindsChanged) -> String {
         .over_noise
         .as_ref()
         .map(|over| {
-            let clear = over.low > 0.0 || over.high < 0.0;
+            let clear = words::leaves_out_zero(over.low, over.high);
             format!(
                 ", a difference of {} (95% interval {})",
-                words::difference(over.delta * 100.0, 0, clear, " points"),
-                words::interval(over.low * 100.0, over.high * 100.0, 0, clear, " points")
+                words::points_difference(over.delta, clear),
+                words::points_interval(over.low, over.high, clear)
             )
         })
         .unwrap_or_default();
@@ -245,7 +245,7 @@ fn scale(decision: &output::Decision) -> String {
                 .change
                 .map(|change| {
                     let beyond = decision.change_beyond_noise;
-                    format!(", {}", moved(change, decimals, "", SINCE, beyond))
+                    format!(", {}", moved(change, decimals, SINCE, beyond))
                 })
                 .unwrap_or_default();
             format!("  - Mean {} on {min} to {max}{change}\n", shown(mean))

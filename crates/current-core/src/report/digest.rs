@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use super::export::{count_of as of, counts, doubt, share};
+use super::export::{count_of as of, counts, doubt, share, share_doubt};
 use crate::{
     figures::{fixed, signed},
     metrics::{self, Decision, FinalSource, Results, WarningKind},
@@ -122,7 +122,7 @@ fn moods(text: &mut String, r: &Results) {
             text,
             "Changed position: {}{}. {}",
             of(&minds.changed),
-            doubt(minds.changed.total > 0 && minds.in_doubt),
+            share_doubt(&minds.changed, minds.in_doubt),
             minds.note
         );
     }
@@ -205,7 +205,7 @@ fn parts(text: &mut String, r: &Results) {
             "Group {}: {} support it{}, mood {}.",
             quoted(&segment.name, 200),
             of(&segment.bands.support),
-            doubt(segment.bands.support.total > 0 && segment.responses.in_doubt),
+            share_doubt(&segment.bands.support, segment.responses.in_doubt),
             segment.sentiment.map_or_else(
                 || "unknown".to_owned(),
                 |mood| fixed(mood, 2) + doubt(segment.sentiment_responses.in_doubt)

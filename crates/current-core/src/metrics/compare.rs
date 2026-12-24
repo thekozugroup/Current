@@ -13,6 +13,7 @@ use super::{
     },
 };
 use crate::{
+    figures::leaves_out_zero,
     model::{Factor, Outcome, Simulation, SimulationStatus},
     util::{clip, one_line, quoted_last, round_to},
 };
@@ -343,7 +344,7 @@ fn scale_delta(prompt: &str, a: &Scale, b: &Scale, sides: Sides) -> ScaleDelta {
         high: interval.map(|(_, high)| end(high)),
         clear: !sides.doubted(&responses)
             && delta.is_some_and(|delta| delta != 0.0)
-            && interval.is_some_and(|(low, high)| low > 0.0 || high < 0.0),
+            && interval.is_some_and(|(low, high)| leaves_out_zero(low, high)),
         caveat: caveat(&responses, sides.partial),
         responses,
     }
@@ -423,7 +424,7 @@ fn delta(a: Share, b: Share, doubted: bool) -> ShareDelta {
         delta: known.map(|(delta, ..)| round_to(delta, 4)),
         low: known.map(|(_, low, _)| round_to(low, 4)),
         high: known.map(|(.., high)| round_to(high, 4)),
-        clear: !doubted && known.is_some_and(|(_, low, high)| low > 0.0 || high < 0.0),
+        clear: !doubted && known.is_some_and(|(_, low, high)| leaves_out_zero(low, high)),
     }
 }
 

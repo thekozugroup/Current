@@ -3,7 +3,7 @@
 
 use current_core::{
     self as core, Share,
-    words::{counts, is_nothing},
+    words::{counts, is_nothing, no_points, points},
 };
 
 pub(super) use core::words::doubt;
@@ -19,16 +19,25 @@ pub(super) fn signed(value: Option<f64>) -> String {
     )
 }
 
-/// A change since the first answers in points or on a scale, and whether it says anything.
-pub(super) fn moved(
-    change: f64,
-    decimals: u32,
-    unit: &str,
-    since: &str,
-    beyond_noise: Option<bool>,
-) -> String {
+/// A change since the first answers on a scale, and whether it says anything.
+pub(super) fn moved(change: f64, decimals: u32, since: &str, beyond_noise: Option<bool>) -> String {
+    let nothing = is_nothing(change, decimals);
+    in_words(
+        nothing,
+        &core::words::signed(change, decimals),
+        since,
+        beyond_noise,
+    )
+}
+
+/// The same for a change of a share.
+pub(super) fn moved_points(delta: f64, since: &str, beyond_noise: Option<bool>) -> String {
+    in_words(no_points(delta), &points(delta), since, beyond_noise)
+}
+
+fn in_words(nothing: bool, amount: &str, since: &str, beyond_noise: Option<bool>) -> String {
     // What rounds to nothing is shown as nothing.
-    if is_nothing(change, decimals) {
+    if nothing {
         return format!("no change{since}");
     }
     let noise = match beyond_noise {
@@ -36,13 +45,7 @@ pub(super) fn moved(
         Some(false) => "may be chance",
         None => "noise not measured",
     };
-    let amount = core::words::signed(change, decimals);
-    format!("{amount}{unit}{since} ({noise})")
-}
-
-/// The same for a change of a share.
-pub(super) fn moved_points(delta: f64, since: &str, beyond_noise: Option<bool>) -> String {
-    moved(delta * 100.0, 0, " points", since, beyond_noise)
+    format!("{amount}{since} ({noise})")
 }
 
 pub(super) const SINCE: &str = " from before discussion";
@@ -92,8 +95,6 @@ pub(super) fn missing(responses: &output::Responses) -> String {
 
 #[cfg(test)]
 mod tests {
-    use current_core::words::points;
-
     use super::*;
 
     #[test]
@@ -159,7 +160,7 @@ mod tests {
                 "no change from before discussion"
             );
         }
-        assert_eq!(moved(-0.04, 1, "", "", Some(false)), "no change");
-        assert_eq!(moved(-0.05, 2, "", "", None), "-0.05 (noise not measured)");
+        assert_eq!(moved(-0.04, 1, "", Some(false)), "no change");
+        assert_eq!(moved(-0.05, 2, "", None), "-0.05 (noise not measured)");
     }
 }

@@ -312,7 +312,7 @@ pub(super) const MIGRATIONS: &[&str] = &[
 ];
 
 /// The error for a file that this version is too old for.
-pub const NEWER_DATA: &str =
+const NEWER_DATA: &str =
     "This data was saved by a newer version of Current. Update Current to open it.";
 
 /// Brings a database up to the newest schema. Each step commits on its own, and a copy
