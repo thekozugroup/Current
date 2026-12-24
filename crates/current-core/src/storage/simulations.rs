@@ -480,6 +480,29 @@ mod tests {
         (dir, store)
     }
 
+    /// What was made last comes first, also among those of the same moment.
+    #[test]
+    fn the_list_is_newest_first() {
+        let (_dir, store) = library();
+        // An older time than any other one, although it was made after most of them.
+        lock(&store.writer)
+            .execute(
+                "UPDATE simulations SET created_at = '2025-12-31' WHERE id = '20'",
+                [],
+            )
+            .unwrap();
+        let listed = |space| -> Vec<String> {
+            let list = store.simulations(space).unwrap();
+            list.into_iter().map(|one| one.id).collect()
+        };
+        let mut expected: Vec<String> = (0..24).rev().map(|i| i.to_string()).collect();
+        let oldest = expected.remove(3);
+        expected.push(oldest);
+        assert_eq!(listed(None), expected);
+        let inside: Vec<String> = (0..12).rev().map(|i| i.to_string()).collect();
+        assert_eq!(listed(Some("s")), inside);
+    }
+
     /// The page is what somebody would cut out of the whole list.
     #[test]
     fn a_page_is_a_part_of_the_whole_list() {
