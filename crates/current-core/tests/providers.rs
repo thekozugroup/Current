@@ -406,25 +406,25 @@ async fn what_goes_in_the_clear_is_named() {
             "http://192.0.2.7:8080/v1",
             KEY,
             json!({}),
-            Some("The key is sent unencrypted to 192.0.2.7."),
+            Some("The key is sent without encryption to 192.0.2.7."),
         ),
         (
             "http://models.lan/v1",
             "",
             gateway.clone(),
-            Some("The secret headers are sent unencrypted to models.lan."),
+            Some("The secret headers are sent without encryption to models.lan."),
         ),
         (
             "http://models.lan/v1",
             KEY,
             gateway,
-            Some("The key and the secret headers are sent unencrypted to models.lan."),
+            Some("The key and the secret headers are sent without encryption to models.lan."),
         ),
         (
             "http://models.lan/v1",
             "",
             json!({"X-Title": "abcd"}),
-            Some("The prompts are sent unencrypted to models.lan."),
+            Some("The prompts are sent without encryption to models.lan."),
         ),
         ("https://models.lan/v1", KEY, json!({}), None),
         ("http://localhost:11434/v1", KEY, json!({}), None),
@@ -445,7 +445,10 @@ async fn what_goes_in_the_clear_is_named() {
     let test = send(&core, "providers/test", json!({"draft": draft}))
         .await
         .unwrap();
-    assert_eq!(test["warning"], "The key is sent unencrypted to 192.0.2.7.");
+    assert_eq!(
+        test["warning"],
+        "The key is sent without encryption to 192.0.2.7."
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -93,7 +93,7 @@ pub(crate) struct TestedProvider {
     pub error: Option<String>,
     /// What the endpoint said about the error.
     pub untrusted_endpoint_text: Option<String>,
-    /// To tell the user, such as what is sent unencrypted.
+    /// To tell the user, such as what is sent without encryption.
     pub warning: Option<String>,
 }
 

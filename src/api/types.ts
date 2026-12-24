@@ -1126,7 +1126,7 @@ export type Provider = {
   keySource: KeySource;
   /**
    * Something about these settings the user should know, such as what is sent
-   * unencrypted. Null when there is nothing. It does not keep the endpoint from working.
+   * without encryption. Null when there is nothing. It does not keep the endpoint from working.
    */
   warning: string | null;
   /** The parts of `warning`, each with a word for code to branch on. */
@@ -1252,7 +1252,7 @@ export type ProviderTestResult = {
    */
   remoteText: string | null;
   /**
-   * Something to know even when it worked, such as what is sent unencrypted. Null when
+   * Something to know even when it worked, such as what is sent without encryption. Null when
    * there is nothing.
    */
   warning: string | null;

@@ -230,7 +230,7 @@ pub struct ProviderTestResult {
     /// What the endpoint said about it, in its own words, up to 300 characters. Null when
     /// it said nothing.
     pub remote_text: Option<String>,
-    /// Something to know even when it worked, such as what is sent unencrypted. Null when
+    /// Something to know even when it worked, such as what is sent without encryption. Null when
     /// there is nothing.
     pub warning: Option<String>,
     /// The parts of `warning`, each with a word for code to branch on.

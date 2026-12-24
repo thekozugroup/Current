@@ -54,7 +54,7 @@ pub enum KeySource {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderWarningReason {
-    /// The key, the secret headers or the prompts go to another computer unencrypted.
+    /// The key, the secret headers or the prompts go to another computer without encryption.
     Unencrypted,
     /// A part that is stored and shown as it is could be a key.
     LooksLikeKey,
@@ -104,7 +104,7 @@ pub struct Provider {
     /// Where the key comes from right now.
     pub key_source: KeySource,
     /// Something about these settings the user should know, such as what is sent
-    /// unencrypted. Null when there is nothing. It does not keep the endpoint from working.
+    /// without encryption. Null when there is nothing. It does not keep the endpoint from working.
     pub warning: Option<String>,
     /// The parts of `warning`, each with a word for code to branch on.
     #[serde(default)]

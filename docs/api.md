@@ -397,7 +397,7 @@ header's name cannot have.
 **Where a key goes.** Redirects are not followed, so a key only reaches the address you
 entered. `remoteText` has the address the endpoint pointed to. Plain `http://` is allowed
 for model servers on a local network, and `warning` in an endpoint and in a test result says
-what is sent to another machine unencrypted: the key, secret headers or only the prompts.
+what is sent to another machine without encryption: the key, secret headers or only the prompts.
 `warnings` has its parts, each with a `reason`: `unencrypted` or `looks_like_key`. A stored
 key does not follow a new base URL to another host or port, or from `https` to `http`.
 `providers/update`, `providers/test` and `providers/models` then fail with the reason

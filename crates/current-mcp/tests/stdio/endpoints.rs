@@ -278,7 +278,7 @@ async fn a_person_sets_up_endpoints_on_the_command_line() {
         "stored-key-99",
     );
     assert_eq!(plain.code, 0, "{}", plain.stderr);
-    let warning = "Warning: The key is sent unencrypted to 192.0.2.1.";
+    let warning = "Warning: The key is sent without encryption to 192.0.2.1.";
     assert!(plain.stdout.contains(warning), "{}", plain.stdout);
     let gateway = [
         &ADD_BY_HEADER[..],
@@ -286,7 +286,7 @@ async fn a_person_sets_up_endpoints_on_the_command_line() {
     ]
     .concat();
     let gateway = run(&gateway, "").stdout;
-    let warning = "Warning: The secret headers are sent unencrypted to 192.0.2.1.";
+    let warning = "Warning: The secret headers are sent without encryption to 192.0.2.1.";
     assert!(gateway.contains(warning), "{gateway}");
     assert!(
         gateway.contains("key none, secret headers X-Session)"),

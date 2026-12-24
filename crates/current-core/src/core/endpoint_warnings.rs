@@ -1,5 +1,5 @@
 //! What the user should know about an endpoint that works: a key in the wrong place, or one
-//! that is sent unencrypted.
+//! that is sent without encryption.
 
 use super::endpoint_keys::env_key;
 use crate::{
@@ -89,7 +89,7 @@ fn unencrypted(provider: &Provider, secrets: &ProviderSecrets) -> Option<String>
     };
     (url.scheme() == "http" && !providers::is_loopback(&url)).then(|| {
         format!(
-            "{what} sent unencrypted to {}.",
+            "{what} sent without encryption to {}.",
             url.host_str().unwrap_or_default()
         )
     })

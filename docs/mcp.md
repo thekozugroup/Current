@@ -542,7 +542,7 @@ its data in `~/.var/app/io.github.thekozugroup.Current/data/current/`:
   only through MCP.
 - An agent can run simulations on every endpoint you have added, up to the [limits](#cost-and-limits).
 - If you paste a key into a conversation with an agent, revoke it.
-- Over plain `http://` to another computer, everything travels unencrypted. `providers add`
+- Over plain `http://` to another computer, everything travels without encryption. `providers add`
   and `providers test` warn about it and name what is sent: the key, secret headers or only
   the prompts.
 - `providers list` shows where the key comes from and the names of headers whose values are
