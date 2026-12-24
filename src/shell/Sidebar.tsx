@@ -21,7 +21,7 @@ export function Sidebar() {
   };
   return (
     <TooltipEdge.Provider value="start">
-      <View {...staysInWindow} role="navigation" accessibilityLabel="Sidebar" class={`flex-1 ${surface}`}>
+      <View {...staysInWindow()} role="navigation" accessibilityLabel="Sidebar" class={`flex-1 ${surface}`}>
         <TitleBarRow>
           <WindowActions inSidebar />
         </TitleBarRow>

@@ -96,7 +96,7 @@ export function EndpointsSettings() {
   return (
     <View class="gap-4">
       <Text class="text-sm leading-5 text-muted-foreground">{WHAT_AN_ENDPOINT_IS}</Text>
-      <EndpointsUnread />
+      <EndpointsUnread focusNext={() => addButton?.focus()} />
       <If when={noProviders()}>
         <Text class="text-sm text-foreground">No endpoints yet. Add one to run a simulation.</Text>
       </If>

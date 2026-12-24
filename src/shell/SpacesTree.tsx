@@ -4,6 +4,7 @@ import { ChevronRight, Ellipsis, Plus } from "nsh-icon-lucide";
 import { LIMITS } from "../api/limits";
 import { isGoing } from "../api/status";
 import type { SimulationSummary, Space } from "../api/types";
+import { goByFocus } from "../state/arrival";
 import { renameSimulation, renameSpace, spaces } from "../state/library";
 import { unseenNote } from "../state/finished-runs";
 import { openSpaces } from "../state/preferences";
@@ -263,6 +264,8 @@ export function SpacesTree() {
           if (closed === undefined || (closed === selected() && closed !== justShown)) openSpaces.set(expanded);
         }}
         onSelectedChange={({ selected: id }) => {
+          // The tree hears its arrows before anything around it does.
+          goByFocus();
           justShown = id;
           setTimeout(() => (justShown = null), 0);
           if (spaces().some((space) => space.id === id)) openSpace(id);

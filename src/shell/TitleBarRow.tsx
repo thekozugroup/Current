@@ -36,7 +36,7 @@ export function TitleBarRow(props: { children: JSX.Element; class?: string }) {
  */
 export function WindowActions(props: { inSidebar?: boolean }) {
   return (
-    <View {...staysInWindow} class="flex-row items-center gap-0.5" style={{ paddingLeft: titleBar().left > 0 ? 0 : 10 }}>
+    <View {...(props.inSidebar ? {} : staysInWindow())} class="flex-row items-center gap-0.5" style={{ paddingLeft: titleBar().left > 0 ? 0 : 10 }}>
       <IconButton
         ref={pageStop("sidebar")}
         icon={PanelLeft}

@@ -2,7 +2,7 @@ import { describe, expect, test, type App } from "nsh/test";
 import { WHICH_MODEL } from "../../src/endpoints/words";
 import { AGENT_QUESTION, CONTESTED, FINISHED_ELSEWHERE, OPEN_LIST, RACED, REMOTE, RUN_ELSEWHERE, RUNNING_ELSEWHERE, UNPRICED, UNRUNNABLE } from "../fake-core";
 import type { Setting } from "../FakeApp";
-import { choose, openFake } from "../open-fake";
+import { choose, openFake, popupsGone } from "../open-fake";
 import { still } from "../shoot";
 import { fillScenario, refused, typeInto } from "./fill";
 
@@ -31,6 +31,17 @@ const inFocus = (app: App, field: string): boolean => {
   const [edge, ...others] = [field, `label:${QUESTION}`, "id:setup-name"].map((one) => app.viewStyle(one)?.borderColors?.[0]);
   return edge !== undefined && !others.includes(edge);
 };
+
+/** Holds that the page of a form has the focus: the next stop is its first field, the space. */
+async function onFirstField(app: App): Promise<void> {
+  await still(app);
+  await app.keyboard.press("tab");
+  await still(app);
+  await app.keyboard.press("enter");
+  await app.waitFor("role:option[City transit]");
+  await app.keyboard.press("escape");
+  await popupsGone(app);
+}
 
 const row = (name: string): string => `role:treeitem[${name}]`;
 
@@ -511,6 +522,31 @@ describe("the keyboard focus", () => {
     }
   });
 
+  test("goes to the question of a new simulation from wherever it was asked for", async () => {
+    const typed = async (app: App): Promise<void> => {
+      await app.waitFor("id:setup-question");
+      await still(app);
+      await app.keyboard.press("w");
+      await app.waitUntil(() => app.value("id:setup-question") === "w");
+    };
+    for (const library of [false, true]) {
+      const app = await openFake("../FakeApp.tsx", { endpoints: 1, library });
+      await app.press("role:region >> role:button[New simulation]");
+      await typed(app);
+    }
+    const app = await openFake("../FakeApp.tsx", { endpoints: 1, library: true });
+    await app.press("role:treeitem[City transit]");
+    await app.press("id:page-menu");
+    await choose(app, "role:menuitem[New Simulation]");
+    await typed(app);
+    const other = await openFake("../FakeApp.tsx", { endpoints: 1, library: true });
+    await other.press("role:button[Settings]");
+    await other.press("role:tab[General]");
+    await still(other);
+    await other.keyboard.press("mod+n");
+    await typed(other);
+  }, 60_000);
+
   test("goes to “New simulation” from the button of the first screen that added the first endpoint", async () => {
     const app = await openFake("../FakeApp.tsx", { endpoints: 0 });
     await app.press("role:button[Add endpoint…]");
@@ -570,12 +606,19 @@ describe("the page", () => {
     // The page around the form reads the simulation first, which works.
     const failing = { "simulations/get": ["", message] };
     const app = await openFake("../FakeApp.tsx", { endpoints: 1, library: true, failing });
-    await app.press("label:Expand Pricing changes");
-    await app.press(row("Annual billing by default"));
+    // The search gives the page the focus. The button is the first stop on it.
+    await app.keyboard.press("mod+k");
+    await app.type("id:search-field", "Annual billing");
+    await app.waitFor("role:option[/^Annual billing by default/]");
+    await app.keyboard.press("enter");
     await app.waitFor("text:The setup could not be read");
     expect(app.shows(`text:${message}`)).toBe(true);
-    await app.press("role:button[Try again]");
+    await still(app);
+    await app.keyboard.press("tab");
+    await still(app);
+    await app.keyboard.press("enter");
     await app.waitFor("id:setup-question");
+    await onFirstField(app);
   });
 
   test("offers nothing to fill in while the endpoints are read", async () => {
@@ -896,6 +939,7 @@ describe("a change made somewhere else", () => {
     await app.press("role:button[Save draft]");
     await app.press("role:alertdialog >> role:button[Discard changes]");
     await app.waitUntil(() => app.value("id:setup-question") === AGENT_QUESTION);
+    await onFirstField(app);
     await app.type("id:setup-question", " And you?");
     await app.press("role:button[Save draft]");
     await app.waitFor("text:Draft saved");
@@ -1153,6 +1197,10 @@ describe("the model", () => {
     await app.press("role:button[Try again]");
     await app.waitFor("id:setup-endpoint");
     expect(app.shows(`text:${message}`)).toBe(false);
+    // The choice is in the place of the button.
+    await still(app);
+    await app.keyboard.press("enter");
+    await app.waitFor("role:option[OpenAI]");
   });
 
   test("is the endpoint's default one, and can be typed", async () => {

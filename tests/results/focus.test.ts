@@ -1,8 +1,10 @@
 /** Where the keyboard goes: what scrolls a page that is only read, and what has the focus once a control is gone. */
 import { describe, expect, test, type App } from "nsh/test";
+import { windowTest } from "../kind";
 import { popupsGone } from "../open-fake";
 import { pressAndSee, still } from "../shoot";
 import { type FakeRun, SPACE } from "./fake-results";
+import { LONG_RUN } from "./long-names";
 import { openResults, openRun, said, tabToGraph } from "./open-results";
 
 const RUN = "Close the street all week";
@@ -161,6 +163,7 @@ describe("the focus goes on", () => {
     await openRun(app, RUN);
     await pressByKey(app, DUPLICATE);
     await app.waitFor("id:setup-question");
+    await still(app);
     await pressAndSee(app, "tab");
     await app.keyboard.press("enter");
     // The first field of the form, the space.
@@ -245,6 +248,79 @@ describe("the focus goes on", () => {
     await still(app);
     await app.keyboard.press("up");
     await app.waitFor(`role:header[${RUN}]`);
+  }, 60_000);
+
+  // Headless, a press on the page takes the focus off the sidebar.
+  windowTest("nowhere from the sidebar after a press on the page, which leaves the focus there", async () => {
+    const app = await openResults({ runs: [{ name: RUN }, STOPPED, { name: "Third" }] });
+    await app.press(`role:treeitem[${RUN}]`);
+    await app.waitFor("id:widget-grid");
+    await still(app);
+    await app.drag("text:/^Statement: /", { y: 1 });
+    for (const name of [STOPPED.name, "Third"]) {
+      await still(app);
+      await app.keyboard.press("down");
+      await app.waitFor(`role:header[${name}]`);
+    }
+  }, 60_000);
+
+  describe("from a name in the title bar", () => {
+    const longSpace = "What people around the harbour think";
+    /** A window so wide that it shows the name of the space, with the focus on `name`, reached from the sidebar. Both are cut, which makes them stops. */
+    async function onName(name: string): Promise<App> {
+      const app = await openResults({ runs: [{ name: LONG_RUN }], size: { width: 1500, height: 780 } });
+      await app.rightClick(`role:tree >> text:${SPACE}`);
+      await app.press("role:menuitem[Rename]");
+      await app.clear("id:rename-field");
+      await app.type("id:rename-field", longSpace);
+      await app.submit("id:rename-field");
+      await app.waitFor(`role:header[${longSpace}]`);
+      await openRun(app, LONG_RUN);
+      await app.press(`role:treeitem[${LONG_RUN}]`);
+      await still(app);
+      for (let steps = 0; app.texts().at(-1) !== name && steps < 10; steps += 1) await pressAndSee(app, "tab");
+      expect(app.texts().at(-1)).toBe(name);
+      return app;
+    }
+
+    for (const [what, name] of [["the space", longSpace], ["the simulation", LONG_RUN]] as const) {
+      test(`of ${what} to the page once it is gone`, async () => {
+        const app = await onName(name);
+        await app.keyboard.press("mod+,");
+        await app.waitFor("role:tab[Endpoints]");
+        await still(app);
+        // The way back is the last stop before the page.
+        await pressAndSee(app, "shift+tab");
+        expect(app.texts().at(-1)).toBe("Back");
+      }, 60_000);
+    }
+
+    // Headless, a press on the page takes the focus off the name.
+    windowTest("nowhere while it stays, also after a press on the page", async () => {
+      const app = await onName(LONG_RUN);
+      await app.drag("text:/^Statement: /", { y: 1 });
+      await app.keyboard.press("mod+2");
+      await app.waitFor("id:agent-graph");
+      await still(app);
+      await pressAndSee(app, "tab");
+      expect(app.texts().at(-1)).toBe("Ctrl+2");
+    }, 60_000);
+  });
+
+  // Headless, the edge is no stop.
+  windowTest("nowhere from the edge that resizes the sidebar", async () => {
+    const app = await openResults({ runs: [{ name: RUN }] });
+    await openRun(app, RUN);
+    await goTo(app, "Ctrl+1");
+    // The title is whole, so the edge is the stop before.
+    await pressAndSee(app, "shift+tab");
+    const width = () => app.layout("role:navigation")!.width;
+    const before = width();
+    await app.keyboard.press("mod+,");
+    await app.waitFor("role:tab[Endpoints]");
+    await still(app);
+    await app.keyboard.press("right");
+    await app.waitUntil(() => width() > before);
   }, 60_000);
 
   for (const [kind, name, item] of [["simulation", STOPPED.name, "Edit Setup"], ["space", SPACE, "New Simulation"]] as const) {

@@ -234,14 +234,27 @@ function Toolbar() {
           <If when={parentSpace()}>
             {(space) => (
               <>
-                <Cut stop class="hidden max-w-[140px] shrink-0 text-sm text-subtle-foreground @[980px]/toolbar:flex">{space().name}</Cut>
+                <Each of={[space().name]} key={(name) => name}>
+                  {(name) => (
+                    <BarPart class="hidden max-w-[140px] shrink-0 @[980px]/toolbar:flex">
+                      <Cut stop class="min-w-0 shrink text-sm text-subtle-foreground">{name()}</Cut>
+                    </BarPart>
+                  )}
+                </Each>
                 <View class="hidden @[980px]/toolbar:flex">
                   <Icon icon={ChevronRight} size={12} class="text-subtle-foreground" />
                 </View>
               </>
             )}
           </If>
-          <Cut stop role="header" class="shrink min-w-0 text-sm font-semibold text-foreground">{pageTitle()}</Cut>
+          {/* A name is a stop only while it is cut, so another one may be none. */}
+          <Each of={[pageTitle()]} key={(title) => title}>
+            {(title) => (
+              <BarPart class="min-w-0 shrink">
+                <Cut stop role="header" class="text-sm font-semibold text-foreground">{title()}</Cut>
+              </BarPart>
+            )}
+          </Each>
         </View>
       </View>
       <If when={tab()}>

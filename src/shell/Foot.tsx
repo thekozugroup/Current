@@ -10,6 +10,7 @@ import { focusPage } from "./page-focus";
 function Bar(props: { role: "alert" | "status"; onDismiss: () => void; focusAfter?: () => boolean; children: JSX.Element }) {
   /** Its buttons go with it, so the focus on one of them would be on nothing. */
   let focused = false;
+  const stays = staysInWindow();
   let focusAfter: (() => boolean) | undefined;
   effect(() => {
     focusAfter = props.focusAfter;
@@ -25,10 +26,13 @@ function Bar(props: { role: "alert" | "status"; onDismiss: () => void; focusAfte
       role={props.role}
       onFocusIn={() => {
         focused = true;
-        staysInWindow.onFocusIn();
+        stays.onFocusIn();
       }}
-      onTouchStart={staysInWindow.onTouchStart}
-      onFocusOut={() => (focused = false)}
+      onTouchStart={stays.onTouchStart}
+      onFocusOut={() => {
+        focused = false;
+        stays.onFocusOut();
+      }}
       accessibilityLiveRegion={props.role === "alert" ? "assertive" : "polite"}
       class="max-w-[480px] flex-row items-center gap-3 rounded-(--radius-card) border border-border bg-popover py-2 pl-3 pr-2 shadow-lg"
     >

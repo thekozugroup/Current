@@ -441,6 +441,10 @@ describe("endpoints", () => {
     await app.press("role:button[Try again]");
     await app.waitFor("role:group[OpenAI]");
     expect(app.shows(`text:${message}`)).toBe(false);
+    // The button is gone, and what is always there has the focus.
+    await still(app);
+    await app.keyboard.press("enter");
+    await app.waitFor("id:endpoint-preset");
   });
 
   test("does not say that there are none while they are read", async () => {

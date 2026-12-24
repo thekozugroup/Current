@@ -5,48 +5,91 @@ import { cleanup } from "nsh";
  * window keeps the focus, as the sidebar does.
  */
 
+/** A part of the window, which stays whatever the page is or goes with it. */
+interface Part {
+  stays: boolean;
+}
+/** The part that has the focus. `null` while a dialog has it, or nothing. */
+let focused: Part | null = null;
 /**
- * The part of the page that had the focus last, or was pressed since: macOS leaves the focus where it is on a press. Also while
- * a dialog has it. `null` when it was something that stays.
+ * The part that goes with the page and had the focus last, or was pressed since. Also while a dialog has it. `null` when it was
+ * something that stays.
  */
-let last: object | null = null;
-/** Gives the page on screen the focus. */
-let page: (() => void) | null = null;
+let last: Part | null = null;
+/** Gives the page on screen the focus, unless something on it has it by then. */
+let page: ((taken: () => boolean) => void) | null = null;
 
-function handlersFor(part: object | null) {
-  const here = (): void => {
-    last = part;
+function handlersFor(part: Part) {
+  const own = part.stays ? null : part;
+  cleanup(() => {
+    if (focused === part) focused = null;
+  });
+  return {
+    onFocusIn: (): void => {
+      focused = part;
+      last = own;
+    },
+    onFocusOut: (): void => {
+      if (focused === part) focused = null;
+    },
+    // A press need not move the focus. What goes by one on the page still leads to the page.
+    onTouchStart: (): void => {
+      if (own !== null || focused === null) last = own;
+    },
   };
-  return { onFocusIn: here, onTouchStart: here };
 }
 
+/** Whether the focus is on the page, or was last. For what sees to it itself as a control goes and the page stays. */
+export const isOnPage = (): boolean => last !== null;
+
 /** For the page's own view: `take` gives it the focus. */
-export function onPageFocus(take: () => void): void {
+export function onPageFocus(take: (taken: () => boolean) => void): void {
   page = take;
   cleanup(() => {
     if (page === take) page = null;
   });
 }
 
-/** Gives the page the focus once it is there. */
-export const enterPage = (): void => void setTimeout(() => page?.(), 0);
+/** Gives the page the focus once it is there, unless `taken` by then. */
+function enterUnless(taken: () => boolean): void {
+  setTimeout(() => page?.(taken), 0);
+}
+
+/**
+ * Gives the page the focus once it is there, wherever the focus is. What has taken it on the new page by itself keeps it, as
+ * the first field of a form does.
+ */
+export function enterPage(): void {
+  const left = last;
+  enterUnless(() => last !== null && last !== left);
+}
 
 /**
  * Handlers for a view around what goes with a change of page. If it had the focus last as it goes, the page takes it. None of
  * these is inside another.
  */
 export function goesWithPage() {
-  const own = {};
+  const own: Part = { stays: false };
   cleanup(() => {
     if (last !== own) return;
     last = null;
-    enterPage();
+    const before = focused;
+    // The press that changed the page may have moved the focus to what stays, which is told only after it.
+    enterUnless(() => last !== null || (focused !== null && focused !== before));
   });
   return handlersFor(own);
 }
 
-/** Handlers for a view that stays whatever the page is, or that sees to its focus itself. */
-export const staysInWindow = handlersFor(null);
+/** Handlers for a view that stays whatever the page is, or that sees to its focus itself. None of these is inside another. */
+export const staysInWindow = () => handlersFor({ stays: true });
+
+/**
+ * For a key pressed anywhere around the parts: what it does comes from where the focus is, not from what was pressed before. In no
+ * part, the focus is in something that stays, such as the edge that resizes the sidebar.
+ */
+export function goByFocus(): void {
+  last = focused?.stays ? null : focused;
+}
 
 /** What the Overview opens on the other tab. It takes the focus there, in place of the page. */
 type Asked = "person" | "posts";

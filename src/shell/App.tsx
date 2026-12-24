@@ -1,5 +1,6 @@
 import { effect, untracked, View } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
+import { goByFocus } from "../state/arrival";
 import { runNews, watchFinishedRuns } from "../state/finished-runs";
 import { libraryState, simulations, watchLibrary } from "../state/library";
 import {
@@ -53,24 +54,26 @@ export function App() {
   return (
     <View class="flex-1">
       <If when={preferencesReady()}>
-        <ResizablePanelGroup
-          handleClass="bg-sidebar-border group-hover:bg-mark group-active:bg-mark group-focus-visible:w-[3px] group-focus-visible:bg-ring"
-          handleAccessibilityLabel="Resize the sidebar"
-        >
-          <ResizablePanel
-            size={sidebarWidth.get()}
-            minSize={SIDEBAR_MIN_WIDTH}
-            maxSize={SIDEBAR_MAX_WIDTH}
-            fixed
-            visible={sidebarVisible.get()}
-            onResize={({ size }) => sidebarWidth.set(size)}
+        <View class="flex-1" onKeyDown={goByFocus}>
+          <ResizablePanelGroup
+            handleClass="bg-sidebar-border group-hover:bg-mark group-active:bg-mark group-focus-visible:w-[3px] group-focus-visible:bg-ring"
+            handleAccessibilityLabel="Resize the sidebar"
           >
-            <Sidebar />
-          </ResizablePanel>
-          <ResizablePanel minSize={480}>
-            <ContentPane />
-          </ResizablePanel>
-        </ResizablePanelGroup>
+            <ResizablePanel
+              size={sidebarWidth.get()}
+              minSize={SIDEBAR_MIN_WIDTH}
+              maxSize={SIDEBAR_MAX_WIDTH}
+              fixed
+              visible={sidebarVisible.get()}
+              onResize={({ size }) => sidebarWidth.set(size)}
+            >
+              <Sidebar />
+            </ResizablePanel>
+            <ResizablePanel minSize={480}>
+              <ContentPane />
+            </ResizablePanel>
+          </ResizablePanelGroup>
+        </View>
       </If>
       <EndpointSheet />
       <ShellDialogs />

@@ -10,9 +10,15 @@ import { focusRingInside } from "../ui/styles";
 export function PageView(props: { label: string; children: JSX.Element }) {
   let view: ViewRef | undefined;
   const arrived = signal(false);
-  onPageFocus(() => {
+  onPageFocus(async (taken) => {
+    // macOS gives a field that asks for the focus its own at the next frame. The answer to a measure comes after word of it.
+    await new Promise((next) => requestAnimationFrame(next));
+    await view?.measure();
+    if (taken()) return;
     arrived.set(true);
-    setTimeout(() => view?.focus(), 0);
+    setTimeout(() => {
+      if (!taken()) view?.focus();
+    }, 0);
   });
   return (
     <View

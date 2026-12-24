@@ -1,6 +1,7 @@
 import { cleanup, computed, effect, resource, signal, untracked, View, type ScrollRef } from "nsh";
 import { type ApiError, normalizeError, request } from "../../api/client";
 import type { Simulation } from "../../api/types";
+import { enterPage, isOnPage } from "../../state/arrival";
 import { offerForm } from "../../state/open-form";
 import { providersState, refreshProviders } from "../../state/providers";
 import { simulations } from "../../state/library";
@@ -229,6 +230,19 @@ export function SetupForm(props: SetupFormProps) {
   const showNewer = (simulation: Simulation): void => {
     const now = loaded();
     if (now) newer.set({ than: now.simulation, simulation });
+    // The question about it goes with the form it was asked on.
+    enterPage();
+  };
+  /** Whether “Try again” was pressed, which is gone once that works. */
+  let retried = false;
+  effect(() => {
+    if (!loaded() || failure() !== null || !retried) return;
+    retried = false;
+    if (isOnPage()) enterPage();
+  });
+  const retry = (): void => {
+    retried = true;
+    loaded.refetch();
   };
   return (
     <If
@@ -253,7 +267,7 @@ export function SetupForm(props: SetupFormProps) {
       }
     >
       <EmptyState title="The setup could not be read" message={failure()?.message ?? ""}>
-        <Button label="Try again" onPress={() => void loaded.refetch()} />
+        <Button label="Try again" onPress={retry} />
       </EmptyState>
     </If>
   );

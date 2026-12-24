@@ -45,7 +45,7 @@ export function ModelSection(props: { setup: Uses<"draft" | "edits" | "problems"
                 </View>
               }
             >
-              <EndpointsUnread />
+              <EndpointsUnread focusNext={() => setup.problems.focus("providerId")} />
             </If>
           }
         >
