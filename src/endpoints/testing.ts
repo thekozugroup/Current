@@ -52,9 +52,16 @@ export function fromHere({ message, reason }: Pick<EndpointResult, "message" | "
   return `${whatHappened}. ${steps[remedy]}.`;
 }
 
-/** The same where an “Edit…” button stands beside the endpoint. */
-export const besideEdit = (failure: Pick<EndpointResult, "message" | "reason">): string =>
-  fromHere(failure, { key: "Choose Edit… to check the key", timeout: "Choose Edit… to raise the timeout or pick a faster model" });
+/** The steps that begin with the endpoint's “Edit…” button. `choose` says how to get to it. */
+const editSteps = (choose: string): Record<Remedy, string> => ({
+  key: `${choose} to check the key`,
+  timeout: `${choose} to raise the timeout or pick a faster model`,
+});
+/** The same where that button stands beside the endpoint. */
+export const besideEdit = (failure: Pick<EndpointResult, "message" | "reason">): string => fromHere(failure, editSteps("Choose Edit…"));
+/** The same elsewhere in the setup form, where that button may be out of view. */
+export const aboveModel = (failure: Pick<EndpointResult, "message" | "reason">): string =>
+  fromHere(failure, editSteps("Under Model, choose Edit…"));
 
 /** A Test button and what came of it. `next` is what to do after a test without a model, as `testMessage` takes it. */
 export function createEndpointTest(next: string) {

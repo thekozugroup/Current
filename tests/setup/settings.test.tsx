@@ -110,6 +110,12 @@ describe("endpoints", () => {
     expect(app.shows("text:Key saved")).toBe(true);
     await app.press("role:button[Edit…]");
     await app.press("role:button[Remove saved key]");
+    await app.waitFor("text:The saved key is removed when you save.");
+    // The button is gone, and the field it was under has the focus.
+    await still(app);
+    await app.keyboard.press("x");
+    await app.waitUntil(() => app.value("id:endpoint-key") === "x");
+    await app.clear("id:endpoint-key");
     await app.press("id:endpoint-save");
     await app.waitFor("text:No key · Not tested yet");
   });
@@ -119,7 +125,8 @@ describe("endpoints", () => {
     await app.press("role:group[Office server] >> role:button[Test]");
     await app.waitFor("role:group[Office server] >> text:/rejected the API key.*Choose Edit… to check the key\\.$/");
     expect(app.shows(`role:group[Office server] >> text:The endpoint answered: “${REMOTE}”`)).toBe(true);
-    expect(app.shows("text:No key, $OFFICE_KEY is not set · Not tested yet · No default model")).toBe(true);
+    // The result says more than that it is not tested.
+    expect(app.shows("text:No key, $OFFICE_KEY is not set · No default model")).toBe(true);
     await app.press("role:button[Delete Office server]");
     expect(app.shows("text:Drafts that use it need another endpoint. This cannot be undone.")).toBe(true);
     await app.press("role:button[Delete endpoint]");
@@ -221,6 +228,10 @@ describe("endpoints", () => {
     // It goes on with the test that was refused.
     await app.waitFor("text:gpt-5-mini replied in 640 ms.");
     expect(app.shows("id:endpoint-send-saved")).toBe(false);
+    // The button is gone, and the field it was under has the focus.
+    await still(app);
+    await app.keyboard.press("x");
+    await app.waitUntil(() => app.value("id:endpoint-url")!.length > "https://new.example.com/v1".length);
     await setAddress(app, "https://other.example.com/v1");
     await app.press("id:endpoint-save");
     await app.waitFor("text:/Enter the key for other.example.com/");

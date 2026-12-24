@@ -169,7 +169,7 @@ describe("a run that ends", () => {
 
   headlessTest("sends a notification while the app is in the background", async () => {
     const app = await openFake("./FakeApp.tsx", { library: true, ending: { at: 6, status: "completed" } }, { clock: {} });
-    if (!app.clock) return;
+    if (!app.clock) throw new Error("The app was opened without the clock of the test.");
     await app.waitUntil(() => app.storage()["test.notifications.asked"] === "true");
     await app.setLifecycle("background");
     await app.clock.runFor(60_000);
@@ -207,7 +207,7 @@ describe("a run that is over while its end is not saved", () => {
     await app.waitUntil(() => app.count("label:Stopped") === 0);
     await app.quitRequest();
     await app.waitFor("text:“Contactless fares only” is still running");
-    expect(app.shows(`text:Quitting stops it and keeps what was collected. “${GOING}” is over but not saved yet, and counts as failed if you quit.`)).toBe(true);
+    expect(app.shows(`text:Quitting keeps the answers so far. “${GOING}” is not saved yet and counts as failed.`)).toBe(true);
     await app.press("role:button[Stop and quit]");
     await app.waitFor("role:alertdialog", { state: "gone" });
     expect(asked(app, "simulations/cancel")).toBe(1);

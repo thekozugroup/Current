@@ -29,17 +29,17 @@ const scale = {
 
 test("a comparison says whether chance could have made the difference, and when answers are missing", () => {
   expect(verdict(share, { clear: true, hidden: null }, both, null)).toBe("Larger than chance among these people would explain");
-  expect(verdict(share, { clear: false, hidden: null }, both, null)).toBe("The difference could be chance");
-  expect(verdict(share, { clear: false, hidden: null }, both, "partialRun")).toBe("The difference could be chance. At least one of the runs did not finish");
+  expect(verdict(share, { clear: false, hidden: null }, both, null)).toBe("The difference may be chance");
+  expect(verdict(share, { clear: false, hidden: null }, both, "partialRun")).toBe("The difference may be chance. At least one of the runs did not finish");
   expect(verdict(share, { clear: true, hidden: null }, { a: all, b: few }, null)).toBe("Larger than chance among these people would explain, counting clear answers only");
   expect(verdict(share, { clear: false, hidden: null }, { a: all, b: some }, "missingAnswers")).toBe("Too many answers are missing to call this a clear difference");
 });
 
-test("every difference has its interval and whether it could be chance beside it", () => {
+test("every difference has its interval and whether it may be chance beside it", () => {
   const found = shareDifference(share)!;
   expect(found).toEqual({ change: "+71 points", interval: "+45 to +84", clear: true, hidden: null });
   expect(differenceNote(found, null)).toBe("+45 to +84, more than chance");
-  expect(differenceNote({ ...found, clear: false }, null)).toBe("+45 to +84, could be chance");
+  expect(differenceNote({ ...found, clear: false }, null)).toBe("+45 to +84, may be chance");
   // The line over the table says why nothing is clear here.
   expect(differenceNote({ ...found, clear: false }, "missingAnswers")).toBe("+45 to +84");
   expect(shareDifference({ ...share, delta: 0 })?.change).toBe("No difference");
@@ -75,8 +75,8 @@ test("a difference that is more than chance never shows 0 as an end of its inter
   expect(points(-0.12, -0.24, 0)).toBe("−12 points: −24 to below 0, more than chance");
   expect(points(0.004, 0.001, 0.007)).toBe("+0.4 points: +0.1 to +1, more than chance");
   // Where chance is not ruled out, 0 is in the interval and stays.
-  expect(points(0.12, -0.003, 0.24, false)).toBe("+12 points: 0 to +24, could be chance");
-  expect(points(0.01, -0.005, 0.125, false)).toBe("+1 point: −1 to +13, could be chance");
+  expect(points(0.12, -0.003, 0.24, false)).toBe("+12 points: 0 to +24, may be chance");
+  expect(points(0.01, -0.005, 0.125, false)).toBe("+1 point: −1 to +13, may be chance");
   expect(points(-0.001, -0.125, 0.12, false)).toBe("No difference: −13 to +12");
   expect(scaleDifference({ ...scale, delta: 0.7, low: 0.04, high: 1.35, clear: true })?.interval).toBe("+0.04 to +1.4");
   expect(scaleDifference({ ...scale, delta: -0.7, low: -1.35, high: -0.04, clear: true })?.interval).toBe("−1.4 to −0.04");

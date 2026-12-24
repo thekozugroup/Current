@@ -1,7 +1,7 @@
 /** The rules of the setup form and the settings that need no window. */
 import { describe, expect, test } from "nsh/test";
 import type { ErrorReason, KeySource, ProviderStep, SimulationConfig, SimulationStatus } from "../../src/api/types";
-import { fromHere, testMessage } from "../../src/endpoints/testing";
+import { aboveModel, fromHere, testMessage } from "../../src/endpoints/testing";
 import { foundText, gapsOf, untestedHint, WHICH_MODEL } from "../../src/endpoints/words";
 import { clientConfig, serverCommand, shellCommand } from "../../src/pages/settings/mcp";
 import { conflictBetween } from "../../src/pages/setup/conflicts";
@@ -99,6 +99,9 @@ test("a failure that leads to Settings says there what to do, and any other stay
   expect(say(fill(failures.key, 401), "key_rejected")).toBe("The endpoint rejected the API key (401). Check the key above.");
   expect(say(fill(failures.timeout, 120), "timeout")).toBe("The endpoint did not reply within 120 seconds. Raise the timeout under Advanced or pick a faster model.");
   expect(say(failures.reported, null)).toBe(failures.reported);
+  expect(aboveModel({ message: fill(failures.timeout, 120), reason: "timeout" })).toBe(
+    "The endpoint did not reply within 120 seconds. Under Model, choose Edit… to raise the timeout or pick a faster model.",
+  );
 });
 
 test("an endpoint that can be saved as it is says what is still to do", () => {

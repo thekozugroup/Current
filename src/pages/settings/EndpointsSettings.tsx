@@ -51,7 +51,7 @@ function EndpointRow(props: EndpointRowProps) {
           <Text class={`${captionText} text-muted-foreground`} style={{ numberOfLines: 2 }}>
             {facts()}
           </Text>
-          <Text class={`${captionText} text-subtle-foreground`}>{[keyState(props.provider), ...gapsOf(props.provider)].join(" · ")}</Text>
+          <Text class={`${captionText} text-subtle-foreground`}>{[keyState(props.provider), ...gapsOf(props.provider, test.result() !== null)].join(" · ")}</Text>
         </View>
         <View class="flex-row items-center gap-2">
           <Button label={test.running() ? "Testing…" : "Test"} disabled={test.running()} onPress={() => void test.run({ id: props.provider.id })} />

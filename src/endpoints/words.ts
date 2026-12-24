@@ -17,9 +17,14 @@ const GAPS: Record<ProviderStep, string> = { test: "Not tested yet", model: "No 
 const needsModelToTest = ({ missing, keySource }: Pick<Provider, "missing" | "keySource">): boolean =>
   keySource !== "none" && !!missing?.includes("test") && missing.includes("model");
 
-/** What is still to do before an endpoint is sure to work, in the words of the list. It can be saved without. */
-export const gapsOf = (provider: Pick<Provider, "missing" | "keySource">): string[] =>
-  needsModelToTest(provider) ? ["Choose a model to test the key"] : (provider.missing ?? []).map((step) => GAPS[step]);
+/**
+ * What is still to do before an endpoint is sure to work, in the words of the list. It can be saved without. While a
+ * test's result is `shown`, that says more than that the endpoint is not tested.
+ */
+export const gapsOf = (provider: Pick<Provider, "missing" | "keySource">, shown = false): string[] =>
+  needsModelToTest(provider)
+    ? ["Choose a model to test the key"]
+    : (provider.missing ?? []).filter((step) => !(shown && step === "test")).map((step) => GAPS[step]);
 
 /** What the setup says, beside a Test button, of an endpoint that is not tested, or `undefined` for one that is. */
 export const untestedHint = ({ missing }: Pick<Provider, "missing">): string | undefined =>

@@ -38,13 +38,13 @@ async function compare(app: App, from: string, to: string): Promise<void> {
 
 test("the comparison says whether a difference is clear, for support and for every answer", async () => {
   const app = await openResults({ runs: [week, weekends, { name: "Buses", people: 24, drift: 0.7 }] });
-  await app.waitFor("id:support-difference >> text:The difference could be chance");
+  await app.waitFor("id:support-difference >> text:The difference may be chance");
   await compare(app, week.name, weekends.name);
   await app.waitFor(`id:support-difference >> text:${clear}`);
   expect(app.count("id:support-difference >> text:/^\\+\\d+ points$/")).toBe(1);
   await app.waitFor(`${comparison}text:/, 95% interval [+−]\\d+ to [+−]\\d+$/`);
   // Four options and two sides for each: a difference never stands without its interval.
-  const verdicts = app.count(`${comparison}text:/^[+−]?[\\d.]+ to [+−]?[\\d.]+, (more than|could be) chance$/`);
+  const verdicts = app.count(`${comparison}text:/^[+−]?[\\d.]+ to [+−]?[\\d.]+, (more than|may be) chance$/`);
   expect(verdicts >= 5).toBe(true);
 }, 120_000);
 
@@ -157,7 +157,7 @@ test("the table and the comparison name who is missing, and the table says nothi
   expect(app.count(`${row} >> text:/left out/`)).toBe(1);
   expect(app.count(`role:button[Open ${everyone.name}] >> text:/left out/`)).toBe(0);
   await app.waitFor(`${comparison}text:Too many answers are missing to call this a clear difference`);
-  expect(app.count(`${comparison}text:/^(Larger than|The difference could be) chance/`)).toBe(1);
+  expect(app.count(`${comparison}text:/^(Larger than|The difference may be) chance/`)).toBe(1);
   await app.waitFor(`${comparison}text:/^2 of 24 left out in .Thirteen clear answers. \\(1 unclear, 1 no reply\\)/`);
   await app.waitFor(`${comparison}text:/^11 of 24 left out in .Thirteen clear answers. \\(10 unclear, 1 no reply\\)\\.$/`);
   // What that means for the comparison is the engine's to say, once.
@@ -291,7 +291,7 @@ test("the description of a space can be changed and removed where it is read", a
   await app.waitFor("text:Back again.");
 }, 120_000);
 
-test("a change that could be chance says so in the table", async () => {
+test("a change that may be chance says so in the table", async () => {
   const app = await openResults({ runs: [{ name: "Hardly moved", people: 24, drift: 0.2 }, weekends] });
   await app.waitFor("text:May be chance");
   expect(app.accessibility("role:button[Open Hardly moved]")!.description!).toContain("since the first answers, may be chance.");

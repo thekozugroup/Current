@@ -3,6 +3,7 @@ import type { Comparison, ComparisonCaveat, FactorDifference, NotCompared, NotCo
 import { changeText, counted, decimal, inPoints, signed, whole } from "../../ui";
 import { inList, leftOutOf, leftOutText, shareText } from "../../viz/format";
 import { hasLeftOut } from "../../viz/LeftOut";
+import { mayBeChance } from "../../viz/noise";
 
 /** The names of the two simulations. */
 export interface Names {
@@ -112,7 +113,7 @@ export function verdict(
 ): string {
   if (caveat === "missingAnswers") return caveats.missingAnswers;
   const onlyClear = sidesOf(responses).length > 0;
-  const found = clear ? "Larger than chance among these people would explain" : "The difference could be chance";
+  const found = clear ? "Larger than chance among these people would explain" : `The difference ${mayBeChance}`;
   const counting = hidden
     ? `With ${behind(sides, onlyClear)}, a difference of ${hidden} may not show`
     : `${found}${onlyClear ? ", counting clear answers only" : ""}`;
@@ -125,7 +126,7 @@ export function verdict(
  */
 export function differenceNote({ interval, clear, hidden }: Difference, caveat: ComparisonCaveat | null): string {
   if (caveat === "missingAnswers" || hidden) return interval;
-  return `${interval}, ${clear ? "more than chance" : "could be chance"}`;
+  return `${interval}, ${clear ? "more than chance" : mayBeChance}`;
 }
 
 /**

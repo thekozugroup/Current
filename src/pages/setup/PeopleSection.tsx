@@ -1,7 +1,7 @@
 import { Text, untracked, View } from "nsh";
 import { Plus } from "nsh-icon-lucide";
 import { LIMITS } from "../../api/limits";
-import { besideEdit } from "../../endpoints/testing";
+import { aboveModel } from "../../endpoints/testing";
 import { Button, captionText, controlHeight, exactPercent, FieldLabel, grown, Input, Notice, NumberField, people } from "../../ui";
 import { addKey, errorKey, isSplitEvenly, newSegment, shareTotal, splitEvenly, type SegmentRow } from "./form";
 import { Anchor, ColumnLabel, exampleAt, RemoveButton, RemovedNotice, Section } from "./parts";
@@ -176,7 +176,7 @@ export function PeopleSection(props: { setup: Uses<"draft" | "edits" | "problems
           </If>
         </View>
         <If when={setup.suggestions.error()}>
-          {(failure) => <Notice live tone="danger" message={besideEdit(failure())} remoteText={failure().remoteText} />}
+          {(failure) => <Notice live tone="danger" message={aboveModel(failure())} remoteText={failure().remoteText} />}
         </If>
         <If when={setup.suggestions.hasReplaced()}>
           <Notice live center tone="plain" message="Your segments were replaced.">
