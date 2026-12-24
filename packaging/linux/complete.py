@@ -7,6 +7,7 @@ Launchers read the desktop entry and software centres the metainfo. Both get the
 """
 
 import json
+import os
 import pathlib
 import shutil
 import sys
@@ -41,15 +42,18 @@ def main() -> None:
             sys.exit(f"{metainfo} has a new form: it does not name the home page")
         issues = f'<url type="bugtracker">{store["linux"]["homepage"]}/issues</url>'
         text = text.replace(homepage, f"{homepage}\n  {issues}")
-        metainfo.write_text(text, encoding="utf-8")
 
     # A software centre shows an entry without a picture last, or not at all. Each picture named in nsh.json has to
-    # be in the package's entry and in the repository, where its address points.
+    # be in the package's entry and in the repository, where its address points. A release names the pictures of its own
+    # tag, as those on main change with the app.
+    tag = os.environ["GITHUB_REF_NAME"] if os.environ.get("GITHUB_REF_TYPE") == "tag" else "main"
     for address in store["linux"].get("screenshots", []):
         if address not in text:
             sys.exit(f"{metainfo} does not name the screenshot {address}")
         if not (root / "docs/screenshots" / address.rsplit("/", 1)[-1]).is_file():
             sys.exit(f"docs/screenshots has no file for {address}")
+        text = text.replace(address, address.replace("/main/", f"/{tag}/"))
+    metainfo.write_text(text, encoding="utf-8")
 
 
 if __name__ == "__main__":
