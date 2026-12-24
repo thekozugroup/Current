@@ -116,3 +116,14 @@ fn a_segment_has_no_clear_winner_only_after_a_tie() {
     );
     assert!(!text.contains("Top choice"), "{text}");
 }
+
+/// Somebody can write “(in doubt)” as well. It explains no number here.
+#[test]
+fn only_a_mark_of_the_export_is_explained() {
+    let results = run(&with_outcomes());
+    let mut simulation = crate::model::nothing_in_it();
+    simulation.config.question = "Is the date (in doubt)?".to_owned();
+    let text = crate::report::export::markdown(&simulation, &results);
+    assert!(text.contains("Is the date (in doubt)?"), "{text}");
+    assert!(!text.contains("“In doubt” means"), "{text}");
+}

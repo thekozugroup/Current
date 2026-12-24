@@ -9,7 +9,7 @@ use current_core::{
 
 use super::{
     line,
-    numbers::{SINCE, doubt, missing, moved, people, percent, points, signed},
+    numbers::{SINCE, doubt, missing, moved, moved_points, people, percent, signed},
     quoted, warned, word,
 };
 use crate::{
@@ -105,7 +105,7 @@ fn support(support: &output::Support) -> String {
         .change_from_baseline
         .map(|delta| {
             let beyond = support.change_beyond_noise;
-            format!(", {}", moved(points(delta), SINCE, beyond))
+            format!(", {}", moved_points(delta, SINCE, beyond))
         })
         .unwrap_or_default();
     let others = match (support.neutral_share, support.oppose_share) {
@@ -244,8 +244,8 @@ fn scale(decision: &output::Decision) -> String {
             let change = decision
                 .change
                 .map(|change| {
-                    let amount = words::signed(change, decimals);
-                    format!(", {}", moved(amount, SINCE, decision.change_beyond_noise))
+                    let beyond = decision.change_beyond_noise;
+                    format!(", {}", moved(change, decimals, "", SINCE, beyond))
                 })
                 .unwrap_or_default();
             format!("  - Mean {} on {min} to {max}{change}\n", shown(mean))
@@ -286,7 +286,7 @@ fn option(option: &output::OptionResult) -> String {
             .change
             .map(|change| {
                 let beyond = option.change_beyond_noise;
-                format!(", {}", moved(points(change), "", beyond))
+                format!(", {}", moved_points(change, "", beyond))
             })
             .unwrap_or_default();
         format!("{} ({count}){change}", percent(share))

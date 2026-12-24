@@ -1,10 +1,13 @@
 //! Numbers of a result as an agent gets them: with who is behind them, whether that leaves
 //! them in doubt, and whether a change is more than noise.
 
-use current_core::{self as core, Share, words::counts};
+use current_core::{
+    self as core, Share,
+    words::{counts, is_nothing},
+};
 
+pub(super) use core::words::doubt;
 pub(crate) use core::words::percent;
-pub(super) use core::words::{doubt, points};
 
 use crate::output;
 
@@ -16,11 +19,16 @@ pub(super) fn signed(value: Option<f64>) -> String {
     )
 }
 
-/// A change since the first answers, and whether it says anything: `amount` with its sign, or
-/// words when there is none.
-pub(super) fn moved(amount: String, since: &str, beyond_noise: Option<bool>) -> String {
+/// A change since the first answers in points or on a scale, and whether it says anything.
+pub(super) fn moved(
+    change: f64,
+    decimals: u32,
+    unit: &str,
+    since: &str,
+    beyond_noise: Option<bool>,
+) -> String {
     // What rounds to nothing is shown as nothing.
-    if !amount.contains(|c: char| ('1'..='9').contains(&c)) {
+    if is_nothing(change, decimals) {
         return format!("no change{since}");
     }
     let noise = match beyond_noise {
@@ -28,7 +36,13 @@ pub(super) fn moved(amount: String, since: &str, beyond_noise: Option<bool>) -> 
         Some(false) => "may be chance",
         None => "noise not measured",
     };
-    format!("{amount}{since} ({noise})")
+    let amount = core::words::signed(change, decimals);
+    format!("{amount}{unit}{since} ({noise})")
+}
+
+/// The same for a change of a share.
+pub(super) fn moved_points(delta: f64, since: &str, beyond_noise: Option<bool>) -> String {
+    moved(delta * 100.0, 0, " points", since, beyond_noise)
 }
 
 pub(super) const SINCE: &str = " from before discussion";
@@ -78,6 +92,8 @@ pub(super) fn missing(responses: &output::Responses) -> String {
 
 #[cfg(test)]
 mod tests {
+    use current_core::words::points;
+
     use super::*;
 
     #[test]
@@ -126,7 +142,7 @@ mod tests {
     /// A change is called no more than it is.
     #[test]
     fn a_change_says_whether_it_is_more_than_noise() {
-        let change = |delta, beyond| moved(points(delta), SINCE, beyond);
+        let change = |delta, beyond| moved_points(delta, SINCE, beyond);
         let since = "+14 points from before discussion";
         assert_eq!(
             change(0.14, Some(true)),
@@ -143,10 +159,7 @@ mod tests {
                 "no change from before discussion"
             );
         }
-        assert_eq!(moved("-0.0".to_owned(), "", Some(false)), "no change");
-        assert_eq!(
-            moved("-0.05".to_owned(), "", None),
-            "-0.05 (noise not measured)"
-        );
+        assert_eq!(moved(-0.04, 1, "", "", Some(false)), "no change");
+        assert_eq!(moved(-0.05, 2, "", "", None), "-0.05 (noise not measured)");
     }
 }
