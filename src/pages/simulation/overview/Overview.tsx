@@ -1,8 +1,8 @@
-import { effect, signal, Text, untracked, View } from "nsh";
+import { effect, signal, untracked, View } from "nsh";
 import type { SimulationStatus } from "../../../api/types";
 import { askFor } from "../../../state/arrival";
 import { setTab } from "../../../state/router";
-import { PageScroll } from "../../../ui";
+import { PageScroll, Spoken } from "../../../ui";
 import { endedEarly } from "../../../viz/format";
 import { CautionMarks } from "../../../viz/LeftOut";
 import { Dashboard } from "../dashboard/Dashboard";
@@ -48,7 +48,7 @@ export function Overview(props: { run: RunStore }) {
   };
   return (
     <View class="min-h-0 flex-1">
-      <Text role="status" accessibilityLiveRegion="polite" testID="run-news" class="absolute size-px overflow-hidden opacity-0">{news()}</Text>
+      <Spoken testID="run-news" text={news()} />
       <EditBar onShowGallery={() => showGallery()} />
       <PageScroll testID="overview">
         <View class="@container w-full gap-4 px-6 pb-6 pt-5">

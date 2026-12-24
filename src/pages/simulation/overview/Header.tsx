@@ -21,11 +21,11 @@ export function metaLine(simulation: Simulation): string {
 export function Header(props: { simulation: Simulation }) {
   return (
     <View class="gap-1.5">
-      <Cut role="header" class="max-w-[760px] select-text text-lg font-semibold text-foreground" lines={3}>
+      <Cut stop role="header" class="max-w-[760px] select-text text-lg font-semibold text-foreground" lines={3}>
         {props.simulation.config.question}
       </Cut>
       <If when={props.simulation.proposition !== ""}>
-        <Cut class="max-w-[760px] select-text text-sm text-muted-foreground" lines={2}>{`Statement: \u201c${props.simulation.proposition}\u201d`}</Cut>
+        <Cut stop class="max-w-[760px] select-text text-sm text-muted-foreground" lines={2}>{`Statement: \u201c${props.simulation.proposition}\u201d`}</Cut>
       </If>
       <Text class="pt-0.5 text-xs text-subtle-foreground">{metaLine(props.simulation)}</Text>
     </View>

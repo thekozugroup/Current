@@ -6,7 +6,7 @@ import { KEY_REFUSED } from "../fake-core";
 import { popupsGone } from "../open-fake";
 import type { FakeRun } from "./fake-results";
 import { atPoint, openResults, openRun } from "./open-results";
-import { shootStill } from "../shoot";
+import { pressAndSee, shootStill } from "../shoot";
 
 const full: FakeRun = { name: "Close the street all week" };
 
@@ -16,7 +16,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await openRun(app, "Refused");
     await app.waitFor(`text:${KEY_REFUSED}`);
     await shootStill(app, `results-refused-${colorScheme}`);
-    await app.press("role:button[Endpoint settings]");
+    await app.press("role:button[Edit endpoint…]");
     await app.waitFor("id:endpoint-key");
     await app.press("role:button[Cancel]");
     await app.waitFor("id:endpoint-key", { state: "gone" });
@@ -28,28 +28,38 @@ for (const colorScheme of ["light", "dark"] as const) {
   }, 400_000);
 }
 
-test("a failure at the endpoint that has no reason of its own leads to its settings, and a run that was stopped to its setup", async () => {
+test("a failure that the endpoint's settings cannot solve does not lead to them, nor does a run that was stopped", async () => {
   const app = await openResults({ runs: [{ name: "Broken off", status: "failed", reached: 2 }, { name: "Stopped", status: "cancelled", reached: 2 }], endpoints: 1 });
   await openRun(app, "Broken off");
-  await app.press("role:button[Endpoint settings]");
-  await app.waitFor("id:endpoint-key");
-  await app.press("role:button[Cancel]");
-  await app.waitFor("id:endpoint-key", { state: "gone" });
+  await app.waitFor("role:button[Edit setup]");
+  expect(app.shows("role:button[Edit endpoint…]")).toBe(false);
   await app.press("role:treeitem[Stopped]");
   await app.waitFor("text:Stopped after round 2 of 6");
-  expect(app.shows("role:button[Endpoint settings]")).toBe(false);
+  expect(app.shows("role:button[Edit endpoint…]")).toBe(false);
   await app.press("role:button[Edit setup]");
   await app.waitFor("id:setup-question");
+  // The button is gone, so the setup has the focus, and the next stop is its first field, the space.
+  await pressAndSee(app, "tab");
+  await app.keyboard.press("enter");
+  await app.waitFor("role:option[Harbour district]");
+}, 60_000);
+
+test("a failure that the endpoint's address can put right leads to it", async () => {
+  const app = await openResults({ runs: [{ name: "Nothing there", status: "failed", reached: 2, unreachable: true }], endpoints: 1 });
+  await openRun(app, "Nothing there");
+  await app.waitFor("text:/^Current could not reach the endpoint\\./");
+  await app.press("role:button[Edit endpoint…]");
+  await app.waitFor("id:endpoint-key");
 }, 60_000);
 
 test("nobody is sent to an endpoint that is no longer there", async () => {
   const app = await openResults({ runs: [{ name: "Broken off", status: "failed", reached: 2 }, { name: "Refused", status: "failed", reached: 2, refused: true }] });
   await openRun(app, "Broken off");
   await app.waitFor("role:button[Edit setup]");
-  expect(app.shows("role:button[Endpoint settings]")).toBe(false);
+  expect(app.shows("role:button[Edit endpoint…]")).toBe(false);
   await app.press("role:treeitem[Refused]");
   await app.waitFor(`text:${KEY_REFUSED}`);
-  expect(app.shows("role:button[Endpoint settings]")).toBe(false);
+  expect(app.shows("role:button[Edit endpoint…]")).toBe(false);
 }, 60_000);
 
 test("a run says how long it has left once the first answers are in", async () => {
@@ -159,16 +169,16 @@ for (const colorScheme of ["light", "dark"] as const) {
   test(`stopping a run asks once, and Return keeps it running, ${colorScheme}`, async () => {
     const app = await openResults({ runs: [{ name: "Halfway", status: "running", reached: 3 }] }, { colorScheme });
     await openRun(app, "Halfway");
-    await app.press("role:button[Stop]");
+    await app.press("role:button[Stop…]");
     await app.waitFor("role:button[Keep running]");
     await shootStill(app, `results-stop-${colorScheme}`);
     await app.keyboard.press("enter");
     await app.waitFor("role:button[Keep running]", { state: "gone" });
     await app.waitFor("id:time-left");
-    await app.press("role:button[Stop]");
+    await app.press("role:button[Stop…]");
     await app.press("id:stop-run-action");
     await app.waitFor("text:Stopped after round 3 of 6 >> nth=0");
-    expect(app.shows("role:button[Stop]")).toBe(false);
+    expect(app.shows("role:button[Stop…]")).toBe(false);
   }, 400_000);
 }
 
@@ -183,7 +193,7 @@ test("the graph of a run asks only for the points that came since, and for all o
   await app.press("id:frame-1");
   await atPoint(app, "Round 1");
 
-  await app.press("role:button[Stop]");
+  await app.press("role:button[Stop…]");
   await app.press("id:stop-run-action");
   await app.press("role:button[Run again…]");
   await app.press("role:button[Delete and run]");

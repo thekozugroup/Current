@@ -4,7 +4,7 @@ import { captionText, Cut, grown, shareAndCount, signedPoints } from "../../../.
 import { isEmpty, nobodyAnswered, ofTotal } from "../../../../viz/format";
 import { LeftOutLine } from "../../../../viz/LeftOut";
 import { SMALL_SEGMENT } from "../../../../viz/limits";
-import { isShareNoise, mayBeChance } from "../../../../viz/noise";
+import { isSupportNoise, mayBeChance } from "../../../../viz/noise";
 import { planRows } from "../../../../viz/share-rows";
 import { feeling, ifInDoubt, sinceFirstAnswers } from "../../words/reading";
 import { asOf } from "../../words/run";
@@ -15,8 +15,7 @@ const supportText = ({ countsOnly, bands }: SegmentResult): string =>
   isEmpty(bands.support) ? "None" : countsOnly ? ofTotal(bands.support) : shareAndCount(bands.support);
 
 /** A change that may be chance is no number to compare segments by. The detail has it. */
-const isNoise = ({ supportChange, supportChangeBeyondNoise }: SegmentResult): boolean => isShareNoise(supportChange, supportChangeBeyondNoise);
-const isShown = (segment: SegmentResult): boolean => !segment.countsOnly && segment.supportChange !== null && !isNoise(segment);
+const isShown = (segment: SegmentResult): boolean => !segment.countsOnly && segment.supportChange !== null && !isSupportNoise(segment);
 const changeOf = (segment: SegmentResult): string => (isShown(segment) ? signedPoints(segment.supportChange ?? 0) : "–");
 
 /** The columns, whose heads fit in the wider fonts of some systems too. */
@@ -44,8 +43,8 @@ export function SegmentsFace(props: FaceProps) {
     if (segments().length > SHOWN.large) return `and ${segments().length - SHOWN.large} more`;
     if (silent()) return "None: no clear answers there";
     if (small()) return `Under ${SMALL_SEGMENT} people: counts only`;
-    const noisy = segments().some(isNoise);
-    if (changes()) return `Change ${sinceFirstAnswers}${noisy ? `, – if it ${mayBeChance}` : ""}`;
+    const noisy = segments().some(isSupportNoise);
+    if (changes()) return noisy ? `Since the first answers. – means it ${mayBeChance}` : `Change ${sinceFirstAnswers}`;
     return noisy ? `Changes ${sinceFirstAnswers} ${mayBeChance}` : "";
   };
   /** Whether any segment has a change to show. Without one there is no column for them. */

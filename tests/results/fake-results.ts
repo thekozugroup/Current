@@ -36,8 +36,8 @@ import type {
 import { copyName, fakeCore, KEY_REFUSED } from "../fake-core";
 import { bandOf, bandsOf, compareRuns, known, type Answer, type Compared } from "./engine-rules";
 import { emotions, pointLabel, resultsOf, type Moment, type OpenAnswer, type Recorded } from "./engine-run";
-import { refusals } from "../engine-sentences";
-import { endNotSaved, progress, serverError } from "./engine-sentences";
+import { failures, fill, refusals } from "../engine-sentences";
+import { endHeldUp, endNotSaved, progress, serverError } from "./engine-sentences";
 
 /** One simulation of the fake. What is left out has the values of an ordinary finished run. */
 export interface FakeRun {
@@ -55,8 +55,12 @@ export interface FakeRun {
   notReached?: number;
   /** For a run that failed: set when the endpoint refused its key. It had a server error otherwise. */
   refused?: boolean;
+  /** The same for one whose address nothing answers at. */
+  unreachable?: boolean;
   /** Set for a run that is over while its end cannot be stored. With a `pace` it gets there with the answers of its final poll. */
   unsaved?: boolean;
+  /** What keeps the end from being stored: another program that holds the data. It is a full disk otherwise. */
+  heldUp?: boolean;
   /** Set for a run that asked otherwise than the others: its scale has other ends, and its last question is one that only it asks. */
   otherQuestions?: boolean;
   /** For a run that has not finished: what it is doing. */
@@ -87,6 +91,8 @@ export interface FakeRun {
   sample?: boolean;
   /** For a draft: how it stands once another window or an agent ran it, which happens after `ELSEWHERE_AFTER`. */
   elsewhere?: "running" | "completed" | "cancelled";
+  /** What its setup says in place of the usual. Each run has a closure of its own and a seed of its own otherwise. */
+  setup?: { question?: string; statement?: string; closure?: string; buses?: string; seed?: number };
   /** How many progress requests a running simulation takes for each step. It stands still without this. */
   pace?: number;
 }
@@ -116,7 +122,7 @@ const ELSEWHERE_AFTER = 8_000;
 
 export const SPACE = "Harbour district";
 const now = "2026-01-05T09:00:00Z";
-const day = (index: number): string => `2026-01-${String(10 + index).padStart(2, "0")}T14:30:00Z`;
+const day = (index: number): string => new Date(Date.UTC(2026, 0, 10 + index, 14, 30)).toISOString().replace(".000", "");
 
 const random = (start: number) => {
   let seed = start;
@@ -415,6 +421,8 @@ class Run {
       refused: false,
       notReached: 0,
       unsaved: false,
+      heldUp: false,
+      unreachable: false,
       unsorted: {},
       leftOut: 0,
       pace: 0,
@@ -423,6 +431,7 @@ class Run {
       unclear: {},
       uncounted: false,
       tied: false,
+      setup: {},
       copied: 0,
       repeated: 0.04,
       midRound: false,
@@ -548,7 +557,7 @@ class Run {
   /** What is said while the end of the run cannot be stored. */
   private get unsaved(): string | null {
     const over = this.run.pace === 0 || this.points === this.world.points.length;
-    return this.run.unsaved && over && this.status === "running" ? endNotSaved : null;
+    return this.run.unsaved && over && this.status === "running" ? (this.run.heldUp ? endHeldUp : endNotSaved) : null;
   }
 
   state(): RunState {
@@ -560,10 +569,21 @@ class Run {
       usage: this.usage(),
       headline: this.headline(),
       endUnsaved: this.unsaved !== null,
-      error: this.status !== "failed" ? this.unsaved : this.run.refused ? KEY_REFUSED : serverError,
-      errorReason: this.status === "failed" && this.run.refused ? "key_rejected" : null,
-      remoteText: this.status === "failed" && !this.run.refused ? "upstream connect error: connection refused (model gpt-5-mini, attempt 4)" : null,
+      error: this.unsaved,
+      errorReason: null,
+      remoteText: null,
+      ...(this.status === "failed" ? this.failure() : {}),
     };
+  }
+
+  private statement(): string {
+    return this.run.setup.statement ?? proposition;
+  }
+
+  private failure(): Pick<Simulation, "error" | "errorReason" | "remoteText"> {
+    if (this.run.refused) return { error: KEY_REFUSED, errorReason: "key_rejected", remoteText: null };
+    if (this.run.unreachable) return { error: fill(failures.unreachable, failures.isItRunning), errorReason: "endpoint_setup", remoteText: null };
+    return { error: serverError, errorReason: null, remoteText: "upstream connect error: connection refused (model gpt-5-mini, attempt 4)" };
   }
 
   simulation(): Simulation {
@@ -574,13 +594,13 @@ class Run {
       spaceId: this.spaceId,
       name,
       config: {
-        question: "How would people around the harbour react if the main street closed to cars?",
-        proposition,
+        question: this.run.setup.question ?? "How would people around the harbour react if the main street closed to cars?",
+        proposition: this.statement(),
         context:
           "Harbour Street carries 9,000 vehicles a day. A tram line runs two streets away, and 46 shops depend on morning deliveries.",
         factors: [
-          { id: "factor-1", name: "Closure", value: closures[this.index % closures.length], note: null },
-          { id: "factor-2", name: "Buses", value: "Free after 18", note: "On two lines" },
+          { id: "factor-1", name: "Closure", value: this.run.setup.closure ?? closures[this.index % closures.length], note: null },
+          { id: "factor-2", name: "Buses", value: this.run.setup.buses ?? "Free after 18", note: "On two lines" },
         ],
         population: { size: people, segments: this.world.segments },
         outcomes: this.world.outcomes,
@@ -592,9 +612,9 @@ class Run {
         concurrency: 4,
         activeShare: 0.6,
         stabilityCheck: true,
-        seed: 40 + this.index,
+        seed: this.run.setup.seed ?? 40 + this.index,
       },
-      proposition: draft ? "" : proposition,
+      proposition: draft ? "" : this.statement(),
       brief: "",
       providerName: draft ? null : "OpenAI",
       model: draft ? null : "gpt-5-mini",

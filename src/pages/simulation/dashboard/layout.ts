@@ -1,5 +1,6 @@
 /** The arrangement of the Overview's widgets: which there are, at which size, in which order. */
 import { LIMITS } from "../../../api/limits";
+import type { StoredLayout } from "../../../state/preferences";
 import type { Subject, Topic } from "../words/subject";
 
 export type WidgetSize = "small" | "medium" | "large";
@@ -101,8 +102,8 @@ const MOST_RESIZED = 3;
 export interface Unfilled {
   /** Drawn at another size than they have, as they show too little for it. */
   drawn: Partial<Record<WidgetKind, WidgetSize>>;
-  /** Not drawn, as this simulation cannot have what they show. */
-  gone: readonly WidgetKind[];
+  /** The ids of those not drawn, as this simulation has nothing to show in them, or not yet. */
+  gone: readonly string[];
 }
 
 /**
@@ -112,7 +113,7 @@ export interface Unfilled {
 export function defaultFor(columns: number, { drawn, gone }: Unfilled = { drawn: {}, gone: [] }): Widget[] {
   const start = defaultLayout.map((one) => (resized[columns]?.includes(one.kind) ? inOtherSize(one) : one));
   const holes = (layout: readonly Widget[]): number => {
-    const sizes = layout.filter(({ kind }) => !gone.includes(kind)).map(({ kind, size }) => drawn[kind] ?? size);
+    const sizes = layout.filter((one) => !gone.includes(widgetId(one))).map(({ kind, size }) => drawn[kind] ?? size);
     const units = sizes.reduce((sum, size) => sum + spanOf(size).columns * spanOf(size).rows, 0);
     return place(sizes, columns).rows * columns - units;
   };
@@ -123,7 +124,7 @@ export function defaultFor(columns: number, { drawn, gone }: Unfilled = { drawn:
       const one = layout[at];
       const other = inOtherSize(one);
       // The report leads the page at the size that shows its headline.
-      if (other === one || one.kind === "report" || drawn[one.kind] || gone.includes(one.kind)) continue;
+      if (other === one || one.kind === "report" || drawn[one.kind] || gone.includes(widgetId(one))) continue;
       const next = layout.map((kept, index) => (index === at ? other : kept));
       const free = holes(next);
       if (free < least) [best, least] = [next, free];
@@ -135,26 +136,31 @@ export function defaultFor(columns: number, { drawn, gone }: Unfilled = { drawn:
   return best;
 }
 
-/** A default that is on screen, with what it followed. */
+/** An arrangement that is on screen, with what it followed. */
 export interface Arranged {
-  columns: number;
-  gone: readonly WidgetKind[];
+  /** What it was made from: the arrangement somebody made, or the default for so many columns. */
+  from: string;
+  gone: readonly string[];
   layout: Widget[];
 }
 
 /**
- * The default for a page that has shown `before`: what is on screen stays where it is, and what has got its data since
- * comes after it. In another number of columns everything has another place, so it starts over.
+ * The arrangement for a page that has shown `before`: what is on screen stays where it is, and what has got its data
+ * since comes after it. With the same gaps it is the same. `own` is what somebody made, or `null` for the default. After
+ * a change to it, or for the default in another number of columns, everything has another place, so it starts over.
  */
-export function defaultAfter(before: Arranged | null, columns: number, unfilled: Unfilled): Arranged {
-  const layout = defaultFor(columns, unfilled);
-  if (before === null || before.columns !== columns) return { columns, gone: unfilled.gone, layout };
-  const wasGone = ({ kind }: Widget) => before.gone.includes(kind);
+export function arrangedAfter(before: Arranged | null, own: Widget[] | null, columns: number, unfilled: Unfilled): Arranged {
+  const from = own ? JSON.stringify(own) : `${columns} columns`;
+  const { gone } = unfilled;
+  if (before?.from === from && JSON.stringify(before.gone) === JSON.stringify(gone)) return before;
+  const layout = own ?? defaultFor(columns, unfilled);
+  if (before?.from !== from) return { from, gone, layout };
+  const wasGone = (one: Widget) => before.gone.includes(widgetId(one));
   const late = layout.filter(wasGone);
-  const isGone = ({ kind }: Widget) => unfilled.gone.includes(kind);
+  const isGone = (one: Widget) => gone.includes(widgetId(one));
   return {
-    columns,
-    gone: unfilled.gone,
+    from,
+    gone,
     layout: [...before.layout.filter((one) => !wasGone(one)), ...late.filter((one) => !isGone(one)), ...late.filter(isGone)],
   };
 }
@@ -249,7 +255,7 @@ export function missingWidgets(layout: readonly Widget[], outcomes: number): Top
 const VERSION = 1;
 
 /** A layout as it is kept. */
-export const writeLayout = (layout: readonly Widget[]) => ({ version: VERSION, widgets: layout });
+export const writeLayout = (layout: readonly Widget[]): StoredLayout => ({ version: VERSION, widgets: layout });
 
 function readWidget(stored: unknown): Widget | null {
   if (typeof stored !== "object" || stored === null) return null;
@@ -262,9 +268,9 @@ function readWidget(stored: unknown): Widget | null {
 }
 
 /** The layout that was kept, without what this version cannot show. `null`, for the default, when nothing is left. */
-export function readLayout(stored: unknown): Widget[] | null {
-  const { version, widgets } = (stored ?? {}) as { version?: unknown; widgets?: unknown };
-  if (version !== VERSION || !Array.isArray(widgets)) return null;
+export function readLayout(stored: StoredLayout | null): Widget[] | null {
+  if (stored?.version !== VERSION) return null;
+  const { widgets } = stored;
   const layout = widgets.reduce<Widget[]>((kept, entry) => {
     const read = readWidget(entry);
     return read ? addWidget(kept, read) : kept;

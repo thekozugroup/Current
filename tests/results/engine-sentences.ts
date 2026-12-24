@@ -3,7 +3,7 @@
  * these tests. They come from `metrics/`, `storage/ends.rs`, `engine/mod.rs` and `providers/mod.rs`
  * in `crates/current-core/src`.
  */
-import type { NotCompared, Phase, Results } from "../../src/api/types";
+import type { NotCompared, NotComparedReason, Phase, Results } from "../../src/api/types";
 import { percent } from "../../src/ui";
 
 /** Shortens a text to at most `max` characters, at the end of a word where possible. */
@@ -14,6 +14,9 @@ export function clip(text: string, max: number): string {
   const space = head.search(/\s\S*$/);
   return `${head.slice(0, space * 2 > head.length ? space : head.length).replace(/[ ,;:.]+$/, "")}…`;
 }
+
+/** A text with one space where it has several, and none around it. */
+export const oneLine = (text: string): string => text.split(/\s+/).filter(Boolean).join(" ");
 
 /** A quoted text as the last words of a sentence, with one mark: the text's own or a full stop. */
 export const quotedLast = (text: string): string => `“${text}”${/[?!.]$/.test(text) ? "" : "."}`;
@@ -36,6 +39,9 @@ export const serverError = "The endpoint had a server error (503). Try again in 
 
 /** What a run says that is over while its end cannot be stored, as long as it is `running`. */
 export const endNotSaved = "This run is not saved yet because the disk is full. Free some space and Current will save it.";
+/** The same while another program holds the data. */
+export const endHeldUp =
+  "This run is not saved yet because another program is using Current’s data. Close other programs that use Current, such as an AI agent, and Current will save it.";
 
 export const agreementNotes = {
   onePerson: "One person always agrees with themselves.",
@@ -128,9 +134,12 @@ export const comparison = {
         ? "Do not use this comparison: the first run’s result is not usable."
         : "Do not use this comparison: the second run’s result is not usable.",
   sameSetup: "The setups are the same, so any difference shows how much results vary between runs.",
+  sameSetupAndSeed:
+    "The setups and seeds are the same, so any difference shows how much results vary with the same mix of people. With another seed they can vary more.",
   sameSetupUnfinished:
     "The setups are the same, but these are not the final polls of two completed runs, so the difference does not show how much results vary between runs.",
   moreThanFactors: "More than the factors differ, so the factors alone do not explain the difference.",
+  severalFactors: "Several factors differ. Change one at a time to see what each does.",
   differentPoints:
     "One factor differs, but the two sides were measured at different points, so the difference cannot be put down to it.",
   nobodyClear: (where: "either side" | "one side") =>
@@ -144,7 +153,7 @@ export const comparison = {
       : `The first run’s numbers come from ${measured[first]}, the second run’s from ${measured[second]}.`,
   /** Prompts are joined by “and” alone, because no comma may follow a quoted question. */
   missing: (support: boolean, prompts: string[]) => {
-    const quoted = prompts.map((prompt) => clip(prompt, 100));
+    const quoted = prompts.map((prompt) => clip(oneLine(prompt), 100));
     const answers = [...quoted.slice(0, -1).map((prompt) => `“${prompt}”`), ...quoted.slice(-1).map(quotedLast)].join(" and ");
     const places = [...(support ? [prompts.length > 0 ? "in support" : "in support."] : []), ...(answers ? [`in the answers to ${answers}`] : [])];
     return `People without a clear answer could explain the difference ${places.join(" and ")}`;
@@ -155,16 +164,18 @@ export const comparison = {
   chanceOfMany: (differences: number) => `Of the ${differences} differences here, about 1 in 20 can look clear by chance.`,
 };
 
-/** Why a question is not compared, for the reasons that two simulations of the fake can have. */
-const notComparedReasons = {
+/** Why a question is not compared. */
+const notComparedReasons: Record<NotComparedReason, string> = {
   open: "Answers in free text are not compared",
   onlyInFirst: "Only the first run asks this question",
   onlyInSecond: "Only the second run asks this question",
+  differentKind: "The two runs ask for different kinds of answers to this question",
+  differentScale: "The two runs use different scales for this question",
+  differentOptions: "Only one run offers some options of this question",
   noFinalPoll: "A run without a final poll has no final answers to this question",
 };
-export type LeftOutReason = keyof typeof notComparedReasons;
-export const notCompared = (prompt: string, reason: LeftOutReason): NotCompared => ({
+export const notCompared = (prompt: string, reason: NotComparedReason): NotCompared => ({
   prompt,
   reason,
-  message: `${notComparedReasons[reason]}: ${quotedLast(clip(prompt, 100))}`,
+  message: `${notComparedReasons[reason]}: ${quotedLast(clip(oneLine(prompt), 100))}`,
 });

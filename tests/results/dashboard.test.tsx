@@ -201,6 +201,20 @@ test("a change made from a widget's menu can be taken back where it was made, an
   await app.waitUntil(() => kept(app).join() === start.join());
 }, 120_000);
 
+test("the message of a change goes with the widgets, and what was changed can still be taken back beside them", async () => {
+  const app = await openDashboard();
+  const start = kept(app);
+  await choose(app, "tone", "Remove Widget");
+  await app.waitFor("text:Removed: Tone");
+  await app.press("role:tab[Simulation]");
+  await app.waitFor("text:Removed: Tone", { state: "gone" });
+  await app.press("role:tab[Overview]");
+  await app.waitFor("id:widget-support");
+  expect(app.count("text:Removed: Tone")).toBe(0);
+  await app.keyboard.press("mod+z");
+  await app.waitUntil(() => kept(app).join() === start.join());
+}, 120_000);
+
 test("what changes in edit mode is said with the place it leads to", async () => {
   const app = await openDashboard([full], storedLayout(few(0, 1)));
   await app.press("id:edit-widgets");
@@ -268,6 +282,23 @@ test("text that is cut tells all of it on hover, and text that fits does not", a
   await app.hover("text:/^Statement: /");
   await app.clock!.runFor(TOOLTIP_WAIT);
   expect(app.count("text:/^Statement: /")).toBe(1);
+}, 120_000);
+
+test("a cut question or statement above the widgets and a cut name in the gallery are told by key", async () => {
+  const long = "The street should be closed to cars all week, with a place to unload before ten and a late bus on weekdays. ".repeat(6).trim();
+  const app = await openResults({ runs: [{ ...full, setup: { question: `${long} Would you agree?`, statement: long } }], size: { width: 880, height: 900 } }, { fontScale: 1.3 });
+  await openRun(app, full.name);
+  await app.waitFor("id:widget-support");
+  // The tooltip is over all else, and so the last text.
+  const tabTo = async (text: string, most: number) => {
+    for (let step = 0; step < most && app.texts().at(-1) !== text; step++) await app.keyboard.press("tab");
+    expect(app.texts().at(-1)).toBe(text);
+  };
+  await tabTo(`${long} Would you agree?`, 20);
+  await tabTo(`Statement: \u201c${long}\u201d`, 1);
+  await app.press("id:edit-widgets");
+  await app.waitFor("id:widget-gallery");
+  await tabTo("Decisions: What is the one thing that would change your mind?", 80);
 }, 120_000);
 
 test("a line marks the toolbar's edge while the page is scrolled", async () => {

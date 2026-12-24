@@ -5,9 +5,9 @@ import { plain, whole } from "../../../ui";
 import { endedEarly, nobodyFelt } from "../../../viz/format";
 import type { Subject } from "./subject";
 
-/** What an example has in place of a model. */
 /** Where the numbers and the report of the example come from. */
 export const sampleOrigin = "Example data, written by hand";
+/** What an example has in place of a model. */
 export const sampleModel = "Example data, no model used";
 
 /** The name of the endpoint a simulation is set to use, or `null` when it was removed from Settings. */
@@ -65,6 +65,9 @@ export function asOf(simulation: Simulation, results: Results | null): string | 
   return partly ? stoppedText(simulation, results) : `After round ${last.round} of ${rounds}`;
 }
 
+/** When there is something that only a whole run has. */
+export const whenFinished = "When the run finishes";
+
 const firstShown: Record<Subject, string> = {
   support: "After the first answers",
   sentiment: "After the first answers",
@@ -78,8 +81,8 @@ const firstShown: Record<Subject, string> = {
   posts: "After round 1",
   activity: "After round 1",
   changed: "After round 1",
-  themes: "When the run finishes",
-  report: "When the run finishes",
+  themes: whenFinished,
+  report: whenFinished,
   run: "After the first answers",
 };
 

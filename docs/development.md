@@ -127,6 +127,8 @@ With a target, the tests run in the real app and keep pictures of the window as 
 nsh test tests/screens.test.tsx --target linux --headless
 ```
 
+GitHub’s Linux runners have only the font DejaVu Sans, which is wider than most. A text that fits on your computer can be cut there, so a test never names the letter at which a text is cut.
+
 ### A run against a real endpoint
 
 This example runs a small simulation and prints the report. It stores its data in a temporary folder.
@@ -158,6 +160,10 @@ The interface's tests work out results by themselves, in `tests/results/engine-r
 
 - `tests/results/engine-cases.json` is written by hand. Each entry of `runs` has the answers of a small group: `first`, `again` (the first answers asked twice), `rounds` and `last` (the final poll). Every list in them has one value for each person, in the same order. `null` is an answer that was not clear, and `"no reply"` stands for none at all. Whoever is missing at the end of a list was not asked before the run ended. People, posts and themes are named by their place, counted from 0. `comparisons` names pairs of runs. `seed` is optional: two runs with the same setup and the same `seed` are compared as such. What a field means when it is left out is in `crates/current-core/src/cases.rs`.
 - `tests/results/engine-results.json` is what the engine makes of them: `runs` has the results and `headlines` the row in the list, by the name of the run, and `comparisons` has the pairs by `first / second`. Ids are counted from 1, such as `person-1`. Do not edit it by hand.
+
+The limits that the interface draws, in `src/viz/limits.ts`, are compared with them: a limit changed in the engine fails `tests/results/engine-run.test.ts` until the interface has it too.
+
+A run in these files cannot set its question, statement, background, events, temperature, share of active people, endpoint or model, nor turn off asking the first answers twice. So the names of these parts in `otherDifferences` are not compared.
 
 After changing a rule of the engine or a run:
 

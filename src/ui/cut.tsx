@@ -1,5 +1,6 @@
-import { cleanup, context, inputModality, signal, Text, untracked, type TextLayoutLine } from "nsh";
+import { cleanup, context, inputModality, signal, Text, untracked, View, type TextLayoutLine } from "nsh";
 import { focusRing } from "./styles";
+import { grown } from "./text-size";
 import { Tooltip } from "./tooltip";
 
 /** About how wide a character is, in ems. */
@@ -10,12 +11,37 @@ function widthOf(character: string): number {
   return /[A-Z0-9+]/.test(character) ? 0.67 : 0.58;
 }
 
+const estimate = (text: string, size: number): number => [...text.trim()].reduce((sum, character) => sum + widthOf(character) * size, 0);
+
+/** How much wider than the estimate the font of a system is at most. */
+const WIDEST = 1.08;
+/** How much wider than the estimate this system's font is, as `FontWidth` found it. */
+const wider = signal(1);
+const SAMPLE = "How would people answer this question at first?";
+
+/** Learns how wide this system's font is, from a line that is neither seen nor heard. Once in the app. */
+export function FontWidth() {
+  return (
+    <View class="absolute size-0 overflow-hidden opacity-0" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      {/* Room for all of it, so that its box is as wide as the text. */}
+      <View class="absolute flex-row" style={{ width: 1000 }}>
+        <Text
+          class="shrink-0 text-sm"
+          style={{ numberOfLines: 1 }}
+          onLayout={({ bounds }) => wider.set(Math.min(WIDEST, Math.max(1, bounds.size.width / estimate(SAMPLE, grown(13)))))}
+        >
+          {SAMPLE}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
 /** About how wide a text is at a type size. The runtime measures only what is drawn. */
-export const textWidth = (text: string, size: number): number =>
-  [...text.trim()].reduce((sum, character) => sum + widthOf(character) * size, 0);
+export const textWidth = (text: string, size: number): number => estimate(text, size) * wider();
 
 /** How wide a text gets at most. The estimate is a little short for some texts and system fonts. */
-export const safeWidth = (text: string, size: number): number => textWidth(text, size) * 1.08;
+export const safeWidth = (text: string, size: number): number => estimate(text, size) * WIDEST;
 
 /**
  * Whether a line was cut. Its `text` is all there was left to show, also when only a part of it was drawn, so

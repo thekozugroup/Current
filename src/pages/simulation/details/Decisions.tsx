@@ -4,7 +4,7 @@ import { isEmpty, known, nobodyAnswered, scaleRange, shareText } from "../../../
 import { captionText, changeText, exact, grown, shareAndCount } from "../../../ui";
 import { Histogram } from "../../../viz/Histogram";
 import { Bar, ChangeMark } from "../../../viz/marks";
-import { isMeanNoise, mayBeChance, whyChance } from "../../../viz/noise";
+import { isMeanNoise, whyChance } from "../../../viz/noise";
 import { doubtAbout, warningsAbout } from "../words/checks";
 import { ofKind, type Scale, sinceFirstMean } from "../words/decisions";
 import { noiseText } from "../words/reading";
@@ -32,13 +32,14 @@ const noiseOf = ({ options }: Choice): string =>
 const hasNoise = (decision: Decision): boolean =>
   decision.kind === "choice" ? noiseOf(decision) !== "" : decision.kind === "scale" && decision.mean !== null && isMeanNoise(decision);
 
-function ChoiceResult(props: { decision: Choice; running: boolean }) {
+/** `why` says why a change may be chance, for the first question with one. */
+function ChoiceResult(props: { decision: Choice; running: boolean; why: string }) {
   const final = () => props.decision.options.some((option) => option.latest !== null);
   const options = () =>
     props.decision.options
       .map((option) => ({ ...option, shown: option.latest ?? option.baseline }))
       .sort((a, b) => b.shown.share - a.shown.share);
-  const noise = () => noiseOf(props.decision);
+  const noise = () => [noiseOf(props.decision), props.why].filter(Boolean).join(" ");
   const answered = () => options().some(({ shown }) => !isEmpty(shown));
   return (
     <If when={answered()} else={<Absent>{pending(props.running, props.decision)}</Absent>}>
@@ -69,7 +70,7 @@ function ChoiceResult(props: { decision: Choice; running: boolean }) {
   );
 }
 
-function ScaleResult(props: { decision: Scale; running: boolean }) {
+function ScaleResult(props: { decision: Scale; running: boolean; why: string }) {
   const end = (value: number, label: string | null) => (label ? `${exact(value)}, ${label.toLowerCase()}` : exact(value));
   const missing = () => {
     const { baselineMean } = props.decision;
@@ -92,7 +93,7 @@ function ScaleResult(props: { decision: Scale; running: boolean }) {
               {(median) => <Text class="text-xs tabular-nums text-subtle-foreground">{`Median ${exact(median().value)}`}</Text>}
             </If>
             <If when={sinceFirstMean(props.decision, "full")}>
-              {(change) => <Text class="text-xs tabular-nums text-subtle-foreground">{change()}</Text>}
+              {(change) => <Text class="text-xs tabular-nums text-subtle-foreground">{props.why ? `${change()}. ${props.why}` : change()}</Text>}
             </If>
           </View>
           <View class="min-w-[240px] flex-1">
@@ -152,21 +153,24 @@ function OpenResult(props: { decision: Open; running: boolean }) {
 /** What came of the outcomes the person defined. */
 export function Decisions(props: { results: Results; running: boolean; outcome: number | null }) {
   const shown = () => props.results.decisions.filter((_, index) => props.outcome === null || index === props.outcome);
+  /** The first question with such a change says why it may be chance, for all of them. */
+  const explained = () => shown().find(hasNoise)?.outcomeId;
+  const why = ({ outcomeId }: Decision) => (outcomeId === explained() ? whyChance : "");
   return (
     <If
       when={shown().length > 0}
       else={<Absent>No outcomes were defined. To add some, duplicate this simulation.</Absent>}
     >
-      <Detail note={shown().some(hasNoise) ? `Small changes ${mayBeChance}. ${whyChance}` : ""}>
+      <Detail>
         <View class="-mb-5">
           <Each of={shown()} key={(decision) => decision.outcomeId}>
             {(decision, index) => (
               <Entry title={decision().prompt} first={index() === 0}>
                 <If when={ofKind(decision(), "choice")}>
-                  {(choice) => <ChoiceResult decision={choice()} running={props.running} />}
+                  {(choice) => <ChoiceResult decision={choice()} running={props.running} why={why(choice())} />}
                 </If>
                 <If when={ofKind(decision(), "scale")}>
-                  {(scale) => <ScaleResult decision={scale()} running={props.running} />}
+                  {(scale) => <ScaleResult decision={scale()} running={props.running} why={why(scale())} />}
                 </If>
                 <If when={ofKind(decision(), "open")}>
                   {(open) => <OpenResult decision={open()} running={props.running} />}

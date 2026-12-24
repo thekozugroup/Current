@@ -6,15 +6,18 @@ import { Button, Icon, IconButton, RemoteText } from "../ui";
 import { focusPage } from "./page-focus";
 
 /** One thing to know, over the foot of the window, with what to do about it. */
-function Bar(props: { role: "alert" | "status"; onDismiss: () => void; focusAfter?: () => void; children: JSX.Element }) {
+function Bar(props: { role: "alert" | "status"; onDismiss: () => void; focusAfter?: () => boolean; children: JSX.Element }) {
   /** Its buttons go with it, so the focus on one of them would be on nothing. */
   let focused = false;
-  let focusAfter = focusPage;
+  let focusAfter: (() => boolean) | undefined;
   effect(() => {
-    focusAfter = props.focusAfter ?? focusPage;
+    focusAfter = props.focusAfter;
   });
   cleanup(() => {
-    if (focused) setTimeout(focusAfter, 0);
+    if (!focused) return;
+    setTimeout(() => {
+      if (!focusAfter?.()) focusPage();
+    }, 0);
   });
   return (
     <View

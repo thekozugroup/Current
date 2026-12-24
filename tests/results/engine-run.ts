@@ -49,12 +49,13 @@ import {
   round as rounded,
   sentimentLabel,
   shareOf,
-  SMALL_SEGMENT,
   spreadOf,
   warningsOf,
   type Answer,
   type Answers,
+  rangeOf,
 } from "./engine-rules";
+import { SMALL_SEGMENT } from "../../src/viz/limits";
 import { caveat } from "./engine-sentences";
 
 /** One time at which everyone was asked, or a round. The answers are in the order of the people. */
@@ -304,7 +305,7 @@ function decisionOf(views: Views, outcome: Outcome): Decision {
       }),
     };
   }
-  const [min, max] = [outcome.scaleMin!, outcome.scaleMax!];
+  const [min, max] = rangeOf(outcome);
   const decimals = max - min <= 2 ? 2 : 1;
   const [before, after] = [then.map(Number), now.map(Number)];
   const [firstMean, mean, spread, middle] = [meanOf(before), meanOf(after), spreadOf(after), median(after)];

@@ -94,7 +94,9 @@ function EndLabels(props: { bands: Bands }) {
                 <BandMark band={band()} />
                 <Text class="text-sm font-medium text-foreground">{bandNames[band()]}</Text>
               </View>
-              <Cut class="pl-[15px] text-xs tabular-nums text-muted-foreground">{shareText(props.bands[band()])}</Cut>
+              <View style={{ paddingLeft: MARK_SPACE }}>
+                <Cut class="text-xs tabular-nums text-muted-foreground">{shareText(props.bands[band()])}</Cut>
+              </View>
             </View>
           )}
         </Each>
@@ -103,8 +105,15 @@ function EndLabels(props: { bands: Bands }) {
   );
 }
 
-/** What stands beside the shares of a point: its edges, a mark with its space, the longest name and a gap. */
-const cardRest = (): number => 22 + 15 + grown(52) + 12;
+/** The space inside the card of a point at each side, with its border. */
+const CARD_EDGE = 11;
+/** A mark with the space after it, which the shares under a name begin behind too. */
+const MARK_SPACE = 15;
+/** Room for the longest name of a view, and the least between it and its share. */
+const NAME_ROOM = 52;
+const SHARE_SPACE = 12;
+/** What stands beside the shares of a point. */
+const cardRest = (): number => 2 * CARD_EDGE + MARK_SPACE + grown(NAME_ROOM) + SHARE_SPACE;
 /** How wide the card of a point is, so that each share stays on one line. */
 export const cardWidth = (bands: Bands): number =>
   cardRest() + Math.ceil(Math.max(...bandOrder.map((band) => figureWidth(shareText(bands[band]), grown(11)))));

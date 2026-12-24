@@ -1,6 +1,7 @@
 /**
  * How the engine turns answers into numbers and warnings, for the fake results: the same limits and the same
- * order as `crates/current-core/src/metrics`, so that no screen of a test shows what the app never would.
+ * order as `crates/current-core/src/metrics`, so that no screen of a test shows what the app never would. The limits
+ * that the interface has too are its own, so that `engine-run.test.ts` holds these to the engine as well.
  */
 import type {
   AgentState,
@@ -11,9 +12,11 @@ import type {
   Decision,
   DecisionDelta,
   Factor,
+  FactorDifference,
   MindsChanged,
   Moods,
   NotCompared,
+  NotComparedReason,
   Outcome,
   Responses,
   ResponsesPair,
@@ -26,10 +29,8 @@ import type {
   Warning,
   WarningKind,
 } from "../../src/api/types";
-import { agreementNotes, comparison, mindsChanged, notCompared, warnings, type LeftOutReason } from "./engine-sentences";
-
-/** A segment with fewer people than this shows counts in place of percentages. */
-export const SMALL_SEGMENT = 10;
+import { agreementSteps, NARROW_SPREAD, STANCE_LIMIT } from "../../src/viz/limits";
+import { agreementNotes, comparison, mindsChanged, notCompared, oneLine, warnings } from "./engine-sentences";
 
 /** To so many decimals. A half goes away from zero, and there is no zero with a minus. */
 export function round(value: number, places = 4): number {
@@ -107,7 +108,7 @@ export const changeOf = (before: Share, after: Share): number | null =>
   before.total === 0 || after.total === 0 ? null : round(after.share - before.share);
 
 export const bands: readonly Band[] = ["support", "neutral", "oppose"];
-export const bandOf = (stance: number): Band => (stance > 0.2 ? "support" : stance < -0.2 ? "oppose" : "neutral");
+export const bandOf = (stance: number): Band => (stance > STANCE_LIMIT ? "support" : stance < -STANCE_LIMIT ? "oppose" : "neutral");
 export function bandsOf(states: AgentState[]): Bands {
   const stances = known(states.map(({ stance }) => stance));
   const count = (band: Band) => shareOf(stances.filter((stance) => bandOf(stance) === band).length, stances.length);
@@ -121,9 +122,9 @@ export function consensusOf(states: AgentState[], doubtful: boolean): Score {
   const spread = spreadOf(stances);
   if (spread === null) return noScore(doubtful);
   const score = Math.max(0, 1 - spread);
-  const label = score >= 0.8 ? "Strong agreement" : score >= 0.6 ? "Broad agreement" : score >= 0.4 ? "Mixed views" : "Divided";
-  const note = stances.length < 2 ? agreementNotes.onePerson : score >= 0.8 && !doubtful ? agreementNotes.veryHigh : null;
-  return { score: round(score), label, note, inDoubt: doubtful };
+  const step = [...agreementSteps].reverse().find(({ from }) => score >= from)!;
+  const note = stances.length < 2 ? agreementNotes.onePerson : step === agreementSteps.at(-1) && !doubtful ? agreementNotes.veryHigh : null;
+  return { score: round(score), label: step.word, note, inDoubt: doubtful };
 }
 
 export function polarizationOf(states: AgentState[], doubtful: boolean): Score {
@@ -351,7 +352,7 @@ export function warningsOf(results: Results, asked: Polled): Warning[] {
     add("failedCalls", warnings.failedCalls(reliability.failedCallRate, inPoll, asked.discussion));
   }
   const first = support.baselineResponses;
-  if (reliability.baselineSpread !== null && reliability.baselineSpread < 0.15 && first.clear >= 2 && !first.inDoubt) {
+  if (reliability.baselineSpread !== null && reliability.baselineSpread < NARROW_SPREAD && first.clear >= 2 && !first.inDoubt) {
     add("lowSpread", warnings.lowSpread);
   }
   for (const decision of decisions) {
@@ -414,27 +415,43 @@ function scaleDeltaOf(a: Scale, b: Scale, sides: Sides): ScaleDelta {
   return { ...found, delta, low: end(low), high: end(high), clear: !doubted(sides, responses) && delta !== 0 && (low > 0 || high < 0) };
 }
 
-/** Every question of both runs, compared or with the reason why not. Those of the fake have the same words, kinds and answers. */
+/** Whether two texts are the same to a reader. */
+const same = (a: string, b: string): boolean => oneLine(a) === oneLine(b);
+
+/** Every question of both runs, compared or with the reason why not. */
 function questionsOf(first: Results, second: Results, sides: Sides): Pick<Comparison, "decisions" | "scales" | "notCompared"> {
   const [decisions, scales, left]: [DecisionDelta[], ScaleDelta[], NotCompared[]] = [[], [], []];
-  const leaveOut = ({ prompt }: Decision, reason: LeftOutReason) => left.push(notCompared(prompt, reason));
+  // Each question has one partner, also when a question is asked twice.
+  const others = [...second.decisions];
+  const partnerOf = (mine: Decision): Decision | undefined => {
+    const asked = others.filter(({ prompt }) => same(prompt, mine.prompt));
+    const partner = asked.find(({ kind }) => kind === mine.kind) ?? asked[0];
+    return partner && others.splice(others.indexOf(partner), 1)[0];
+  };
   for (const mine of first.decisions) {
-    const other = second.decisions.find(({ prompt }) => prompt === mine.prompt);
-    if (!other) leaveOut(mine, "onlyInFirst");
-    else if (mine.kind === "open") leaveOut(mine, "open");
-    else if (!mine.responses || !other.responses) leaveOut(mine, "noFinalPoll");
-    else if (mine.kind === "scale" && other.kind === "scale") scales.push(scaleDeltaOf(mine, other, sides));
+    const other = partnerOf(mine);
+    const leaveOut = (reason: NotComparedReason) => left.push(notCompared(mine.prompt, reason));
+    if (!other) leaveOut("onlyInFirst");
+    else if (mine.kind === "open" && other.kind === "open") leaveOut("open");
     else if (mine.kind === "choice" && other.kind === "choice") {
+      if (!mine.responses || !other.responses) {
+        leaveOut("noFinalPoll");
+        continue;
+      }
       const responses = { a: mine.responses, b: other.responses };
-      const options = mine.options.map(({ option, latest }, at) => ({
-        option,
-        change: deltaOf(latest!, other.options[at].latest!, doubted(sides, responses)),
-      }));
-      decisions.push({ prompt: mine.prompt, options, responses, caveat: caveatOf(sides, responses) });
-    }
+      const options = mine.options.flatMap(({ option, latest }) => {
+        const theirs = other.options.find((one) => same(one.option, option))?.latest;
+        return latest && theirs ? [{ option, change: deltaOf(latest, theirs, doubted(sides, responses)) }] : [];
+      });
+      if (options.length < Math.max(mine.options.length, other.options.length)) leaveOut("differentOptions");
+      if (options.length > 0) decisions.push({ prompt: mine.prompt, options, responses, caveat: caveatOf(sides, responses) });
+    } else if (mine.kind === "scale" && other.kind === "scale") {
+      if (mine.min !== other.min || mine.max !== other.max) leaveOut("differentScale");
+      else if (mine.responses && other.responses) scales.push(scaleDeltaOf(mine, other, sides));
+      else leaveOut("noFinalPoll");
+    } else leaveOut("differentKind");
   }
-  for (const other of second.decisions) if (!first.decisions.some(({ prompt }) => prompt === other.prompt)) leaveOut(other, "onlyInSecond");
-  return { decisions, scales, notCompared: left };
+  return { decisions, scales, notCompared: [...left, ...others.map(({ prompt }) => notCompared(prompt, "onlyInSecond"))] };
 }
 
 /** One run of a comparison: what was asked, and what came out. */
@@ -444,28 +461,74 @@ export interface Compared {
   results: Results;
 }
 
-/** What differs between two setups besides the factors, of the parts that the fake varies. */
+/** The ends of a scale, which a setup can leave out. */
+export const rangeOf = ({ scaleMin, scaleMax }: Outcome): [min: number, max: number] => [scaleMin ?? 0, scaleMax ?? 10];
+
+/** What an outcome asks. Its id does not matter. */
+function askedBy(outcome: Outcome): unknown[] {
+  const { kind, prompt, options, minLabel, maxLabel } = outcome;
+  return [kind, oneLine(prompt), options.map(oneLine), kind === "scale" ? rangeOf(outcome) : [], oneLine(minLabel ?? ""), oneLine(maxLabel ?? "")];
+}
+
+/** What differs between two setups besides the factors and the seed. */
 function otherDifferences(a: SimulationConfig, b: SimulationConfig): string[] {
   const parts: [string, (config: SimulationConfig) => unknown][] = [
+    ["Question", ({ question }) => oneLine(question)],
+    ["Statement", ({ proposition }) => oneLine(proposition)],
+    ["Background", ({ context }) => oneLine(context)],
     ["Number of people", ({ population }) => population.size],
-    ["Segments", ({ population }) => population.segments],
-    ["Outcomes", ({ outcomes }) => outcomes.map(({ id, ...outcome }: Outcome) => outcome)],
-    ["Events", ({ events }) => events.map(({ round, content }) => [round, content])],
+    ["Segments", ({ population }) => population.segments.map(({ name, description, share }) => [oneLine(name), oneLine(description), share])],
+    ["Outcomes", ({ outcomes }) => outcomes.map(askedBy)],
+    // Only the order within a round matters.
+    ["Events", ({ events }) => [...events].sort((one, other) => one.round - other.round).map(({ round, content }) => [round, oneLine(content)])],
     ["Rounds", ({ rounds }) => rounds],
+    ["People active in each round", ({ activeShare }) => activeShare],
+    ["Temperature", ({ temperature }) => temperature],
+    ["First answers asked twice", ({ stabilityCheck }) => stabilityCheck],
+    ["Endpoint", ({ providerId }) => providerId],
+    ["Model", ({ model }) => model],
   ];
   return parts.filter(([, of]) => JSON.stringify(of(a)) !== JSON.stringify(of(b))).map(([name]) => name);
 }
 
+/** The factors that differ, and whether those of both runs come in another order. */
+function factorDifferences(mine: readonly Factor[], theirs: readonly Factor[]): { factors: FactorDifference[]; reordered: boolean } {
+  const noteText = ({ note }: Factor): string => oneLine(note ?? "");
+  const full = (factor: Factor): string => (noteText(factor) === "" ? factor.value : `${factor.value} (${noteText(factor)})`);
+  // Each factor has one partner, also when a name is used twice.
+  const left = [...theirs];
+  const order: number[] = [];
+  const factors = mine.flatMap((factor): FactorDifference[] => {
+    const { name, value } = factor;
+    const other = left.find((one) => same(one.name, name));
+    if (!other) return [{ name, a: value, b: null }];
+    left.splice(left.indexOf(other), 1);
+    order.push(theirs.indexOf(other));
+    if (noteText(factor) !== noteText(other)) return [{ name, a: full(factor), b: full(other) }];
+    return same(value, other.value) ? [] : [{ name, a: value, b: other.value }];
+  });
+  return {
+    factors: [...factors, ...left.map(({ name, value }) => ({ name, a: null, b: value }))],
+    reordered: order.some((at, index) => index > 0 && at < order[index - 1]),
+  };
+}
+
 type Found = Omit<Comparison, "a" | "b" | "seeds" | "caveat" | "note">;
 
-function noteOf(first: Results, second: Results, found: Found): string {
+function noteOf(a: Compared, b: Compared, found: Found): string {
+  const [first, second] = [a.results, b.results];
+  const sameSeed = a.config.seed !== null && a.config.seed === b.config.seed;
   const { factors, support, supportResponses, unusable, chanceNote } = found;
   const sameSource = first.finalSource === second.finalSource;
   const polled = sameSource && first.finalSource === "poll";
   const finished = [first, second].map(({ status }) => status === "completed");
   const opening = (): string => {
     if (found.otherDifferences.length > 0) return comparison.moreThanFactors;
-    if (factors.length === 0) return polled && finished[0] && finished[1] ? comparison.sameSetup : comparison.sameSetupUnfinished;
+    if (factors.length === 0) {
+      if (!polled || finished.includes(false)) return comparison.sameSetupUnfinished;
+      return sameSeed ? comparison.sameSetupAndSeed : comparison.sameSetup;
+    }
+    if (factors.length > 1) return comparison.severalFactors;
     if (!sameSource) return comparison.differentPoints;
     if (support.delta === null) return comparison.nobodyClear(support.a.total === 0 && support.b.total === 0 ? "either side" : "one side");
     if (unusable.a || unusable.b || inDoubt(supportResponses)) return comparison.inDoubt;
@@ -485,7 +548,7 @@ function noteOf(first: Results, second: Results, found: Found): string {
   return note.join(" ");
 }
 
-/** The second run against the first. The setups of the fake have the same factors, in the same order. */
+/** The second run against the first. */
 export function compareRuns(a: Compared, b: Compared): Comparison {
   const [first, second] = [a.results, b.results];
   const isUnusable = ({ reliability }: Results): boolean => reliability.warnings.some((warning) => warning.unusable);
@@ -497,17 +560,14 @@ export function compareRuns(a: Compared, b: Compared): Comparison {
   const supportResponses = { a: first.support.responses, b: second.support.responses };
   const support = deltaOf(first.support.latest.support, second.support.latest.support, doubted(sides, supportResponses));
   const questions = questionsOf(first, second, sides);
-  const factors = a.config.factors.flatMap(({ name, value }: Factor, at) => {
-    const theirs = b.config.factors[at].value;
-    return value === theirs ? [] : [{ name, a: value, b: theirs }];
-  });
+  const { factors, reordered } = factorDifferences(a.config.factors, b.config.factors);
   const compared = [support, ...questions.decisions.flatMap(({ options }) => options.map(({ change }) => change)), ...questions.scales];
   const differences = compared.filter(({ delta }) => delta !== null).length;
   const chance = [comparison.chance, ...(differences > 1 ? [comparison.chanceOfMany(differences)] : [])].join(" ");
   const chanceNote = compared.some(({ clear }) => clear) ? chance : null;
   const found: Found = {
     factors,
-    otherDifferences: otherDifferences(a.config, b.config),
+    otherDifferences: [...otherDifferences(a.config, b.config), ...(reordered ? ["Order of factors"] : [])],
     support,
     supportResponses,
     unusable,
@@ -520,7 +580,7 @@ export function compareRuns(a: Compared, b: Compared): Comparison {
     b: b.id,
     seeds: { a: a.config.seed, b: b.config.seed },
     caveat: caveatOf(sides, supportResponses),
-    note: noteOf(first, second, found),
+    note: noteOf(a, b, found),
     ...found,
   };
 }

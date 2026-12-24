@@ -24,6 +24,7 @@ interface Case {
   status: SimulationStatus;
   people?: number;
   planned?: number;
+  seed?: number;
   segments?: number[];
   factors?: SimulationConfig["factors"];
   outcomes?: (Pick<Outcome, "id" | "kind" | "prompt"> & Partial<Outcome>)[];
@@ -81,7 +82,7 @@ function recorded(run: Case): Recorded & { config: SimulationConfig } {
     status: run.status,
     config: {
       question: "", proposition: "", context: "", factors: run.factors ?? [], population: { size: run.planned ?? people, segments }, outcomes, events: [],
-      rounds: run.plannedRounds ?? 0, providerId: null, model: "", temperature: 0, concurrency: 1, activeShare: 1, stabilityCheck: true, seed: null,
+      rounds: run.plannedRounds ?? 0, providerId: null, model: "", temperature: 0, concurrency: 1, activeShare: 1, stabilityCheck: true, seed: run.seed ?? null,
     },
     agents: Array.from({ length: people }, (_, index): Agent => ({
       id: person(index), name: `Person ${index + 1}`, age: 40, occupation: "Baker", location: "", traits: [], bio: "", influence: 0.5, activity: 0.5, segmentId: segmentOf[index] ?? null,

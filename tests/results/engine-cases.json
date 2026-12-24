@@ -968,6 +968,206 @@
         {"by": 4, "round": 0, "text": "aaaaaaaaaaaaaaaaaaaa"}
       ],
       "first": {"stances": [1, -1, 1, -1, 1]}
+    },
+    {
+      "name": "price 4",
+      "status": "completed",
+      "factors": [
+        {"id": "factor-1", "name": "Price", "value": "$4"},
+        {"id": "factor-2", "name": "Staff", "value": "Two"}
+      ],
+      "plannedRounds": 1,
+      "first": {"stances": [1, -1, 1, -1]},
+      "rounds": [{"stances": [1, -1, 1, -1]}],
+      "last": {"stances": [1, -1, 1, -1]}
+    },
+    {
+      "name": "price 4 once more",
+      "status": "completed",
+      "factors": [
+        {"id": "factor-1", "name": "Price", "value": "$4"},
+        {"id": "factor-2", "name": "Staff", "value": "Two"}
+      ],
+      "plannedRounds": 1,
+      "first": {"stances": [1, -1, 1, -1]},
+      "rounds": [{"stances": [1, -1, 1, -1]}],
+      "last": {"stances": [1, -1, 1, 1]}
+    },
+    {
+      "name": "price 5",
+      "status": "completed",
+      "factors": [
+        {"id": "factor-1", "name": "Price", "value": "$5"},
+        {"id": "factor-2", "name": "Staff", "value": "Two"}
+      ],
+      "plannedRounds": 1,
+      "first": {"stances": [1, -1, 1, -1]},
+      "rounds": [{"stances": [1, -1, 1, -1]}],
+      "last": {"stances": [1, 1, 1, -1]}
+    },
+    {
+      "name": "price 5, stopped before the final poll",
+      "status": "cancelled",
+      "factors": [
+        {"id": "factor-1", "name": "Price", "value": "$5"},
+        {"id": "factor-2", "name": "Staff", "value": "Two"}
+      ],
+      "plannedRounds": 1,
+      "first": {"stances": [1, -1, 1, -1]},
+      "rounds": [{"stances": [1, -1, 1, -1]}]
+    },
+    {
+      "name": "price 6, one of four unclear",
+      "status": "completed",
+      "factors": [
+        {"id": "factor-1", "name": "Price", "value": "$6"},
+        {"id": "factor-2", "name": "Staff", "value": "Two"}
+      ],
+      "plannedRounds": 1,
+      "first": {"stances": [1, -1, 1, -1]},
+      "rounds": [{"stances": [1, -1, 1, -1]}],
+      "last": {"stances": [1, 1, 1, null]}
+    },
+    {
+      "name": "price 7, nobody clear",
+      "status": "completed",
+      "factors": [
+        {"id": "factor-1", "name": "Price", "value": "$7"},
+        {"id": "factor-2", "name": "Staff", "value": "Two"}
+      ],
+      "plannedRounds": 1,
+      "first": {"stances": [1, -1, 1, -1]},
+      "rounds": [{"stances": [1, -1, 1, -1]}],
+      "last": {"stances": [null, null, null, null], "moods": [0.1, 0.1, 0.1, 0.1]}
+    },
+    {
+      "name": "price 8, nobody clear",
+      "status": "completed",
+      "factors": [
+        {"id": "factor-1", "name": "Price", "value": "$8"},
+        {"id": "factor-2", "name": "Staff", "value": "Two"}
+      ],
+      "plannedRounds": 1,
+      "first": {"stances": [1, -1, 1, -1]},
+      "rounds": [{"stances": [1, -1, 1, -1]}],
+      "last": {"stances": [null, null, null, null], "moods": [0.1, 0.1, 0.1, 0.1]}
+    },
+    {
+      "name": "price 5 and staff of four",
+      "status": "completed",
+      "factors": [
+        {"id": "factor-1", "name": "Price", "value": "$5"},
+        {"id": "factor-2", "name": "Staff", "value": "Four"}
+      ],
+      "plannedRounds": 1,
+      "first": {"stances": [1, -1, 1, -1]},
+      "rounds": [{"stances": [1, -1, 1, -1]}],
+      "last": {"stances": [1, -1, 1, -1]}
+    },
+    {
+      "name": "price 4 and no staff",
+      "status": "completed",
+      "factors": [
+        {"id": "factor-1", "name": "Price", "value": "$4"}
+      ],
+      "plannedRounds": 1,
+      "first": {"stances": [1, -1, 1, -1]},
+      "rounds": [{"stances": [1, -1, 1, -1]}],
+      "last": {"stances": [1, -1, 1, -1]}
+    },
+    {
+      "name": "the same factors, written and ordered otherwise",
+      "status": "completed",
+      "factors": [
+        {"id": "factor-1", "name": "Staff", "value": " Two "},
+        {"id": "factor-2", "name": "Price", "value": "$4", "note": "per cup"}
+      ],
+      "plannedRounds": 1,
+      "first": {"stances": [1, -1, 1, -1]},
+      "rounds": [{"stances": [1, -1, 1, -1]}],
+      "last": {"stances": [1, -1, 1, -1]}
+    },
+    {
+      "name": "a factor twice",
+      "status": "completed",
+      "factors": [
+        {"id": "factor-1", "name": "Price", "value": "$4"},
+        {"id": "factor-2", "name": "Price", "value": "$9"},
+        {"id": "factor-3", "name": "Seats", "value": "Ten"}
+      ],
+      "plannedRounds": 1,
+      "first": {"stances": [1, -1, 1, -1]},
+      "rounds": [{"stances": [1, -1, 1, -1]}],
+      "last": {"stances": [1, -1, 1, -1]}
+    },
+    {
+      "name": "questions asked one way",
+      "status": "completed",
+      "factors": [
+        {"id": "factor-1", "name": "Price", "value": "$4"},
+        {"id": "factor-2", "name": "Staff", "value": "Two"}
+      ],
+      "outcomes": [
+        {"id": "kind", "kind": "scale", "prompt": "Would you come back?"},
+        {"id": "range", "kind": "scale", "prompt": "How likely is a visit?", "scaleMin": 0, "scaleMax": 5},
+        {"id": "some", "kind": "choice", "prompt": "How would you travel?", "options": ["Walk in", "Take the bus", "Drive"]},
+        {"id": "none", "kind": "choice", "prompt": "When would you come?", "options": ["Morning", "Evening"]},
+        {"id": "twice", "kind": "choice", "prompt": "And then?", "options": ["Stay", "Leave"]},
+        {"id": "again", "kind": "choice", "prompt": "And then?", "options": ["Stay", "Leave"]},
+        {"id": "fair", "kind": "scale", "prompt": "How fair is it?", "scaleMin": 0, "scaleMax": 10, "minLabel": "Not fair"},
+        {"id": "why", "kind": "open", "prompt": "Why?"}
+      ],
+      "plannedRounds": 1,
+      "first": {"stances": [1, -1, 1, -1], "answers": {"kind": [1, 2, 3, 4], "range": [1, 2, 3, 4], "some": ["Walk in", "Drive", "Take the bus", "Drive"], "none": ["Morning", "Evening", "Morning", "Evening"], "twice": ["Stay", "Leave", "Stay", "Stay"], "again": ["Leave", "Leave", "Stay", "Stay"], "fair": [2, 4, 6, 8]}},
+      "rounds": [{"stances": [1, -1, 1, -1]}],
+      "last": {"stances": [1, -1, 1, -1], "answers": {"kind": [1, 2, 3, 4], "range": [1, 2, 3, 4], "some": ["Walk in", "Drive", "Take the bus", "Drive"], "none": ["Morning", "Evening", "Morning", "Evening"], "twice": ["Stay", "Leave", "Stay", "Stay"], "again": ["Leave", "Leave", "Stay", "Stay"], "fair": [2, 4, 6, 8]}}
+    },
+    {
+      "name": "questions asked another way",
+      "status": "completed",
+      "factors": [
+        {"id": "factor-1", "name": "Price", "value": "$4"},
+        {"id": "factor-2", "name": "Staff", "value": "Two"}
+      ],
+      "outcomes": [
+        {"id": "a", "kind": "choice", "prompt": "Would you come back?", "options": ["Yes", "No"]},
+        {"id": "b", "kind": "scale", "prompt": "How likely is a visit?", "scaleMin": 0, "scaleMax": 10},
+        {"id": "c", "kind": "choice", "prompt": "How would you travel?", "options": ["Drive", "Walk  in", "Cycle"]},
+        {"id": "d", "kind": "choice", "prompt": "When would you come?", "options": ["Noon", "Night"]},
+        {"id": "e", "kind": "choice", "prompt": "And then?", "options": ["Leave", "Stay"]},
+        {"id": "f", "kind": "scale", "prompt": "How  fair is it?", "scaleMin": 0, "scaleMax": 10, "minLabel": "Unfair"},
+        {"id": "g", "kind": "open", "prompt": "Why?"}
+      ],
+      "plannedRounds": 1,
+      "first": {"stances": [1, -1, 1, -1], "answers": {"a": ["Yes", "No", "Yes", "Yes"], "b": [1, 5, 6, 9], "c": ["Walk  in", "Walk  in", "Cycle", "Drive"], "d": ["Noon", "Night", "Noon", "Noon"], "e": ["Leave", "Stay", "Stay", "Leave"], "f": [3, 5, 7, 9]}},
+      "rounds": [{"stances": [1, -1, 1, -1]}],
+      "last": {"stances": [1, -1, 1, -1], "answers": {"a": ["Yes", "No", "Yes", "Yes"], "b": [1, 5, 6, 9], "c": ["Walk  in", "Walk  in", "Cycle", "Drive"], "d": ["Noon", "Night", "Noon", "Noon"], "e": ["Leave", "Stay", "Stay", "Leave"], "f": [3, 5, 7, 9]}}
+    },
+    {
+      "name": "price 4 with a seed",
+      "status": "completed",
+      "seed": 7,
+      "factors": [
+        {"id": "factor-1", "name": "Price", "value": "$4"},
+        {"id": "factor-2", "name": "Staff", "value": "Two"}
+      ],
+      "plannedRounds": 1,
+      "first": {"stances": [1, -1, 1, -1]},
+      "rounds": [{"stances": [1, -1, 1, -1]}],
+      "last": {"stances": [1, -1, 1, -1]}
+    },
+    {
+      "name": "price 4 with the same seed",
+      "status": "completed",
+      "seed": 7,
+      "factors": [
+        {"id": "factor-1", "name": "Price", "value": "$4"},
+        {"id": "factor-2", "name": "Staff", "value": "Two"}
+      ],
+      "plannedRounds": 1,
+      "first": {"stances": [1, -1, 1, -1]},
+      "rounds": [{"stances": [1, -1, 1, -1]}],
+      "last": {"stances": [1, 1, 1, -1]}
     }
   ],
   "comparisons": [
@@ -978,6 +1178,21 @@
     ["a discussion that changes views", "no analysis"],
     ["a coverage below four fifths", "a coverage of four fifths"],
     ["a spread of 0.15", "nobody clear"],
-    ["nine of ten the same", "a tie, and then a winner"]
+    ["nine of ten the same", "a tie, and then a winner"],
+    ["price 4", "price 4 once more"],
+    ["price 4", "price 5"],
+    ["price 4", "price 5, stopped before the final poll"],
+    ["price 4", "price 6, one of four unclear"],
+    ["price 4", "price 7, nobody clear"],
+    ["price 7, nobody clear", "price 8, nobody clear"],
+    ["price 4", "price 5 and staff of four"],
+    ["price 4 and no staff", "price 5"],
+    ["a factor twice", "price 4"],
+    ["price 4", "the same factors, written and ordered otherwise"],
+    ["questions asked one way", "questions asked another way"],
+    ["questions asked another way", "questions asked one way"],
+    ["price 4", "price 4 with a seed"],
+    ["price 4 with a seed", "price 4 with the same seed"],
+    ["polarization just below 0.1", "polarization just above 0.1"]
   ]
 }

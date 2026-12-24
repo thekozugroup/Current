@@ -67,10 +67,13 @@ export function readDecision(decision: Decision, running: boolean): Reading | Mi
   return behind(figureOf(decision, running), pollOf(decision));
 }
 
+/** Said under a question, where “When the run finishes” would read as an answer to it. */
+const resultsToCome = "Results come when the run finishes";
+
 /** Why an outcome has no figure. People who were asked and gave no clear answer did answer. */
 const noFigure = (decision: Decision, running: boolean): Missing => {
   if ((pollOf(decision)?.asked ?? 0) > 0) return { missing: decision.responses ? nobodyAnswered : "Nobody gave a clear first answer" };
-  return { missing: running ? "When the run finishes" : "Nobody answered this in the final poll" };
+  return { missing: running ? resultsToCome : "Nobody answered this in the final poll" };
 };
 
 function figureOf(decision: Decision, running: boolean): Reading | Missing {

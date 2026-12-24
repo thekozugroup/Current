@@ -65,9 +65,13 @@ export function Nothing(props: { children: string }) {
 /** The words under a figure have room for one line of 16 points and two of 15, with 2 points between them. */
 const wordsHeight = (): number => grown(50);
 const WORD_LINES = 3;
+/** The most space between a figure and its words. In a tall widget they would no longer be read together. */
+const mostApart = (): number => grown(44);
+/** How much of a widget's height a figure with its words takes, `drop` lower than the others. */
+const figureHeight = (drop: number): number => figureLine() + mostApart() + wordsHeight() + drop;
 
 /**
- * One figure at the top and what it says at the bottom. Figure, meaning and note have the same place in every widget, so
+ * One figure at the top and what it says under it, at the bottom of all but a tall widget. Figure, meaning and note have the same place in every widget, so
  * that they line up along a row. `width` is for a figure that has not all of the room.
  */
 export function FigureFace(props: Omit<FaceProps, "results" | "run"> & { results: Results | null; width?: number }) {
@@ -87,7 +91,7 @@ export function FigureFace(props: Omit<FaceProps, "results" | "run"> & { results
   return (
     <If when={shown()} else={<Nothing>{missing()}</Nothing>}>
       {(now) => (
-        <View class="flex-1 justify-between" style={{ paddingTop: props.drop }}>
+        <View class="flex-1 justify-between" style={{ paddingTop: props.drop, maxHeight: figureHeight(props.drop) }}>
           <Text class={figureText} adjustsFontSizeToFit style={{ numberOfLines: 1 }}>
             {now().figure}
             <If when={now().unit}>
@@ -138,9 +142,11 @@ function Words(props: { reading: Reading; width: number; form: LeftOutForm }) {
 /** The figure at the left as in the small widget, and what it is made of at the right. */
 export function SplitFace(props: FaceProps & { children: (room: FaceProps["room"]) => JSX.Element }) {
   const missing = () => isMissing(readingOf(props.widget, props.simulation, props.results));
-  const room = () => ({ width: props.room.width - figureColumn() - COLUMN_GAP, height: props.room.height });
+  /** Both end at the same height. */
+  const height = () => Math.min(props.room.height, figureHeight(props.drop));
+  const room = () => ({ width: props.room.width - figureColumn() - COLUMN_GAP, height: height() });
   return (
-    <View class="flex-1 flex-row" style={{ gap: COLUMN_GAP }}>
+    <View class="flex-1 flex-row" style={{ gap: COLUMN_GAP, maxHeight: missing() ? undefined : height() }}>
       <View style={missing() ? { flexGrow: 1, flexBasis: 0 } : { width: figureColumn() }}>
         <FigureFace {...props} width={missing() ? undefined : figureColumn()} />
       </View>

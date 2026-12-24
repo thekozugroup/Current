@@ -1,7 +1,7 @@
 import { batch, computed, signal } from "nsh";
-import { dismissFootMessage, showFootMessage } from "../../../state/foot-message";
+import { dismissFootMessage, type FootMessage, footMessage, showFootMessage } from "../../../state/foot-message";
 import { dashboardLayout, preferencesReady } from "../../../state/preferences";
-import { type Arranged, defaultAfter, defaultFor, readLayout, type Unfilled, type Widget, writeLayout } from "./layout";
+import { type Arranged, arrangedAfter, defaultFor, defaultLayout, readLayout, type Unfilled, type Widget, writeLayout } from "./layout";
 
 /** How many changes can be taken back. */
 const HISTORY = 100;
@@ -19,47 +19,73 @@ interface Step {
 const current = computed<Kept | null>(() => (preferencesReady() ? (readLayout(dashboardLayout.get()) ?? "default") : null));
 const past = signal<Step[]>([]);
 const future = signal<Step[]>([]);
-/** What the default follows: how many columns the grid on screen has, and which widgets this simulation does not fill. */
+/** What the arrangement on screen follows: how many columns the grid has, and which widgets this simulation does not fill. */
 const columns = signal(5);
-const unfilled = signal<{ of: () => Unfilled; focus: (id: string | null) => void; arranged: Arranged | null } | null>(null);
+interface Source {
+  of: (widgets: readonly Widget[]) => Unfilled;
+  focus: (id: string | null) => void;
+}
+const unfilled = signal<Source | null>(null);
+/** The arrangement that is on screen. What comes later goes after it. */
+const onScreen = signal<Arranged | null>(null);
 export const setColumns = (count: number): void => columns.set(count);
+/** What was said last of a change to the widgets. */
+let told: FootMessage | null = null;
 /**
- * Takes what the dashboard on screen does not fill from `of`, until the function it returns is called. `focus` puts the
- * keyboard focus on a widget, or on a sensible neighbour when that is not there.
+ * Takes which of its widgets the dashboard on screen does not fill from `of`, until the function it returns is called.
+ * `focus` puts the keyboard focus on a widget, or on a sensible neighbour when that is not there.
  */
-export function followDashboard(of: () => Unfilled, focus: (id: string | null) => void): () => void {
-  const source = { of, focus, arranged: null };
-  unfilled.set(source);
+export function followDashboard(of: Source["of"], focus: Source["focus"]): () => void {
+  const source = { of, focus };
+  batch(() => {
+    unfilled.set(source);
+    onScreen.set(null);
+  });
   return () => {
-    if (unfilled() === source) unfilled.set(null);
+    if (unfilled() !== source) return;
+    unfilled.set(null);
+    // What it says was done, and offers to undo, is not to be seen on another tab.
+    if (told !== null && footMessage() === told) dismissFootMessage();
   };
 }
 /** Whether there is a dashboard on screen, and so something to arrange. */
 export const hasDashboard = (): boolean => unfilled() !== null;
+/** The arrangement somebody made, or `null` for the default. */
+const ownLayout = (): Widget[] | null => {
+  const now = current();
+  return now === "default" ? null : now;
+};
 /** In a text, so that the same kinds do not lead to another arrangement. */
-const unfilledText = computed(() => JSON.stringify(unfilled()?.of() ?? null));
-const fitted = computed(() => {
-  const page = unfilled();
+const unfilledText = computed(() => JSON.stringify(unfilled()?.of(ownLayout() ?? defaultLayout) ?? null));
+/** The arrangement for the dashboard on screen, or `null` without one. */
+export const arranged = computed<Arranged | null>(() => {
   const lacks = JSON.parse(unfilledText()) as Unfilled | null;
-  if (page === null || lacks === null) return defaultFor(columns());
-  page.arranged = defaultAfter(page.arranged, columns(), lacks);
-  return page.arranged.layout;
+  return lacks && arrangedAfter(onScreen(), ownLayout(), columns(), lacks);
 });
+/** Takes the arrangement as it is now for what is on screen. The dashboard calls it when another one was drawn. */
+export const keepArranged = (): void => onScreen.set(arranged());
 const editMode = signal(false);
 const lastWords = signal("");
 /** What was changed last in edit mode, for those who do not see it. */
 export const announcement = (): string => lastWords();
 
-/** The widgets of every simulation's Overview, in order. */
+/** The widgets of the Overview, in order: those of every simulation, or while a run goes on, as this page has shown them. */
 export function layout(): Widget[] | null {
-  const now = current();
-  return now === "default" ? fitted() : now;
+  if (current() === null) return null;
+  return arranged()?.layout ?? ownLayout() ?? defaultFor(columns());
 }
 export const editing = (): boolean => editMode();
 export const canUndo = (): boolean => past().length > 0;
 export const canRedo = (): boolean => future().length > 0;
 
 const show = (next: Kept): void => dashboardLayout.set(next === "default" ? null : writeLayout(next));
+
+/** Puts the focus on a widget, and says whether there is a dashboard on screen to have it. */
+function focusOn(id: string | null): boolean {
+  const source = unfilled();
+  source?.focus(id);
+  return source !== null;
+}
 
 function change(next: Kept, id: string | null, words: string): void {
   const before = current();
@@ -70,13 +96,16 @@ function change(next: Kept, id: string | null, words: string): void {
     show(next);
     // The bar of edit mode has Undo. Without it, the change brings its own.
     if (editing()) lastWords.set(words);
-    else showFootMessage({ message: words, action: { label: "Undo", onPress: undo }, focusAfter: () => unfilled()?.focus(id) });
+    else {
+      told = { message: words, action: { label: "Undo", onPress: undo }, focusAfter: () => focusOn(id) };
+      showFootMessage(told);
+    }
   });
 }
 
 /**
  * Changes the widget `id` in the layout and keeps it for every simulation and the next launch. `words` says what the change was, for the
- * notice that takes it back and for those who do not see it.
+ * foot message that takes it back and for those who do not see it.
  */
 export function changeLayout(id: string, to: (layout: Widget[]) => Widget[], words: (next: Widget[]) => string): void {
   const before = layout();
@@ -118,14 +147,14 @@ export function stepByKey(step: "undo" | "redo"): void {
   dismissFootMessage();
   if (step === "undo") undo();
   else redo();
-  unfilled()?.focus(id);
+  focusOn(id);
 }
 
 /** Undo reaches back to the end of the last round of editing, so a change made from a widget's menu can still be taken back. */
 export function setEditing(on: boolean): void {
   batch(() => {
     if (on) {
-      // The notice of the last change offers what the bar now has.
+      // The foot message of the last change offers what the bar now has.
       if (past().length > 0) dismissFootMessage();
     } else {
       past.set([]);

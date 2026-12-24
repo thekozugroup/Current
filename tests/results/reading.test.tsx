@@ -5,7 +5,7 @@ import { textWidth } from "../../src/ui/cut";
 import { popupsGone } from "../open-fake";
 import type { FakeRun } from "./fake-results";
 import { shootStill, still } from "../shoot";
-import { openResults, openRun, requestsOf, storedLayout } from "./open-results";
+import { openResults, openRun, pastTheirWidget, requestsOf, storedLayout, TOOLTIP_WAIT } from "./open-results";
 
 const full: FakeRun = { name: "Close the street all week" };
 const halfway: FakeRun = { name: "Halfway", status: "running", reached: 3 };
@@ -26,7 +26,7 @@ test("the checks count what was found, grade nothing, and say that nobody real w
     await app.waitFor("id:open-trust >> text:/changed when asked twice$/");
     await app.waitFor(`id:open-trust >> text:${size === "large" ? "Simulated people, not a forecast" : "Not a forecast"}`);
     await app.press("role:treeitem[Halfway]");
-    await app.waitFor("id:open-trust >> text:28 of 28 answered so far");
+    await app.waitFor("id:open-trust >> text:28 of 28 gave some clear answer so far");
     await app.press("id:open-trust");
     await app.waitFor("id:widget-detail >> text:/The rest is checked when the run finishes\\.$/");
     await app.press("role:button[Done]");
@@ -149,8 +149,8 @@ test("a long segment name takes a second line in the large widget and is not cut
   const [long, short] = ["Parents with young children", "Residents"].map((name) => `id:open-segments >> text:${name}`);
   await app.waitFor(long);
   expect(app.layout(long)!.height).toBe(2 * app.layout(short)!.height);
-  // The last row still ends over the note.
-  const note = app.layout("id:open-segments >> text:/^Change since/")!;
+  // The last row still ends over the note, which says what a dash stands for.
+  const note = app.layout("id:open-segments >> text:/^(Change|Since the) .*first answers/")!;
   expect(app.layout(long)!.y + app.layout(long)!.height < note.y).toBe(true);
 }, 60_000);
 
@@ -295,6 +295,56 @@ test("when a run finishes, what is on screen stays where it is", async () => {
   await app.waitFor("id:widget-themes");
 }, 120_000);
 
+test("an arrangement of one's own stays where it is too, and is kept as it was made", async () => {
+  const run: FakeRun = { name: "Nearly done", status: "running", reached: 5, pace: 3 };
+  const own = (["themes", "report", "support", "decisions", "tone"] as const).map((kind): Widget => ({ kind, size: kind === "decisions" ? "large" : "medium", outcome: null }));
+  const app = await openResults({ runs: [run], size: tall }, { storage: storedLayout(own) });
+  await openRun(app, run.name);
+  await app.waitFor("id:left-out-widgets >> text:No data yet: Core themes");
+  const left = (kind: string) => app.layout(`id:widget-${kind}`)!.x;
+  const down = (kind: string) => top(app, `id:widget-${kind}`) - top(app, "id:widget-grid");
+  const places = () => ["report", "support", "decisions-all", "tone"].map((kind) => `${kind} ${Math.round(left(kind))} ${Math.round(down(kind))}`);
+  const before = places();
+  await app.waitFor("id:widget-themes", { timeout: 60_000 });
+  expect(places()).toEqual(before);
+  // The next time the page opens, the themes are where they were put.
+  await app.press("role:treeitem[Harbour district]");
+  await openRun(app, run.name);
+  await app.waitFor("id:widget-themes");
+  await app.waitUntil(() => down("themes") === 0 && left("themes") < left("report"));
+}, 120_000);
+
+test("a question without a result says when there is one, and not in the words of an answer", async () => {
+  const app = await openResults({ runs: [halfway] }, only("decisions", "large"));
+  await openRun(app, halfway.name);
+  await app.waitFor("id:open-decisions-all >> text:Results come when the run finishes");
+  expect(app.count("id:open-decisions-all >> text:When the run finishes")).toBe(0);
+}, 60_000);
+
+test("the mean of a scale is whole at every width, and what it is compared with has a line of its own where they do not fit", async () => {
+  for (const [width, fontScale] of [[880, 1], [1000, 1], [1180, 1], [1600, 1], [1180, 1.3]]) {
+    const app = await openResults({ runs: [full], size: { width, height: 1000 } }, { ...only("decisions", "large"), fontScale });
+    await openRun(app, full.name);
+    const mean = "id:open-decisions-all >> text:/ on average$/";
+    await app.waitFor(mean);
+    const text = app.texts().find((one) => one.endsWith(" on average"))!;
+    expect(app.layout(mean)!.width >= textWidth(text, 13 * fontScale) * 0.9).toBe(true);
+    // A cut text has a tooltip, which would say it a second time.
+    const change = "text:/since (the )?first answers$/";
+    await app.hover(`id:open-decisions-all >> ${change}`);
+    await app.clock!.runFor(TOOLTIP_WAIT);
+    expect(app.count(change)).toBe(1);
+    expect(pastTheirWidget(app, ["decisions-all"])).toEqual([]);
+  }
+}, 120_000);
+
+test("a figure and its words stay together in a tall widget", async () => {
+  const app = await openResults({ runs: [full] }, { ...only("support", "small"), fontScale: 1.3 });
+  await openRun(app, full.name);
+  const [figure, words] = ["text:/^\\d+%$/", "text:/^\\d+ of 28$/"].map((text) => app.layout(`id:open-support >> ${text}`)!);
+  expect(words.y - (figure.y + figure.height) <= 44 * 1.3 + 1).toBe(true);
+}, 60_000);
+
 test("the example has only widgets with something in them", async () => {
   const app = await openResults({ runs: [{ name: "By hand", sample: true }], size: tall });
   await openRun(app, "By hand");
@@ -387,7 +437,7 @@ test("a long question takes a second line, and first answers are called that bef
 test("a change says what it is compared with, and in which unit", async () => {
   const large = await openResults({ runs: [full] }, only("decisions", "large"));
   await openRun(large, full.name);
-  await large.waitFor("id:open-decisions-all >> text:/^[+−]\\d\\.\\d since the first answers$/");
+  await large.waitFor("id:open-decisions-all >> text:/^[+−]\\d\\.\\d since (the )?first answers$/");
   // Beside someone who is missing there is one line, so the words are fewer and whole.
   const missing: FakeRun = { ...full, unclear: { views: 1 } };
   const support = await openResults({ runs: [missing] }, only("support", "small"));
@@ -469,7 +519,8 @@ test("with many outcomes the widget shows fewer of them, and enough answers of e
   const app = await openResults({ runs: [{ name: "Everything", outcomes: 8 }], size: tall });
   await openRun(app, "Everything");
   await app.waitFor("id:open-decisions-all >> text:/^and \\d more outcomes$/");
-  const shown = ["Walk or cycle in", "Take the bus", "A place to unload before ten", "A late bus on weekdays"];
+  // One question at most shows fewer than two of its answers, which the width of the font decides.
+  const shown = ["Drive to another area", "Walk or cycle in", "A place to unload before ten"];
   expect(shown.filter((answer) => !app.shows(`id:open-decisions-all >> text:${answer}`))).toEqual([]);
 }, 60_000);
 

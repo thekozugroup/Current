@@ -15,7 +15,7 @@ function BandLegend(props: { bands: Bands }) {
     <View class="flex-row gap-2">
       <Each of={[...bandOrder]} key={(band) => band}>
         {(band) => (
-          <View class="min-w-0 flex-1 gap-0.5">
+          <View class="min-w-0 flex-1" style={{ gap: SHARE_GAP }}>
             <View class="flex-row items-center gap-1.5">
               <BandMark band={band()} />
               <Text class="text-sm font-medium text-foreground">{bandNames[band()]}</Text>
@@ -30,12 +30,17 @@ function BandLegend(props: { bands: Bands }) {
 
 const endColumn = (): number => grown(104);
 const EDGE = 1;
-/** A name with its share, about as high as the space that two of them need. */
-const labelHeight = (): number => textLine() + 1;
+/** The least space between two names at the end of the bands, over the line under the chart, and over the legend. */
+const LABEL_GAP = 1;
+const NOTE_GAP = 10;
+const LEGEND_GAP = 11;
+/** Between a view in the legend and its share. */
+const SHARE_GAP = 2;
+const labelHeight = (): number => textLine() + LABEL_GAP;
 /** A line under the chart with the space over it: who is missing, or when there was news. */
-const noteLine = (): number => captionLine() + 10;
+const noteLine = (): number => NOTE_GAP + captionLine();
 /** The legend of the large widget, with the space over it. */
-const legendHeight = (): number => textLine() + 2 + captionLine() + 11;
+const legendHeight = (): number => LEGEND_GAP + textLine() + SHARE_GAP + captionLine();
 
 /** The shares over the rounds, with the latest ones at the end of the bands. */
 function MediumChart(props: { points: OpinionPoint[]; bands: Bands; height: number }) {
@@ -94,7 +99,7 @@ export function OpinionFace(props: FaceProps) {
         }
       >
         {(point) => (
-          <View class={large() ? "flex-1 justify-between" : "flex-1 gap-2.5"}>
+          <View class={`flex-1 ${large() ? "justify-between" : ""}`} style={{ gap: large() ? 0 : NOTE_GAP }}>
             <If when={large()} else={<MediumChart points={points()} bands={point().bands} height={height()} />}>
               <OpinionChart embedded surface="card" points={points()} height={chartHeight()} />
               <EventNote points={points()} />

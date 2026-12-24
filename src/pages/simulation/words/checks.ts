@@ -36,7 +36,7 @@ export function readChecks({ sample, status }: Simulation, results: Results): Re
   const fact =
     complete && noise && noise.count > 0
       ? `${ofTotal(noise)} changed when asked twice`
-      : `${answered} of ${planned} answered${running ? " so far" : ""}`;
+      : `${answered} of ${planned} gave some clear answer${running ? " so far" : ""}`;
   const about = { note: limitOfMethod, shortNote: limitInShort };
   // Without a warning its count would be the largest thing here, and read as a promise.
   if (warnings.length === 0) {
@@ -70,7 +70,7 @@ export const isSilent = ({ support, decisions }: Results, { kind, outcomeId }: W
   const decision = decisions.find((one) => one.outcomeId === outcomeId);
   return (outcomeId === null ? support.responses : decision && pollOf(decision))?.clear === 0;
 };
-export const silentQuestions = (results: Results): number => results.reliability.warnings.filter((warning) => isSilent(results, warning)).length;
+export const silentQuestions = (results: Results): Warning[] => results.reliability.warnings.filter((warning) => isSilent(results, warning));
 
 /**
  * How many clear answers are behind each question that somebody is missing from, the one that misses most first. Counts
@@ -126,7 +126,7 @@ export function checksOf(results: Results): Check[] {
   const { answered, planned, failedCallRate, failedPollRate, repeatedPosts, unclearAnswers, copiedExamples, keptStances, baselineSpread } =
     reliability;
   const checks: Check[] = [
-    { name: "Answered", value: `${answered} of ${planned}`, why: "People with at least one clear answer. The numbers leave out the rest." },
+    { name: "Some clear answer", value: `${answered} of ${planned}`, why: "People who were clear on at least one question. The numbers leave out the rest." },
     ...clearAnswers(results),
   ];
   if (failedPollRate !== null) {

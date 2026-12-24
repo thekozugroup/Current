@@ -5,8 +5,11 @@ import { type Route, route } from "./router";
 export interface FootMessage {
   message: string;
   action?: { label: string; onPress: () => void };
-  /** Puts the keyboard focus on what the message is about. Called as the message goes with the focus in it. */
-  focusAfter?: () => void;
+  /**
+   * Puts the keyboard focus on what the message is about, and says whether that is on screen. Called as the message goes
+   * with the focus in it.
+   */
+  focusAfter?: () => boolean;
 }
 
 const shown = signal<{ message: FootMessage; page: string } | null>(null);

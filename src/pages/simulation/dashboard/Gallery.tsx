@@ -1,6 +1,6 @@
 import { signal, Text, View, type ViewRef } from "nsh";
 import type { Decision } from "../../../api/types";
-import { Button, captionText, Cut, SegmentedControl } from "../../../ui";
+import { Button, captionText, Cut, focusInPlace, SegmentedControl } from "../../../ui";
 import type { Topic } from "../words/subject";
 import { addWidget, firstSize, kindAbout, kindName, missingWidgets, sizeNames, sizesOf, type Widget, widgetId, type WidgetSize } from "./layout";
 import { changeLayout, layout } from "./layout-store";
@@ -16,9 +16,9 @@ function GalleryRow(props: { widget: Topic; name: string; first: boolean; ref?: 
   return (
     <View class={`flex-row items-center gap-4 py-2.5 ${props.first ? "" : "border-t border-border"}`}>
       <View class="min-w-0 flex-1 gap-0.5">
-        <Cut class="text-sm font-medium text-foreground">{props.name}</Cut>
+        <Cut stop class="text-sm font-medium text-foreground">{props.name}</Cut>
         <If when={kindAbout(props.widget)}>
-          {(about) => <Cut class={`${captionText} text-muted-foreground`} lines={2}>{about()}</Cut>}
+          {(about) => <Cut stop class={`${captionText} text-muted-foreground`} lines={2}>{about()}</Cut>}
         </If>
       </View>
       <View>
@@ -74,8 +74,7 @@ export function Gallery(props: {
               changeLayout(widgetId(added), (now) => addWidget(now, added), () => `Added: ${nameOf(added, props.decisions)}`);
               props.onAdded(widgetId(added), missing().length === 0);
               // The row goes with its button, so the focus goes to the row that takes its place.
-              const next = missing()[Math.min(index(), missing().length - 1)];
-              if (next) setTimeout(() => adds.get(widgetId(next))?.focus(), 0);
+              focusInPlace(adds, { left: missing().map(widgetId), at: index() });
             }}
           />
         )}

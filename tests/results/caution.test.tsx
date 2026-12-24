@@ -40,7 +40,7 @@ test("a result that should not be used says so before any number", async () => {
   await app.waitFor(`id:doubts >> ${words}`);
   expect(app.layout(`id:doubts >> ${words}`)!.y < app.layout("id:open-support")!.y).toBe(true);
   // One line stands for the questions, which matter no more.
-  await app.waitFor("id:doubts >> text:4 questions have missing answers. Checks lists them.");
+  await app.waitFor("id:doubts >> text:The statement and 3 questions have missing answers. Checks lists them.");
   expect(app.count("id:doubts >> text:/people gave no clear answer/")).toBe(0);
   await app.waitFor("id:open-trust >> text:Do not use this result");
   // The page has said it, so the widgets give the count without another mark.
@@ -100,6 +100,12 @@ test("a change that may be chance says so, and its detail says why wherever it i
   await openDetail(app, "segments");
   await app.waitFor("id:widget-detail >> text:/(may be chance\\.|May be chance: .*) People answer a little differently each time they are asked\\.$/");
   await close(app);
+  // Each question says it of its own changes, and one of them why.
+  await openDetail(app, "decisions-all");
+  await app.waitFor("id:widget-detail >> text:/may be chance/i >> nth=0");
+  expect(app.count("id:widget-detail >> text:/may be chance.* People answer a little differently each time they are asked\\.$/i")).toBe(1);
+  expect(app.count("id:widget-detail >> text:/^Small changes/")).toBe(0);
+  await close(app);
 
   await app.press("role:treeitem[Much movement]");
   await app.waitFor("id:open-support >> text:/^Up \\d+ points since the first answers$/");
@@ -135,13 +141,15 @@ test("moods, themes, answers in free text and the report say what they leave out
 }, 60_000);
 
 test("a run that is over but not saved shows why, and offers no Stop", async () => {
-  const app = await openResults({ runs: [unsaved, { name: "Still working", status: "running", reached: 3 }] });
+  const app = await openResults({ runs: [unsaved, { ...unsaved, name: "Held up", heldUp: true }, { name: "Still working", status: "running", reached: 3 }] });
   await openRun(app, unsaved.name);
   await app.waitFor("id:end-not-saved >> text:This run is not saved yet because the disk is full. Free some space and Current will save it.");
-  expect(app.count("role:button[Stop]")).toBe(0);
+  expect(app.count("role:button[Stop…]")).toBe(0);
   expect(app.count("role:progressbar[Progress of the run]")).toBe(0);
+  await app.press("role:treeitem[/^Held up/]");
+  await app.waitFor("id:end-not-saved >> text:/^This run is not saved yet because another program is using Current’s data\\./");
   await app.press("role:treeitem[/^Still working/]");
-  await app.waitFor("role:button[Stop]");
+  await app.waitFor("role:button[Stop…]");
   await app.waitFor("role:progressbar[Progress of the run]");
 }, 60_000);
 

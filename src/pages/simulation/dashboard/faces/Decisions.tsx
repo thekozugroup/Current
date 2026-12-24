@@ -1,12 +1,13 @@
 import { computed, Text, View } from "nsh";
 import type { Decision, Responses } from "../../../../api/types";
-import { captionText, counted, Cut, exact, grown, safeWidth, shareAndCount } from "../../../../ui";
+import { captionText, counted, Cut, exact, grown, safeWidth, shareAndCount, textWidth } from "../../../../ui";
 import { known, scaleRange } from "../../../../viz/format";
 import { binName } from "../../../../viz/Histogram";
 import { hasLeftOut, ifLeftOut, type LeftOutForm, LeftOutLine, leftOutWidth } from "../../../../viz/LeftOut";
+import { DotOnLine } from "../../../../viz/marks";
 import { planHeight, planLists, planRows, type RowPlan } from "../../../../viz/share-rows";
 import { answersOf, isFirstOnly, meanOf, noOutcomes, ofKind, readDecision, type Scale, sinceFirstMean } from "../../words/decisions";
-import { isMissing } from "../../words/reading";
+import { isMissing, sinceFirstAnswers } from "../../words/reading";
 import { captionLine, type FaceProps, FigureFace, Foot, FOOT_GAP, Nothing, ShareList, SplitFace, textLine, textOf } from "../parts";
 
 const asItems = (decision: Decision) =>
@@ -102,25 +103,38 @@ function DecisionPart(props: { decision: Decision; running: boolean; plan: RowPl
 const TRACK = 40;
 const TRACK_GAP = 10;
 
+const meanText = (decision: Scale): string => `${exact(meanOf(decision) ?? 0)} ${scaleRange(decision)} on average`;
+/** How far a mean moved: in fewer words where they do not fit beside it, and on a line of its own where those do not either, so that neither is cut. */
+function changeBeside(decision: Scale, width: number): { text: string; stacked: boolean } {
+  const whole = sinceFirstMean(decision);
+  const fits = (text: string) => textWidth(meanText(decision), grown(13)) + TRACK_GAP * 2 + textWidth(text, grown(12)) <= width;
+  const beside = [whole, whole.replace(sinceFirstAnswers, "since first answers")].find(fits);
+  return beside === undefined ? { text: whole, stacked: true } : { text: beside, stacked: false };
+}
+
 /** The mean of a scale and how far it moved, with where it lies between the ends in what they leave. */
 function ScaleLine(props: { decision: Scale; width: number }) {
-  const meanText = (mean: number) => `${exact(mean)} ${scaleRange(props.decision)} on average`;
-  const hasTrack = (mean: number) =>
-    safeWidth(meanText(mean), grown(13)) + TRACK_GAP + TRACK + TRACK_GAP + safeWidth(sinceFirstMean(props.decision), grown(12)) <= props.width;
+  const stacked = () => changeBeside(props.decision, props.width).stacked;
+  const change = () => changeBeside(props.decision, props.width).text;
+  const hasTrack = () =>
+    safeWidth(meanText(props.decision), grown(13)) + TRACK_GAP * 2 + TRACK + (stacked() ? 0 : TRACK_GAP + safeWidth(change(), grown(12))) <= props.width;
   const at = (mean: number) => (mean - props.decision.min) / Math.max(1e-9, props.decision.max - props.decision.min);
   return (
     <If when={known(meanOf(props.decision))}>
       {(mean) => (
-        <View class="flex-row items-center" style={{ height: textLine(), gap: TRACK_GAP }}>
-          <Cut class="min-w-0 flex-1 text-sm tabular-nums text-foreground">{meanText(mean().value)}</Cut>
-          <If when={hasTrack(mean().value)}>
-            <View accessibilityElementsHidden class="h-2 justify-center" style={{ width: TRACK }}>
-              <View class="h-px bg-track" />
-              <View class="absolute top-0 size-2 rounded-full bg-foreground" style={{ left: `${at(mean().value) * 80}%` }} />
-            </View>
-          </If>
-          <If when={sinceFirstMean(props.decision)}>
-            {(change) => <Text class={`${captionText} shrink-0 tabular-nums text-foreground`}>{change()}</Text>}
+        <View>
+          <View class="flex-row items-center" style={{ height: textLine(), gap: TRACK_GAP }}>
+            <Text class="shrink-0 text-sm tabular-nums text-foreground">{meanText(props.decision)}</Text>
+            <View class="flex-1" />
+            <If when={hasTrack()}>
+              <DotOnLine at={at(mean().value)} width={TRACK} />
+            </If>
+            <If when={stacked() ? null : change()}>
+              {(text) => <Cut class={`${captionText} min-w-0 shrink tabular-nums text-foreground`}>{text()}</Cut>}
+            </If>
+          </View>
+          <If when={stacked()}>
+            <Cut class={`${captionText} tabular-nums text-foreground`}>{change()}</Cut>
           </If>
         </View>
       )}
@@ -149,8 +163,12 @@ const besidesBars = (): number => BARS_SPACE + ENDS_GAP + captionLine();
 function plansFor(decisions: readonly Decision[], running: boolean, width: number, height: number): { plans: RowPlan[]; gap: number; free: number } {
   const prompts = decisions.reduce((sum, decision) => sum + promptLines(decision, running, width) * captionLine() + PROMPT_GAP, 0);
   const lists = decisions.map((decision) => (isMissing(readDecision(decision, running)) ? [] : asItems(decision).map(textOf)));
-  // A scale, or a reason why there is nothing, is one line.
-  const lines = lists.filter((items) => items.length === 0).length * textLine();
+  // A scale, or a reason why there is nothing, is one line, or two where the scale's change needs its own.
+  const lines = decisions.reduce((sum, decision, at) => {
+    if (lists[at].length > 0) return sum;
+    const scale = isMissing(readDecision(decision, running)) ? null : ofKind(decision, "scale");
+    return sum + textLine() + (scale && changeBeside(scale, width).stacked ? captionLine() : 0);
+  }, 0);
   const gaps = decisions.length - 1;
   const plans = planLists(lists, width, height - prompts - lines - PART_GAP * gaps);
   const left = height - prompts - lines - plans.reduce((sum, plan) => sum + planHeight(plan), 0);

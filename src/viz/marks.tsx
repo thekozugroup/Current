@@ -139,20 +139,28 @@ export const leanNames: Record<Band, string> = { support: "Leans support", neutr
 /** Said of a lean that too many views are missing from. */
 export const unsureLean = "but many views are missing";
 
+const DOT = 8;
+/** A dot at a place from 0 to 1 on a line of a width, for a value that is written beside it. The line can have a tick in its middle. */
+export function DotOnLine(props: { at: number; width: number; middle?: boolean }) {
+  return (
+    <View accessibilityElementsHidden class="justify-center" style={{ width: props.width, height: DOT }}>
+      <View class="h-px bg-track" />
+      <If when={props.middle}>
+        <View class="absolute left-1/2 top-0.5 h-1 w-px bg-track" />
+      </If>
+      <View class="absolute top-0 rounded-full bg-foreground" style={{ width: DOT, height: DOT, left: props.at * (props.width - DOT) }} />
+    </View>
+  );
+}
+
+const LEAN_TRACK = 80;
 /** Where the people behind a theme stand on average: a dot on a line from oppose to support. */
 export function LeanTrack(props: { lean: number | null; /** Set when so many views are missing that they could lean another way. */ inDoubt: boolean }) {
   return (
     <If when={known(props.lean)} else={<Text class={`${captionText} text-muted-foreground`}>No views to tell where it leans</Text>}>
       {(lean) => (
         <View class="flex-row items-center gap-2.5">
-          <View accessibilityElementsHidden class="h-2 w-20 justify-center">
-            <View class="h-px bg-track" />
-            <View class="absolute left-1/2 top-0.5 h-1 w-px bg-track" />
-            <View
-              class="absolute top-0 size-2 rounded-full bg-foreground"
-              style={{ left: `${((lean().value + 1) / 2) * 90}%` }}
-            />
-          </View>
+          <DotOnLine at={(lean().value + 1) / 2} width={LEAN_TRACK} middle />
           <Text class={`${captionText} text-muted-foreground`}>{`${leanNames[bandOf(lean().value)]}${props.inDoubt ? `, ${unsureLean}` : ""}`}</Text>
         </View>
       )}

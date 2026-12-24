@@ -23,6 +23,7 @@ import { Voices } from "../details/Voices";
 import type { RunStore } from "../run-store";
 import { asOf, reasonFor } from "../words/run";
 import { kindName, type Widget, type WidgetKind } from "./layout";
+import { revealSoon } from "./reveal";
 
 /** How a number is measured, where its detail does not say so already. `docs/metrics.md` has all of it. */
 const measures: Partial<Record<WidgetKind, string>> = {
@@ -59,7 +60,7 @@ function Measured(props: { kind: WidgetKind; text: string; results: Results | nu
       onChange={(next) => {
         open.set(next);
         // It stands at the end of the sheet, so what it opens to would be out of view.
-        if (next) setTimeout(() => end?.reveal({ vertical: "nearest" }), 50);
+        if (next) revealSoon(() => end);
       }}
       content={
         <View ref={(view: ViewRef) => (end = view)} class="gap-4 pb-3 pl-6 pt-2">

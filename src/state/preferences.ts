@@ -74,8 +74,22 @@ export const sidebarVisible = preference(
   true,
   (stored): stored is boolean => typeof stored === "boolean",
 );
+/** An arrangement of widgets as it is kept. What each entry says is read by `dashboard/layout.ts`, as another version may have written it. */
+export interface StoredLayout {
+  version: number;
+  widgets: readonly unknown[];
+}
+export function isStoredLayout(stored: unknown): stored is StoredLayout {
+  if (typeof stored !== "object" || stored === null) return false;
+  const { version, widgets } = stored as Partial<Record<keyof StoredLayout, unknown>>;
+  return typeof version === "number" && Array.isArray(widgets);
+}
 /** The person's own arrangement of an Overview's widgets, as `dashboard/layout.ts` writes and reads it, or `null` for the default. */
-export const dashboardLayout = preference<unknown>("dashboard.layout", null, (stored): stored is unknown => stored !== undefined);
+export const dashboardLayout = preference<StoredLayout | null>(
+  "dashboard.layout",
+  null,
+  (stored): stored is StoredLayout | null => stored === null || isStoredLayout(stored),
+);
 /** Whether the inputs and outputs over a graph are shown whole, for every simulation, or `null` while the window's height decides. */
 export const inputsOpen = preference<boolean | null>(
   "simulation.inputs.open",

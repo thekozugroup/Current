@@ -83,7 +83,7 @@ export const endpoint = {
     "Something in {} looks like a key.{harmless} It is stored and shown as it is. If it is a key, enter it in the API key field instead.",
   modelInTheOpen: "a model name",
   harmless: " It may be an account id, which is fine.",
-  unencrypted: "{what} sent unencrypted to {}.",
+  unencrypted: "{what} sent without encryption to {host}.",
   sent: {
     both: "The key and the secret headers are",
     key: "The key is",

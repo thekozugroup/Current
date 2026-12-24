@@ -1,14 +1,15 @@
 import { cleanup, computed, effect, signal, Text, untracked, View, type ViewRef } from "nsh";
 import type { Results, Simulation } from "../../../api/types";
-import { Button, captionText, grown } from "../../../ui";
+import { Button, captionText, grown, Spoken } from "../../../ui";
 import type { RunStore } from "../run-store";
 import { inList } from "../../../viz/format";
 import { lackOf, leftOutWidgets } from "../words/lacks";
 import { isSpare, isToCome, whyNothing } from "../words/readings";
 import { UndoKeys } from "./EditBar";
 import { Gallery } from "./Gallery";
-import { columnsFor, defaultLayout, GAP, kindName, MIN_UNIT, place, spanOf, type Widget, widgetId, type WidgetSize } from "./layout";
-import { announcement, canRedo, canUndo, editing, followDashboard, layout, setColumns, setEditing } from "./layout-store";
+import { columnsFor, GAP, kindName, MIN_UNIT, place, spanOf, type Widget, widgetId, type WidgetSize } from "./layout";
+import { announcement, arranged, canRedo, canUndo, editing, followDashboard, keepArranged, layout, setColumns, setEditing } from "./layout-store";
+import { revealSoon } from "./reveal";
 import { titleLines, titleOf, WidgetCard, type WidgetPart } from "./WidgetCard";
 import { WidgetDetail } from "./WidgetDetail";
 
@@ -55,17 +56,22 @@ export function Dashboard(props: {
     const toGrow = props.simulation.status === "running" && props.simulation.config.rounds > 0;
     return widget.kind === "opinion" && props.results.opinion.length < 2 && !toGrow ? "medium" : null;
   };
-  // The default closes the holes that these leave. A signal is not written while a page is being drawn.
+  // The arrangement follows what these leave out. A signal is not written while a page is being drawn.
   let unfollow: (() => void) | null = null;
   const start = setTimeout(() => {
-    unfollow = followDashboard(() => ({
-      drawn: Object.fromEntries(defaultLayout.map((widget) => [widget.kind, fixedSize(widget)]).filter(([, size]) => size !== null)),
-      gone: defaultLayout.filter(isLeftOut).map(({ kind }) => kind),
+    unfollow = followDashboard((widgets) => ({
+      drawn: Object.fromEntries(widgets.map((widget) => [widget.kind, fixedSize(widget)]).filter(([, size]) => size !== null)),
+      gone: widgets.filter(isLeftOut).map(widgetId),
     }), focusWidget);
   }, 0);
   cleanup(() => {
     clearTimeout(start);
     setTimeout(() => unfollow?.(), 0);
+  });
+  // What the page shows is kept once it is on screen, so that what comes later follows it.
+  effect(() => {
+    arranged();
+    setTimeout(keepArranged, 0);
   });
   // Every widget asks for these, so they are worked out once for all.
   const shown = computed(() =>
@@ -152,7 +158,7 @@ export function Dashboard(props: {
   const reveal = (id: string) => (view: ViewRef) => {
     if (added !== id) return;
     added = null;
-    setTimeout(() => view.reveal({ vertical: "nearest" }), 50);
+    revealSoon(() => view);
   };
   return (
     <View class="gap-4">
@@ -185,7 +191,7 @@ export function Dashboard(props: {
           </Each>
         </If>
       </View>
-      <Text role="status" accessibilityLiveRegion="polite" class="absolute size-px overflow-hidden opacity-0">{announcement()}</Text>
+      <Spoken text={announcement()} />
       <If when={!editing() && opened() === null && (canUndo() || canRedo())}>
         <UndoKeys />
       </If>
