@@ -621,10 +621,10 @@ async fn a_run_too_few_answered_is_unusable_from_the_start() {
         let list = client.call("list_simulations", json!({}));
         let rows = list["structuredContent"]["simulations"].as_array().unwrap();
         let row = rows.iter().find(|row| row["id"] == wanted).unwrap().clone();
-        assert!(row.to_string().starts_with("{\"_unusable\":"), "{row}");
+        assert!(row.to_string().starts_with("{\"_is_unusable\":"), "{row}");
         let said = text(&list);
         let said = said.lines().find(|line| line.contains(wanted)).unwrap();
-        (row["_unusable"].clone(), said.to_owned())
+        (row["_is_unusable"].clone(), said.to_owned())
     };
     let first = "- Not to be used: ";
     let (unusable, said) = row(&mut client, &some);

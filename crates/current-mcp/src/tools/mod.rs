@@ -250,7 +250,7 @@ pub(crate) fn definitions() -> Vec<Tool> {
             "list_simulations",
             "List simulations",
             Read,
-            "List simulations, newest first, with status and support. `_unusable` true: do not use or compare that result. Other warnings about support are only in get_results. Finds a run whose id was lost.",
+            "List simulations, newest first, with status and support. `_is_unusable` true: do not use or compare that result. Other warnings about support are only in get_results. Finds a run whose id was lost.",
             takes::<i::ListSimulations>(),
         )
         .with_raw_output_schema(gives::<o::Simulations>()),
@@ -505,6 +505,7 @@ mod tests {
         for tool in ["simulate", "get_results", "compare_simulations"] {
             says(tool, vec!["`_unusable`".to_owned()]);
         }
+        says("list_simulations", vec!["`_is_unusable`".to_owned()]);
         let limits = ["change_beyond_noise", "in_doubt", "not_reached", "not 0"];
         says("get_results", limits.map(str::to_owned).to_vec());
         let left_out = ["unsorted,", "unsorted_posts", "left_out"];

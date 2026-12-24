@@ -337,7 +337,7 @@ says so: `space_created` is true.
 | `delete_space` | `space` | Deletes a space without simulations. One with simulations is left alone |
 | `list_providers` | none | Lists model endpoints. `missing` says what is still to do: a `test`, or a default `model`. `tested_at` is when a test last passed with the present settings. Never returns keys or header values |
 | `test_provider` | `provider?`, `model?` | Asks a model for one word and reports the reply time or the error. Without a `model` and a default model it asks for the list of models only, twice at most, and `model` is empty. `key_checked` then says whether the key is accepted (`true`) or was not checked (`false`). With `false` the endpoint still counts as not tested, and a test with `model` settles it. `key_checked` is `null` when there is no key, a model was asked or the test failed. `latency_ms` is for one word, or for the list of models |
-| `list_simulations` | `space?`, `status?`, `limit?`, `offset?` | Lists simulations, newest first, 25 at a time. `_unusable` comes first and says whether a result must not be used: `true`, `false`, or `null` when that is not known or there is no result. `support` comes with how many people are behind it, and without the other warnings: those are in `get_results`. `support` is `null` while a run is going on. `copied_from` is the id of a copy's original |
+| `list_simulations` | `space?`, `status?`, `limit?`, `offset?` | Lists simulations, newest first, 25 at a time. `_is_unusable` comes first and says whether a result must not be used: `true`, `false`, or `null` when that is not known or there is no result. `support` comes with how many people are behind it, and without the other warnings: those are in `get_results`. `support` is `null` while a run is going on. `copied_from` is the id of a copy's original |
 | `create_simulation` | `space`, `name`, `question`, `idempotency_key?`, `context?`, `factors?`, `population?`, `outcomes?`, `events?`, `rounds?`, `provider?`, `model?`, `proposition?`, `temperature?`, `concurrency?`, `active_share?`, `stability_check?`, `seed?` | Saves a draft. An unknown space name creates the space. An incomplete setup comes back with `ready: false` and what to fix |
 | `update_simulation` | `id`, `name?`, `space?`, `discard_previous?`, and any part of the setup | Changes a draft, or a failed or cancelled simulation. A completed one keeps its setup |
 | `duplicate_simulation` | `id`, `name?`, `changes?`, `idempotency_key?` | Copies a setup, optionally changing any part of it. The same key again returns the same copy, and `warnings` says if it differs from what the call asks for |
@@ -388,8 +388,8 @@ to go on. Answers without pages cut long texts of the setup instead.
   the people answered, or many replies repeat the format example. It holds the reasons and
   comes before every number, and the text starts with "Warning:". `run_simulation`,
   `simulate`, `get_results` on every page and `compare_simulations` have it. In a comparison
-  it names the side. The rows of `list_simulations` have it as well, always and first, as
-  `true`, `false` or `null`, which means not known. `get_results` says why.
+  it names the side. The rows of `list_simulations` have `_is_unusable` instead, always and
+  first: `true`, `false` or `null`, which means not known. `get_results` says why.
 - **`change_beyond_noise`** goes with every change since the first answers. `true` means more
   than answers vary when a question is asked twice, `false` that it may be chance, and `null`
   that this is not known or nothing changed. The text says "more than chance", "may be chance",
