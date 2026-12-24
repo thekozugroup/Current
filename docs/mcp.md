@@ -305,7 +305,8 @@ longer than `latency_ms` in `test_provider`, which is the time for one word.
 - Another program that reads the same data sees only `running` in that time. Without a sign of
   life for 90 seconds it takes the run for interrupted, and everyone sees `failed`. If the
   server is still there, it saves the end later, and the run becomes `completed`, or
-  `cancelled` or `failed` for its own reason.
+  `cancelled` or `failed` for its own reason. Wait for that while the server is open: a new
+  start gives up the end that it still holds.
 - If a call to `simulate` is lost, the run goes on. With an `idempotency_key`, the same
   call again returns the run that is already there and pays for nothing twice. Without
   one, `list_simulations` finds it.
