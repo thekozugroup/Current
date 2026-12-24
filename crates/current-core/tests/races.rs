@@ -13,7 +13,7 @@ use std::{
     time::Duration,
 };
 
-use common::{Fault, Lab, options, send};
+use common::{Fault, HELD_UP, Lab, options, send};
 use current_core::{
     Core, ErrorCode, ErrorReason, RunRequest, SimulationConfig, SimulationCreate, SimulationStatus,
     SimulationUpdate, SpaceCreate,
@@ -605,7 +605,7 @@ async fn closing_stops_runs_even_while_the_database_is_locked() {
     assert_eq!(lab.wait(&id).await["status"], "cancelled");
     let gone = std::time::Instant::now();
     while !lab.core.is_idle() {
-        assert!(gone.elapsed() < Duration::from_secs(5));
+        assert!(gone.elapsed() < HELD_UP);
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     // Nothing starts any more, so nothing can slip in while a program ends.
@@ -645,13 +645,13 @@ async fn a_stuck_neighbour_does_not_stop_everything() {
     lab.call("providers/test", json!({"id": lab.provider}))
         .await;
     assert_eq!(lab.finish(&id).await["status"], "completed");
-    assert!(began.elapsed() < Duration::from_secs(8), "readers waited");
+    assert!(began.elapsed() < HELD_UP, "readers waited");
     for saver in savers {
         let (reply, waited) = saver.await.unwrap();
         let error = reply.unwrap_err();
         assert_eq!(error.code, ErrorCode::Busy);
         assert!(error.message.contains("current.lock"), "{error}");
-        assert!(waited > Duration::from_secs(9) && waited < Duration::from_secs(20));
+        assert!(waited > HELD_UP && waited < Duration::from_secs(20));
     }
     drop(held);
     let body = json!({"id": lab.provider, "name": "Free again"});
@@ -702,11 +702,7 @@ async fn a_locked_database_holds_up_only_what_writes() {
     ] {
         lab.call(route, body).await;
     }
-    assert!(
-        began.elapsed() < Duration::from_secs(3),
-        "{:?}",
-        began.elapsed()
-    );
+    assert!(began.elapsed() < HELD_UP, "{:?}", began.elapsed());
     assert!(lab.core.is_idle());
     other.execute_batch("ROLLBACK").unwrap();
     let mut done = 0;

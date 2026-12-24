@@ -26,8 +26,8 @@ use std::{
 };
 
 use common::{
-    Behaviour, Client, Endpoint, HOSTILE, KEY, conforms, id, providers, setup, small, text, until,
-    with,
+    Behaviour, Client, Endpoint, HELD_UP, HOSTILE, KEY, conforms, id, providers, setup, small,
+    text, until, with,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;

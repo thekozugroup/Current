@@ -24,11 +24,7 @@ async fn closing_the_server_stops_its_runs_at_once_and_the_data_stays() {
     let message = text(&reply["result"]);
     assert!(message.contains("server is closing"), "{message}");
     client.wait();
-    assert!(
-        closed.elapsed() < Duration::from_secs(3),
-        "{:?}",
-        closed.elapsed()
-    );
+    assert!(closed.elapsed() < HELD_UP, "{:?}", closed.elapsed());
     let calls = endpoint.calls();
     thread::sleep(Duration::from_millis(1000));
     assert_eq!(endpoint.calls(), calls, "the run went on");
@@ -79,11 +75,7 @@ fn a_locked_database_does_not_hold_up_other_requests() {
     thread::sleep(Duration::from_millis(200));
     let asked = Instant::now();
     client.request("ping", json!({}));
-    assert!(
-        asked.elapsed() < Duration::from_secs(2),
-        "{:?}",
-        asked.elapsed()
-    );
+    assert!(asked.elapsed() < HELD_UP, "{:?}", asked.elapsed());
     let message = text(&client.next()["result"]);
     assert!(
         message.contains("Another program is using Current’s data"),

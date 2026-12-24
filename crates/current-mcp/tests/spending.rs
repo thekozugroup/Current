@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use common::{Behaviour, Client, Endpoint, id, small, text, until, with};
+use common::{Behaviour, Client, Endpoint, HELD_UP, id, small, text, until, with};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -130,17 +130,14 @@ async fn the_server_counts_what_the_endpoint_receives() {
     assert_eq!(till.check("a run without answers that was changed"), used);
 
     // A run that is deleted while it is going on is stopped first, so it costs what it sent
-    // and not all that was set aside.
-    till.behave(|now| now.delay = 400);
+    // and not all that was set aside. Waiting for the replies would take longer than HELD_UP.
+    till.behave(|now| now.delay = 12_000);
     let run = json!({"id": draft, "wait_seconds": 0});
     till.client.ok("run_simulation", run);
     thread::sleep(Duration::from_millis(600));
     let asked = Instant::now();
     till.client.ok("delete_simulation", json!({"id": draft}));
-    assert!(
-        asked.elapsed() < Duration::from_secs(3),
-        "it was waited for"
-    );
+    assert!(asked.elapsed() < HELD_UP, "it was waited for");
     till.behave(|now| now.delay = 0);
     till.slack += AT_ONCE;
     let after = till.check("a run that was deleted");

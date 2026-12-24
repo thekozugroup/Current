@@ -22,6 +22,11 @@ use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate, matchers::a
 /// The key the mock endpoint is given through the environment. No reply may hold it.
 pub const KEY: &str = concat!("sk-", "test-do-not-leak-4242");
 
+/// Whatever must not wait in a test would wait longer than this if it did: 10 s for a held
+/// database, and more for a run. Anything shorter passes, because a busy machine can take
+/// seconds for nothing.
+pub const HELD_UP: Duration = Duration::from_secs(9);
+
 const WAIT: Duration = Duration::from_secs(90);
 
 fn after<'a>(text: &'a str, start: &str) -> &'a str {

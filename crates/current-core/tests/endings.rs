@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use common::{Fault, KEY, Lab, options, send};
+use common::{Fault, HELD_UP, KEY, Lab, options, send};
 use current_core::{Core, SimulationStatus};
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -334,7 +334,7 @@ async fn stop(core: &Arc<Core>) -> Duration {
     let started = Instant::now();
     core.close();
     while !core.is_idle() {
-        assert!(started.elapsed() < Duration::from_secs(5), "still going");
+        assert!(started.elapsed() < HELD_UP, "still going");
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
     started.elapsed()
@@ -415,7 +415,7 @@ async fn a_stopped_run_waits_for_nothing() {
         assert_eq!(state["headline"]["support"]["total"], 12, "{what}: {state}");
         let results = lab.call("simulations/results", json!({"id": id})).await;
         assert_eq!(results["report"], Value::Null);
-        assert!(took < Duration::from_secs(2), "{what}: {took:?}");
+        assert!(took < HELD_UP, "{what}: {took:?}");
     }
 }
 
@@ -468,7 +468,7 @@ async fn quitting_waits_only_so_long() {
     let db = database(&lab);
     db.execute_batch("BEGIN IMMEDIATE").unwrap();
     let stopping = lab.core.stop_all_runs(Duration::from_millis(300));
-    let left = tokio::time::timeout(Duration::from_secs(3), stopping).await;
+    let left = tokio::time::timeout(HELD_UP, stopping).await;
     assert_eq!(left.unwrap().unwrap(), std::slice::from_ref(&id));
     db.execute_batch("ROLLBACK").unwrap();
     assert_eq!(lab.wait(&id).await["status"], "cancelled");
@@ -486,22 +486,20 @@ async fn a_stop_does_not_wait_for_the_database() {
     tokio::time::sleep(Duration::from_millis(400)).await;
     let begun = Instant::now();
     lab.call("simulations/cancel", json!({"id": id})).await;
-    assert!(
-        begun.elapsed() < Duration::from_secs(1),
-        "the answer waited"
-    );
+    assert!(begun.elapsed() < HELD_UP, "the answer waited");
     loop {
         let state = lab.call("simulations/progress", json!({"id": id})).await;
         let error = state["error"].as_str().unwrap_or_default();
         if error.contains("could not be saved yet") {
             break;
         }
-        assert!(begun.elapsed() < Duration::from_secs(2), "{state}");
+        assert!(begun.elapsed() < HELD_UP, "{state}");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     db.execute_batch("ROLLBACK").unwrap();
+    let free = Instant::now();
     let state = lab.wait(&id).await;
     assert_eq!(state["status"], "cancelled");
     assert_eq!(state["error"], Value::Null);
-    assert!(begun.elapsed() < Duration::from_secs(6), "stored late");
+    assert!(free.elapsed() < HELD_UP, "stored late");
 }

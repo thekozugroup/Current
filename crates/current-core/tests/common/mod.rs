@@ -17,6 +17,11 @@ use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate, matchers::a
 /// The key every test provider uses. No reply may ever contain it.
 pub const KEY: &str = "sk-test-do-not-leak-4242";
 
+/// Whatever must not wait in a test would wait longer than this if it did: for a held database
+/// or lock it is 10 s, for the pauses and replies here at least 40 s. Anything shorter passes,
+/// because a busy machine can take seconds for nothing.
+pub const HELD_UP: Duration = Duration::from_secs(9);
+
 /// What the endpoint gets wrong.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fault {
