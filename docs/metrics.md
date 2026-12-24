@@ -116,7 +116,7 @@ comparison.
 Sentiment, tone and mean confidence have the same account, and one warning names those in
 doubt. For sentiment the gap is the one between positive and negative, for tone the one
 between the first and the second emotion. What is computed from the stance is marked when
-support is in doubt: consensus, polarization, minds changed and the voice gap. Each segment
+support is in doubt: agreement, polarization, minds changed and the voice gap. Each segment
 and each point of the opinion chart is judged by its own people. The lean of a theme is marked
 when at least 10% of the people who raised it have no clear stance, and its mood when at least
 10% of its posts have none behind them. The app, the export, the MCP server and the text the report
@@ -138,7 +138,7 @@ how many calls they can add.
 | Sentiment | Mean sentiment from −1 to +1, labelled very negative (≤ −0.6), negative (≤ −0.2), mixed (< 0.2), positive (< 0.6) or very positive | How the scenario feels, which can differ from whether people accept it |
 | Sentiment shares | Share of people who feel positive (sentiment of +0.2 and above), neutral (between −0.2 and +0.2, without the ends) and negative (−0.2 and below), at the end and in the first answers. The limits are those of the label | Tells a mild mood that everyone shares from strong moods that cancel out |
 | Tone | Share of people reporting each emotion: enthusiastic, hopeful, curious, neutral, skeptical, anxious, frustrated, angry | Separates, for example, anxious opposition from angry opposition |
-| Consensus | 1 − standard deviation of stance, limited to 0–1. Strong agreement from 0.8, broad agreement from 0.6, mixed views from 0.4, divided below. Computed for the final answers, and in the same way for the first answers and after each round | Whether the population holds one view |
+| Agreement (`consensus`) | 1 − standard deviation of stance, limited to 0–1. Strong agreement from 0.8, broad agreement from 0.6, mixed views from 0.4, divided below. Computed for the final answers, and in the same way for the first answers and after each round | Whether the population holds one view |
 | Polarization | 2 · p₊ · p₋ · (μ₊ − μ₋), where p₊ and p₋ are the support and oppose shares and μ₊ and μ₋ their mean stances. 0 when either side is empty, and no value when no one took a clear position. Low below 0.1, some below 0.3, high below 0.6, two camps from 0.6 | Tells "everyone is lukewarm" apart from "two camps" |
 | Minds changed | People whose band in the final poll differs from their baseline band, divided by people with a clear stance both times. Not reported without any | How far discussion moved people |
 | Answer noise | People whose band differs between the baseline and the same questions asked again | The change you get with no discussion at all. Minds changed means little unless it clearly exceeds this, see [Change and noise](#change-and-noise) |

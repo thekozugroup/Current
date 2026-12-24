@@ -265,7 +265,7 @@ fn mood(out: &mut String, results: &Results) {
         }
     }
     for (name, score) in [
-        ("Consensus", &results.consensus),
+        ("Agreement", &results.consensus),
         ("Polarization", &results.polarization),
     ] {
         let value = score
@@ -306,7 +306,7 @@ fn opinion(out: &mut String, results: &Results) {
     }
     let _ = writeln!(
         out,
-        "### Opinion over the run\n\n| Point | Support | Neutral | Oppose | Consensus | News |\n|---|---|---|---|---|---|"
+        "### Opinion over the run\n\n| Point | Support | Neutral | Oppose | Agreement | News |\n|---|---|---|---|---|---|"
     );
     for point in &results.opinion {
         let _ = writeln!(

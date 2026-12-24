@@ -120,7 +120,7 @@ fn every_point_has_its_own_agreement() {
     assert_eq!(r.opinion[2].consensus, r.consensus);
     let export = crate::report::export::markdown(&crate::model::nothing_in_it(), &r);
     let (_, table) = export
-        .split_once("| Point | Support | Neutral | Oppose | Consensus | News |")
+        .split_once("| Point | Support | Neutral | Oppose | Agreement | News |")
         .unwrap();
     let shown: Vec<&str> = (table.lines().skip(2).take(3))
         .map(|row| row.split(" | ").nth(4).unwrap())

@@ -411,7 +411,7 @@ to go on. Answers without pages cut long texts of the setup instead.
   `different_scale` and `no_final_poll`. With `different_options`, the options that both runs
   have are compared.
 - **`label`** puts a number in words. Sentiment: `Very negative`, `Negative`, `Mixed`,
-  `Positive` or `Very positive`. Consensus: `Strong agreement`, `Broad agreement`,
+  `Positive` or `Very positive`. Agreement (`consensus`): `Strong agreement`, `Broad agreement`,
   `Mixed views` or `Divided`. Polarization: `Low`, `Some`, `High` or `Two camps`. The last
   two say `No clear answers` when nobody took a clear position.
 

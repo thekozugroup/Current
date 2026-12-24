@@ -263,7 +263,7 @@ fn notable_posts_have_a_reason_that_holds() {
         "Most replies: 1 replies, 2 agree, 1 disagree.",
         "(Agent 3, Baker, first reaction)",
         "| Sentiment: neutral | 20 of 20 (100%) |",
-        "| Point | Support | Neutral | Oppose | Consensus | News |",
+        "| Point | Support | Neutral | Oppose | Agreement | News |",
     ] {
         assert!(export.contains(part), "{part} is missing from\n{export}");
     }

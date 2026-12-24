@@ -128,7 +128,7 @@ async fn a_summary_says_what_the_full_result_says() {
     }
     let low = |value: &Value| value.as_str().unwrap().to_lowercase();
     says(format!(
-        "- Sentiment: {} ({:+.2}; {:.0}% positive, {:.0}% negative; {:+.2} before discussion, {felt}). Consensus: {} ({:.2}). Polarization: {} ({:.2}).",
+        "- Sentiment: {} ({:+.2}; {:.0}% positive, {:.0}% negative; {:+.2} before discussion, {felt}). Agreement: {} ({:.2}). Polarization: {} ({:.2}).",
         low(&sentiment["label"]),
         number(&sentiment["mean"]),
         number(&full["sentiment"]["positive"]["share"]) * 100.0,
@@ -432,7 +432,7 @@ async fn a_result_in_doubt_is_said_to_be() {
     for key in ["consensus", "polarization", "minds_changed"] {
         assert_eq!(summary[key]["in_doubt"], true, "{key}");
     }
-    for name in ["Consensus", "Polarization"] {
+    for name in ["Agreement", "Polarization"] {
         let line = shown
             .lines()
             .find_map(|line| line.split_once(&format!(" {name}: ")));
@@ -669,10 +669,10 @@ async fn a_missing_score_is_not_a_zero() {
             .find(|line| line.starts_with(&format!("- {label}: support")))
             .unwrap();
         assert!(line.contains("mean stance no data"), "{line}");
-        assert!(line.ends_with("consensus no data"), "{line}");
+        assert!(line.ends_with("agreement no data"), "{line}");
     }
     assert_eq!(results["summary"]["consensus"]["score"], Value::Null);
-    assert!(shown.contains("Consensus: no clear answers. Polarization: no clear answers."));
+    assert!(shown.contains("Agreement: no clear answers. Polarization: no clear answers."));
     client.close();
 }
 

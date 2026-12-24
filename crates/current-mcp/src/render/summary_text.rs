@@ -121,10 +121,10 @@ fn support(support: &output::Support) -> String {
     )
 }
 
-/// One line for sentiment, consensus and polarization.
+/// One line for sentiment, agreement and polarization.
 fn moods_and_scores(summary: &Summary) -> String {
     format!(
-        "- Sentiment: {}.{} Consensus: {}. Polarization: {}.\n",
+        "- Sentiment: {}.{} Agreement: {}. Polarization: {}.\n",
         mood(&summary.sentiment, summary.final_source),
         missing(&summary.sentiment.responses),
         score(&summary.consensus),

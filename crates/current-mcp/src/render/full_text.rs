@@ -17,12 +17,12 @@ use super::{
 /// Longest option in the counts by segment, which repeat it for each of them.
 const OPTION: usize = 60;
 
-/// Support, stance, mood and consensus at every moment of the run.
+/// Support, stance, mood and agreement at every moment of the run.
 pub(super) fn opinion(results: &Results) -> String {
     let mut text = String::from("\n### Opinion over the run\n");
     for point in &results.opinion {
         text.push_str(&format!(
-            "- {}: support {}{}, neutral {}, oppose {}, mean stance {}, sentiment {}{}, consensus {}\n",
+            "- {}: support {}{}, neutral {}, oppose {}, mean stance {}, sentiment {}{}, agreement {}\n",
             line(&point.label),
             known(&point.bands.support),
             doubt(point.bands.support.total > 0 && point.responses.in_doubt),

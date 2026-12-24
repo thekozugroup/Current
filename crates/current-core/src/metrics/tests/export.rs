@@ -43,7 +43,7 @@ fn a_number_in_doubt_is_marked_where_it_stands() {
         "| Support | 3 of 3 (100%) (in doubt) | 44% to 100% |",
         "| Sentiment | Very positive (1.00) (in doubt) | |",
         "| Sentiment: negative | 0 of 3 (0%) (in doubt) | 0% to 56% |",
-        "| Consensus | Strong agreement (1.00) (in doubt) | |",
+        "| Agreement | Strong agreement (1.00) (in doubt) | |",
         "| Polarization | Low (0.00) (in doubt) | |",
         "| Minds changed | 3 of 3 (100%) (in doubt) | 44% to 100% |",
         "Sentiment: 4 asked, 3 clear, 1 unclear, 0 without a reply, so the result is in doubt.",

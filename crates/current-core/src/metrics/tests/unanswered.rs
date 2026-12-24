@@ -486,7 +486,7 @@ fn nothing_is_made_from_no_answers() {
     let export = crate::report::export::markdown(&crate::model::nothing_in_it(), &r);
     for line in [
         "| Support | no clear answers |  |",
-        "| Consensus | No clear answers | |",
+        "| Agreement | No clear answers | |",
         "| Yes | no clear answers |  | no answers |",
     ] {
         assert!(export.contains(line), "{line}: {export}");
