@@ -193,6 +193,23 @@ impl Case {
         }
     }
 
+    /// Every list about the people of a moment has to be as long as its stances.
+    fn check(&self) -> Result<(), String> {
+        let polls = [Some(&self.first), self.again.as_ref(), self.last.as_ref()];
+        for moment in polls.into_iter().flatten().chain(&self.rounds) {
+            for (list, length) in moment.lengths() {
+                let people = moment.stances.len();
+                if length != people {
+                    let name = &self.name;
+                    return Err(format!(
+                        "“{list}” in “{name}” has {length} entries for {people} people"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn people(&self) -> usize {
         self.people.unwrap_or(self.first.stances.len())
     }
@@ -301,6 +318,22 @@ impl Case {
 }
 
 impl Moment {
+    fn lengths(&self) -> impl Iterator<Item = (&str, usize)> {
+        let lists = [
+            ("moods", self.moods.as_ref().map(Vec::len)),
+            ("emotions", self.emotions.as_ref().map(Vec::len)),
+            ("confidence", self.confidence.as_ref().map(Vec::len)),
+            ("actions", self.actions.as_ref().map(Vec::len)),
+        ];
+        let answers = self
+            .answers
+            .iter()
+            .map(|(id, all)| (id.as_str(), all.len()));
+        (lists.into_iter())
+            .filter_map(|(name, length)| Some((name, length?)))
+            .chain(answers)
+    }
+
     fn collect(
         &self,
         stage: Stage,
@@ -398,6 +431,7 @@ pub fn engine_results(cases: &str) -> Result<String, Box<dyn std::error::Error>>
     let mut text = "{\n  \"runs\": {".to_owned();
     for (at, case) in cases.runs.iter().enumerate() {
         let name = case.name.as_str();
+        case.check()?;
         let results = metrics::compute(name, case.status, &case.data())
             .ok_or_else(|| format!("nobody replied in “{name}”"))?;
         text.push_str(if at == 0 { "\n" } else { ",\n" });
@@ -461,6 +495,18 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_list_of_the_wrong_length_is_named() {
+        let first = r#"{"stances": [1, 1], "moods": [1, 1], "answers": {"buy": ["Yes"]}}"#;
+        let cases = format!(
+            r#"{{"runs": [{{"name": "a", "status": "completed", "first": {first}}}], "comparisons": []}}"#
+        );
+        assert_eq!(
+            engine_results(&cases).unwrap_err().to_string(),
+            "“buy” in “a” has 1 entries for 2 people"
+        );
+    }
+
     /// Otherwise the interface could have a rule of its own that no run shows.
     #[test]
     fn the_runs_reach_every_label_and_every_warning() {
@@ -511,6 +557,12 @@ mod tests {
             .flat_map(|run| run["reliability"]["warnings"].as_array().unwrap())
             .map(|warning| warning["kind"].as_str().unwrap())
             .collect();
-        assert_eq!(kinds.len(), 13, "{kinds:?}");
+        // As the interface knows them, so that a new kind is missed here.
+        let all = <metrics::WarningKind as ts_rs::TS>::inline(&ts_rs::Config::default());
+        let all: BTreeSet<&str> = all
+            .split(" | ")
+            .map(|kind| kind.trim_matches('"'))
+            .collect();
+        assert_eq!(kinds, all);
     }
 }

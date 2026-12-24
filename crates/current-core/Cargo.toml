@@ -24,14 +24,15 @@ unicode-normalization = "0.1"
 uuid = { version = "1", features = ["v4"] }
 
 [features]
-# Writes the TypeScript contract and the results that the interface's tests compare with. Only
-# the examples and the tests need it.
+# Writes the TypeScript contract. Only an example and the tests need it.
 contract = []
+# Works out the results that the interface's tests compare with. The same holds for it.
+fixture = []
 # Lets the tests of the MCP server count how often a whole run is loaded.
 testing = []
 
 [dev-dependencies]
-current-core = { path = ".", features = ["contract"] }
+current-core = { path = ".", features = ["contract", "fixture"] }
 tempfile = "3"
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util", "time"] }
 wiremock = "0.6"

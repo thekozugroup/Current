@@ -9,7 +9,7 @@
 //! Both share one database, so a run started from either shows up in the other.
 
 mod api;
-#[cfg(feature = "contract")]
+#[cfg(feature = "fixture")]
 pub mod cases;
 #[cfg(feature = "contract")]
 pub mod contract;
