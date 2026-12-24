@@ -274,7 +274,9 @@ result, because there is no share or mean to doubt. The question then gets no
 `nearUnanimous` warning. `inDoubt` is there wherever the counts are, also for the first
 answers, which have no warning of their own. The list of simulations has `supportResponses`
 and `topDecisionResponses` beside its numbers, which are `null` for runs from before they
-were stored with `inDoubt`. `sentimentResponses` is there too.
+were stored with `inDoubt`. `sentimentResponses` is there too. `topDecision` is about the first
+`choice` question. When it is `null` and `clear` in `topDecisionResponses` is above 0, options
+tied.
 
 The same counts are in `sentiment.responses`, `sentiment.baselineResponses`,
 `sentiment.emotionResponses`, `reliability.confidenceResponses`, `responses` and
