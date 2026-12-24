@@ -77,7 +77,7 @@ async fn until_unsaved(lab: &Lab, id: &str) {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     let error = error.as_str().unwrap();
-    assert!(error.contains("could not be saved yet"), "{error}");
+    assert!(error.contains("is not saved yet"), "{error}");
 }
 
 /// Whatever keeps the end from being stored, it is tried again, and the state says why.
@@ -490,7 +490,7 @@ async fn a_stop_does_not_wait_for_the_database() {
     loop {
         let state = lab.call("simulations/progress", json!({"id": id})).await;
         let error = state["error"].as_str().unwrap_or_default();
-        if error.contains("could not be saved yet") {
+        if error.contains("is not saved yet") {
             break;
         }
         assert!(begun.elapsed() < HELD_UP, "{state}");

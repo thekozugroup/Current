@@ -633,7 +633,7 @@ async fn a_run_whose_end_cannot_be_saved_is_explained() {
         client.call("get_results", args.clone()),
         client.call("cancel_simulation", args.clone()),
     ];
-    let why = "The run is over, but its end could not be saved yet.";
+    let why = "This run is not saved yet because ";
     assert_eq!(
         (&state["status"], &state["finished"]),
         (&json!("running"), &json!(false))
