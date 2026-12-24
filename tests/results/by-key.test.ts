@@ -156,7 +156,7 @@ for (const colorScheme of ["light", "dark"] as const) {
   test(`the page's menu beside cut names has a picture in ${colorScheme}`, async () => {
     const app = await openResults({ runs: [{ name: RUN }, { name: "Close the street at weekends" }] }, { colorScheme });
     // Headless, every text has the width of its box, so nothing is cut.
-    if (!headless(app)) await app.waitFor("role:tree >> text:/^Close the st.*… at weekends$/");
+    if (!headless(app)) await app.waitFor("role:tree >> text:/^C[^…]*[^ …]… at weekends$/");
     await openRun(app, RUN);
     await app.press("id:page-menu");
     await app.keyboard.press("down");
