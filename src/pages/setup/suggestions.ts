@@ -7,6 +7,9 @@ import type { Edits } from "./edits";
 import { hasText, type SegmentRow } from "./form";
 import type { Problems } from "./problems";
 
+/** The button that brings the segments from before a suggestion back, as the form's focus knows it. */
+export const UNDO_SUGGESTIONS = "suggestions.undo";
+
 /** Segments that the chosen model suggests for the question. */
 export function createSuggestions(draft: Draft, edits: Edits, problems: Problems) {
   const newest = createNewest();
@@ -35,6 +38,7 @@ export function createSuggestions(draft: Draft, edits: Edits, problems: Problems
   /** What is still missing to suggest segments, once that was asked for. */
   const needed = () => (foundMissing() === missing()?.message ? missing() : null);
 
+  const hasReplaced = (): boolean => replaced() !== null;
   const use = (segments: SegmentRow[]): void => {
     const before = draft.form().segments;
     batch(() => {
@@ -81,11 +85,12 @@ export function createSuggestions(draft: Draft, edits: Edits, problems: Problems
           }),
       );
     },
-    hasReplaced: (): boolean => replaced() !== null,
+    hasReplaced,
     undo: (): void => {
       const before = replaced();
       if (before) edits.patch({ segments: before });
       replaced.set(null);
+      edits.focusList("segments");
     },
     hasOffered: (): boolean => offered() !== null,
     /** Settles what was offered: the suggestions take the place of the person's segments, or go. */
@@ -93,6 +98,9 @@ export function createSuggestions(draft: Draft, edits: Edits, problems: Problems
       const segments = offered();
       if (choice === "use" && segments) use(segments);
       offered.set(null);
+      // The button that was pressed is gone.
+      if (hasReplaced()) problems.focus(UNDO_SUGGESTIONS);
+      else edits.focusList("segments");
     },
   };
 }

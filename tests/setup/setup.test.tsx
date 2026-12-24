@@ -1,5 +1,5 @@
 import { describe, expect, test, type App } from "nsh/test";
-import { AGENT_QUESTION, CONTESTED, FINISHED_ELSEWHERE, RACED, REMOTE, RUN_ELSEWHERE, RUNNING_ELSEWHERE, UNPRICED, UNRUNNABLE } from "../fake-core";
+import { AGENT_QUESTION, CONTESTED, FINISHED_ELSEWHERE, OPEN_LIST, RACED, REMOTE, RUN_ELSEWHERE, RUNNING_ELSEWHERE, UNPRICED, UNRUNNABLE } from "../fake-core";
 import type { Setting } from "../FakeApp";
 import { choose, openFake } from "../open-fake";
 import { still } from "../shoot";
@@ -24,6 +24,12 @@ async function editSetup(name: string, item = "Edit Setup"): Promise<App> {
   await choose(app, `role:menuitem[${item}]`);
   return app;
 }
+
+/** Whether a field is drawn as the one with the keyboard focus, which only one can be. */
+const inFocus = (app: App, field: string): boolean => {
+  const [edge, ...others] = [field, `label:${QUESTION}`, "id:setup-name"].map((one) => app.viewStyle(one)?.borderColors?.[0]);
+  return edge !== undefined && !others.includes(edge);
+};
 
 const row = (name: string): string => `role:treeitem[${name}]`;
 
@@ -240,17 +246,32 @@ describe("people", () => {
       expect(app.shows("label:Name of segment 2")).toBe(false);
     };
     await ask("Neighbours");
+    // The focus was elsewhere last, as a control that goes may hand it back.
+    await app.type("id:setup-name", "Renewal");
     await app.press("role:button[Keep mine]");
     expect(app.shows("text:The suggested segments are ready.")).toBe(false);
     expect(app.value("label:Name of segment 1")).toBe("Neighbours");
+    // Each of these buttons goes as it is pressed, and leaves the keyboard focus on what it was about.
+    await still(app);
+    expect(inFocus(app, "label:Name of segment 1")).toBe(true);
     await ask("Regulars");
     await app.press("role:button[Use suggestions]");
     await app.waitFor("label:Name of segment 3");
     expect(app.value("label:Name of segment 1")).toBe("Long-time members");
+    await still(app);
     // What the suggestions replaced is what was there then, not what was there when they were asked for.
-    await app.press("role:button[Undo]");
+    await app.keyboard.press("enter");
     await app.waitFor("label:Name of segment 3", { state: "gone" });
     expect(app.value("label:Name of segment 1")).toBe("Regulars");
+    // The row added last takes the focus whenever it appears. That is another one from here on.
+    await app.press("role:button[Add factor]");
+    await ask("Members");
+    await app.press("role:button[Use suggestions]");
+    await app.type("id:setup-name", "s");
+    await app.press("role:button[Undo]");
+    await app.waitFor("label:Name of segment 3", { state: "gone" });
+    await still(app);
+    expect(inFocus(app, "label:Name of segment 1")).toBe(true);
   }, 120_000);
 
   test("shows a failed suggestion with the endpoint's own words under it", async () => {
@@ -265,6 +286,8 @@ describe("people", () => {
     expect(app.count(`text:The endpoint answered: “${REMOTE}”`)).toBe(1);
     await app.press("role:button[Fetch models]");
     await app.waitUntil(() => app.count(`text:The endpoint answered: “${REMOTE}”`) === 2);
+    // The endpoint is changed from here, so this one does not send anyone to Settings.
+    expect(app.shows("text:The endpoint rejected the API key (401). Choose Edit to check the key.")).toBe(true);
   });
 });
 
@@ -298,6 +321,10 @@ describe("what shows only when it applies", () => {
     await app.press(split);
     expect(app.shows("text:/^Shares add up/")).toBe(false);
     expect(app.shows(split)).toBe(false);
+    // The button is gone, so the first share has the keyboard focus.
+    await still(app);
+    await app.keyboard.press("up");
+    await app.waitUntil(() => app.value("label:Share of segment 1 in percent") === "51");
   });
 
   test("a number out of range is held to it, and the range says why until the next number", async () => {
@@ -571,16 +598,114 @@ describe("the estimate", () => {
     await app.waitFor("text:/^About 164–336 model calls and \\d+,000 tokens$/");
   });
 
-  test("says when the endpoint it runs on has not been tested", async () => {
+  test("says when the endpoint it runs on has not been tested, and tests and changes it in place", async () => {
     const app = await newForm({ endpoints: 3 });
-    const hint = "text:Not tested yet. Test it in Settings.";
+    const hint = "text:Not tested yet.";
     expect(app.shows(hint)).toBe(false);
+    await typeInto(app, QUESTION, "Will members renew?");
     await app.press("id:setup-endpoint");
     await choose(app, "role:option[Office server]");
     await app.waitFor(hint);
+    await app.press("role:button[Test Office server]");
+    await app.waitFor("text:The endpoint rejected the API key (401). Choose Edit to check the key.");
+    expect(app.shows(hint)).toBe(false);
+    await app.press("role:button[Edit Office server]");
+    await app.press("role:dialog >> role:button[Advanced]");
+    await still(app);
+    await app.clear("id:endpoint-url");
+    await app.type("id:endpoint-url", "https://models.example.com/v1");
+    await app.type("id:endpoint-model-input", "house");
+    await choose(app, "text:Use “house”");
+    await app.press("id:endpoint-save");
+    await app.waitFor("role:dialog", { state: "gone" });
+    // What was said is about the endpoint as it was.
+    await app.waitFor(hint);
+    expect(app.shows("text:/^The endpoint rejected/")).toBe(false);
+    expect(app.value("id:setup-model-input")).toBe("house");
+    await app.press("role:button[Test Office server]");
+    await app.waitFor("text:house replied in 640 ms.");
+    expect(app.shows(hint)).toBe(false);
+    expect(app.value(`label:${QUESTION}`)).toBe("Will members renew?");
+  });
+
+  test("says no more that the endpoint is not tested once a run got answers from it", async () => {
+    for (const ends of ["finished", "stopped"]) {
+      const app = await newForm({ endpoints: 0 });
+      await app.press("id:setup-footer >> role:button[Add endpoint…]");
+      await app.press("id:endpoint-preset");
+      await choose(app, "role:option[Ollama (on this computer)]");
+      await app.type("id:endpoint-model-input", "house");
+      await choose(app, "text:Use “house”");
+      await app.press("id:endpoint-save");
+      await app.waitFor("text:Not tested yet.");
+      await typeInto(app, QUESTION, FINISHED_ELSEWHERE);
+      if (ends === "finished") {
+        await app.press("role:button[Save draft]");
+        await app.waitFor(row(FINISHED_ELSEWHERE));
+        await app.waitFor("id:setup-question");
+        expect(app.shows("text:Not tested yet.")).toBe(true);
+        await app.type("id:setup-question", " now");
+        await app.press("role:button[Save draft]");
+        await app.waitFor("text:Its setup can no longer be changed. You can save your changes as a copy.");
+        await app.press("role:alertdialog >> role:button[Save as copy]");
+        await app.waitFor(row(`Copy of ${FINISHED_ELSEWHERE}`));
+      } else {
+        await app.press("id:setup-run");
+        await app.press("role:button[Stop]");
+        await app.press("id:stop-run-action");
+        await app.waitFor("label:Stopped");
+      }
+      await app.press("id:sidebar-new-simulation");
+      await app.waitFor("id:setup-endpoint >> text:Ollama");
+      await app.waitFor("text:Not tested yet.", { state: "gone" });
+      await app.press("role:button[Settings]");
+      await app.waitFor("role:group[Ollama]");
+      expect(app.shows("role:group[Ollama] >> text:No key")).toBe(true);
+      expect(app.shows("text:/Not tested yet/")).toBe(false);
+    }
+  }, 120_000);
+
+  test("asks for one thing where only a model settles whether the key is right", async () => {
+    const app = await newForm({ endpoints: 0, library: true });
+    await app.press("id:setup-footer >> role:button[Add endpoint…]");
+    await app.press("id:endpoint-preset");
+    await choose(app, "role:option[Custom endpoint]");
+    await app.type("id:endpoint-key", "not-a-real-key");
+    await app.type("id:endpoint-url", OPEN_LIST);
+    await app.type("id:endpoint-name", "Models");
+    await app.press("id:endpoint-save");
+    await app.waitFor("text:Not tested yet.");
+    expect(app.shows("text:Fetch its models, then choose one.")).toBe(true);
+    expect(app.shows("text:/in Settings/")).toBe(false);
+    await app.press("role:button[Test Models]");
+    await app.waitFor("text:The endpoint replied, but did not check the key. Now choose a model, then test again.");
+    await app.type("id:setup-model-input", "house");
+    await choose(app, "text:Use “house”");
+    await app.press("role:button[Test Models]");
+    await app.waitFor("text:house replied in 640 ms.");
+    expect(app.shows("text:Not tested yet.")).toBe(false);
+  });
+
+  test("starts with the model used last where the endpoint has no default", async () => {
+    const app = await newForm({ endpoints: 3 });
+    await typeInto(app, QUESTION, "Will members renew?");
+    await app.press("id:setup-endpoint");
+    await choose(app, "role:option[Office server]");
+    expect(app.value("id:setup-model-input")).toBe("");
+    await app.type("id:setup-model-input", "house");
+    await choose(app, "text:Use “house”");
+    await app.press("role:button[Save draft]");
+    await app.waitFor(row("Will members renew"));
+    await app.press("id:sidebar-new-simulation");
+    await app.waitFor("id:setup-endpoint >> text:Office server");
+    expect(app.value("id:setup-model-input")).toBe("house");
+    // Another endpoint has its own, and this one gets the same model back.
     await app.press("id:setup-endpoint");
     await choose(app, "role:option[OpenAI]");
-    await app.waitFor(hint, { state: "gone" });
+    expect(app.value("id:setup-model-input")).toBe("gpt-5-mini");
+    await app.press("id:setup-endpoint");
+    await choose(app, "role:option[Office server]");
+    expect(app.value("id:setup-model-input")).toBe("house");
   });
 
   test("says that a service may charge, unless the endpoint is on this computer", async () => {
@@ -979,6 +1104,23 @@ describe("leaving with unsaved changes", () => {
     await app.waitFor("role:header[Settings]");
     await app.press("label:Expand Pricing changes");
     expect(app.shows(row("Will members leave"))).toBe(true);
+  });
+
+  test("comes back from the settings to the draft that was saved on the way there", async () => {
+    const app = await newForm();
+    await typeInto(app, QUESTION, "Will members leave?");
+    await app.press("role:button[Settings]");
+    await app.press("role:dialog >> role:button[Save draft]");
+    await app.waitFor("role:header[Settings]");
+    await app.press("role:button[Back]");
+    await app.waitFor(`label:${QUESTION}`);
+    expect(app.value(`label:${QUESTION}`)).toBe("Will members leave?");
+    expect(app.shows("role:header[Will members leave]")).toBe(true);
+    // Saved again, it is the same draft.
+    await typeInto(app, QUESTION, " Soon?");
+    await app.press("role:button[Save draft]");
+    await app.waitFor("id:setup-saved");
+    expect(app.count(row("Will members leave"))).toBe(1);
   });
 
   test("does not ask when nothing changed", async () => {

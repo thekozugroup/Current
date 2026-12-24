@@ -1,7 +1,8 @@
 /**
  * Holds the fake core of the tests against the real one: the same requests, and the same answers, sentences and
  * limits. When a rule of the engine changes, this fails and names what the fake still says. Run it as
- * `core.test.tsx` says, with a folder of its own. It sends nothing to any endpoint but a closed port of this computer.
+ * `core.test.tsx` says, with a folder of its own. It sends nothing to any endpoint but a closed port of this
+ * computer and `endpoint.mjs`, which has to run.
  */
 import { expect, open, test } from "nsh/test";
 

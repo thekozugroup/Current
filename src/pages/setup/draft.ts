@@ -1,7 +1,7 @@
 import { batch, computed, effect, signal, untracked } from "nsh";
-import type { Simulation, SimulationConfig } from "../../api/types";
+import type { Provider, Simulation, SimulationConfig } from "../../api/types";
 import { simulations, spaces } from "../../state/library";
-import { lastEndpoint } from "../../state/preferences";
+import { lastEndpoint, lastModels } from "../../state/preferences";
 import { providers } from "../../state/providers";
 import { endedEarly } from "../../viz/format";
 import { blankForm, configFrom, formFrom, type FormValues, sameSetup } from "./form";
@@ -24,10 +24,13 @@ export const holdsResults = ({ status, headline, usage }: Pick<Simulation, "stat
 /** The space a new simulation starts in when none was asked for: the one used last. */
 const usualSpace = (): string | null => simulations()[0]?.spaceId ?? spaces().at(-1)?.id ?? null;
 
-/** What a new form holds: nothing but the endpoint used last. */
+/** The model a setup starts with on an endpoint: its default, else the one used on it last. */
+export const usualModel = ({ id, defaultModel }: Provider): string => defaultModel || (lastModels.get()[id] ?? "");
+
+/** What a new form holds: nothing but the endpoint used last, and its model. */
 function newForm(): FormValues {
   const usual = providers().find((one) => one.id === lastEndpoint.get()) ?? providers()[0];
-  return usual ? { ...blankForm(), providerId: usual.id, model: usual.defaultModel } : blankForm();
+  return usual ? { ...blankForm(), providerId: usual.id, model: usualModel(usual) } : blankForm();
 }
 
 /** What the form holds, what the core has of it, and what differs between the two. */

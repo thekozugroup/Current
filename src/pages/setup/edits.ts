@@ -94,6 +94,8 @@ export function createEdits(draft: Draft, problems: Problems, onEdit: () => void
       else change();
       problems.focus(written ? undoKey("factors") : errorKey("factors", factorId, "value"));
     },
+    /** Gives the keyboard focus to the first row of a list, or to the button that adds one. */
+    focusList: (list: RowList): void => problems.focus(inputAt(list, 0)),
     removal: (list: RowList): Pick<Removal, "label" | "at"> | undefined => removals()[list],
     undoRemoval: (list: RowList): void => {
       const removal = removals()[list];

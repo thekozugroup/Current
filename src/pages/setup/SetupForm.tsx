@@ -5,7 +5,8 @@ import { offerForm } from "../../state/open-form";
 import { providersState, refreshProviders } from "../../state/providers";
 import { simulations } from "../../state/library";
 import { guardQuit } from "../../state/quitting";
-import { guardNavigation, openSimulation, route } from "../../state/router";
+import { guardNavigation, openSimulation, returnFromSettingsTo, route } from "../../state/router";
+import { RUNNING_AGAIN_DELETES } from "../../state/simulation-actions";
 import { Button, Column, Dialog, EmptyState, PageScroll } from "../../ui";
 import { DiscussionSection } from "./DiscussionSection";
 import { FormFooter } from "./FormFooter";
@@ -45,6 +46,8 @@ function conflictMessage(conflict: Conflict | null): string {
 /** A way out of the form that waits for the person to decide about unsaved changes. */
 interface Leaving {
   go: () => void;
+  /** Where it leads has a way back here. */
+  comesBack?: boolean;
   stay?: () => void;
 }
 
@@ -86,7 +89,7 @@ function Editor(props: { saved: Simulation | null; spaceId: string | null; onRel
       const samePage =
         now.page === "new-simulation" && next.page === "new-simulation" && now.simulationId === next.simulationId;
       if (samePage || !unsaved()) return true;
-      leaving.set({ go: proceed });
+      leaving.set({ go: proceed, comesBack: next.page === "settings" });
       return false;
     }),
   );
@@ -105,13 +108,22 @@ function Editor(props: { saved: Simulation | null; spaceId: string | null; onRel
     if (action === "save") void save();
     if (action === "run") void setup.saving.run();
   };
+  const saveAndLeave = async (way: Leaving): Promise<void> => {
+    if (!(await setup.saving.save())) return way.stay?.();
+    const id = setup.draft.id();
+    if (way.comesBack && id !== null) {
+      setup.rememberPlace(scrolledTo);
+      returnFromSettingsTo(id);
+    }
+    way.go();
+  };
   const settle = (how: "save" | "discard" | "stay"): void => {
     const way = leaving();
     leaving.set(null);
     if (!way) return;
     if (how === "stay") way.stay?.();
     if (how === "discard") way.go();
-    if (how === "save") void setup.saving.save().then((done) => (done ? way.go() : way.stay?.()));
+    if (how === "save") void saveAndLeave(way);
   };
 
   /** The change to decide about, which stays while the dialog fades out. */
@@ -164,7 +176,7 @@ function Editor(props: { saved: Simulation | null; spaceId: string | null; onRel
         title="Delete the earlier results?"
         message={
           discarding() === "run"
-            ? "Running again deletes the last results. To keep them, run a duplicate instead."
+            ? RUNNING_AGAIN_DELETES
             : "Saving the new setup deletes the last results. To keep them, change a duplicate instead."
         }
         action={discarding() === "run" ? "Delete and run" : "Delete and save"}

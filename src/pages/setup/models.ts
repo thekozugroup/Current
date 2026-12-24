@@ -1,8 +1,9 @@
 import { batch, signal } from "nsh";
+import { besideEdit, createEndpointTest } from "../../endpoints/testing";
+import { foundText } from "../../endpoints/words";
 import { createNewest } from "../../state/answers";
-import { fetchModels, providers } from "../../state/providers";
-import { foundText } from "../settings/endpoints";
-import type { Draft } from "./draft";
+import { editEndpoint, fetchModels, providers } from "../../state/providers";
+import { type Draft, usualModel } from "./draft";
 import type { Edits } from "./edits";
 
 /** What came of asking an endpoint for its models. */
@@ -22,6 +23,7 @@ export function createModels(draft: Draft, edits: Edits) {
       busy.set(false);
       note.set(next);
     });
+  const test = createEndpointTest("Now choose a model");
   return {
     busy: (): boolean => busy(),
     note: (): Note | null => note(),
@@ -39,14 +41,38 @@ export function createModels(draft: Draft, edits: Edits) {
             error: false,
             text: foundText(length, !!(draft.form().model.trim() || chosen.defaultModel)),
           }),
-        ({ message, remoteText }) => settle({ error: true, text: message, remoteText }),
+        ({ message, remoteText, reason }) =>
+          settle({ error: true, text: besideEdit({ tone: "danger", message, reason }).message, remoteText }),
       );
     },
-    /** Chooses an endpoint with its default model. What another one answers from now on is of no use. */
+    testing: test.running,
+    /** What a test of the chosen endpoint came to. */
+    tested: test.result,
+    /** Tests the chosen endpoint with the model chosen here. */
+    test: async (): Promise<void> => {
+      const chosen = draft.provider();
+      if (chosen) await test.run({ id: chosen.id, model: draft.form().model.trim() || undefined });
+    },
+    /** Opens the chosen endpoint over the form. A model that was its default follows that. */
+    edit: (): void => {
+      const chosen = draft.provider();
+      if (!chosen) return;
+      editEndpoint(chosen, ({ defaultModel }) => {
+        test.forget();
+        if (draft.form().model === chosen.defaultModel) edits.patch({ model: defaultModel });
+      });
+    },
+    chooseModel: (model: string): void => {
+      test.forget();
+      edits.patch({ model });
+    },
+    /** Chooses an endpoint with its usual model. What another one answers from now on is of no use. */
     chooseProvider: (providerId: string): void => {
       newest.drop();
       settle(null);
-      edits.patch({ providerId, model: providers().find((one) => one.id === providerId)?.defaultModel ?? "" });
+      test.forget();
+      const chosen = providers().find((one) => one.id === providerId);
+      edits.patch({ providerId, model: chosen ? usualModel(chosen) : "" });
     },
   };
 }

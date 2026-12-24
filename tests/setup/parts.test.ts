@@ -1,7 +1,8 @@
 /** The rules of the setup form and the settings that need no window. */
 import { describe, expect, test } from "nsh/test";
 import type { ErrorReason, KeySource, ProviderStep, SimulationConfig, SimulationStatus } from "../../src/api/types";
-import { foundText, fromHere, gapsOf, testMessage, untestedHint } from "../../src/pages/settings/endpoints";
+import { fromHere, testMessage } from "../../src/endpoints/testing";
+import { foundText, gapsOf, untestedHint } from "../../src/endpoints/words";
 import { clientConfig, serverCommand, shellCommand } from "../../src/pages/settings/mcp";
 import { conflictBetween } from "../../src/pages/setup/conflicts";
 import { mayCharge } from "../../src/pages/setup/cost";
@@ -93,22 +94,22 @@ describe("the MCP server's command", () => {
 });
 
 test("a failure that leads to Settings says there what to do, and any other stays as it is", () => {
-  const steps = { key: "Check the key above", timeout: "Raise the timeout under Advanced" };
+  const steps = { key: "Check the key above", timeout: "Raise the timeout under Advanced or pick a faster model" };
   const say = (message: string, reason: ErrorReason | null): string => fromHere({ tone: "danger", message, reason }, steps).message;
   expect(say(fill(failures.key, 401), "key_rejected")).toBe("The endpoint rejected the API key (401). Check the key above.");
   expect(say(fill(failures.timeout, 120), "timeout")).toBe("The endpoint did not reply within 120 seconds. Raise the timeout under Advanced or pick a faster model.");
-  expect(say("The endpoint reported an error.", null)).toBe("The endpoint reported an error.");
+  expect(say(failures.reported, null)).toBe(failures.reported);
 });
 
 test("an endpoint that can be saved as it is says what is still to do", () => {
-  const say = (missing: ProviderStep[], keySource: KeySource) => [...gapsOf({ missing, keySource }), untestedHint({ missing, keySource })];
+  const say = (missing: ProviderStep[], keySource: KeySource) => [...gapsOf({ missing, keySource }), untestedHint({ missing })];
   expect(say([], "stored")).toEqual([undefined]);
   expect(say(["model"], "stored")).toEqual(["No default model", undefined]);
-  expect(say(["test"], "stored")).toEqual(["Not tested yet", "Not tested yet. Test it in Settings."]);
-  expect(say(["test", "model"], "none")).toEqual(["Not tested yet", "No default model", "Not tested yet. Test it in Settings."]);
+  expect(say(["test"], "stored")).toEqual(["Not tested yet", "Not tested yet."]);
+  expect(say(["test", "model"], "none")).toEqual(["Not tested yet", "No default model", "Not tested yet."]);
   // A test without a model may pass and leave the key unchecked, so it is not what these ask for.
   for (const source of ["stored", "env"] as const) {
-    expect(say(["test", "model"], source)).toEqual(["Choose a model to test the key", "Choose a model in Settings to test the key."]);
+    expect(say(["test", "model"], source)).toEqual(["Choose a model to test the key", "Not tested yet."]);
   }
 });
 

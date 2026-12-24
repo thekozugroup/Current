@@ -1,5 +1,6 @@
 import { expect, test } from "nsh/test";
 import { normalizeError } from "../src/api/client";
+import { failures } from "./engine-sentences";
 
 const rejection = (body: unknown): Error => new Error(JSON.stringify(body));
 
@@ -31,9 +32,9 @@ test("an error says what exactly went wrong and which host it is about and what 
 
 test("an endpoint's own words stay apart from the message, and as they are", () => {
   const error = normalizeError(
-    rejection({ code: "provider", message: "The endpoint reported an error.", fields: [], remoteText: "No provider left" }),
+    rejection({ code: "provider", message: failures.reported, fields: [], remoteText: "No provider left" }),
   );
-  expect(error.message).toBe("The endpoint reported an error.");
+  expect(error.message).toBe(failures.reported);
   expect(error.remoteText).toBe("No provider left");
 });
 

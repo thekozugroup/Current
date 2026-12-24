@@ -343,7 +343,7 @@ test("a key that only a test with a model checks", async () => {
   await app.waitFor("text:/did not check the key/");
   await take(app, "endpoints-key-unchecked");
   await app.press("id:sidebar-new-simulation");
-  await app.waitFor("text:Choose a model in Settings to test the key.");
+  await app.waitFor("text:Not tested yet.");
   await scrollTo(app, "id:setup-endpoint", size);
   await take(app, "form-key-unchecked");
 }, 120_000);

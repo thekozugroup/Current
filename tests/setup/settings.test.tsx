@@ -23,6 +23,9 @@ const addCustom = async (app: App): Promise<void> => {
   await choose(app, "role:option[Custom endpoint]");
 };
 
+/** Whether two pictures are the same, dot for dot. */
+const alike = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((byte, at) => byte === b[at]);
+
 describe("endpoints", () => {
   test("adds one from a preset, tests it and lists it", async () => {
     const app = await settings("Endpoints");
@@ -231,8 +234,8 @@ describe("endpoints", () => {
       const app = await moveTo("http://api.openai.com/v1");
       await app.press(act);
       await app.waitFor("text:/^At http:\\/\\/api.openai.com, the saved key would be sent without encryption/");
-      expect(app.shows("text:Send saved key unencrypted")).toBe(true);
-      expect(app.accessibility("id:endpoint-send-saved")?.label).toBe("Send saved key to api.openai.com unencrypted");
+      expect(app.shows("text:Send saved key without encryption")).toBe(true);
+      expect(app.accessibility("id:endpoint-send-saved")?.label).toBe("Send saved key to api.openai.com without encryption");
       // Encrypted again, it asks nothing more.
       await setAddress(app, "https://api.openai.com/v1");
       expect(app.shows("id:endpoint-send-saved")).toBe(false);
@@ -431,6 +434,29 @@ describe("endpoints", () => {
     await app.waitFor("role:group[OpenAI]");
   });
 
+  // Only a picture tells dots from letters, so without a platform there is nothing to compare.
+  test("hides a key and the value of a header, but not the header’s name", async () => {
+    const app = await settings("Endpoints");
+    if (headless(app)) return;
+    await addCustom(app);
+    await app.press("role:dialog >> role:button[Advanced]");
+    await app.press("role:button[Add header]");
+    /** The sheet with `text` in the fields, and the keyboard focus elsewhere. */
+    const picture = async (text: string, ...fields: string[]): Promise<Uint8Array> => {
+      for (const field of fields) {
+        await app.clear(field);
+        await app.type(field, text);
+      }
+      await app.press("label:OpenAI-compatible");
+      await still(app);
+      return app.screenshot();
+    };
+    const [name, ...hidden] = ["label:Name of header 1", "label:Value of header 1", "id:endpoint-key"] as const;
+    const narrow = await picture("iiiiii", name, ...hidden);
+    expect(alike(narrow, await picture("WWWWWW", ...hidden))).toBe(true);
+    expect(alike(narrow, await picture("WWWWWW", name))).toBe(false);
+  });
+
   test("a header that is removed leaves the keyboard focus on its neighbour, the last one on the button that adds one", async () => {
     const app = await settings("Endpoints");
     await addCustom(app);
@@ -447,6 +473,39 @@ describe("endpoints", () => {
     await app.waitFor("label:Name of header 1");
   });
 
+  test("a press outside keeps the sheet, which may hold a pasted key, and closes a question", async () => {
+    const app = await settings("Endpoints", { endpoints: 1 });
+    const pressOutside = () => app.press("id:backdrop", { position: { x: 20, y: 20 } });
+    await app.press("role:button[Add endpoint…]");
+    await still(app);
+    await pressOutside();
+    await still(app);
+    expect(app.shows("id:endpoint-preset")).toBe(true);
+    await app.keyboard.press("escape");
+    await app.waitFor("id:endpoint-preset", { state: "gone" });
+    await app.press("label:Delete OpenAI");
+    await still(app);
+    await pressOutside();
+    await app.waitFor("role:alertdialog", { state: "gone" });
+  });
+
+  test("deleting one leaves the keyboard focus on its neighbour, the last one on the button that adds one", async () => {
+    const app = await settings("Endpoints", { endpoints: 2 });
+    const drop = async (name: string): Promise<void> => {
+      await app.press(`role:button[Delete ${name}]`);
+      await app.press("role:button[Delete endpoint]");
+      await app.waitFor(`role:group[${name}]`, { state: "gone" });
+      await still(app);
+      await app.keyboard.press("enter");
+    };
+    await drop("OpenAI");
+    await app.waitFor("role:header[Edit Ollama]");
+    await app.keyboard.press("escape");
+    await app.waitFor("role:header[Edit Ollama]", { state: "gone" });
+    await drop("Ollama");
+    await app.waitFor("id:endpoint-preset");
+  });
+
   test("Escape closes the sheet", async () => {
     const app = await settings("Endpoints");
     await app.press("role:button[Add endpoint…]");
@@ -455,8 +514,8 @@ describe("endpoints", () => {
   });
 });
 
-/** Copies the text of a section of the MCP page. A button that was pressed says "Copied" for a moment. */
-const copy = (app: App, nth: number): Promise<void> => app.press(`role:button[/^(Copy|Copied)$/] >> nth=${nth}`);
+/** Copies the text of a section of the MCP page, by the name a screen reader gives its button. */
+const copy = (app: App, what: string): Promise<void> => app.press(`role:button[Copy the ${what}]`);
 
 describe("the other sections", () => {
   test("change the appearance and show the data folder", async () => {
@@ -476,14 +535,14 @@ describe("the other sections", () => {
     const path = "/Applications/My Apps/current-mcp";
     const app = await settings("MCP server", { mcpServer: path });
     await app.waitFor(`text:codex mcp add current -- "${path}"`);
-    await copy(app, 0);
+    await copy(app, "command for Claude Code");
     expect(app.clipboard()).toBe(`claude mcp add --transport stdio current -- "${path}"`);
-    await copy(app, 1);
+    await copy(app, "command for Codex");
     expect(app.clipboard()).toBe(`codex mcp add current -- "${path}"`);
-    await copy(app, 2);
+    await copy(app, "configuration for Claude Desktop");
     expect(JSON.parse(app.clipboard() ?? "")).toEqual({ mcpServers: { current: { command: path } } });
     // For someone whose file has other servers already.
-    expect(app.shows("text:If the file already has “mcpServers”, add only the “current” part inside it, after a comma.")).toBe(true);
+    expect(app.shows("text:If the file has “mcpServers”, add only “current” inside it.")).toBe(true);
     expect(app.shows("text:/but not add or change them\\.$/")).toBe(true);
   });
 
@@ -494,11 +553,11 @@ describe("the other sections", () => {
     const command = `flatpak ${args.join(" ")}`;
     await app.waitFor("text:/^codex mcp add/");
     expect(app.shows("text:Any other agent: add a local (stdio) server with the command and args above.")).toBe(true);
-    await copy(app, 0);
+    await copy(app, "command for Claude Code");
     expect(app.clipboard()).toBe(`claude mcp add --transport stdio current -- ${command}`);
-    await copy(app, 1);
+    await copy(app, "command for Codex");
     expect(app.clipboard()).toBe(`codex mcp add current -- ${command}`);
-    await copy(app, 2);
+    await copy(app, "configuration for Claude Desktop");
     expect(JSON.parse(app.clipboard() ?? "")).toEqual({ mcpServers: { current: { command: "flatpak", args } } });
     expect(app.texts().some((text) => text.includes("/app/bin"))).toBe(false);
   });
@@ -507,7 +566,7 @@ describe("the other sections", () => {
     const [path, folder] = ["/opt/current-mcp", "/data/My simulations"];
     const app = await settings("MCP server", { mcpServer: path, dataDir: folder });
     await app.waitFor(`text:claude mcp add --transport stdio current -- ${path} --data-dir "${folder}"`);
-    await copy(app, 2);
+    await copy(app, "configuration for Claude Desktop");
     const args = ["--data-dir", folder];
     expect(JSON.parse(app.clipboard() ?? "")).toEqual({ mcpServers: { current: { command: path, args } } });
   });
@@ -516,6 +575,8 @@ describe("the other sections", () => {
     const app = await settings("MCP server");
     await app.waitFor("text:cargo build --release -p current-mcp");
     await app.waitFor("text:Then use the path of target/release/current-mcp below.");
+    await copy(app, "build command");
+    expect(app.clipboard()).toBe("cargo build --release -p current-mcp");
   });
 
   test("name the folder's button as the system does", async () => {

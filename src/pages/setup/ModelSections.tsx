@@ -1,10 +1,10 @@
 import { View } from "nsh";
 import { Plus } from "nsh-icon-lucide";
 import { LIMITS } from "../../api/limits";
-import { addEndpoint, providers, providersError, providersState, refreshProviders } from "../../state/providers";
-import { Button, Checkbox, Disclosure, Notice, NumberField, RemoteText, Select, SuggestField } from "../../ui";
-import { ENDPOINT_IN_SHORT, untestedHint } from "../settings/endpoints";
-import { Spoken } from "../settings/parts";
+import { EndpointsUnread } from "../../endpoints/EndpointsUnread";
+import { ENDPOINT_IN_SHORT, NO_KNOWN_MODELS, untestedHint } from "../../endpoints/words";
+import { addEndpoint, noProviders, providers, providersState } from "../../state/providers";
+import { Button, Checkbox, Disclosure, Notice, NumberField, RemoteText, Select, Spoken, SuggestField } from "../../ui";
 import { Anchor, Section } from "./parts";
 import type { Uses } from "./setup";
 
@@ -15,7 +15,6 @@ export function ModelSection(props: { setup: Uses<"draft" | "edits" | "problems"
   const { setup } = props;
   const add = () => addEndpoint((provider) => setup.models.chooseProvider(provider.id));
   const deleted = () => setup.draft.form().providerId !== null && setup.draft.provider() === null;
-  const unconnected = () => providersState() === "ready" && providers().length === 0;
   const untested = () => {
     const provider = setup.draft.provider();
     return provider ? untestedHint(provider) : undefined;
@@ -27,7 +26,7 @@ export function ModelSection(props: { setup: Uses<"draft" | "edits" | "problems"
     return setup.draft.provider()?.models.length ? "This endpoint has no default model. Choose one." : "Fetch its models, then choose one.";
   };
   return (
-    <Section title="Model" help={unconnected() ? ENDPOINT_IN_SHORT : "The AI model that plays the people."}>
+    <Section title="Model" help={noProviders() ? ENDPOINT_IN_SHORT : "The AI model that plays the people."}>
       <Anchor at={setup.problems.anchor("providerId")}>
         <If
           when={providers().length > 0}
@@ -45,26 +44,44 @@ export function ModelSection(props: { setup: Uses<"draft" | "edits" | "problems"
                 </View>
               }
             >
-              <Notice tone="danger" message={providersError()?.message ?? "Your endpoints could not be read."}>
-                <Button label="Try again" onPress={() => void refreshProviders()} />
-              </Notice>
+              <EndpointsUnread />
             </If>
           }
         >
-          <Select
-            label="Endpoint"
-            testID="setup-endpoint"
-            placeholder="Choose an endpoint"
-            options={[
-              ...providers().map((one) => ({ value: one.id, label: one.name })),
-              { value: ADD_ENDPOINT, label: "Add endpoint…" },
-            ]}
-            value={setup.draft.provider()?.id ?? null}
-            ref={setup.problems.input("providerId")}
-            hint={setup.suggestions.hint("providerId") ?? untested()}
-            error={setup.problems.error("providerId") ?? (deleted() ? "This endpoint was deleted. Choose another one." : undefined)}
-            onChange={(value) => (value === ADD_ENDPOINT ? add() : setup.models.chooseProvider(value))}
-          />
+          <View class="gap-2">
+            <Select
+              label="Endpoint"
+              testID="setup-endpoint"
+              placeholder="Choose an endpoint"
+              options={[
+                ...providers().map((one) => ({ value: one.id, label: one.name })),
+                { value: ADD_ENDPOINT, label: "Add endpoint…" },
+              ]}
+              value={setup.draft.provider()?.id ?? null}
+              ref={setup.problems.input("providerId")}
+              hint={setup.suggestions.hint("providerId") ?? (setup.models.tested() ? undefined : untested())}
+              error={setup.problems.error("providerId") ?? (deleted() ? "This endpoint was deleted. Choose another one." : undefined)}
+              trailing={
+                <If when={setup.draft.provider()}>
+                  {(provider) => (
+                    <View class="flex-row gap-2">
+                      <Button
+                        label={setup.models.testing() ? "Testing…" : "Test"}
+                        spokenLabel={`Test ${provider().name}`}
+                        busy={setup.models.testing()}
+                        onPress={() => void setup.models.test()}
+                      />
+                      <Button label="Edit" spokenLabel={`Edit ${provider().name}`} onPress={setup.models.edit} />
+                    </View>
+                  )}
+                </If>
+              }
+              onChange={(value) => (value === ADD_ENDPOINT ? add() : setup.models.chooseProvider(value))}
+            />
+            <If when={setup.models.tested()}>
+              {(result) => <Notice live tone={result().tone} message={result().message} remoteText={result().remoteText} />}
+            </If>
+          </View>
         </If>
       </Anchor>
       <If when={setup.draft.provider() !== null}>
@@ -75,13 +92,13 @@ export function ModelSection(props: { setup: Uses<"draft" | "edits" | "problems"
               testID="setup-model"
               placeholder={defaultModel() ? `${defaultModel()} (default)` : "Choose or type a model"}
               suggestions={setup.draft.provider()?.models ?? []}
-              empty="No known models. Fetch them or type a name."
+              empty={NO_KNOWN_MODELS}
               hint={setup.models.note()?.text ?? setup.suggestions.hint("model") ?? unchosen()}
               spokenHint={setup.draft.form().model === "" && defaultModel() ? `Left empty, ${defaultModel()} is used.` : undefined}
               ref={setup.problems.input("model")}
               error={setup.problems.error("model") ?? (setup.models.note()?.error ? setup.models.note()?.text : undefined)}
               value={setup.draft.form().model}
-              onChange={(model) => setup.edits.patch({ model })}
+              onChange={setup.models.chooseModel}
               trailing={
                 <Button
                   label={setup.models.busy() ? "Fetching models…" : "Fetch models"}

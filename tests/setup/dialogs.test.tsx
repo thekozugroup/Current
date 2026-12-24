@@ -310,7 +310,7 @@ describe("the app's dialogs", () => {
     for (const key of ["enter", "escape"]) {
       await on.keyboard.press("mod+r");
       // A paid run says what it takes, as the form does.
-      await on.waitFor("role:alertdialog >> text:About 164–336 model calls. Your service may charge for these.");
+      await on.waitFor("role:alertdialog >> text:/^About 164–336 model calls and \\d+,000 tokens\\. Your service may charge for these\\.$/");
       await on.keyboard.press(key);
       await closed(on);
       expect(on.count("label:Stopped")).toBe(1);

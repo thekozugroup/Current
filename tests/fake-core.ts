@@ -30,7 +30,7 @@ import type {
   Usage,
 } from "../src/api/types";
 import { copies, endpoint as endpointWords, failures, fill, refusals } from "./engine-sentences";
-import { carryOver, estimateOf, isKey, missing, type Origin, originOf, outOfRange, statementWarnings, tidy } from "./setup-rules";
+import { ENDPOINT_NAME, carryOver, estimateOf, isKey, missing, type Origin, originOf, outOfRange, statementWarnings, tidy } from "./setup-rules";
 
 type Answers = { [R in RouteName]?: (body: Routes[R]["request"]) => unknown };
 
@@ -78,6 +78,8 @@ export const REFUSED = "https://refused.example.com/v1";
 export const OPEN_LIST = "https://open.example.com/v1";
 /** An endpoint at this address does not list its models. */
 export const UNLISTED = "https://unlisted.example.com/v1";
+/** A run on this model has its key rejected, whatever the endpoint. `.live/endpoint.mjs` does the same. */
+export const REFUSED_MODEL = "refused";
 /** Nothing answers at this address, on any computer. */
 export const CLOSED = "http://127.0.0.1:9/v1";
 /** An endpoint at this address is reached without encryption. */
@@ -427,12 +429,22 @@ export function fakeCore({
     const stillCounts = before?.testedAt && markOf(before) === mark ? before.testedAt : null;
     return testedAt(made, stillCounts ?? proven.get(mark) ?? null);
   };
-  /** Keeps what came of a test: for the settings that were tested, and with the saved endpoint that has them. */
-  const keepTest = (tested: Provider, id: string | null | undefined, passed: boolean): void => {
+  /** Keeps what came of a test, or with `before` that an earlier one still counts: for the settings that were tested, and with the saved endpoint that has them. */
+  const keepTest = (tested: Provider, id: string | null | undefined, passed: boolean, before?: string | null): void => {
     const mark = markOf(tested);
-    if (passed) proven.set(mark, now);
+    const at = passed ? (before ?? now) : null;
+    if (at) proven.set(mark, at);
     else proven.delete(mark);
-    providers = providers.map((one) => (one.id === id && markOf(one) === mark ? testedAt(one, passed ? now : null) : one));
+    providers = providers.map((one) => (one.id === id && markOf(one) === mark ? testedAt(one, at) : one));
+  };
+  /** The endpoint of each run that is going, as it was when the run started. */
+  const runsOn = new Map<string, Provider>();
+  /** Keeps what a run that ended says of the endpoint it ran on: a run that got answers counts as a test. */
+  const keepRun = (on: Provider | undefined, model: string | null): void => {
+    if (!on) return;
+    const failure = failureOf(on, false);
+    const rejected = model === REFUSED_MODEL || failure?.reason === "key_rejected";
+    if (rejected || failure === null) keepTest(on, on.id, !rejected, on.testedAt);
   };
   const found = <T extends { id: string }>(list: T[], id: string, what: string): T =>
     list.find((one) => one.id === id) ??
@@ -482,6 +494,7 @@ export function fakeCore({
     const ran = RUNS_ELSEWHERE[mark];
     const startedAt = nextStart();
     const finishedAt = ran === "running" ? null : startedAt;
+    if (ran && ran !== "running") keepRun(providers.find((one) => one.id === before.config.providerId), before.config.model);
     if (ran) put({ ...before, status: ran, usage: { ...noUsage, calls: 48, steps: 48 }, startedAt, finishedAt, revision, progress: progress(ran, 1, before.config.rounds) });
     else put({ ...before, config: { ...before.config, question: AGENT_QUESTION }, revision });
   };
@@ -596,13 +609,13 @@ export function fakeCore({
     "providers/create": (draft) => {
       if (!draft.kind) refuse([{ field: "kind", message: endpointWords.kind, reason: null }]);
       const made = provider(draft);
-      named(made.name, 80);
+      named(made.name, ENDPOINT_NAME);
       providers = [...providers, made];
       return made;
     },
     "providers/update": ({ id, sendKeyTo, ...draft }) => {
       const changed = provider(draft, found(providers, id, "endpoint"), sendKeyTo);
-      named(changed.name, 80);
+      named(changed.name, ENDPOINT_NAME);
       providers = providers.map((one) => (one.id === id ? changed : one));
       return changed;
     },
@@ -702,6 +715,7 @@ export function fakeCore({
       if (before.status === "running") conflict(refusals.alreadyRunning, "already_running");
       if (before.status === "completed") conflict(refusals.finished, "already_completed");
       const on = providers.find((one) => one.id === config.providerId);
+      if (on) runsOn.set(id, on);
       const run = put({
         ...before,
         ...NO_RUN,
@@ -718,6 +732,7 @@ export function fakeCore({
     "simulations/cancel": ({ id }) => {
       const before = found(simulations, id, "simulation");
       if (before.status !== "running") conflict(refusals.notRunning);
+      keepRun(runsOn.get(id), before.model);
       return runState(put({ ...before, status: "cancelled", usage: { ...noUsage, calls: 24, steps: 24 }, finishedAt: before.startedAt }));
     },
     "simulations/export": ({ id, format }) => ({

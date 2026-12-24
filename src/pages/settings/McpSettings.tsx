@@ -20,6 +20,7 @@ export function McpSettings() {
       <If when={found()?.missing}>
         <Snippet
           title="Build the server"
+          what="the build command"
           help="Not included in this copy. Run this in the source code."
           text="cargo build --release -p current-mcp"
           note="Then use the path of target/release/current-mcp below."
@@ -30,19 +31,22 @@ export function McpSettings() {
           <>
             <Snippet
               title="Claude Code"
+              what="the command for Claude Code"
               help="Run this once in a terminal."
               text={`claude mcp add --transport stdio current -- ${shellCommand(server())}`}
             />
             <Snippet
               title="Codex"
+              what="the command for Codex"
               help="Run this once in a terminal."
               text={`codex mcp add current -- ${shellCommand(server())}`}
             />
             <Snippet
               title="Claude Desktop"
+              what="the configuration for Claude Desktop"
               help="Add this under Settings, Developer, Edit Config. Then quit and reopen it."
               text={clientConfig(server())}
-              note="If the file already has “mcpServers”, add only the “current” part inside it, after a comma."
+              note="If the file has “mcpServers”, add only “current” inside it."
             />
             <Text class="text-sm leading-5 text-muted-foreground">
               Any other agent: add a local (stdio) server with the {server().args ? "command and args" : "command"} above.

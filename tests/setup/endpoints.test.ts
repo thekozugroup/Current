@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { isLocal } from "../../src/pages/settings/endpoints";
+import { isLocal } from "../../src/endpoints/words";
 
 test("an endpoint is on this computer only by its host", () => {
   for (const url of ["http://localhost:11434/v1", "http://LOCALHOST", "http://127.0.0.1:9/v1", "http://127.1.2.3", "http://[::1]:8080/v1"]) {

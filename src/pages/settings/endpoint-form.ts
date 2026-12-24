@@ -1,9 +1,11 @@
 import { batch, cleanup, computed, resource, signal } from "nsh";
 import { type ApiError, normalizeError, request } from "../../api/client";
 import type { HeldBack, Provider, ProviderDraft, ProviderKind, ProviderPreset, ProviderProbe, ProviderTestResult } from "../../api/types";
+import { type EndpointResult, fromHere, testMessage } from "../../endpoints/testing";
+import { foundText } from "../../endpoints/words";
 import { createNewest } from "../../state/answers";
 import { refreshProviders, testEndpoint } from "../../state/providers";
-import { type EndpointResult, foundText, fromHere, serviceAt, testMessage } from "./endpoints";
+import { serviceAt } from "./endpoints";
 
 /** What the core shows for a header value it keeps secret, and takes to mean "as it was". */
 const HIDDEN = "[hidden]";
@@ -126,7 +128,7 @@ export function createEndpointForm(provider: Provider | null, onSaved: (saved: P
   const inSheet = (result: EndpointResult): EndpointResult =>
     fromHere(result, {
       key: asksForKey() ? "Check the key above" : "Check the key under Advanced",
-      timeout: "Raise the timeout under Advanced",
+      timeout: "Raise the timeout under Advanced or pick a faster model",
     });
 
   /** Shows a failure at the inputs it names, else under the form. `again` repeats the request. */

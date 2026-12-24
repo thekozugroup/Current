@@ -11,6 +11,8 @@ const failure = signal<ApiError | null>(null);
 export const providers = (): Provider[] => list();
 /** Whether the endpoints have been read. */
 export const providersState = (): "loading" | "ready" | "failed" => state();
+/** Whether there is no endpoint yet, as far as is known. */
+export const noProviders = (): boolean => state() === "ready" && list().length === 0;
 /** Why reading the endpoints failed last. */
 export const providersError = (): ApiError | null => failure();
 

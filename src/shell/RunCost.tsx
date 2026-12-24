@@ -1,6 +1,6 @@
 import { resource, Text } from "nsh";
 import { request } from "../api/client";
-import { callsText, CHARGE_NOTE, mayCharge } from "../pages/setup/cost";
+import { CHARGE_NOTE, costText, mayCharge } from "../pages/setup/cost";
 import { providers, refreshProviders } from "../state/providers";
 
 /** What running a saved simulation takes, for a place that starts it without its setup in view. */
@@ -21,7 +21,7 @@ export function RunCost(props: { simulationId: string }) {
     const now = found();
     if (!now) return "Estimating…";
     const charged = mayCharge(providers().find((one) => one.id === now.providerId));
-    return `${callsText(now.estimate)}.${charged ? ` ${CHARGE_NOTE}` : ""}`;
+    return `${costText(now.estimate)}.${charged ? ` ${CHARGE_NOTE}` : ""}`;
   };
   return <Text accessibilityLiveRegion="polite" class="text-sm tabular-nums text-muted-foreground">{text()}</Text>;
 }

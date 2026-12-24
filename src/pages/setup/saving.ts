@@ -2,7 +2,7 @@ import { batch, signal } from "nsh";
 import { normalizeError, request } from "../../api/client";
 import type { Simulation, SimulationConfig } from "../../api/types";
 import { createSpace, refreshLibrary, reportError, simulations } from "../../state/library";
-import { lastEndpoint } from "../../state/preferences";
+import { lastEndpoint, lastModels } from "../../state/preferences";
 import { navigate } from "../../state/router";
 import type { Conflicts, WayOn } from "./conflicts";
 import type { Draft } from "./draft";
@@ -83,7 +83,10 @@ export function createSaving(draft: Draft, problems: Problems, conflicts: Confli
         draft.keep(answer, sent, copied || !!typed);
         problems.clear();
       });
-      if (sent.providerId) lastEndpoint.set(sent.providerId);
+      if (sent.providerId) {
+        lastEndpoint.set(sent.providerId);
+        if (sent.model) lastModels.set({ ...lastModels.get(), [sent.providerId]: sent.model });
+      }
       await refreshLibrary();
       return answer.id;
     } catch (reason) {

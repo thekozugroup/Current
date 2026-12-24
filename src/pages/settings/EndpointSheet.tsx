@@ -1,8 +1,8 @@
 import { keymap, Scroll, untracked, View } from "nsh";
-import { Dialog as BaseDialog } from "nsh/base";
 import { Plus, X } from "nsh-icon-lucide";
 import { LIMITS } from "../../api/limits";
 import type { ProviderKind } from "../../api/types";
+import { NO_KNOWN_MODELS } from "../../endpoints/words";
 import { closeEndpointSheet, endpointTask, type EndpointTask } from "../../state/providers";
 import {
   Button,
@@ -16,10 +16,10 @@ import {
   Input,
   Notice,
   NumberField,
+  Panel,
   SegmentedControl,
   Select,
   SuggestField,
-  Surface,
   WebLink,
   type Option,
 } from "../../ui";
@@ -101,8 +101,8 @@ function Address(props: { form: EndpointForm; input?: (field: Focusable) => void
           {(held) => (
             <View class="flex-row">
               <Button
-                label={`Send saved ${held().thing} ${held().open ? "unencrypted" : "there"}`}
-                spokenLabel={`Send saved ${held().thing} to ${held().host}${held().open ? " unencrypted" : ""}`}
+                label={`Send saved ${held().thing} ${held().open ? "without encryption" : "there"}`}
+                spokenLabel={`Send saved ${held().thing} to ${held().host}${held().open ? " without encryption" : ""}`}
                 testID="endpoint-send-saved"
                 onPress={form.sendSaved}
               />
@@ -327,7 +327,7 @@ function SheetContent(props: { task: EndpointTask }) {
               placeholder="Choose or type a model"
               spokenHint="New simulations start with it."
               suggestions={form.models()}
-              empty="No known models. Fetch them or type a name."
+              empty={NO_KNOWN_MODELS}
               error={form.errors().defaultModel}
               value={form.defaultModel()}
               onChange={edit(form, "defaultModel", form.defaultModel.set)}
@@ -376,21 +376,15 @@ function SheetContent(props: { task: EndpointTask }) {
 /** Adds or changes an endpoint, over any page. A press outside does not close it, as that would lose a pasted key. */
 export function EndpointSheet() {
   return (
-    <BaseDialog
+    <Panel
       open={endpointTask() !== null}
-      onOpenChange={({ open }) => {
-        if (!open) closeEndpointSheet();
-      }}
-      closeOnBackdropPress={false}
-      animation="fade"
-      accessibilityLabel={endpointTask()?.provider ? "Edit endpoint" : "Add endpoint"}
-      backdropClass="bg-backdrop"
-      class="m-auto max-h-[92%] max-w-[92%] overflow-hidden rounded-(--radius-sheet) border border-border bg-popover shadow-xl"
-      style={{ width: grown(520) }}
+      onClose={closeEndpointSheet}
+      label={endpointTask()?.provider ? "Edit endpoint" : "Add endpoint"}
+      stays
+      class="max-h-[92%] overflow-hidden"
+      width={grown(520)}
     >
-      <Surface.Provider value="popover">
-        <If when={endpointTask()}>{(task) => <SheetContent task={task()} />}</If>
-      </Surface.Provider>
-    </BaseDialog>
+      <If when={endpointTask()}>{(task) => <SheetContent task={task()} />}</If>
+    </Panel>
   );
 }

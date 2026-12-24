@@ -9,6 +9,8 @@ import { fill, setup as words, warnings as say } from "./engine-sentences";
 
 /** Most of the background that a run reads, in characters. */
 const MOST_CONTEXT = 12_000;
+/** Most characters of an endpoint's name. */
+export const ENDPOINT_NAME = 80;
 
 export const grouped = (count: number): string => count.toLocaleString("en-US");
 const oneLine = (text: string): string => text.trim().split(/\s+/).join(" ");

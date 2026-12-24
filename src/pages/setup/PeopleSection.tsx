@@ -5,6 +5,7 @@ import { Button, captionText, exactPercent, FieldLabel, grown, Input, Notice, Nu
 import { addKey, errorKey, isSplitEvenly, newSegment, shareTotal, splitEvenly, type SegmentRow } from "./form";
 import { Anchor, ColumnLabel, RemoveButton, RemovedNotice, Section } from "./parts";
 import type { Uses } from "./setup";
+import { UNDO_SUGGESTIONS } from "./suggestions";
 
 const examples = [
   { name: "Long-time members", description: "Joined more than five years ago and shop there every week." },
@@ -61,7 +62,7 @@ function Segment(props: { setup: Uses<"edits" | "problems" | "estimate">; segmen
           </View>
           <RemoveButton label={`Remove ${called()}`} onPress={() => setup.edits.removeRow("segments", id, `Segment ${props.index + 1}`)} />
         </View>
-        <View class="pr-9">
+        <View style={{ paddingRight: 8 + grown(28) }}>
           <Input
             label="Description"
             spokenLabel={`Description of ${called()}`}
@@ -110,7 +111,7 @@ export function PeopleSection(props: { setup: Uses<"draft" | "edits" | "problems
           <View class="gap-1.5">
             <View class="flex-row gap-2">
               <ColumnLabel label="Name" />
-              <ColumnLabel label="Share" width={grown(68) + grown(72) + 44} />
+              <ColumnLabel label="Share" width={grown(68) + grown(72) + grown(28) + 16} />
             </View>
             <View class="gap-4">
               <Each of={rows()} key={(segment) => segment.id}>
@@ -155,7 +156,13 @@ export function PeopleSection(props: { setup: Uses<"draft" | "edits" | "problems
               onPress={() => void setup.suggestions.ask()}
             />
             <If when={uneven()}>
-              <Button label="Split evenly" onPress={() => setup.edits.patch({ segments: splitEvenly(rows()) })} />
+              <Button
+                label="Split evenly"
+                onPress={() => {
+                  setup.edits.patch({ segments: splitEvenly(rows()) });
+                  setup.problems.focus(errorKey("segments", rows()[0]!.id, "share"));
+                }}
+              />
             </If>
           </View>
           <If when={setup.suggestions.problem()}>
@@ -171,7 +178,7 @@ export function PeopleSection(props: { setup: Uses<"draft" | "edits" | "problems
         </If>
         <If when={setup.suggestions.hasReplaced()}>
           <Notice live center tone="plain" message="Your segments were replaced.">
-            <Button label="Undo" onPress={setup.suggestions.undo} />
+            <Button ref={setup.problems.input(UNDO_SUGGESTIONS)} label="Undo" onPress={setup.suggestions.undo} />
           </Notice>
         </If>
         <If when={setup.suggestions.hasOffered()}>

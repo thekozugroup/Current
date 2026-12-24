@@ -113,5 +113,6 @@ export const failures = {
   timeout: "The endpoint did not reply within {secs} seconds. Raise the timeout in Settings or pick a faster model.",
   notListed: "This endpoint does not list its models. Check the base URL, or type the model name.",
   unreachable: "Current could not reach the endpoint. {advice}",
+  reported: "The endpoint reported an error. Try again in a moment.",
   isItRunning: "Check that it is running and that the base URL is right.",
 };

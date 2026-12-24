@@ -9,6 +9,7 @@ import { type ApiError, request, type Transport, useTransport } from "../../src/
 import { LIMITS } from "../../src/api/limits";
 import type { ConfigDraft, Estimate, Provider, ProviderProbe, ProviderTestResult, RunState, Simulation } from "../../src/api/types";
 import { fakeCore } from "../fake-core";
+import { ENDPOINT_NAME } from "../setup-rules";
 
 type Steps = [step: string, answer: string][];
 
@@ -116,8 +117,20 @@ const seenRun = ({ status, revision }: RunState) => ({ status, revision });
 /** Nothing of the sum is left out: every number is the engine's own. */
 const seenEstimate = (estimate: Estimate) => estimate;
 
-/** Everything that is asked, of whichever core `request` reaches now. */
-async function askAll(): Promise<Steps> {
+/** The same with whether it was tested, but not when. */
+const seenTested = ({ testedAt, ...rest }: Provider) => ({ ...seenProvider(rest), tested: !!testedAt });
+
+/** Waits for the end of the run of `id`. */
+async function ended(id: string): Promise<Simulation> {
+  for (;;) {
+    const now = await request("simulations/get", { id });
+    if (now.status !== "running") return now;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+}
+
+/** Everything that is asked, of whichever core `request` reaches now. `finish` sees a run that gets answers to its end. */
+async function askAll(finish: (id: string) => Promise<unknown>): Promise<Steps> {
   const steps: Steps = [];
   /** Asks one thing and notes what came of it, as `view` shows it. */
   async function step<T>(what: string, asked: Promise<T>, view: (answer: T) => unknown = () => "done"): Promise<T | undefined> {
@@ -143,6 +156,8 @@ async function askAll(): Promise<Steps> {
   await step("an endpoint without a type", request("providers/create", { name: "One", baseUrl: url }));
   await step("an endpoint with nothing", request("providers/create", { ...draft, name: "", baseUrl: "" }));
   await step("an endpoint without a name", request("providers/create", { ...draft, name: "" }));
+  await step("an endpoint with a long name", request("providers/create", { ...draft, name: "n".repeat(ENDPOINT_NAME + 1) }));
+  await step("the longest name of an endpoint", request("providers/create", { ...draft, name: "n".repeat(ENDPOINT_NAME) }));
   for (const timeoutSecs of [LIMITS.timeout.min - 1, LIMITS.timeout.max + 1]) {
     await step(`a timeout of ${timeoutSecs}`, request("providers/create", { ...draft, timeoutSecs }));
   }
@@ -222,14 +237,16 @@ async function askAll(): Promise<Steps> {
   await update("the name of a running one", { name: "Four" });
   await step("a second start", request("simulations/run", { id }));
   await step("its end", request("simulations/cancel", { id }));
-  let ended = await request("simulations/get", { id });
-  while (ended.status === "running") {
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    ended = await request("simulations/get", { id });
-  }
-  await step("the one that ended", Promise.resolve(ended), seen);
+  const over = await ended(id);
+  await step("the one that ended", Promise.resolve(over), seen);
+  // Nothing answered this run, so it is no test of the endpoint.
+  const endpointNow = (what: string, change: object) => step(what, request("providers/update", { id: made.id, ...change }), seenProvider);
+  await endpointNow("its endpoint after a run without answers", {});
+  await endpointNow("its endpoint with another model", { defaultModel: "other" });
+  await endpointNow("its endpoint at another address", { baseUrl: "http://127.0.0.1:9/v2" });
+  await endpointNow("its endpoint as it was", { defaultModel: "", baseUrl: url });
   await step("a copy of it", request("simulations/duplicate", { id }), seen);
-  await update("its own setup again", { config: ended.config });
+  await update("its own setup again", { config: over.config });
   await update("another setup for it", { config: { ...config, rounds: 2 } });
   await step("a copy of a copy", copyOf(id).then((copy) => copyOf(copy.id)), seen);
   await step("a copy with a name", request("simulations/duplicate", { id, name: " Mine " }), seen);
@@ -242,6 +259,28 @@ async function askAll(): Promise<Steps> {
   await step("a copy whose original has another name", request("simulations/get", { id: keptCopy.id }), seen);
   await request("simulations/delete", { id: kept.id });
   await step("a copy whose original is gone", request("simulations/get", { id: keptCopy.id }), seen);
+
+  // `endpoint.mjs` answers these runs. What it answers counts for the address, the key and the headers it was asked with.
+  const answering = await request("providers/create", { name: "Pretend", kind: "openai", baseUrl: "http://127.0.0.1:47913/v1", defaultModel: "pretend", apiKey: "k" });
+  const runOn = async (model: string): Promise<void> => {
+    const small = { question: "Is it fair?", proposition: "It is fair.", providerId: answering.id, model, rounds: 0, population: { size: 4, segments: [] } };
+    const { id: run } = await request("simulations/create", { spaceId: space.id, name: "Answered", config: small });
+    await request("simulations/run", { id: run });
+    await finish(run);
+  };
+  const answeringNow = (what: string, change: object = {}) => step(what, request("providers/update", { id: answering.id, ...change }), seenTested);
+  await answeringNow("an endpoint before its first run");
+  await runOn("");
+  await answeringNow("it after a run that got answers");
+  await answeringNow("it with another model", { defaultModel: "other" });
+  await answeringNow("it at another address", { baseUrl: "http://127.0.0.1:47913/v2" });
+  await answeringNow("it back at the address of the run", { baseUrl: "http://127.0.0.1:47913/v1" });
+  await answeringNow("it with another key", { apiKey: "other" });
+  await answeringNow("it with the key of the run", { apiKey: "k" });
+  await runOn("refused");
+  await answeringNow("it after a run whose key was rejected");
+  await runOn("");
+  await answeringNow("it after another run that got answers");
 
   await step("deleting the endpoint", request("providers/delete", { id: made.id }));
   await step("a run without its endpoint", request("simulations/run", { id }));
@@ -271,9 +310,9 @@ const lines = signal<string[]>([]);
 async function compare(): Promise<void> {
   const real: Transport = (route, body) => Current.request(route, body);
   useTransport(real);
-  const engine = await askAll();
+  const engine = await askAll(ended);
   useTransport(fakeCore());
-  const fake = new Map(await askAll());
+  const fake = new Map(await askAll((id) => request("simulations/cancel", { id })));
   const different = engine.filter(([step, answer]) => fake.get(step) !== answer);
   lines.set([
     ...different.map(([step, answer]) => `${step}: ${apart(answer, fake.get(step))}`),

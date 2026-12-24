@@ -1,8 +1,8 @@
 import { Text, View, windowSize } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { CircleAlert, CircleCheck } from "nsh-icon-lucide";
-import { shortcuts } from "../../shell/shortcuts";
-import { addEndpoint, providers, providersState } from "../../state/providers";
+import { addEndpoint, noProviders } from "../../state/providers";
+import { shortcuts } from "../../state/shortcuts";
 import { Button, captionText, Column, focusRing, Icon, Notice, whole } from "../../ui";
 import { CHARGE_NOTE, costText, mayCharge } from "./cost";
 import type { Uses } from "./setup";
@@ -53,7 +53,6 @@ export function FormFooter(props: { setup: Uses<"draft" | "problems" | "estimate
   const { setup } = props;
   const warnings = () => setup.estimate.now()?.warnings ?? [];
   const problems = () => setup.problems.count();
-  const unconnected = () => providersState() === "ready" && providers().length === 0;
   const line = () => {
     const estimate = setup.estimate.now();
     if (estimate) return costText(estimate);
@@ -77,7 +76,7 @@ export function FormFooter(props: { setup: Uses<"draft" | "problems" | "estimate
             <If when={problems() > 0}>
               <Problems count={problems()} onPress={setup.problems.showFirst} />
             </If>
-            <If when={problems() === 0 && unconnected()}>
+            <If when={problems() === 0 && noProviders()}>
               <View class="flex-row">
                 <Button
                   size="large"
@@ -86,7 +85,7 @@ export function FormFooter(props: { setup: Uses<"draft" | "problems" | "estimate
                 />
               </View>
             </If>
-            <If when={problems() === 0 && !unconnected()}>
+            <If when={problems() === 0 && !noProviders()}>
               <Text testID="setup-estimate" class="text-sm tabular-nums text-muted-foreground">
                 {line()}
               </Text>
