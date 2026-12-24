@@ -1,6 +1,7 @@
 import { batch, signal } from "nsh";
 import { normalizeError, request } from "../../api/client";
 import type { Simulation, SimulationConfig } from "../../api/types";
+import { askFor } from "../../state/arrival";
 import { createSpace, refreshLibrary, reportError, simulations } from "../../state/library";
 import { lastEndpoint, lastModels } from "../../state/preferences";
 import { navigate } from "../../state/router";
@@ -157,6 +158,7 @@ export function createSaving(draft: Draft, problems: Problems, conflicts: Confli
         const started = kept === null ? null : await start(kept, sent);
         if (started === null) return;
         await refreshLibrary();
+        askFor("page", started);
         navigate({ page: "simulation", simulationId: started, tab: "overview" });
       } catch (reason) {
         showFailure(reason, sent);

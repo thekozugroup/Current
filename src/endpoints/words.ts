@@ -25,11 +25,14 @@ export const gapsOf = (provider: Pick<Provider, "missing" | "keySource">): strin
 export const untestedHint = ({ missing }: Pick<Provider, "missing">): string | undefined =>
   missing?.includes("test") ? `${GAPS.test}.` : undefined;
 
-/** How many models an endpoint has, and what to do with them while none is `chosen`. */
-export const foundText = (count: number, chosen: boolean): string =>
+/** What to go by where a model is to be chosen. A list of bare names, the newest first, does not say. */
+export const WHICH_MODEL = "A small, fast one is usually enough and costs less.";
+
+/** How many models an endpoint has. `next` is what to do with them while none is `chosen`. */
+export const foundText = (count: number, chosen: boolean, next = "Choose one."): string =>
   count === 0
     ? "The endpoint lists no models. Type a name."
-    : `${counted(count, "model", "models")} found.${chosen ? "" : " Choose one."}`;
+    : `${counted(count, "model", "models")} found.${chosen ? "" : ` ${next}`}`;
 
 /** The part of a base URL that says who answers: the host, and the port where it has one. */
 export const hostOf = (baseUrl: string): string => /^[a-z]+:\/\/([^/]+)/i.exec(baseUrl)?.[1] ?? baseUrl;

@@ -42,19 +42,19 @@ type Remedy = "key" | "timeout";
 const REMEDIES: Partial<Record<ErrorReason, Remedy>> = { key_rejected: "key", timeout: "timeout" };
 
 /**
- * The core says what went wrong in one sentence, and then sends the person to Settings to put it right. In Settings,
- * `steps` say what to do from there instead.
+ * The core says what went wrong in one sentence, and then sends the person to Settings to put it right. Where that can
+ * be done in place, `steps` say what to do instead.
  */
-export function fromHere(result: EndpointResult, steps: Record<Remedy, string>): EndpointResult {
-  const remedy = result.reason ? REMEDIES[result.reason] : undefined;
-  if (!remedy) return result;
-  const [whatHappened] = result.message.split(/\.(?: |$)/);
-  return { ...result, message: `${whatHappened}. ${steps[remedy]}.` };
+export function fromHere({ message, reason }: Pick<EndpointResult, "message" | "reason">, steps: Record<Remedy, string>): string {
+  const remedy = reason ? REMEDIES[reason] : undefined;
+  if (!remedy) return message;
+  const [whatHappened] = message.split(/\.(?: |$)/);
+  return `${whatHappened}. ${steps[remedy]}.`;
 }
 
-/** The same where an Edit button stands beside the endpoint. */
-export const besideEdit = (result: EndpointResult): EndpointResult =>
-  fromHere(result, { key: "Choose Edit to check the key", timeout: "Choose Edit to raise the timeout or pick a faster model" });
+/** The same where an “Edit…” button stands beside the endpoint. */
+export const besideEdit = (failure: Pick<EndpointResult, "message" | "reason">): string =>
+  fromHere(failure, { key: "Choose Edit… to check the key", timeout: "Choose Edit… to raise the timeout or pick a faster model" });
 
 /** A Test button and what came of it. `next` is what to do after a test without a model, as `testMessage` takes it. */
 export function createEndpointTest(next: string) {
@@ -64,7 +64,7 @@ export function createEndpointTest(next: string) {
   const settle = (outcome: EndpointResult | null): void =>
     batch(() => {
       running.set(false);
-      result.set(outcome && besideEdit(outcome));
+      result.set(outcome && { ...outcome, message: besideEdit(outcome) });
     });
   return {
     running: (): boolean => running(),

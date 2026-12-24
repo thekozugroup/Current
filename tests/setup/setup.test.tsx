@@ -1,4 +1,5 @@
 import { describe, expect, test, type App } from "nsh/test";
+import { WHICH_MODEL } from "../../src/endpoints/words";
 import { AGENT_QUESTION, CONTESTED, FINISHED_ELSEWHERE, OPEN_LIST, RACED, REMOTE, RUN_ELSEWHERE, RUNNING_ELSEWHERE, UNPRICED, UNRUNNABLE } from "../fake-core";
 import type { Setting } from "../FakeApp";
 import { choose, openFake } from "../open-fake";
@@ -282,12 +283,12 @@ describe("people", () => {
     await app.type("id:setup-model-input", "house");
     await choose(app, "text:Use “house”");
     await app.press("role:button[Suggest segments]");
-    await app.waitFor("text:The endpoint rejected the API key (401). Check the key in Settings.");
+    await app.waitFor("text:The endpoint rejected the API key (401). Choose Edit… to check the key.");
     expect(app.count(`text:The endpoint answered: “${REMOTE}”`)).toBe(1);
     await app.press("role:button[Fetch models]");
     await app.waitUntil(() => app.count(`text:The endpoint answered: “${REMOTE}”`) === 2);
-    // The endpoint is changed from here, so this one does not send anyone to Settings.
-    expect(app.shows("text:The endpoint rejected the API key (401). Choose Edit to check the key.")).toBe(true);
+    // The endpoint is changed from here, so neither sends anyone to Settings.
+    expect(app.shows("text:/in Settings/")).toBe(false);
   });
 });
 
@@ -454,6 +455,43 @@ describe("the keyboard focus", () => {
     await app.waitFor("label:Name of segment 1");
   });
 
+  /** Leaves the form by `button`, and presses the first control of what `shown` is on, by key. */
+  const goOn = async (app: App, button: string, shown: string): Promise<void> => {
+    await app.press(button);
+    await app.waitFor(shown);
+    await still(app);
+    await app.keyboard.press("tab");
+    await still(app);
+    await app.keyboard.press("enter");
+  };
+  /** How often the results were read. These fakes have none, so the first control of their page reads them again. */
+  const reads = (app: App): number =>
+    (JSON.parse(app.storage()["test.asked"] ?? "{}") as Record<string, number>)["simulations/results"] ?? 0;
+  const READ_AGAIN = "role:button[Try again]";
+  const runAndReadAgain = async (app: App): Promise<void> => {
+    await goOn(app, "id:setup-run", READ_AGAIN);
+    const before = reads(app);
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => reads(app) > before);
+  };
+
+  test("goes from Run to the page of the run", async () => {
+    const app = await newForm();
+    await typeInto(app, QUESTION, "Will members renew?");
+    await runAndReadAgain(app);
+  });
+
+  test("goes from the first save to the page of the draft, and from Run there to the results", async () => {
+    const app = await newForm();
+    await typeInto(app, QUESTION, "Will members renew?");
+    await goOn(app, "role:button[Save draft]", "text:Will members renew");
+    // The first control there is the space.
+    await app.waitFor("role:option[City transit]");
+    await app.keyboard.press("escape");
+    await app.waitFor("role:option[City transit]", { state: "gone" });
+    await runAndReadAgain(app);
+  });
+
   test("stays among the options when one is taken out", async () => {
     const app = await newForm();
     await app.press("role:button[Add outcome]");
@@ -607,7 +645,7 @@ describe("the estimate", () => {
     await choose(app, "role:option[Office server]");
     await app.waitFor(hint);
     await app.press("role:button[Test Office server]");
-    await app.waitFor("text:The endpoint rejected the API key (401). Choose Edit to check the key.");
+    await app.waitFor("text:The endpoint rejected the API key (401). Choose Edit… to check the key.");
     expect(app.shows(hint)).toBe(false);
     await app.press("role:button[Edit Office server]");
     await app.press("role:dialog >> role:button[Advanced]");
@@ -651,7 +689,7 @@ describe("the estimate", () => {
         await app.waitFor(row(`Copy of ${FINISHED_ELSEWHERE}`));
       } else {
         await app.press("id:setup-run");
-        await app.press("role:button[Stop]");
+        await app.press("role:button[Stop…]");
         await app.press("id:stop-run-action");
         await app.waitFor("label:Stopped");
       }
@@ -679,6 +717,8 @@ describe("the estimate", () => {
     expect(app.shows("text:/in Settings/")).toBe(false);
     await app.press("role:button[Test Models]");
     await app.waitFor("text:The endpoint replied, but did not check the key. Now choose a model, then test again.");
+    await app.press("role:button[Fetch models]");
+    await app.waitFor(`text:3 models found. ${WHICH_MODEL}`);
     await app.type("id:setup-model-input", "house");
     await choose(app, "text:Use “house”");
     await app.press("role:button[Test Models]");
@@ -947,7 +987,7 @@ describe("a change made somewhere else", () => {
     await app.waitFor("id:setup-saved");
     expect(app.value("id:setup-question")).toBe(`${RUNNING_ELSEWHERE} now`);
     await app.press(row(RUNNING_ELSEWHERE));
-    await app.waitFor("role:button[Stop]");
+    await app.waitFor("role:button[Stop…]");
   });
 
   test("is not what a run of the form is: its copy, and it once stopped, save and run again unasked", async () => {
@@ -957,7 +997,7 @@ describe("a change made somewhere else", () => {
     await app.waitFor(row("Will members renew"));
     await app.waitFor("id:setup-question");
     await app.press("id:setup-run");
-    await app.waitFor("role:button[Stop]");
+    await app.waitFor("role:button[Stop…]");
 
     await app.press("id:page-menu");
     await choose(app, "role:menuitem[Duplicate]");
@@ -973,7 +1013,7 @@ describe("a change made somewhere else", () => {
     // The original started once, so its revision is past the one its form had.
     await app.press(row("Will members renew"));
     const stop = async (): Promise<void> => {
-      await app.press("role:button[Stop]");
+      await app.press("role:button[Stop…]");
       await app.press("id:stop-run-action");
       await app.waitFor("role:button[Run again…]");
       await still(app);
@@ -981,7 +1021,7 @@ describe("a change made somewhere else", () => {
     await stop();
     await app.press("role:button[Run again…]");
     await app.press("role:button[Delete and run]");
-    await app.waitFor("role:button[Stop]");
+    await app.waitFor("role:button[Stop…]");
     await still(app);
     await stop();
     await app.press("id:page-menu");
@@ -993,7 +1033,7 @@ describe("a change made somewhere else", () => {
     await app.waitFor("text:Draft saved");
     expect(app.shows(title)).toBe(false);
     await app.press("id:setup-run");
-    await app.waitFor("role:button[Stop]");
+    await app.waitFor("role:button[Stop…]");
     expect(app.shows(title)).toBe(false);
   });
 
@@ -1019,6 +1059,7 @@ describe("the model", () => {
     await app.press("id:setup-endpoint");
     await choose(app, "role:option[Office server]");
     expect(app.shows("text:Fetch its models, then choose one.")).toBe(true);
+    expect(app.shows(`text:${WHICH_MODEL}`)).toBe(false);
     await app.type("id:setup-model-input", "house");
     await choose(app, "text:Use “house”");
     expect(app.shows("text:Fetch its models, then choose one.")).toBe(false);

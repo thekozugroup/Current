@@ -1,6 +1,6 @@
 import { Text, View, type JSX, type ViewRef } from "nsh";
 import { X } from "nsh-icon-lucide";
-import { Button, grown, IconButton, Notice } from "../../ui";
+import { Button, controlHeight, IconButton, Notice } from "../../ui";
 import { type RowList, undoKey } from "./form";
 import type { Uses } from "./setup";
 
@@ -34,7 +34,7 @@ export function Anchor(props: { at: (view: ViewRef) => void; children: JSX.Eleme
 export function RemoveButton(props: { label: string; onPress: () => void }) {
   return (
     // As high as the field it stands next to, so the two stay level at every text size.
-    <View class="justify-center" style={{ height: grown(28) }}>
+    <View class="justify-center" style={{ height: controlHeight() }}>
       <IconButton icon={X} label={props.label} onPress={() => props.onPress()} />
     </View>
   );
@@ -69,3 +69,7 @@ export function ColumnLabel(props: { label: string; /** In points. Without one i
     </Text>
   );
 }
+
+/** The example a row at a place of a list shows in its empty fields. They start again after the last. */
+export const exampleAt = <E extends readonly [unknown, ...unknown[]]>(examples: E, index: number): E[number] =>
+  examples[index % examples.length] ?? examples[0];

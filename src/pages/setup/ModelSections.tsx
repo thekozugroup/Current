@@ -2,7 +2,7 @@ import { View } from "nsh";
 import { Plus } from "nsh-icon-lucide";
 import { LIMITS } from "../../api/limits";
 import { EndpointsUnread } from "../../endpoints/EndpointsUnread";
-import { ENDPOINT_IN_SHORT, NO_KNOWN_MODELS, untestedHint } from "../../endpoints/words";
+import { ENDPOINT_IN_SHORT, NO_KNOWN_MODELS, untestedHint, WHICH_MODEL } from "../../endpoints/words";
 import { addEndpoint, noProviders, providers, providersState } from "../../state/providers";
 import { Button, Checkbox, Disclosure, Notice, NumberField, RemoteText, Select, Spoken, SuggestField } from "../../ui";
 import { Anchor, Section } from "./parts";
@@ -23,7 +23,7 @@ export function ModelSection(props: { setup: Uses<"draft" | "edits" | "problems"
   /** What to do while neither the endpoint nor the person has chosen a model. */
   const unchosen = () => {
     if (setup.draft.form().model.trim() || defaultModel()) return undefined;
-    return setup.draft.provider()?.models.length ? "This endpoint has no default model. Choose one." : "Fetch its models, then choose one.";
+    return setup.draft.provider()?.models.length ? WHICH_MODEL : "Fetch its models, then choose one.";
   };
   return (
     <Section title="Model" help={noProviders() ? ENDPOINT_IN_SHORT : "The AI model that plays the people."}>
@@ -71,7 +71,7 @@ export function ModelSection(props: { setup: Uses<"draft" | "edits" | "problems"
                         busy={setup.models.testing()}
                         onPress={() => void setup.models.test()}
                       />
-                      <Button label="Edit" spokenLabel={`Edit ${provider().name}`} onPress={setup.models.edit} />
+                      <Button label="Edit…" spokenLabel={`Edit ${provider().name}`} onPress={setup.models.edit} />
                     </View>
                   )}
                 </If>

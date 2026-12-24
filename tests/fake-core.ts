@@ -460,7 +460,7 @@ export function fakeCore({
   /** Why an endpoint does not do what it is asked, or `null` when it does. One of them only lists no models. */
   const failureOf = ({ baseUrl }: Provider, wantsList: boolean): Pick<ApiError, "message" | "reason" | "remoteText"> | null => {
     if (baseUrl === REFUSED) return { message: KEY_REFUSED, reason: "key_rejected", remoteText: REMOTE };
-    if (baseUrl === CLOSED) return { message: fill(failures.unreachable, failures.isItRunning), reason: null, remoteText: null };
+    if (baseUrl === CLOSED) return { message: fill(failures.unreachable, failures.isItRunning), reason: "endpoint_setup", remoteText: null };
     return baseUrl === UNLISTED && wantsList ? { message: failures.notListed, reason: null, remoteText: null } : null;
   };
   const asked = <T>(from: Provider, answer: T, wantsList = false): T => {

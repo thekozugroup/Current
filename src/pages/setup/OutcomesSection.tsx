@@ -2,7 +2,7 @@ import { Text, View } from "nsh";
 import { Plus } from "nsh-icon-lucide";
 import { LIMITS } from "../../api/limits";
 import type { OutcomeKind } from "../../api/types";
-import { Button, FieldLabel, FieldMessage, type Focusable, grown, Input, NumberField, SegmentedControl, type Option } from "../../ui";
+import { Button, controlHeight, FieldLabel, FieldMessage, type Focusable, focusInPlace, Input, NumberField, type Option, SegmentedControl } from "../../ui";
 import { addKey, errorKey, newOption, newOutcome, type OptionRow, type OutcomeRow } from "./form";
 import { Anchor, RemoveButton, RemovedNotice, Section } from "./parts";
 import type { Uses } from "./setup";
@@ -35,8 +35,7 @@ function Options(props: { setup: Uses<"edits" | "problems">; outcome: OutcomeRow
   const remove = (at: number) => {
     const rest = props.outcome.options.filter((_, index) => index !== at);
     change(rest);
-    const next = rest[Math.min(at, rest.length - 1)];
-    if (next) setTimeout(() => fields.get(next.id)?.focus(), 0);
+    focusInPlace(fields, { left: rest.map((option) => option.id), at });
   };
   return (
     <View class="gap-1.5">
@@ -61,7 +60,7 @@ function Options(props: { setup: Uses<"edits" | "problems">; outcome: OutcomeRow
                   autoFocus={option().id === added}
                 />
               </View>
-              <View style={{ width: grown(28) }}>
+              <View style={{ width: controlHeight() }}>
                 <If when={props.outcome.options.length > 2}>
                   <RemoveButton
                     label={`Remove option ${index() + 1} of ${props.called}`}
@@ -129,7 +128,7 @@ function Outcome(props: { setup: Uses<"edits" | "problems">; outcome: OutcomeRow
   return (
     <Anchor at={setup.problems.anchor(`outcomes.${id}`)}>
       <View role="group" accessibilityLabel={`Outcome ${props.index + 1}`} class="gap-3 border-t border-border pt-3">
-        <View class="flex-row items-center justify-between" style={{ height: grown(28) }}>
+        <View class="flex-row items-center justify-between" style={{ height: controlHeight() }}>
           <Text role="header" class="text-sm font-medium text-foreground">{`Outcome ${props.index + 1}`}</Text>
           <RemoveButton
             label={`Remove ${called()}`}

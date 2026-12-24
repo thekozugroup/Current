@@ -1,6 +1,6 @@
 import { batch, signal } from "nsh";
 import { besideEdit, createEndpointTest } from "../../endpoints/testing";
-import { foundText } from "../../endpoints/words";
+import { foundText, WHICH_MODEL } from "../../endpoints/words";
 import { createNewest } from "../../state/answers";
 import { editEndpoint, fetchModels, providers } from "../../state/providers";
 import { type Draft, usualModel } from "./draft";
@@ -39,10 +39,10 @@ export function createModels(draft: Draft, edits: Edits) {
         ({ length }) =>
           settle({
             error: false,
-            text: foundText(length, !!(draft.form().model.trim() || chosen.defaultModel)),
+            text: foundText(length, !!(draft.form().model.trim() || chosen.defaultModel), WHICH_MODEL),
           }),
         ({ message, remoteText, reason }) =>
-          settle({ error: true, text: besideEdit({ tone: "danger", message, reason }).message, remoteText }),
+          settle({ error: true, text: besideEdit({ message, reason }), remoteText }),
       );
     },
     testing: test.running,

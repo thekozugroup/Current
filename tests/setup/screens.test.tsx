@@ -7,7 +7,8 @@ import { expect, open, test, type App } from "nsh/test";
 import type { ConfigDraft } from "../../src/api/types";
 import { CONTESTED, FINISHED_ELSEWHERE, OPEN_LIST, PLAIN, REFUSED, RUN_ELSEWHERE } from "../fake-core";
 import type { Setting } from "../FakeApp";
-import { choose, headless, openFake } from "../open-fake";
+import { headless } from "../kind";
+import { choose, openFake } from "../open-fake";
 import type { ResultsSetting } from "../results/FakeResultsApp";
 import { SPACE } from "../results/fake-results";
 import { outside, shootStill, still } from "../shoot";
@@ -22,7 +23,7 @@ const large = { width: 1600, height: 1000 };
 /** Keeps the window as it stands, light and dark. No page of it may have failed, not even behind a dialog. */
 async function take(app: App, name: string, { width } = usual): Promise<void> {
   expect(app.texts().filter((text) => /could not be read|There is no route named/.test(text))).toEqual([]);
-  if (headless(app)) {
+  if (headless) {
     expect(outside(app, width)).toEqual([]);
     return;
   }
@@ -313,7 +314,7 @@ test("the endpoint sheet", async () => {
   await app.clear("id:endpoint-url");
   await app.type("id:endpoint-url", PLAIN);
   await app.press("role:button[Test connection]");
-  await app.waitFor("text:/unencrypted/");
+  await app.waitFor("text:/sent without encryption/");
   await take(app, "sheet-plain-http");
   await app.clear("id:endpoint-url");
   await app.type("id:endpoint-url", OPEN_LIST);
@@ -352,7 +353,7 @@ test("a saved key held back from a new host", async () => {
   const app = await openFake("../FakeApp.tsx", { library: true, endpoints: 1 });
   await app.press("role:button[Settings]");
   await app.press("role:tab[Endpoints]");
-  await app.press("role:button[Edit]");
+  await app.press("role:button[Edit…]");
   await app.press("role:dialog >> role:button[Advanced]");
   await still(app);
   await app.clear("id:endpoint-url");
@@ -391,7 +392,7 @@ test("the settings at 880", async () => {
   const app = await openFake("../FakeApp.tsx", { library: true, endpoints: 3, size: small });
   await openSettings(app, "Endpoints");
   await take(app, "endpoints-880", small);
-  await app.press("role:button[Edit] >> nth=0");
+  await app.press("role:button[Edit…] >> nth=0");
   await take(app, "sheet-880", small);
   await app.press("role:button[Cancel]");
   await openSettings(app, "MCP server");

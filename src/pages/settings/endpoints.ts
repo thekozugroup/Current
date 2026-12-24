@@ -1,4 +1,4 @@
-import type { Provider, ProviderPreset } from "../../api/types";
+import type { Provider, ProviderKind, ProviderPreset } from "../../api/types";
 
 /** Where an endpoint's key comes from, in the words of the list. */
 export function keyState({ keySource, apiKeyEnv }: Provider): string {
@@ -7,8 +7,8 @@ export function keyState({ keySource, apiKeyEnv }: Provider): string {
   return apiKeyEnv ? `No key, $${apiKeyEnv} is not set` : "No key";
 }
 
-export const kindName = (provider: Pick<Provider, "kind">): string =>
-  provider.kind === "anthropic" ? "Anthropic" : "OpenAI-compatible";
+/** How an endpoint is spoken to, as the form and the list call it. */
+export const kindNames: Record<ProviderKind, string> = { openai: "OpenAI-compatible", anthropic: "Anthropic" };
 
 /** Whether two addresses are the same, whatever slash they end in. */
 const sameUrl = (a: string, b: string): boolean => a.trim().replace(/\/+$/, "") === b.trim().replace(/\/+$/, "");

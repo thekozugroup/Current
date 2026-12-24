@@ -3,7 +3,7 @@ import type { Focusable } from "../../ui";
 import { errorKey, type FormErrors, type FormValues, type RowList } from "./form";
 
 /** A row's inputs from first to last. */
-export const ROW_INPUTS: Record<RowList, string[]> = {
+export const ROW_INPUTS: Record<RowList, readonly [string, ...string[]]> = {
   factors: ["name", "value", "note"],
   segments: ["name", "share", "description"],
   outcomes: ["prompt", "options", "scaleMin", "minLabel", "scaleMax", "maxLabel"],

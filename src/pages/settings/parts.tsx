@@ -16,8 +16,8 @@ export function SettingRow(props: { label: string; hint?: string; children: JSX.
   );
 }
 
-/** How long a button says that it copied, in milliseconds. */
-const COPIED_FOR = 1_500;
+/** How long a button says that it copied, in milliseconds: enough for someone who reads slowly or looks away. */
+const COPIED_FOR = 5_000;
 
 /** Copies `text` and says so for a moment. */
 export function CopyButton(props: { text: string; label?: string; /** What it copies, for screen readers, where the label does not say. */ what?: string }) {

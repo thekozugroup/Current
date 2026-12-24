@@ -125,11 +125,13 @@ export function createEndpointForm(provider: Provider | null, onSaved: (saved: P
     (field === "apiKey" && !asksForKey()) ||
     (["name", "kind", "baseUrl"].includes(field) && service() !== null);
 
-  const inSheet = (result: EndpointResult): EndpointResult =>
-    fromHere(result, {
+  const inSheet = (result: EndpointResult): EndpointResult => ({
+    ...result,
+    message: fromHere(result, {
       key: asksForKey() ? "Check the key above" : "Check the key under Advanced",
       timeout: "Raise the timeout under Advanced or pick a faster model",
-    });
+    }),
+  });
 
   /** Shows a failure at the inputs it names, else under the form. `again` repeats the request. */
   const showFailure = ({ fields, message, remoteText, reason, host, heldBack: what }: ApiError, again: () => void): void => {
@@ -270,3 +272,9 @@ export function createEndpointForm(provider: Provider | null, onSaved: (saved: P
 }
 
 export type EndpointForm = ReturnType<typeof createEndpointForm>;
+
+/** Sets a value and drops what was said about it. */
+export const edit = (form: EndpointForm, field: string, set: (value: string) => void) => (value: string) => {
+  set(value);
+  form.touch(field);
+};

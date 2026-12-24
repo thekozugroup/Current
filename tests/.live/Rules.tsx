@@ -120,11 +120,16 @@ const seenEstimate = (estimate: Estimate) => estimate;
 /** The same with whether it was tested, but not when. */
 const seenTested = ({ testedAt, ...rest }: Provider) => ({ ...seenProvider(rest), tested: !!testedAt });
 
+/** By when a run of these few people is over, in milliseconds. */
+const RUN_LIMIT = 30_000;
+
 /** Waits for the end of the run of `id`. */
 async function ended(id: string): Promise<Simulation> {
+  const limit = Date.now() + RUN_LIMIT;
   for (;;) {
     const now = await request("simulations/get", { id });
     if (now.status !== "running") return now;
+    if (Date.now() > limit) throw new Error(`waited ${RUN_LIMIT / 1000} s for the run of “${now.name}” to end`);
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
 }

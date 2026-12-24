@@ -1,4 +1,5 @@
 import { batch, signal } from "nsh";
+import { rowInPlace } from "../../ui";
 import type { Draft } from "./draft";
 import { addKey, errorKey, type FormValues, hasText, LISTS, type RowList, type Rows, undoKey } from "./form";
 import { type Problems, ROW_INPUTS } from "./problems";
@@ -56,8 +57,8 @@ export function createEdits(draft: Draft, problems: Problems, onEdit: () => void
   /** The first input of the row that is at a place of a list now, or of the last one, or the button that adds one. */
   const inputAt = (list: RowList, at: number): string => {
     const rows: { id: string }[] = LISTS[list].of(form());
-    const row = rows[Math.min(at, rows.length - 1)];
-    return row ? errorKey(list, row.id, ROW_INPUTS[list][0]!) : addKey(list);
+    const row = rowInPlace(rows, at);
+    return row ? errorKey(list, row.id, ROW_INPUTS[list][0]) : addKey(list);
   };
 
   return {
@@ -79,7 +80,7 @@ export function createEdits(draft: Draft, problems: Problems, onEdit: () => void
       if (!row) return;
       const change = (): void => patch(as(remove(rows, rowId)));
       const written = hasText(row);
-      if (written) removing(list, { label, at, returnsTo: errorKey(list, rowId, ROW_INPUTS[list][0]!) }, change);
+      if (written) removing(list, { label, at, returnsTo: errorKey(list, rowId, ROW_INPUTS[list][0]) }, change);
       else change();
       // The button that was pressed is gone.
       problems.focus(written ? undoKey(list) : inputAt(list, at));

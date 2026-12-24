@@ -1,6 +1,7 @@
 import { describe, expect, open, test, type App } from "nsh/test";
 import type { Setting } from "../FakeApp";
-import { choose, headless, onPlatform, openFake } from "../open-fake";
+import { headless, headlessTest } from "../kind";
+import { choose, openFake } from "../open-fake";
 
 /** The shared dialog: which button Return and Escape press, in each of its forms. */
 describe("a popup that closes", () => {
@@ -164,7 +165,8 @@ describe("the app's dialogs", () => {
     await form.keyboard.press("escape");
     await closed(form);
     expect(form.window("main").state()).toBeTruthy();
-    if (!headless(form)) return;
+    // The last window of a platform's app ends the run as it closes.
+    if (!headless) return;
     await form.window("main").pressClose();
     await form.waitFor("text:Save this setup as a draft?");
     await form.keyboard.press("enter");
@@ -181,10 +183,8 @@ describe("the app's dialogs", () => {
     expect(form.shows(row("Will members renew"))).toBe(false);
   });
 
-  test("quitting: the same question, and Escape keeps the app open", async () => {
-    if (onPlatform()) return;
+  headlessTest("quitting: the same question, and Escape keeps the app open", async () => {
     const form = await withQuestion();
-    if (!headless(form)) return;
     await form.quitRequest();
     await form.waitFor("text:Save this setup as a draft?");
     await form.keyboard.press("escape");
@@ -196,11 +196,9 @@ describe("the app's dialogs", () => {
     await form.waitUntil(() => form.quit());
   });
 
-  test("closing the window asks nothing when nothing is unsaved", async () => {
-    if (onPlatform()) return;
+  headlessTest("closing the window asks nothing when nothing is unsaved", async () => {
     // A run would be asked about.
     const plain = await app({ ending: NO_RUN });
-    if (!headless(plain)) return;
     await plain.window("main").pressClose();
     expect(plain.window("main").state()).toBe(null);
   });
@@ -359,7 +357,7 @@ describe("the app's dialogs", () => {
     await on.keyboard.press("enter");
     await on.waitFor("role:group[Anthropic]");
     await closed(on);
-    await on.press("role:button[Edit]");
+    await on.press("role:button[Edit…]");
     await on.waitFor("role:dialog");
     await on.keyboard.press("escape");
     await closed(on);

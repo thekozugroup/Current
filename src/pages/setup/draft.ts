@@ -42,9 +42,9 @@ export function createDraft(saved: Simulation | null, spaceId: string | null) {
   const newSpace = signal<string | null>(!saved && spaces().length === 0 ? "My simulations" : null);
   const id = signal<string | null>(saved?.id ?? null);
 
-  /** The setup as JSON. It stays the same while an edit changes nothing that is sent. */
-  const setup = computed(() => JSON.stringify(configFrom(form())));
-  const config = computed(() => JSON.parse(setup()) as SimulationConfig);
+  /** The setup to send. It stays the same while an edit changes nothing of it. */
+  const config = computed(() => configFrom(form()), { equals: sameSetup });
+  const setup = computed(() => JSON.stringify(config()));
   const content = computed<Content>(() => ({ space: space(), newSpace: newSpace(), name: name(), setup: setup() }));
   const savedContent = signal<Content>(untracked(content));
   /** The setup as the core has it. */

@@ -7,8 +7,8 @@ import { createEndpointTest } from "../../endpoints/testing";
 import { gapsOf, hostOf, WHAT_AN_ENDPOINT_IS } from "../../endpoints/words";
 import { reportError } from "../../state/library";
 import { addEndpoint, editEndpoint, noProviders, providers, refreshProviders } from "../../state/providers";
-import { Button, captionText, Dialog, IconButton, Notice } from "../../ui";
-import { keyState, kindName, serviceAt } from "./endpoints";
+import { Button, captionText, Dialog, focusInPlace, IconButton, Notice } from "../../ui";
+import { keyState, kindNames, serviceAt } from "./endpoints";
 
 /** By when the dialog has closed and the system has moved the focus on from it, in milliseconds. */
 const DIALOG_CLOSED_AFTER = 250;
@@ -29,11 +29,11 @@ interface EndpointRowProps {
 }
 
 function EndpointRow(props: EndpointRowProps) {
-  const test = createEndpointTest("Choose Edit to set a default model");
+  const test = createEndpointTest("Choose Edit… to set a default model");
   /** A known service's address says how it is spoken to. Any other endpoint's does not. */
   const facts = () =>
     [
-      ...(props.presets && serviceAt(props.presets, props.provider.baseUrl) === null ? [kindName(props.provider)] : []),
+      ...(props.presets && serviceAt(props.presets, props.provider.baseUrl) === null ? [kindNames[props.provider.kind]] : []),
       hostOf(props.provider.baseUrl),
       ...(props.provider.defaultModel ? [props.provider.defaultModel] : []),
     ].join(" · ");
@@ -55,7 +55,7 @@ function EndpointRow(props: EndpointRowProps) {
         </View>
         <View class="flex-row items-center gap-2">
           <Button label={test.running() ? "Testing…" : "Test"} disabled={test.running()} onPress={() => void test.run({ id: props.provider.id })} />
-          <Button ref={(button) => props.editRef(button)} label="Edit" onPress={() => editEndpoint(props.provider, test.forget)} />
+          <Button ref={(button) => props.editRef(button)} label="Edit…" onPress={() => editEndpoint(props.provider, test.forget)} />
           <IconButton icon={Trash2} label={`Delete ${props.provider.name}`} onPress={() => props.onDelete()} />
         </View>
       </View>
@@ -78,10 +78,8 @@ export function EndpointsSettings() {
   const editButtons = new Map<string, ViewRef>();
   let addButton: ViewRef | undefined;
   /** Gives the keyboard focus to the endpoint in the place of one that is gone, else to the button that adds one. */
-  const focusAt = (at: number): void => {
-    const next = providers()[Math.min(at, providers().length - 1)];
-    setTimeout(() => (next ? editButtons.get(next.id) : addButton)?.focus(), DIALOG_CLOSED_AFTER);
-  };
+  const focusAt = (at: number): void =>
+    focusInPlace(editButtons, { left: providers().map(({ id }) => id), at, otherwise: addButton, after: DIALOG_CLOSED_AFTER });
   const remove = async (): Promise<void> => {
     const provider = removing();
     removing.set(null);

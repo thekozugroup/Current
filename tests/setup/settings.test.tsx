@@ -1,7 +1,9 @@
 import { describe, expect, test, type App } from "nsh/test";
+import { WHICH_MODEL } from "../../src/endpoints/words";
 import { OPEN_LIST, PLAIN, REFUSED, REMOTE, USUAL_FOLDER } from "../fake-core";
 import type { Setting } from "../FakeApp";
-import { choose, headless, openFake } from "../open-fake";
+import { headlessTest, windowTest } from "../kind";
+import { choose, openFake } from "../open-fake";
 import { still } from "../shoot";
 
 async function settings(section: string, setting: Setting = {}): Promise<App> {
@@ -49,17 +51,19 @@ describe("endpoints", () => {
     await app.press("role:button[Test connection]");
     await app.waitFor("text:The endpoint accepted the key. Now choose a default model.");
     expect(app.value("id:endpoint-model-input")).toBe("");
+    expect(app.shows(`text:${WHICH_MODEL}`)).toBe(true);
     const asked = JSON.parse(app.storage()["test.asked"] ?? "{}") as Record<string, number>;
     expect([asked["providers/models"], asked["providers/test"]]).toEqual([1, 1]);
     await app.press("id:endpoint-model");
     await choose(app, "role:option[gpt-5-mini]");
+    expect(app.shows(`text:${WHICH_MODEL}`)).toBe(false);
     await app.press("role:button[Test connection]");
     await app.waitFor("text:gpt-5-mini replied in 640 ms.");
     await app.press("id:endpoint-save");
     await app.waitFor("text:Key saved");
     expect(app.shows("text:api.anthropic.com · gpt-5-mini")).toBe(true);
     // The key is in no text and no field once it is saved.
-    await app.press("role:button[Edit]");
+    await app.press("role:button[Edit…]");
     expect(app.value("id:endpoint-key")).toBe("");
     expect(app.texts().some((text) => text.includes(KEY))).toBe(false);
   });
@@ -90,21 +94,21 @@ describe("endpoints", () => {
     expect(app.shows("text:/The endpoint answered/")).toBe(false);
     expect(app.shows("text:/rejected the API key/")).toBe(false);
     await app.press("role:button[Test connection]");
-    await app.waitFor("text:The key is sent unencrypted to models.example.com.");
+    await app.waitFor("text:The key is sent without encryption to models.example.com.");
     await app.press("id:endpoint-save");
     await app.waitFor("role:list[Endpoints]");
-    expect(app.shows("role:list[Endpoints] >> text:/unencrypted/")).toBe(true);
+    expect(app.shows("role:list[Endpoints] >> text:/without encryption/")).toBe(true);
   });
 
   test("keeps a saved key unless told to remove it", async () => {
     const app = await settings("Endpoints", { endpoints: 1 });
-    await app.press("role:button[Edit]");
+    await app.press("role:button[Edit…]");
     await app.press("role:dialog >> role:button[Advanced]");
     await app.type("id:endpoint-name", " work");
     await app.press("id:endpoint-save");
     await app.waitFor("text:OpenAI work");
     expect(app.shows("text:Key saved")).toBe(true);
-    await app.press("role:button[Edit]");
+    await app.press("role:button[Edit…]");
     await app.press("role:button[Remove saved key]");
     await app.press("id:endpoint-save");
     await app.waitFor("text:No key · Not tested yet");
@@ -113,7 +117,7 @@ describe("endpoints", () => {
   test("tests from the list and deletes after asking", async () => {
     const app = await settings("Endpoints", { endpoints: 3 });
     await app.press("role:group[Office server] >> role:button[Test]");
-    await app.waitFor("role:group[Office server] >> text:/rejected the API key.*Choose Edit to check the key\\.$/");
+    await app.waitFor("role:group[Office server] >> text:/rejected the API key.*Choose Edit… to check the key\\.$/");
     expect(app.shows(`role:group[Office server] >> text:The endpoint answered: “${REMOTE}”`)).toBe(true);
     expect(app.shows("text:No key, $OFFICE_KEY is not set · Not tested yet · No default model")).toBe(true);
     await app.press("role:button[Delete Office server]");
@@ -158,7 +162,7 @@ describe("endpoints", () => {
 
   const moveTo = async (address: string): Promise<App> => {
     const app = await settings("Endpoints", { endpoints: 1 });
-    await app.press("role:button[Edit]");
+    await app.press("role:button[Edit…]");
     await app.press("role:dialog >> role:button[Advanced]");
     await setAddress(app, address);
     return app;
@@ -181,7 +185,7 @@ describe("endpoints", () => {
     for (const [endpoint, thing] of [["Office server", "headers"], ["OpenAI", "key and headers"]] as const) {
       const app = await settings("Endpoints", { endpoints: 3 });
       const edit = async (): Promise<void> => {
-        await app.press(`role:group[${endpoint}] >> role:button[Edit]`);
+        await app.press(`role:group[${endpoint}] >> role:button[Edit…]`);
         await app.waitFor("role:dialog >> role:button[Advanced]");
         if (!app.shows("id:endpoint-env")) await app.press("role:dialog >> role:button[Advanced]");
         await app.waitFor("id:endpoint-env");
@@ -287,7 +291,7 @@ describe("endpoints", () => {
     await choose(app, "text:Use “0123456789abcdef0123456789abcdef”");
     await app.press("id:endpoint-save");
     await app.waitFor("role:group[Models] >> text:/^Something in a model name looks like a key/");
-    await app.press("role:button[Edit]");
+    await app.press("role:button[Edit…]");
     await app.waitFor("role:dialog >> text:/^Something in a model name looks like a key/");
   }, 120_000);
 
@@ -330,12 +334,12 @@ describe("endpoints", () => {
 
   test("shows an endpoint with an address of its own in full, and a known service in short", async () => {
     const app = await settings("Endpoints", { endpoints: 3 });
-    await app.press("role:group[OpenAI] >> role:button[Edit]");
+    await app.press("role:group[OpenAI] >> role:button[Edit…]");
     await app.waitFor("id:endpoint-key");
     expect(app.shows("id:endpoint-url")).toBe(false);
     expect(app.shows("id:endpoint-name")).toBe(false);
     await app.press("role:button[Cancel]");
-    await app.press("role:group[Office server] >> role:button[Edit]");
+    await app.press("role:group[Office server] >> role:button[Edit…]");
     await app.waitFor("id:endpoint-url");
   });
 
@@ -371,7 +375,7 @@ describe("endpoints", () => {
     await app.press("id:endpoint-save");
     await app.waitFor("role:group[Models] >> text:No key · Not tested yet · No default model");
     await app.press("role:group[Models] >> role:button[Test]");
-    await app.waitFor("text:The endpoint replied without a key. Choose Edit to set a default model.");
+    await app.waitFor("text:The endpoint replied without a key. Choose Edit… to set a default model.");
     // It has passed now.
     await app.waitFor("role:group[Models] >> text:No key · No default model");
   });
@@ -379,7 +383,7 @@ describe("endpoints", () => {
   test("says when a test without a model leaves the key unchecked, and tells it from one that has passed", async () => {
     const app = await settings("Endpoints");
     const edit = async (): Promise<void> => {
-      await app.press("role:group[Models] >> role:button[Edit]");
+      await app.press("role:group[Models] >> role:button[Edit…]");
       await app.waitFor("id:endpoint-url");
       await still(app);
     };
@@ -397,7 +401,7 @@ describe("endpoints", () => {
     // The same test again would settle nothing, and the row does not ask for it.
     await app.waitFor("role:group[Models] >> text:Key saved · Choose a model to test the key");
     await app.press("role:group[Models] >> role:button[Test]");
-    await app.waitFor("text:The endpoint replied, but did not check the key. Choose Edit to set a default model, then test again.");
+    await app.waitFor("text:The endpoint replied, but did not check the key. Choose Edit… to set a default model, then test again.");
     expect(app.shows("role:group[Models] >> text:Key saved · Choose a model to test the key")).toBe(true);
     await edit();
     await app.press("role:button[Fetch models]");
@@ -435,9 +439,9 @@ describe("endpoints", () => {
   });
 
   // Only a picture tells dots from letters, so without a platform there is nothing to compare.
-  test("hides a key and the value of a header, but not the header’s name", async () => {
-    const app = await settings("Endpoints");
-    if (headless(app)) return;
+  windowTest("hides a key and the value of a header, but not the header’s name", async () => {
+    // High enough to show the whole sheet, as what is out of view changes no picture.
+    const app = await settings("Endpoints", { size: { width: 1180, height: 1100 } });
     await addCustom(app);
     await app.press("role:dialog >> role:button[Advanced]");
     await app.press("role:button[Add header]");
@@ -531,6 +535,18 @@ describe("the other sections", () => {
     expect(app.storage()["test.shown"]).toBe(USUAL_FOLDER);
   });
 
+  test("say that a text was copied for long enough to read it", async () => {
+    const app = await openFake("../FakeApp.tsx", { library: true }, { clock: {} });
+    await app.press("role:button[Settings]");
+    await app.press("role:tab[General]");
+    await app.press("role:button[Copy path]");
+    await app.waitFor("role:button[Copied]");
+    await app.clock!.runFor(4_500);
+    expect(app.shows("role:button[Copied]")).toBe(true);
+    await app.clock!.runFor(1_000);
+    await app.waitFor("role:button[Copy path]");
+  });
+
   test("give the MCP server's configuration with its path", async () => {
     const path = "/Applications/My Apps/current-mcp";
     const app = await settings("MCP server", { mcpServer: path });
@@ -579,9 +595,8 @@ describe("the other sections", () => {
     expect(app.clipboard()).toBe("cargo build --release -p current-mcp");
   });
 
-  test("name the folder's button as the system does", async () => {
-    // A platform's own app is on that platform and no other.
-    if (!headless(await settings("General"))) return;
+  // A platform's own app is on that platform and no other.
+  headlessTest("name the folder's button as the system does", async () => {
     for (const [platform, label] of [["macos", "Show in Finder"], ["windows", "Show in File Explorer"]] as const) {
       const app = await openFake("../FakeApp.tsx", { library: true }, { platform });
       await app.keyboard.press("mod+,");

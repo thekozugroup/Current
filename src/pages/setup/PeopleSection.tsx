@@ -1,9 +1,10 @@
 import { Text, untracked, View } from "nsh";
 import { Plus } from "nsh-icon-lucide";
 import { LIMITS } from "../../api/limits";
-import { Button, captionText, exactPercent, FieldLabel, grown, Input, Notice, NumberField, people } from "../../ui";
+import { besideEdit } from "../../endpoints/testing";
+import { Button, captionText, controlHeight, exactPercent, FieldLabel, grown, Input, Notice, NumberField, people } from "../../ui";
 import { addKey, errorKey, isSplitEvenly, newSegment, shareTotal, splitEvenly, type SegmentRow } from "./form";
-import { Anchor, ColumnLabel, RemoveButton, RemovedNotice, Section } from "./parts";
+import { Anchor, ColumnLabel, exampleAt, RemoveButton, RemovedNotice, Section } from "./parts";
 import type { Uses } from "./setup";
 import { UNDO_SUGGESTIONS } from "./suggestions";
 
@@ -11,13 +12,13 @@ const examples = [
   { name: "Long-time members", description: "Joined more than five years ago and shop there every week." },
   { name: "New members", description: "Joined in the last year, mostly for the vegetable box." },
   { name: "Staff", description: "Work in the shop and hear complaints first." },
-];
+] as const;
 
 function Segment(props: { setup: Uses<"edits" | "problems" | "estimate">; segment: SegmentRow; index: number }) {
   const { setup } = props;
   const { id } = props.segment;
   const called = () => props.segment.name.trim() || `segment ${props.index + 1}`;
-  const example = () => examples[props.index % examples.length]!;
+  const example = () => exampleAt(examples, props.index);
   const key = (input: string) => errorKey("segments", id, input);
   const size = () => {
     const found = setup.estimate.now()?.segments.find((one) => one.segmentId === id);
@@ -55,14 +56,14 @@ function Segment(props: { setup: Uses<"edits" | "problems" | "estimate">; segmen
             value={props.segment.share}
             onChange={(share) => setup.edits.editRow("segments", id, { share })}
           />
-          <View class="justify-center" style={{ height: grown(28), width: grown(72) }}>
+          <View class="justify-center" style={{ height: controlHeight(), width: grown(72) }}>
             <Text class="text-right text-sm tabular-nums text-subtle-foreground">
               {size()}
             </Text>
           </View>
           <RemoveButton label={`Remove ${called()}`} onPress={() => setup.edits.removeRow("segments", id, `Segment ${props.index + 1}`)} />
         </View>
-        <View style={{ paddingRight: 8 + grown(28) }}>
+        <View style={{ paddingRight: 8 + controlHeight() }}>
           <Input
             label="Description"
             spokenLabel={`Description of ${called()}`}
@@ -111,7 +112,7 @@ export function PeopleSection(props: { setup: Uses<"draft" | "edits" | "problems
           <View class="gap-1.5">
             <View class="flex-row gap-2">
               <ColumnLabel label="Name" />
-              <ColumnLabel label="Share" width={grown(68) + grown(72) + grown(28) + 16} />
+              <ColumnLabel label="Share" width={grown(68) + grown(72) + controlHeight() + 16} />
             </View>
             <View class="gap-4">
               <Each of={rows()} key={(segment) => segment.id}>
@@ -160,7 +161,8 @@ export function PeopleSection(props: { setup: Uses<"draft" | "edits" | "problems
                 label="Split evenly"
                 onPress={() => {
                   setup.edits.patch({ segments: splitEvenly(rows()) });
-                  setup.problems.focus(errorKey("segments", rows()[0]!.id, "share"));
+                  const [first] = rows();
+                  if (first) setup.problems.focus(errorKey("segments", first.id, "share"));
                 }}
               />
             </If>
@@ -174,7 +176,7 @@ export function PeopleSection(props: { setup: Uses<"draft" | "edits" | "problems
           </If>
         </View>
         <If when={setup.suggestions.error()}>
-          {(failure) => <Notice live tone="danger" message={failure().message} remoteText={failure().remoteText} />}
+          {(failure) => <Notice live tone="danger" message={besideEdit(failure())} remoteText={failure().remoteText} />}
         </If>
         <If when={setup.suggestions.hasReplaced()}>
           <Notice live center tone="plain" message="Your segments were replaced.">

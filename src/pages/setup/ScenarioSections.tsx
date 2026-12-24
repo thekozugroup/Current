@@ -5,7 +5,7 @@ import { LIMITS } from "../../api/limits";
 import { spaces } from "../../state/library";
 import { Button, grown, Input, Select } from "../../ui";
 import { addKey, errorKey, nameFrom, newFactor, type FactorRow } from "./form";
-import { Anchor, ColumnLabel, RemoveButton, RemovedNotice, Section } from "./parts";
+import { Anchor, ColumnLabel, exampleAt, RemoveButton, RemovedNotice, Section } from "./parts";
 import type { Uses } from "./setup";
 
 /** The last choice of the space select. No space has it as its id. */
@@ -111,13 +111,13 @@ const examples = [
   { name: "Annual fee", value: "$55, up from $40" },
   { name: "Start date", value: "1 March" },
   { name: "Discount", value: "Half price for students" },
-];
+] as const;
 
 function Factor(props: { setup: Uses<"edits" | "problems">; factor: FactorRow; index: number }) {
   const { setup } = props;
   const { id } = props.factor;
   const called = () => props.factor.name.trim() || `factor ${props.index + 1}`;
-  const example = () => examples[props.index % examples.length]!;
+  const example = () => exampleAt(examples, props.index);
   /** A note asked for here takes the focus. One that came with the setup does not. */
   let noteAdded = false;
   const key = (input: string) => errorKey("factors", id, input);

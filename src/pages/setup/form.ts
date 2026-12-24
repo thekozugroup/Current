@@ -261,16 +261,23 @@ export const addKey = (list: RowList): string => `${list}.add`;
 export const undoKey = (list: RowList): string => `${list}.undo`;
 
 const ROW = /^(factors|population\.segments|outcomes|events)\[(\d+)\](?:\.(\w+))?/;
+/** The form's lists by what `config` calls them. */
+const LIST_AT: Record<string, RowList | undefined> = {
+  factors: "factors",
+  "population.segments": "segments",
+  outcomes: "outcomes",
+  events: "events",
+};
 
 /** Which input a field of `config` is, by the names of `errorKey` or the plain name of a single input. */
 export function inputOf(field: string, config: SimulationConfig): string {
   const path = field.replace(/^config\./, "");
   if (path === "population.segments") return "shares";
-  const row = ROW.exec(path);
-  if (!row) return path.replace(/^population\./, "");
-  const list = row[1] === "population.segments" ? "segments" : (row[1] as Exclude<RowList, "segments">);
+  const [, called = "", at, input = "name"] = ROW.exec(path) ?? [];
+  const list = LIST_AT[called];
+  if (!list) return path.replace(/^population\./, "");
   const rows: { id: string }[] = list === "segments" ? config.population.segments : config[list];
-  return errorKey(list, rows[Number(row[2])]?.id ?? "", row[3] ?? "name");
+  return errorKey(list, rows[Number(at)]?.id ?? "", input);
 }
 
 export function errorsFrom(fields: FieldError[], config: SimulationConfig): FormErrors {
