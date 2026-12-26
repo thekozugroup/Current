@@ -65,7 +65,7 @@ The formulas are in [docs/metrics.md](docs/metrics.md).
 
 ## Install
 
-Download the file for your system, and `SHA256SUMS`, from the [Releases page](https://github.com/thekozugroup/Current/releases). Before you open the file, [check the download](#check-the-download). If no release is listed there yet, [build Current from source](#build-from-source).
+Download the file for your system, and `SHA256SUMS`, from the [Releases page](https://github.com/thekozugroup/Current/releases). Before you open the file, [check the download](#check-the-download). You can also [build Current from source](#build-from-source).
 
 ### macOS
 

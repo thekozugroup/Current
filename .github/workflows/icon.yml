@@ -4,6 +4,8 @@ name: Icon
 # Liquid Glass, so this job does both on a Mac and uploads the results to look at.
 on:
   push:
+    # Not for a tag, where GitHub does not look at the paths.
+    branches: ["**"]
     paths:
       - "assets/icon/**"
       - ".github/workflows/icon.yml"

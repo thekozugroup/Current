@@ -30,8 +30,7 @@ The app's downloads have it too, so with the app installed you need nothing else
 - Flatpak: `/app/bin/current-mcp` inside the sandbox, see
   [With the Flatpak app](#with-the-flatpak-app)
 
-If no release is listed there yet, or if you prefer to, build it from source with Rust 1.89
-or later:
+To build it from source instead, you need Rust 1.89 or later:
 
 ```sh
 git clone https://github.com/thekozugroup/Current.git

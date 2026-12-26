@@ -40,7 +40,7 @@ A version tag starts the [Release workflow](../.github/workflows/release.yml). I
    git push origin v1.2.3
    ```
 
-   GitHub does not always have a Mac free, and cancels a job that waits for one longer than about 15 minutes. The **Retry** workflow then starts it again, up to three times, half an hour apart.
+   GitHub does not always have a Mac free, and cancels a job that waits for one longer than about 15 minutes. The **Retry** workflow starts it again, up to three times. GitHub often runs its schedule only every few hours, so to save time open **Actions**, choose **Retry** and **Run workflow**.
 
 5. **Review the draft.** It appears under [Releases](https://github.com/thekozugroup/Current/releases) when the workflow has finished. Only maintainers see it there. Check the notes and that there are nine files, then choose **Publish release**.
 
